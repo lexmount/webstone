@@ -73,3 +73,30 @@ def test_linux_ignores_only_proven_older_unreadable_processes(monkeypatch, older
         raise PermissionError('Synthetic protected environment')
     monkeypatch.setattr(Path, 'read_bytes', read_bytes)
     assert terminate_process_owner(owner) is older
+
+
+@pytest.mark.parametrize('replacement', [False, True])
+def test_linux_signals_only_a_pinned_revalidated_owner(monkeypatch, replacement):
+    import os
+    import signal
+    monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
+    populations = iter([{27}, set() if replacement else {27}, set()])
+    monkeypatch.setattr('harness.process_ownership.owned_processes', lambda _: next(populations))
+    monkeypatch.setattr(os, 'pidfd_open', lambda pid: 73, raising=False)
+    signals, closed = [], []
+    monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signals.append((fd, sig)), raising=False)
+    monkeypatch.setattr(os, 'close', closed.append)
+    monkeypatch.setattr(os, 'kill', lambda *a: pytest.fail('Unpinned PID signal'))
+    assert terminate_process_owner('owner')
+    assert signals == ([] if replacement else [(73, signal.SIGKILL)])
+    assert closed == [73]
+
+
+def test_darwin_rejects_a_replaced_process_identity(monkeypatch):
+    import os
+    monkeypatch.setattr('harness.process_ownership.sys.platform', 'darwin')
+    populations, identities = iter([{27}, {27}, set()]), iter([1, 2])
+    monkeypatch.setattr('harness.process_ownership.owned_processes', lambda _: next(populations))
+    monkeypatch.setattr('harness.process_ownership._darwin_identity', lambda _: next(identities))
+    monkeypatch.setattr(os, 'kill', lambda *a: pytest.fail('Replaced process was signaled'))
+    assert terminate_process_owner('owner')

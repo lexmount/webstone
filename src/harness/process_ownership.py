@@ -6,6 +6,8 @@ not containment of a program deliberately discarding its ownership environment.
 """
 
 import json
+import ctypes
+import errno
 import os
 from pathlib import Path
 import re
@@ -95,7 +97,7 @@ def terminate_process_owner(owner, *, timeout=2):
                 return True
             for pid in remaining:
                 try:
-                    os.kill(pid, signal.SIGKILL)
+                    _signal_owned_process(pid, owner)
                 except ProcessLookupError:
                     pass
             if time.monotonic() >= deadline:
@@ -103,6 +105,41 @@ def terminate_process_owner(owner, *, timeout=2):
             time.sleep(.01)
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
+
+
+def _darwin_identity(pid):
+    library = ctypes.CDLL('libproc.dylib', use_errno=True)
+    identity = (ctypes.c_uint64 * 7)()
+    function = library.proc_pidinfo
+    function.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_uint64, ctypes.c_void_p, ctypes.c_int]
+    function.restype = ctypes.c_int
+    if function(pid, 17, 0, ctypes.byref(identity), ctypes.sizeof(identity)) != ctypes.sizeof(identity):
+        code = ctypes.get_errno()
+        if code in {errno.ESRCH, errno.ENOENT}:
+            raise ProcessLookupError(code, 'Process exited')
+        raise OSError(code, 'Cannot verify process identity')
+    return identity[2]
+
+
+def _signal_owned_process(pid, owner):
+    if sys.platform == 'linux':
+        # Pin the process before revalidating ownership; PID replacement after
+        # that validation cannot redirect the signal to a different process.
+        descriptor = os.pidfd_open(pid)
+        try:
+            if pid in owned_processes(owner):
+                signal.pidfd_send_signal(descriptor, signal.SIGKILL)
+        finally:
+            os.close(descriptor)
+    elif sys.platform == 'darwin':
+        identity = _darwin_identity(pid)
+        if pid in owned_processes(owner) and _darwin_identity(pid) == identity:
+            # Darwin exposes identity inspection but no unprivileged pidfd
+            # signal equivalent. Retain its POSIX signal contract and recheck
+            # the kernel unique ID immediately before signaling.
+            os.kill(pid, signal.SIGKILL)
+    else:
+        raise OSError('Unsupported process signaling')
 
 
 def cleanup_runtime():

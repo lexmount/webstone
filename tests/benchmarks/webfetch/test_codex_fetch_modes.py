@@ -316,3 +316,45 @@ process.exitCode=first?payload.first_exit_code:0;
     finally:
         provider.cancel()
         provider.work.cleanup()
+
+
+@pytest.mark.parametrize('cleanup_observable', [False, True])
+def test_pipe_read_exception_always_cleans_or_quarantines(tmp_path, monkeypatch, cleanup_observable):
+    import subprocess
+    from harness.web_fetch.providers.codex import CodexProvider
+    from harness.web_fetch.providers.base import ProcessCleanupError, terminate_owned_process_tree
+
+    binary = tmp_path/'synthetic-worker'
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary.write_text(f'#!{node}\nsetInterval(()=>{{}},1000);\n', encoding='utf-8')
+    binary.chmod(0o700)
+    original = subprocess.Popen
+    def launch(command, *args, **kwargs):
+        process = original(command, *args, **kwargs)
+        if command[0] == str(binary):
+            process.communicate = lambda **kw: (_ for _ in ()).throw(OSError('Synthetic pipe failure'))
+        return process
+    monkeypatch.setattr(subprocess, 'Popen', launch)
+    if not cleanup_observable:
+        monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda _: False)
+    provider = CodexProvider('synthetic', {'mode':'single','executable':str(binary)})
+    try:
+        with pytest.raises(OSError if cleanup_observable else ProcessCleanupError):
+            provider.fetch(SimpleNamespace(url='https://example.test/',task_prompt='Read.'),5)
+        assert provider.cleanup_unresolved is (not cleanup_observable)
+        assert provider.thread is None
+        if cleanup_observable:
+            assert provider.process.poll() is not None
+            assert provider.process.stdout.closed and provider.process.stderr.closed
+        else:
+            first = provider.process
+            with pytest.raises(ProcessCleanupError, match='Prior Codex'):
+                provider.fetch(SimpleNamespace(url='https://next.example.test/',task_prompt='Read.'),5)
+            assert provider.process is first
+    finally:
+        terminate_owned_process_tree(provider.process)
+        if provider.process.poll() is None:
+            provider.process.kill()
+        provider.process.wait(timeout=5)

@@ -8,6 +8,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import UTC, datetime
@@ -166,6 +167,31 @@ class CodexProvider(Provider):
     def fetch(self, case, timeout, **kwargs):
         if self.cleanup_unresolved:
             raise ProcessCleanupError("Prior Codex process cleanup remains unresolved")
+        self.process = None
+        completed = False
+        try:
+            result = self._fetch(case, timeout, **kwargs)
+            completed = True
+            return result
+        finally:
+            if not completed:
+                self.thread, self.session, self.offset, self.usage = None, None, 0, {}
+                stopped = self.process is None or terminate_owned_process_tree(self.process)
+                if self.process is not None and stopped:
+                    try:
+                        self.process.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        stopped = False
+                    for stream in (self.process.stdout, self.process.stderr):
+                        if stream is not None:
+                            stream.close()
+                if not stopped:
+                    self.cleanup_unresolved = True
+                    original = sys.exception()
+                    if not isinstance(original, ProcessCleanupError):
+                        raise ProcessCleanupError('Codex cleanup failed after an exception') from original
+
+    def _fetch(self, case, timeout, **kwargs):
         self.thread, self.session, self.offset, self.usage = None, None, 0, {}
         rule = (
             "End immediately after one call, even if incomplete."

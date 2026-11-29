@@ -396,6 +396,88 @@ setInterval(()=>{},1000);
         transport.communicate(timeout=5)
 
 
+@pytest.mark.parametrize('shutdown', [False, True])
+def test_dispatch_rejects_new_work_during_shutdown_or_after_failed_cleanup(tmp_path, shutdown):
+    import os
+    import select
+    import signal
+    import sys
+    from harness.process_ownership import terminate_process_owner
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n'+r'''
+const fs=require('node:fs');
+fs.appendFileSync(__dirname+'/invocations','called\n');
+process.stdout.write('body');
+''', encoding='utf-8')
+    binary.chmod(0o700)
+    # Delay cleanup to expose the actual admission boundary through the MCP
+    # transport, rather than checking a private boolean.
+    helper = tmp_path/'cleanup.py'
+    runtime = cleanup_runtime()
+    helper.write_text('import time,runpy\ntime.sleep(.5)\n'+(
+        f'runpy.run_path({runtime["source"]!r},run_name="__main__")\n' if shutdown
+        else 'print(\'{"complete":false}\')\n'), encoding='utf-8')
+    runtime.update(source=str(helper),sha256=hashlib.sha256(helper.read_bytes()).hexdigest(),python=sys.executable)
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='lexmount-dispatch',
+        executable=str(binary),endpoint='https://example.test/',cleanup_runtime=runtime)), encoding='utf-8')
+    (tmp_path/'dispatch').mkdir()
+    events = []
+    for index in (1,2):
+        url = f'https://example.test/{index}'
+        slot = f'{index:032x}'
+        (tmp_path/'dispatch'/f'{hashlib.sha256(url.encode()).hexdigest()}.json').write_text(
+            json.dumps(dict(url=url,slot=slot,deadline=int((time.time()+30)*1000))),encoding='utf-8')
+        (tmp_path/slot).mkdir()
+        (tmp_path/'private_artifacts'/slot/'work').mkdir(parents=True)
+        event = tmp_path/'private_artifacts/live-logs'/slot/'events.jsonl'
+        event.parent.mkdir(parents=True)
+        events.append(event)
+    env_file = tmp_path/'synthetic.env'
+    env_file.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n',encoding='utf-8')
+    transport = subprocess.Popen([node,str(BRIDGE),str(tmp_path),str(env_file)],
+                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    owners = []
+    def request(index):
+        transport.stdin.write((json.dumps(dict(jsonrpc='2.0',id=index,method='tools/call',
+            params=dict(name='lexmount_fetch',arguments=dict(url=f'https://example.test/{index}'))))+'\n').encode())
+        transport.stdin.flush()
+    try:
+        request(1)
+        if shutdown:
+            deadline = time.monotonic()+5
+            while not (tmp_path/'invocations').exists():
+                assert time.monotonic()<deadline
+                time.sleep(.01)
+            os.kill(transport.pid,signal.SIGTERM)
+            while not events[0].exists() or 'transport_stopping' not in events[0].read_text(encoding='utf-8'):
+                assert time.monotonic()<deadline
+                time.sleep(.01)
+        else:
+            assert select.select([transport.stdout],[],[],5)[0]
+            first = json.loads(transport.stdout.readline())
+            assert json.loads(first['result']['content'][0]['text'])['status']=='failed'
+        request(2)
+        stdout, stderr = transport.communicate(timeout=8)
+        replies = [json.loads(line) for line in stdout.splitlines()]
+        assert any(row.get('id')==2 and row.get('error',{}).get('code')==-32000 for row in replies)
+        assert (tmp_path/'invocations').read_text(encoding='utf-8')=='called\n'
+        assert not events[1].exists()
+        assert stderr==b''
+    finally:
+        if events[0].exists():
+            owners = [row['owner'] for row in map(json.loads,events[0].read_text(encoding='utf-8').splitlines())
+                      if row['event']=='ownership_assigned']
+        for owner in owners:
+            terminate_process_owner(owner)
+        if transport.poll() is None:
+            transport.kill()
+        transport.communicate(timeout=5)
+
+
 def test_transport_reports_handler_rejection_without_exiting(tmp_path):
     node=shutil.which('node')
     if not node:

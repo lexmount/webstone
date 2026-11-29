@@ -35,6 +35,7 @@ const localMoli = contract.mode === 'moli-cli';
 if (localStandalone !== localMoli) throw new Error('Local Moli requires its credential-free invocation');
 const activeOwners = new Map();
 let stopping = false;
+let quarantined = false;
 function cleanupActiveOwner(owner) {
     const active = activeOwners.get(owner);
     active.cleanup ??= finishOwner(owner, active.runtime, active.event);
@@ -42,6 +43,7 @@ function cleanupActiveOwner(owner) {
 }
 async function shutdown(code) {
     stopping = true;
+    for (const active of activeOwners.values()) active.event('transport_stopping', {code});
     const results = await Promise.all([...activeOwners.keys()].map(cleanupActiveOwner));
     process.exit(results.every(Boolean) ? code : 1);
 }
@@ -117,6 +119,7 @@ async function finishOwner(owner, runtime, event) {
 }
 
 async function extractWithCli(id, active = contract, work = folder) {
+    if (stopping || quarantined) return receipt(id, false, active);
     const contract = active;
     const folder = work;
     const event = (name, details = {}) => log(name, details, active);
@@ -157,6 +160,7 @@ async function extractWithCli(id, active = contract, work = folder) {
             'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
             'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
         ].filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
+        if (stopping || quarantined) throw new Error('Capture transport unavailable');
         const child = spawn(contract.executable, args, {
             cwd: folder,
             env: {...(isMoli ? localEnvironment : {
@@ -191,7 +195,10 @@ async function extractWithCli(id, active = contract, work = folder) {
         stop();
         exit.cleanup_complete = await cleanupActiveOwner(owner);
         event('group_cleanup_finished', { process_group: child.pid, complete: exit.cleanup_complete });
-        if (!exit.cleanup_complete) throw new Error('Process group cleanup incomplete');
+        if (!exit.cleanup_complete) {
+            quarantined = true;
+            throw new Error('Process group cleanup incomplete');
+        }
         activeOwners.delete(owner);
         if (stopping) throw new Error('Transport was interrupted');
         process.removeListener('exit', stop);
@@ -287,6 +294,9 @@ function saveNative(id, response) {
 }
 
 async function handle({ method, id, params }, active = contract, work = folder) {
+    if (method === 'tools/call' && (stopping || quarantined)) {
+        return protocolError(id, -32000, 'Capture transport unavailable');
+    }
     const contract = active;
     const folder = work;
     const dispatch = contract.mode === 'lexmount-dispatch';
