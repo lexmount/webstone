@@ -34,7 +34,8 @@ def terminate_owned_process_tree(process):
     """
     if process is None:
         return True
-    if owner := getattr(process, '_webstone_owner', None):
+    owner = getattr(process, '_webstone_owner', None)
+    if isinstance(owner, str):
         return terminate_process_owner(owner)
     leader_exited = process.poll() is not None
     if os.name != 'posix':

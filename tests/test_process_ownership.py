@@ -47,3 +47,29 @@ def test_unobservable_processes_are_not_reported_as_complete(monkeypatch):
     monkeypatch.setattr('harness.process_ownership.subprocess.run',
                         lambda *a, **kw: (_ for _ in ()).throw(PermissionError()))
     assert not terminate_process_owner('a' * 32)
+
+
+def test_nested_launch_retains_both_owners():
+    from harness.process_ownership import OWNER_VARIABLE
+    outer, outer_environment = owned_environment({})
+    inner, inner_environment = owned_environment(outer_environment)
+    assert inner_environment[OWNER_VARIABLE].split(',') == [outer, inner]
+
+
+@pytest.mark.parametrize('older', [False, True])
+def test_linux_ignores_only_proven_older_unreadable_processes(monkeypatch, older):
+    import os
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    owner, _ = owned_environment({})
+    monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
+    monkeypatch.setattr('harness.process_ownership.subprocess.run', lambda *a, **kw:
+                        SimpleNamespace(stdout=f'27 {os.getuid()} S\n'.encode()))
+    def read_bytes(path):
+        if path.name == 'stat':
+            start = '0' if older else str(10**18)
+            return b'27 (worker) ' + ('S ' + '0 '*18 + start).encode()
+        raise PermissionError('Synthetic protected environment')
+    monkeypatch.setattr(Path, 'read_bytes', read_bytes)
+    assert terminate_process_owner(owner) is older

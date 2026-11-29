@@ -97,7 +97,7 @@ process.stdout.write('{{"type":"item');
     binary.chmod(0o700)
     provider=CodexProvider('synthetic',{'mode':'single','executable':str(binary)})
     try:
-        result=provider.fetch(SimpleNamespace(url='https://example.test/',task_prompt='Read once.'),1)
+        result=provider.fetch(SimpleNamespace(url='https://example.test/',task_prompt='Read once.'),5)
         assert not result.ok
         assert result.metadata['timed_out'] == terminated
         diagnostic=json.loads(base64.b64decode(result.metadata['_diagnostic_log_b64']))
@@ -144,7 +144,7 @@ else{
     (tmp_path/'payload.json').write_text(json.dumps(payload), encoding="utf-8");binary.chmod(0o700)
     provider=CodexProvider('synthetic',{'mode':'single','executable':str(binary)})
     try:
-        first=provider.fetch(SimpleNamespace(url='https://first.example.test/',task_prompt='Read.'),1)
+        first=provider.fetch(SimpleNamespace(url='https://first.example.test/',task_prompt='Read.'),5)
         assert not first.ok and provider.thread is None and provider.session is None
         second=provider.fetch(SimpleNamespace(url=second_url,task_prompt='Read.'),5)
         assert second.ok and second.content=='paragraph 0'
@@ -157,7 +157,8 @@ else{
         provider.cancel();provider.work.cleanup()
 
 
-def test_timeout_kills_pipe_holding_descendant_after_cli_leader_exits(tmp_path):
+@pytest.mark.parametrize('detached', [False, True])
+def test_timeout_kills_pipe_holding_descendant_after_cli_leader_exits(tmp_path, detached):
     import time
     from harness.web_fetch.providers.codex import CodexProvider
 
@@ -165,9 +166,9 @@ def test_timeout_kills_pipe_holding_descendant_after_cli_leader_exits(tmp_path):
     if not node:
         pytest.skip('Node.js is required')
     binary = tmp_path / 'synthetic-codex'
-    binary.write_text(f'#!{node}\n' + r"""
+    binary.write_text(f'#!{node}\n' + f'const detached={json.dumps(detached)};\n' + r"""
 const {spawn} = require('node:child_process');
-spawn(process.execPath, ['-e', 'setTimeout(()=>{},6000)'], {stdio:'inherit'});
+spawn(process.execPath, ['-e', 'setTimeout(()=>{},6000)'], {stdio:'inherit',detached});
 process.stdout.write('leader exited\n');
 setTimeout(()=>process.exit(0),20);
 """, encoding='utf-8')
@@ -181,6 +182,7 @@ setTimeout(()=>process.exit(0),20);
         diagnostic = json.loads(base64.b64decode(result.metadata['_diagnostic_log_b64']))
         assert b'leader exited' in base64.b64decode(diagnostic['raw_stdout_b64'])
         assert elapsed < 4, f'Pipe-holding descendant survived cancellation: {elapsed}'
+        assert not provider.cleanup_unresolved and not result.metadata['pipe_drain_incomplete']
     finally:
         provider.cancel()
         provider.work.cleanup()
@@ -208,6 +210,7 @@ setTimeout(()=>process.exit(0),20);
 """, encoding='utf-8')
     binary.chmod(0o700)
     monkeypatch.setattr(CodexProvider, 'cancellation_cleanup_seconds', property(lambda _: .2))
+    monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda process: False)
     provider = CodexProvider('synthetic', {'mode':'single', 'executable':str(binary)})
     try:
         started = time.monotonic()

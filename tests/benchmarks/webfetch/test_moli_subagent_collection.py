@@ -343,6 +343,59 @@ setTimeout(()=>{process.stdout.write('leader done\\n');process.exit(0);},200);
             except ProcessLookupError:pass
 
 
+@pytest.mark.parametrize('signal_name', ['SIGTERM', 'SIGINT', 'SIGKILL'])
+def test_signaled_transport_reclaims_detached_cli_children(tmp_path, signal_name):
+    import os
+    import signal
+    from harness.process_ownership import owned_environment, owned_processes, terminate_process_owner
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n' + r'''
+const fs=require('node:fs');
+const worker=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],
+  {detached:true,stdio:'ignore'});
+fs.writeFileSync(__dirname+'/worker.pid',String(worker.pid));
+setInterval(()=>{},1000);
+''', encoding='utf-8')
+    binary.chmod(0o700)
+    answer = tmp_path/'answer.md'
+    url = 'https://example.test/'
+    (tmp_path/'contract.json').write_text(json.dumps(dict(
+        mode='moli-cli',url=url,executable=str(binary),cleanup_runtime=cleanup_runtime(),
+        binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        deadline=int((time.time()+30)*1000),answer=str(answer),answerPath=str(answer),
+        stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))), encoding='utf-8')
+    outer, environment = owned_environment()
+    transport = subprocess.Popen([node,str(BRIDGE),str(tmp_path),'--moli-url',url],
+                                 env=environment,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic()+5
+        while not (tmp_path/'worker.pid').is_file():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        worker_pid = int((tmp_path/'worker.pid').read_text(encoding='utf-8'))
+        events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+        inner = next(row['owner'] for row in events if row['event']=='ownership_assigned')
+        assert worker_pid in owned_processes(inner)
+        os.kill(transport.pid,getattr(signal,signal_name))
+        transport.communicate(timeout=8)
+        if signal_name == 'SIGKILL':
+            # The external owner survives in the private journal and inherited
+            # chain even when the transport cannot execute a signal handler.
+            assert worker_pid in owned_processes(inner)
+            assert terminate_process_owner(outer)
+        assert not owned_processes(inner)
+        assert not answer.exists()
+    finally:
+        terminate_process_owner(outer)
+        if transport.poll() is None:
+            transport.kill()
+        transport.communicate(timeout=5)
+
+
 def test_transport_reports_handler_rejection_without_exiting(tmp_path):
     node=shutil.which('node')
     if not node:

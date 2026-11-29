@@ -20,20 +20,26 @@ OWNER_VARIABLE = 'WEBSTONE_PROCESS_OWNER'
 
 
 def owned_environment(environment=None):
-    owner = uuid4().hex
-    return owner, {**(os.environ if environment is None else environment), OWNER_VARIABLE: owner}
+    clock = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)
+    owner = f'{int(time.clock_gettime(clock) * 1000):016x}' + uuid4().hex[:16]
+    environment = dict(os.environ if environment is None else environment)
+    inherited = environment.get(OWNER_VARIABLE, '').split(',')
+    environment[OWNER_VARIABLE] = ','.join([value for value in inherited if value] + [owner])
+    return owner, environment
 
 
 def owned_processes(owner):
     if not re.fullmatch('[a-f0-9]{32}', owner):
         raise ValueError('Invalid process owner')
-    marker = f'{OWNER_VARIABLE}={owner}'.encode()
+    prefix = f'{OWNER_VARIABLE}='.encode()
+    marker = owner.encode()
     if sys.platform == 'darwin':
         detail = subprocess.run(['ps', 'eww', '-U', str(os.getuid()), '-o', 'pid=,stat=,command='],
                                 capture_output=True, check=True, timeout=1)
         found = set()
         for line in detail.stdout.splitlines():
-            if marker not in line.split():
+            if not any(value.startswith(prefix) and marker in value[len(prefix):].split(b',')
+                       for value in line.split()):
                 continue
             parts = line.split(None, 2)
             if len(parts) != 3 or not parts[0].isdigit():
@@ -45,6 +51,14 @@ def owned_processes(owner):
         return found
     if sys.platform != 'linux':
         raise OSError('Unsupported process ownership inspection')
+    # A process born before the marker was created cannot have inherited it.
+    # Do not inspect unrelated older processes whose environments may be
+    # protected (for example a same-user privilege-changing helper).
+    birth_ms = int(owner[:16], 16)
+    clock = getattr(time, 'CLOCK_BOOTTIME', time.CLOCK_MONOTONIC)
+    if not 0 < birth_ms <= time.clock_gettime(clock) * 1000 + 1000:
+        raise ValueError('Unverifiable process owner birth')
+    earliest_tick = int(birth_ms * os.sysconf('SC_CLK_TCK') / 1000) - 1
     listing = subprocess.run(['ps', '-axo', 'pid=,uid=,stat='],
                              capture_output=True, check=True, timeout=1)
     found = set()
@@ -54,8 +68,14 @@ def owned_processes(owner):
         if int(uid) != os.getuid() or state.startswith(b'Z'):
             continue
         try:
+            stat = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[1].split()
+            if len(stat) < 20:
+                raise OSError('Incomplete process start identity')
+            if int(stat[19]) < earliest_tick:
+                continue
             environment = Path(f'/proc/{pid}/environ').read_bytes().split(b'\0')
-            matched = marker in environment
+            matched = any(value.startswith(prefix) and marker in value[len(prefix):].split(b',')
+                          for value in environment)
         except (FileNotFoundError, ProcessLookupError):
             continue
         if matched:

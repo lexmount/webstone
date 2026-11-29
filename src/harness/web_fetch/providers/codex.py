@@ -149,19 +149,15 @@ class CodexProvider(Provider):
 
     def cancel(self):
         if self.process is not None:
-            unresolved = False
-            if self.process.poll() is None:
-                if terminate_owned_process_tree(self.process):
-                    return
-                unresolved = True
+            if terminate_owned_process_tree(self.process):
+                return
             try:
                 os.killpg(self.process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
             except PermissionError as error:
                 return type(error).__name__
-            if unresolved:
-                return "ProcessCleanupError"
+            return "ProcessCleanupError"
 
     @property
     def cancellation_cleanup_seconds(self):

@@ -565,6 +565,10 @@ This assumes cooperative tools preserve inherited ownership markers and is not
 a security boundary for executables that deliberately remove them. Node capture
 contracts bind the cleanup interpreter and helper source hash. Existing frozen
 contracts and measured outputs are not rewritten by this change.
+Nested launches retain the outer ownership marker as well as their own. Private
+capture events retain the assigned owner before launch, so an external caller
+can recover it after forced termination. SIGTERM and SIGINT await bounded owner
+cleanup before the transport exits.
 
 ### File bytes and missing measurements
 

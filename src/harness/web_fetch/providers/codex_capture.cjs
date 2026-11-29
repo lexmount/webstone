@@ -4,6 +4,7 @@ const readline = require('node:readline');
 const { parseEnv } = require('node:util');
 const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
+const { uptime } = require('node:os');
 
 const [launchFolder, environmentOrMode, invocationOrUrl, assignedUrl] = process.argv.slice(2);
 const localStandalone = environmentOrMode === '--moli-url';
@@ -32,9 +33,20 @@ const native = contract.mode === 'single' || contract.mode === 'same-page';
 const official = contract.mode === 'lexmount-cli';
 const localMoli = contract.mode === 'moli-cli';
 if (localStandalone !== localMoli) throw new Error('Local Moli requires its credential-free invocation');
-// Terminating the transport must also stop its detached CLI process groups.
-process.once('SIGTERM', () => process.exit(143));
-process.once('SIGINT', () => process.exit(130));
+const activeOwners = new Map();
+let stopping = false;
+function cleanupActiveOwner(owner) {
+    const active = activeOwners.get(owner);
+    active.cleanup ??= finishOwner(owner, active.runtime, active.event);
+    return active.cleanup;
+}
+async function shutdown(code) {
+    stopping = true;
+    const results = await Promise.all([...activeOwners.keys()].map(cleanupActiveOwner));
+    process.exit(results.every(Boolean) ? code : 1);
+}
+process.once('SIGTERM', () => void shutdown(143));
+process.once('SIGINT', () => void shutdown(130));
 const tool = native ? {
     name: 'save',
     description: 'Save the native open response for the scorer.',
@@ -118,7 +130,11 @@ async function extractWithCli(id, active = contract, work = folder) {
         if (!runtime || createHash('sha256').update(fs.readFileSync(runtime.source)).digest('hex') !== runtime.sha256) {
             throw new Error('Missing or changed cleanup runtime');
         }
-        const owner = randomUUID().replaceAll('-', '');
+        // Some OS uptime APIs round to seconds. Use a conservative lower bound
+        // so a newly launched child is never mistaken for an older process.
+        const owner = Math.max(1,Math.floor(uptime()*1000)-1000).toString(16).padStart(16,'0')
+            + randomUUID().replaceAll('-','').slice(0,16);
+        const owners = [process.env.WEBSTONE_PROCESS_OWNER, owner].filter(Boolean).join(',');
         const env = isMoli ? {} : parseEnv(fs.readFileSync(envFile, 'utf8'));
         const { LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID } = env;
         if (!isMoli && (!LEXMOUNT_API_KEY || !LEXMOUNT_PROJECT_ID)) throw new Error('Missing credentials');
@@ -130,6 +146,10 @@ async function extractWithCli(id, active = contract, work = folder) {
         stderr = fs.openSync(contract.stderr, 'a');
         const started = performance.now();
         event('client_launch');
+        // Retain ownership before launching so forced-termination cleanup can
+        // recover it from the private event journal independently of this PID.
+        event('ownership_assigned', {owner});
+        activeOwners.set(owner, {runtime, event});
         const args = isMoli ? ['fetch', '--dump', 'markdown', '--log-level', 'debug', contract.url]
             : ['extract', '--url', contract.url];
         const localEnvironment = Object.fromEntries([
@@ -145,7 +165,7 @@ async function extractWithCli(id, active = contract, work = folder) {
                 LEXMOUNT_API_KEY,
                 LEXMOUNT_PROJECT_ID,
                 LEXMOUNT_WEBFETCH_BASE_URL: contract.endpoint,
-            }), WEBSTONE_PROCESS_OWNER:owner},
+            }), WEBSTONE_PROCESS_OWNER:owners},
             stdio: ['ignore', stdout, stderr],
             detached: true,
         });
@@ -169,9 +189,11 @@ async function extractWithCli(id, active = contract, work = folder) {
         });
         clearTimeout(timer);
         stop();
-        exit.cleanup_complete = await finishOwner(owner, runtime, event);
+        exit.cleanup_complete = await cleanupActiveOwner(owner);
         event('group_cleanup_finished', { process_group: child.pid, complete: exit.cleanup_complete });
         if (!exit.cleanup_complete) throw new Error('Process group cleanup incomplete');
+        activeOwners.delete(owner);
+        if (stopping) throw new Error('Transport was interrupted');
         process.removeListener('exit', stop);
         if (!isMoli) {
             const diagnostics = fs.readFileSync(contract.stderr, 'utf8')
