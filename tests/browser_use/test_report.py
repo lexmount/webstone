@@ -34,6 +34,7 @@ from harness.browser_use.report_i18n import localize_html, write_english_report
 from harness.browser_use.selection import load_pilot
 from harness.environments.webarena.topology import RECORDING_GATEWAYS
 from harness.record_io import optional_file_sha256
+from harness.reporting.presentation import visible_text
 
 GW = RECORDING_GATEWAYS[0]
 CURRENT = Participants(
@@ -832,6 +833,42 @@ def test_reader_facing_ux_rejects_unexplained_internal_terms(tmp_path: Path) -> 
             _check_reader_facing_ux(tmp_path, pages)
 
 
+def test_reader_facing_ux_rejects_escaped_bilingual_markup(tmp_path: Path) -> None:
+    pages = {
+        tmp_path / "index.html": (
+            '<table id="home-core-metrics"><th><span data-report-en="Pass">通过</span></th></table>'
+        ),
+        tmp_path / "en/index.html": '<table id="home-core-metrics"></table>',
+    }
+    _check_reader_facing_ux(tmp_path, pages)
+
+    pages[tmp_path / "index.html"] = (
+        '<table id="home-core-metrics"><th>'
+        '&lt;span data-report-en="Pass"&gt;通过&lt;/span&gt;</th></table>'
+    )
+    with pytest.raises(ValueError, match="escaped interface markup"):
+        _check_reader_facing_ux(tmp_path, pages)
+
+
+def test_failed_result_without_failed_rules_shows_the_evaluation_error(
+    tmp_path: Path, monkeypatch
+) -> None:
+    output, _, _ = build_browser_use_fixture(tmp_path, monkeypatch, "en", failed=True)
+
+    page = (output / "results/gpt-5.6-sol-moli-44.html").read_text(encoding="utf-8")
+    diagnosis = page.split('id="diagnosis"', 1)[1].split("</section>", 1)[0]
+    assert "Fixture expected mutation missing" in diagnosis
+    assert "均通过" not in diagnosis
+    english = (output / "en/results/gpt-5.6-sol-moli-44.html").read_text(encoding="utf-8")
+    assert "passed" not in english.split('id="diagnosis"', 1)[1].split("</section>", 1)[0]
+    assert "Fixture expected mutation missing" in english
+    for home in (output / "index.html", output / "en/index.html"):
+        assert "data-report-en=" not in visible_text(home.read_text(encoding="utf-8"))
+    lead = (output / "en/index.html").read_text(encoding="utf-8").split("data-home-lead>", 1)[1]
+    assert lead.startswith("CowAgent drives Chromium, Moli 1.1.3 with GPT-5.6 Sol")
+    assert "1 of 2 recorded results pass (50.0%)" in lead.split("</p>", 1)[0]
+
+
 def test_result_verification_is_readable_and_does_not_duplicate_raw_panels() -> None:
     result = {
         "evaluators_results": [
@@ -1179,11 +1216,11 @@ def test_report_publishes_one_final_logical_result_and_aggregates_cost(
                 page.read_text(encoding="utf-8"), source_text
             ), page
         home = (output / "en/index.html").read_text(encoding="utf-8")
-        assert '<html lang="en">' in home and "切换主题" not in home
-        # A selection rationale without English stays as written.
-        assert "创建一个命名明确的空仓库" in (output / "en/datasets/475.html").read_text(
-            encoding="utf-8"
-        )
+        assert '<html lang="en">' in home and 'aria-label="深色主题"' not in home
+        # Every selection rationale has an English reading on English routes.
+        task_page = (output / "en/datasets/475.html").read_text(encoding="utf-8")
+        assert "Create an empty repository with a specific name" in task_page
+        assert "创建一个命名明确的空仓库" not in task_page
         assert report_module.t is report_module._ZH
 
     text = (output / "index.html").read_text(encoding="utf-8")
@@ -1502,7 +1539,7 @@ def test_report_renders_measured_runtime_identities(tmp_path: Path, monkeypatch)
         page = output / name
         assert page.is_file()
         if name != "en/index.html":
-            assert "切换主题" in page.read_text(encoding="utf-8")
+            assert 'aria-label="深色主题"' in page.read_text(encoding="utf-8")
     expected_tasks = len(load_pilot("evaluation/browser-use/webarena-verified-pilot.json").tasks)
     assert len(list((output / "datasets").glob("[0-9]*.html"))) == expected_tasks
     assert not (output / "guide").exists()
@@ -2162,3 +2199,14 @@ def test_english_navigation_follows_the_template_and_links_back(tmp_path: Path, 
     english = [("en/" + item.route, item.title) for item in TEMPLATE.variant(VARIANT).pages]
     assert links == [*english, ("datasets/44.html", "中文")]
     assert nav.select_one("[aria-current]")["href"] == "en/datasets/index.html"
+
+
+def test_every_selection_rationale_has_an_english_reading() -> None:
+    from harness.browser_use.report_i18n import english_rationale
+
+    untranslated = [
+        task.task_id
+        for task in load_pilot("evaluation/browser-use/webarena-verified-pilot.json").tasks
+        if re.search(r"[一-鿿]", english_rationale(task.rationale))
+    ]
+    assert untranslated == []

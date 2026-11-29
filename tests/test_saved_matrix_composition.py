@@ -7,6 +7,7 @@ import pytest
 
 from harness.web_fetch.report_saved_matrix import build_saved_matrix, check_saved_matrix
 from tests.test_saved_matrix_evidence import build, fixture, write
+from harness.web_fetch.report_model import RenderContext
 
 
 def reports(tmp_path, *, different_task=False, duplicate=False, undecidable=False,
@@ -72,7 +73,7 @@ def test_frozen_public_composition_reuses_full_renderer_with_selected_labels(tmp
     root = build_saved_matrix(path, tmp_path/'joined').parent
     assert check_saved_matrix(root, spec_path=path)['valid']
     model = json.loads((root/'matrix.json').read_text())
-    assert all(row['frozen_public_evidence_views'] for row in model['rows'])
+    assert all(row['public_evidence_views'] for row in model['rows'])
     assert model['totals']['undecidable'] == 1
     soup = BeautifulSoup((root/'index.html').read_text(), 'html.parser')
     assert soup.select_one('main[data-scope-notes="external"]')
@@ -99,7 +100,7 @@ def test_frozen_view_flag_cannot_replace_source_admission(tmp_path):
     spec, _, _, _ = fixture(tmp_path)
     root = build(tmp_path, spec).parent
     model = json.loads((root/'matrix.json').read_text())
-    model['rows'][0]['frozen_public_evidence_views'] = True
+    model['rows'][0]['public_evidence_views'] = True
     binding = write(root/'matrix.json', model)
     audit = json.loads((root/'saved-matrix-audit.json').read_text())
     audit['files']['matrix.json'] = binding['sha256']
@@ -134,6 +135,38 @@ def test_composition_retains_exact_source_records(tmp_path, shared_reports):
     write(output / 'saved-matrix-audit.json', audit)
     with pytest.raises(ValueError, match='immutable source reports'):
         check_saved_matrix(output)
+
+
+def test_nested_composition_retains_native_public_views_and_diagnosis(tmp_path):
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    record.update(ok=False, error_message='HTTP 403')
+    (source/record['artifact_path']).write_bytes(b'')
+    record['metrics'].update(content_pass=False, request_ok=False,
+                             content_sha256=hashlib.sha256(b'').hexdigest())
+    native = source/'private_artifacts/response.json'
+    native.parent.mkdir()
+    native.write_text(json.dumps({'code':'BLOCKED_TARGET', 'error':'Target resolves to a private address'}), encoding='utf-8')
+    record['provider_metadata'].update(raw_response_path=native.relative_to(source).as_posix(),
+        raw_response_sha256=hashlib.sha256(native.read_bytes()).hexdigest(),
+        raw_response_bytes=native.stat().st_size)
+    raw = (json.dumps(record)+'\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    output = build(tmp_path, spec).parent
+    for level in range(2):
+        audit = output/'saved-matrix-audit.json'
+        path = tmp_path/f'composition-{level}.json'
+        write(path, {'schema_version':1, 'title':'Combined', 'frozen_sources':True, 'saved_reports':[{
+            'id':'source', 'root':str(output), 'retain_public_evidence_views':True, 'audit':{'path':str(audit),
+            'sha256':hashlib.sha256(audit.read_bytes()).hexdigest()}}]})
+        output = build_saved_matrix(path, tmp_path/f'combined-{level}').parent
+        assert check_saved_matrix(output, spec_path=path)['valid']
+        current = json.loads((output/'results.jsonl').read_text(encoding='utf-8'))
+        assert current['metrics'] == record['metrics']
+        assert current['diagnosis']['category'] in {'Method safety restriction', '方法安全限制'}
+        assert current['diagnosis']['evidence'] == 'Target resolves to a private address'
+        assert (output/current['provider_metadata']['public_response_path']).is_file()
 
 
 @pytest.mark.parametrize('option', ['different_task', 'duplicate'])
@@ -462,6 +495,24 @@ def test_extension_updates_only_explicit_population_summary():
     assert result.select_one('#evidence').get_text() == '13 ms, $3, 2023-03-03, task-3; 10 种方法'
 
 
+def test_extension_updates_reproduction_population_and_records_bound_change_note():
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import _extension_page
+    base = {'providers':[{'id':'one'}], 'rows':[{}]*1000}
+    added = {'providers':[{'id':'two'}], 'rows':[{}]*1000}
+    raw = '<html><body><main><section class="hero"></section><p>本报告纳入 1,000 个逻辑结果。运行参数见下表。</p><p id="history">Previous scope: 1,000 results.</p></main></body></html>'
+    result = BeautifulSoup(_extension_page(raw, '<html></html>', 'reproduce/index.html',
+        base, added, [], ''), 'html.parser')
+    assert '本报告纳入 2,000 个逻辑结果。' in result.get_text()
+    assert result.select_one('#history').get_text() == 'Previous scope: 1,000 results.'
+    result = BeautifulSoup(_extension_page(raw, '<html></html>', 'changes/index.html',
+        base, added, [], 'A saved correction <not markup>'), 'html.parser')
+    note = result.select_one('#report-extension-change')
+    assert note.p.get_text() == 'A saved correction <not markup>'
+    assert note.find('not') is None and result.select_one('#history')
+    assert result.select_one('.hero').find_next_sibling() == note
+
+
 
 
 def test_extension_reuses_standard_rankings_and_timing(tmp_path, shared_reports):
@@ -472,14 +523,16 @@ def test_extension_reuses_standard_rankings_and_timing(tmp_path, shared_reports)
     output = tmp_path / 'presentation'
     shutil.copytree(entries[0]['root'], output)
     shutil.copytree(entries[1]['root'], output / 'additional')
-    cases, records, providers, _, _ = _joined_presentation(output)
+    cases, records, providers, _, _ = _joined_presentation(output, ctx=RenderContext())
     assert len(cases) == 1 and len(records) == len(providers) == 2
     rendered = _shared_presentations(output)
     overall = BeautifulSoup(rendered['overall'], 'html.parser')
     assert len(overall.select('#ranking-overall tbody tr')) == 2
-    assert all(cell.select_one('strong.comparison-winner.good') for row in overall.select('#ranking-overall tbody tr') for cell in row.find_all('td')[-3:])
+    # Identical method timings are ties, so neither receives a unique-best marker.
+    assert not overall.select('strong.comparison-winner.good')
+    from harness.reporting.presentation import check_presentation
+    check_presentation(overall)
     assert [r.find('td').get_text() for r in overall.select('#ranking-overall tbody tr')] == ['1', '1']
-    assert overall.select('.comparison-winner')
     timing = BeautifulSoup(rendered['timing'], 'html.parser')
     assert len(timing.select('#overall-matched-latency-table tbody tr')) == 2
     assert not timing.select('#overall-matched-latency-table strong, #overall-matched-latency-table [data-rank]')
@@ -995,9 +1048,9 @@ def test_extension_join_preserves_repeated_url_name_cases(tmp_path, renamed, ide
     shutil.copytree(roots[1], output/'additional')
     if identical and renamed:
         with pytest.raises(ValueError, match='ambiguous or unmatched task identities'):
-            _joined_presentation(output)
+            _joined_presentation(output, ctx=RenderContext())
         return
-    cases, records, _, _, _ = _joined_presentation(output)
+    cases, records, _, _, _ = _joined_presentation(output, ctx=RenderContext())
     assert len(cases) == 2 and len(records) == 4
     per_method = {p: {r['case_id']: r['elapsed_ms'] for r in records if r['provider'] == p}
                   for p in ('method-0', 'method-1')}
@@ -1267,9 +1320,9 @@ def test_extension_keeps_each_edition_task_rules_and_classification(tmp_path):
     output, path = _real_extension(tmp_path, source_reports=entries)
     native_cases = json.loads((output/'additional/dataset.json').read_bytes())['cases']
     native_record = load_jsonl(output/'additional/results.jsonl')[0]
-    expected_category = renderer.failure_category(native_record, native_cases[0])
+    expected_category = renderer.failure_category(native_record, native_cases[0], ctx=RenderContext())
     base_case = json.loads((output/'dataset.json').read_bytes())['cases'][0]
-    assert expected_category != renderer.failure_category(native_record, base_case)
+    assert expected_category != renderer.failure_category(native_record, base_case, ctx=RenderContext())
     spec = json.loads(path.read_bytes())
     spec['presentation'] = 'ranked'
     write(path, spec)
@@ -1385,7 +1438,7 @@ def test_extension_preserves_each_source_review_scope(tmp_path):
                  'attempts': [{'attempt_id': records[0]['attempt_id'], 'final_verdict': 'pass'}] if not index else [],
                  'review_rounds': []}
         write(root/'result-review.json', audit)
-        write_review_page(root, records)
+        write_review_page(root, records, ctx=RenderContext())
         originals.append((root/'review/index.html').read_bytes())
     output, path = _real_extension(tmp_path, source_reports=entries, source_languages=('bilingual', 'bilingual'))
     spec = json.loads(path.read_bytes())
@@ -1522,7 +1575,11 @@ def test_extension_preserves_existing_method_overview_columns(tmp_path, columns)
 
 
 
-def test_published_presentation_options_order_families_and_collapse_configuration(tmp_path):
+@pytest.mark.parametrize('labels', [
+    {'document':'Document body','web':'Static sites'},
+    {'document':'Static websites','web':'Documents'},
+])
+def test_published_presentation_options_order_families_and_collapse_configuration(tmp_path, labels):
     from bs4 import BeautifulSoup
     from harness.web_fetch.report_saved_composition import build_published_extension, check_published_extension
     _, entries = reports(tmp_path, families=True, mixed_latency=True, two_families=True)
@@ -1530,7 +1587,7 @@ def test_published_presentation_options_order_families_and_collapse_configuratio
     spec = json.loads(path.read_text())
     spec['presentation'] = 'ranked'
     spec['presentation_options'] = {'family_order':['document','web'],
-        'family_labels':{'document':'Document body','web':'Static sites'},
+        'family_labels':labels,
         'collapse_configuration':True, 'ranking_prices':False}
     base = Path(spec['published_base']['root'])
     home = base/'index.html'
@@ -1545,13 +1602,13 @@ def test_published_presentation_options_order_families_and_collapse_configuratio
     assert check_published_extension(output)['valid']
     page = BeautifulSoup((output/'index.html').read_text(), 'html.parser')
     headers = [h.get_text(' ',strip=True).replace(' ↕','') for h in page.select('#ranking-overall thead th')]
-    assert headers[4:6] == ['Document body','Static sites']
+    assert headers[4:6] == [labels['document'],labels['web']]
     assert headers[-1] != '参考价格'
     buttons = page.select('#home-rankings .tab-bar button')
     assert [button['data-tab'] for button in buttons] == ['document','web']
-    assert [button.get_text(strip=True) for button in buttons] == ['Document body','Static sites']
+    assert [button.get_text(strip=True) for button in buttons] == [labels['document'],labels['web']]
     cards = page.select_one('#overview .grid').get_text(' ',strip=True)
-    assert cards.index('Document body') < cards.index('Static sites')
+    assert cards.index(labels['document']) < cards.index(labels['web'])
     details = page.select_one('#method-overview-section details.method-configuration')
     assert details is not None and not details.has_attr('open')
     assert details.select_one('summary') and details.select_one('#method-overview')
@@ -1565,6 +1622,7 @@ def test_published_presentation_options_order_families_and_collapse_configuratio
 
 
 @pytest.mark.parametrize('options', [
+    [], False, 0, '',
     {'family_order':['web','web']}, {'family_order':['missing']},
     {'family_labels':{'missing':'Unknown'}}, {'family_labels':{'web':''}},
     {'family_labels':[]},
@@ -1581,3 +1639,109 @@ def test_invalid_presentation_options_preserve_original_report(tmp_path, options
     with pytest.raises(ValueError, match='presentation|collapse'):
         refresh_published_extension(output, spec_path=path)
     assert evidence_tree_identity(output) == before
+
+
+def test_composition_retains_source_review_pages_under_shared_navigation(tmp_path):
+    from bs4 import BeautifulSoup
+    spec_path, entries = reports(tmp_path)
+    spec = json.loads(spec_path.read_bytes())
+    spec['retain_source_reviews'] = True
+    write(spec_path, spec)
+    output = build_saved_matrix(spec_path, tmp_path/'combined').parent
+    assert check_saved_matrix(output, spec_path=spec_path)['valid']
+    page = BeautifulSoup((output/'review/index.html').read_text(encoding='utf-8'), 'html.parser')
+    sections = page.select('[data-source-review]')
+    assert len(sections) == 2
+    for index, (section, entry) in enumerate(zip(sections, entries, strict=True)):
+        original = BeautifulSoup((Path(entry['root'])/'review/index.html').read_text(encoding='utf-8'), 'html.parser')
+        assert f'method-{index}' in section.h2.get_text()
+        for paragraph in original.select('main p'):
+            assert paragraph.get_text(' ', strip=True) in section.get_text(' ', strip=True)
+    (output/'review/index.html').write_text('<html><main>Missing source review scopes</main></html>', encoding='utf-8')
+    with pytest.raises(ValueError):
+        check_saved_matrix(output)
+
+
+
+def test_frozen_source_composition_accepts_published_audit_and_rejects_changed_bytes(tmp_path):
+    spec_path, entries = reports(tmp_path)
+    source = Path(entries[0]['root'])
+    audit = source/'saved-matrix-audit.json'
+    original = json.loads(audit.read_bytes())
+    binding = write(audit, {'files': original['files']})
+    spec = json.loads(spec_path.read_bytes())
+    spec['saved_reports'][0]['audit'] = binding
+    spec['frozen_sources'] = True
+    write(spec_path, spec)
+    output = build_saved_matrix(spec_path, tmp_path/'combined').parent
+    assert check_saved_matrix(output, spec_path=spec_path)['valid']
+    (source/'index.html').write_text('changed frozen source', encoding='utf-8')
+    with pytest.raises(ValueError, match='Frozen report file changed'):
+        build_saved_matrix(spec_path, tmp_path/'changed')
+
+
+
+def test_frozen_revision_stays_source_history_without_inventing_private_attachments(tmp_path):
+    spec_path, entries = reports(tmp_path)
+    source = Path(entries[0]['root'])
+    model = json.loads((source/'matrix.json').read_bytes())
+    model['rows'][0]['score_revision'] = {'receipt_path': 'historical-revision.json'}
+    matrix = write(source/'matrix.json', model)
+    revision = write(source/'historical-revision.json', {'review_files': {'private': 'private-unpublished.json'}})
+    audit = json.loads((source/'saved-matrix-audit.json').read_bytes())
+    audit['files']['matrix.json'] = matrix['sha256']
+    audit['files']['historical-revision.json'] = revision['sha256']
+    audit_binding = write(source/'saved-matrix-audit.json', {'files': audit['files']})
+    spec = json.loads(spec_path.read_bytes())
+    spec['saved_reports'][0]['audit'] = audit_binding
+    spec['frozen_sources'] = True
+    write(spec_path, spec)
+    output = build_saved_matrix(spec_path, tmp_path/'combined').parent
+    assert check_saved_matrix(output, spec_path=spec_path)['valid']
+    current = json.loads((output/'matrix.json').read_bytes())
+    row = current['rows'][0]
+    assert row['source_score_revision']['receipt_path'].endswith('/historical-revision.json')
+    assert 'score_revision' not in row and current['scores_changed'] is True
+    assert not (output/'private-unpublished.json').exists()
+
+
+
+def test_frozen_comparison_keeps_each_saved_task_contract(tmp_path):
+    spec_path, entries = reports(tmp_path, different_task=True)
+    spec = json.loads(spec_path.read_bytes())
+    spec.update(frozen_sources=True, retain_source_task_contracts=True)
+    write(spec_path, spec)
+    output = build_saved_matrix(spec_path, tmp_path/'combined').parent
+    assert check_saved_matrix(output, spec_path=spec_path)['valid']
+    records = [json.loads(line) for line in (output/'results.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert json.loads((output/records[1]['report_source_case_path']).read_bytes())['expected_any'] == ['different']
+    assert json.loads((output/records[0]['report_source_case_path']).read_bytes())['expected_any'] != ['different']
+    assert all('report_source_case' not in record for record in records)
+    assert all(row['passed'] for row in json.loads((output/'matrix.json').read_bytes())['rows'])
+
+
+def test_retained_review_preserves_sorting_and_query_links(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import render_source_reviews
+    source = tmp_path/'evidence/source/review/index.html'
+    source.parent.mkdir(parents=True)
+    source.write_text("""<html><main><h1>Source review</h1>
+        <table id="score-revision-steps"><thead><tr><th><button
+        onclick="sortTable('score-revision-steps', 0)">Result</button></th></tr></thead>
+        <tbody><tr><td>2</td></tr><tr><td>1</td></tr></tbody></table>
+        <a href="../viewer/index.html?path=evidence.json#record">Evidence</a>
+        <a href="?scope=fail#score-revision-steps">Selected scope</a>
+        <a href="#score-revision-steps">Table</a></main></html>""", encoding='utf-8')
+    target = tmp_path/'review/index.html'
+    target.parent.mkdir()
+    target.write_text('<html><main><h1>Combined review</h1></main></html>', encoding='utf-8')
+    render_source_reviews(tmp_path, {'source_review_pages': [
+        {'path': source.relative_to(tmp_path).as_posix(), 'providers': [{'id': 'local'}]}]})
+    page = BeautifulSoup(target.read_text(encoding='utf-8'), 'html.parser')
+    table = page.find('table')
+    assert table.button['onclick'] == f"sortTable('{table['id']}', 0)"
+    links = page.select('a[href]')
+    assert links[0]['href'] == '../evidence/source/viewer/index.html?path=evidence.json#record'
+    assert links[1]['href'] == '../evidence/source/review/index.html?scope=fail#score-revision-steps'
+    assert links[2]['href'] == '#' + table['id']
+    assert source.read_text(encoding='utf-8').count('source-review-') == 0

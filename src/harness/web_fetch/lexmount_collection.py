@@ -100,9 +100,15 @@ def receipt_protocol_issues(terminal, caller_script, *, model=None, effort=None)
         contexts = terminal.get('caller_contexts', [])
         if not contexts or any(c.get('model') != model or c.get('effort') != effort for c in contexts):
             issues.append('unexpected_caller_model_or_effort')
-    if (terminal.get('http_status') or {}).get('cleanup_complete') is False:
+    if ((terminal.get('http_status') or {}).get('cleanup_complete') is False
+            or terminal.get('capture_kind') == 'cli' and terminal.get('cleanup_complete') is not True):
         issues.append('incomplete_process_cleanup')
     return issues
+
+
+def _capture_cleanup_complete(events):
+    cleanup = [event for event in events if event.get('event') == 'group_cleanup_finished']
+    return len(cleanup) == 1 and cleanup[0].get('complete') is True
 
 
 def _session_events(contents, *, live=False):
@@ -514,6 +520,8 @@ def api_collection_main(argv):
                 capture = load_jsonl(work/'events.jsonl') if (work/'events.jsonl').exists() else []
                 result.update(provider_invocations=sum(e['event'] in ('client_started','api_started') for e in capture),
                               capture_invocations=sum(e['event']=='tool_called' for e in capture))
+                if markdown:
+                    result.update(capture_kind='cli', cleanup_complete=_capture_cleanup_complete(capture))
                 if contract.get('receipt_protocol'):
                     result['protocol_issues'] = receipt_protocol_issues(result, row['caller_script'],
                         model=contract['model'], effort=contract['reasoning_effort'])
@@ -656,6 +664,8 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
         elif not api or response.exists() or not (work / 'error.json').is_file():
             raise ValueError('Missing completed call evidence: ' + case.id)
         events = load_jsonl(work / 'events.jsonl')
+        if not api and not _capture_cleanup_complete(events):
+            raise ValueError('Incomplete process cleanup evidence: ' + case.id)
         if sum(event['event'] == ('api_started' if api else 'client_started') for event in events) != 1:
             raise ValueError('Require exactly one actual Moli invocation' if not api
                              else 'Require exactly one actual API invocation')

@@ -43,6 +43,7 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
         ended_at='2026-11-25T00:00:01Z')
     (work / 'terminal.json').write_text(json.dumps(terminal))
     events = [{'event': 'client_started'},
+              {'event': 'group_cleanup_finished', 'complete': True},
               {'event': 'receipt_sent', 'timestamp': '2026-11-25T00:00:00.8Z'}]
     if damage == 'changed_answer':
         (work / 'answer.md').write_bytes(b'changed')
@@ -437,7 +438,8 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     assert not (run/assigned['slot']/'called').exists()
 
 
-@pytest.mark.parametrize('damage', [None,'native_call','wrong_model','wrong_effort','earlier_model'])
+@pytest.mark.parametrize('damage', [None,'native_call','wrong_model','wrong_effort','earlier_model',
+                                   'cleanup_failed','cleanup_missing'])
 def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch, damage):
     from harness.web_fetch import lexmount_collection as collector
     monkeypatch.setenv('WEBSTONE_DATA_HOME',str(tmp_path))
@@ -457,6 +459,10 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     work=run/('a'*32);work.mkdir();(work/'answer.md').write_text('saved')
     (work/'events.jsonl').write_text(''.join(json.dumps({'event':name})+'\n'
         for name in ('tool_called','client_started','receipt_sent')))
+    if damage != 'cleanup_missing':
+        with (work/'events.jsonl').open('a') as stream:
+            stream.write(json.dumps({'event':'group_cleanup_finished',
+                                     'complete':damage != 'cleanup_failed'})+'\n')
     url='https://example.test/'
     row=dict(case_id='synthetic',scope='formal',slot=work.name,url=url,
         agent='moli_synthetic',reserved_at=0,caller_script=script)
@@ -676,6 +682,7 @@ def test_offline_score_needs_no_current_acquisition_sources_or_product_binary(tm
         events=[json.loads(s) for s in (work/'events.jsonl').read_text().splitlines()]
         for event in events:
             if event['event']=='api_started':event['event']='client_started'
+        events.append({'event':'group_cleanup_finished','complete':True})
         (work/'events.jsonl').write_text(''.join(json.dumps(e)+'\n' for e in events))
     (run/'contract.json').write_text(json.dumps(contract))
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**k:pytest.fail('Offline score invoked a product'))

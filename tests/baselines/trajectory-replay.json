@@ -495,7 +495,7 @@
    "en/evidence-viewer.html": {
     "headings": [
      "h1: Evidence viewer",
-     "h2: "
+     "h2: Raw evidence"
     ]
    },
    "en/index.html": {
@@ -584,9 +584,9 @@
     "tables": [
      [
       "Task | Method | Site | Verdict | Actions | Failure stage | Reviewed category | Detail",
-      "#29Diagnose | Chromium | reddit | Pass | 1/1 | — | — | Evidence page",
+      "#29 | Chromium | reddit | Pass | 1/1 | — | — | Evidence page",
       "#29Diagnose | Moli 1.1.3 | reddit | Fail | 0/1 | Browser action | Synthetic action failure | Evidence page",
-      "#29Diagnose | Moli 1.1.7 | reddit | Pass | 1/1 | — | — | Evidence page"
+      "#29 | Moli 1.1.7 | reddit | Pass | 1/1 | — | — | Evidence page"
      ],
      [
       "Task | Chromium | Moli 1.1.3 | Moli 1.1.7",
@@ -617,7 +617,7 @@
     "tables": [
      [
       "Round | Scope | Finding | Correction | Open",
-      "Trajectory qualification | 1 tasks: 1 autonomous successes and 0 repaired trajectories. | 0 candidate trajectories required repair before use as frozen inputs. | Recorded per-task acceptance yielded 1/1 passes on Chromium. Frozen trajectories contain no Agent or model decisions. | Method-specific frozen inputs and official evaluations are available on each result page.",
+      "Trajectory qualification | 1 task; Autonomous success: 1. | Each task retains its recorded source and frozen action sequence. | Recorded per-task acceptance yielded 1/1 passes on Chromium. Frozen trajectories contain no Agent or model decisions. | Method-specific frozen inputs and official evaluations are available on each result page.",
       "Failure evidence review | 1 final failed outcomes. | 0 browser-session setup failures; 1 browser-action failures; 0 evidence-finalization failures; 0 evaluator-execution failures; 0 network-acceptance failures. | 1/1 reviews are bound to the current evidence hash. Program errors, action locators, reviewed causes and treatment states are separate; official scores did not change. | Failure causes and treatment status appear on each failed result page."
      ]
     ]
@@ -660,7 +660,7 @@
    "evidence-viewer.html": {
     "headings": [
      "h1: 证据查看器",
-     "h2: "
+     "h2: 原始证据"
     ]
    },
    "index.html": {
@@ -749,9 +749,9 @@
     "tables": [
      [
       "任务 | 方法 | 站点 | 判定 | 动作 | 失败环节 | 复核分类 | 详情",
-      "#29诊断 | Chromium | reddit | 通过 | 1/1 | — | — | 证据页",
+      "#29 | Chromium | reddit | 通过 | 1/1 | — | — | 证据页",
       "#29诊断 | Moli 1.1.3 | reddit | 失败 | 0/1 | 浏览器动作 | 合成动作失败 | 证据页",
-      "#29诊断 | Moli 1.1.7 | reddit | 通过 | 1/1 | — | — | 证据页"
+      "#29 | Moli 1.1.7 | reddit | 通过 | 1/1 | — | — | 证据页"
      ],
      [
       "任务 | Chromium | Moli 1.1.3 | Moli 1.1.7",
@@ -782,7 +782,7 @@
     "tables": [
      [
       "轮次 | 范围 | 发现 | 纠正 | 未完成",
-      "轨迹资格核验 | 1 题；1 条来自自主执行，0 条经修复。 | 0 条候选轨迹需要修复后才能作为固定输入。 | 记录的逐题验收中，Chromium 通过 1/1 题；固定轨迹不包含 Agent 或模型决策。 | 逐方法冻结输入及官方验收证据可在结果页查看。",
+      "轨迹资格核验 | 1 个任务；自主执行成功: 1。 | 每个任务保留原始来源标记与冻结动作序列。 | 记录的逐题验收中，Chromium 通过 1/1 题；固定轨迹不包含 Agent 或模型决策。 | 逐方法冻结输入及官方验收证据可在结果页查看。",
       "失败证据复核 | 1 条最终失败结果。 | 0 条浏览器会话初始化失败；1 条动作执行失败；0 条证据收尾失败；0 条评测器执行失败；0 条网络验收失败。 | 1/1 条绑定当前证据哈希；分别展示程序报错、动作位置、复核原因和处理状态，原始分数未改。 | 失败根因与处理状态见逐题结果详情。"
      ]
     ]
@@ -809,9 +809,9 @@
    }
   },
   "routes": [
-   "article.html 3fbdad13acfc0398e152",
-   "assets/app.js 08ff178ba4eeceefae88",
-   "assets/report.css 34bccab3ad0b81e06177",
+   "article.html 5446a71838311c1a2cc3",
+   "assets/app.js f992f3fc2406e6c90696",
+   "assets/report.css ce83f381976b1f7454d4",
    "data/evidence/chromium-29.json 7af41bab3cc4a2417d33",
    "data/evidence/moli-fixed-29.json d12c19c0ec05c0651285",
    "data/evidence/moli-old-29.json 9825a8e65f76172b61ee",
@@ -821,30 +821,30 @@
    "data/trajectory/chromium-29.json 4dbd87bb8442b8983070",
    "data/trajectory/moli-fixed-29.json 4eebb464e35447d582ff",
    "data/trajectory/moli-old-29.json e23ca9b49bdc27567ec3",
-   "dataset.html 3bf9a73f4e9018a40ce3",
-   "en/article.html da3b9fc1add1d5835ec1",
-   "en/dataset.html 5716489e8aef7e1ab043",
-   "en/environment.html d93ed0c843fb0c881aa1",
-   "en/evidence-viewer.html 7d3e24f38684a1ccf7dd",
-   "en/index.html e650e29bfe9b0152bc19",
-   "en/interpretation.html 766331b3c65bf9aff3a8",
-   "en/result/chromium-29.html 266790f6661974b0ea55",
-   "en/result/moli-fixed-29.html 28df8f8e4fc19e92f42b",
-   "en/result/moli-old-29.html 2c12c51349f64ebab4b0",
-   "en/results.html df84200758a9717c2aa1",
-   "en/review.html 511e4f9079f64867b39e",
-   "en/task/29.html 5f67fed038777e427d47",
-   "environment.html 07a788af80be4b175594",
-   "evidence-viewer.html 1b3faebc023ed3d629d4",
-   "index.html 422411d6c533f9583471",
-   "interpretation.html 131a4d4d871538cc82ea",
-   "report-manifest.json 1df797612d17917282c3",
-   "result/chromium-29.html e5edf2ec9522668251bf",
-   "result/moli-fixed-29.html d6741afd6a8f4a7c9d25",
-   "result/moli-old-29.html 85453235e67640dfd4a4",
-   "results.html bd7b1510f5d71605fb4d",
-   "review.html cdcaa53bf65218b1af47",
-   "task/29.html 62d09c5bec9e0c61ced6",
+   "dataset.html 3977b5c18232804ca9a4",
+   "en/article.html bd7546059c8b49131654",
+   "en/dataset.html 004df654e9ff15d8c98f",
+   "en/environment.html 76ffed44db6f7fe361b7",
+   "en/evidence-viewer.html 9efe88b9668811e8d430",
+   "en/index.html eb437ea163b5b7a263cd",
+   "en/interpretation.html dc006933c168186e584c",
+   "en/result/chromium-29.html c1ed4d574b2a326e4004",
+   "en/result/moli-fixed-29.html 83d26ec869ac8127cf5d",
+   "en/result/moli-old-29.html 69a6a719f28a27461981",
+   "en/results.html 5472580ccff6aca83193",
+   "en/review.html c42a317c522ed220df9a",
+   "en/task/29.html 0f0ff0b293a1ad5ddbd8",
+   "environment.html c6f1edbf4396facccc3c",
+   "evidence-viewer.html 7ffb910475987a3d3e76",
+   "index.html 1cd0d5b32188b013ffdf",
+   "interpretation.html 6cfe3b324cd2f51892f8",
+   "report-manifest.json 1184d20c2c08232d7f20",
+   "result/chromium-29.html 5e336cd13c43aca36316",
+   "result/moli-fixed-29.html bc20f4b9cbab59f6d2e3",
+   "result/moli-old-29.html 4b078608fac197e68451",
+   "results.html e6386f909f4ccd88c6eb",
+   "review.html 3f9206f3c284093d16a0",
+   "task/29.html 50c8256804f3dfcf5a4d",
    "webstone-version.json 561aadb67df5738a512b"
   ]
  },

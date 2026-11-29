@@ -1,29 +1,20 @@
 
 const REPORT_MESSAGES = __REPORT_MESSAGES__;
+// The reported product fields in report order, shipped from the benchmark declaration.
+const REPORT_FIELDS = __REPORT_FIELDS__;
 const tr = (key, values = {}) => {
   const language = document.documentElement.lang.startsWith("en") ? "en" : "zh";
   if (!(key in REPORT_MESSAGES[language]))
     throw Error("Missing report translation: " + language + "/" + key);
-  return REPORT_MESSAGES[language][key].replace(/\{(\w+)\}/g, (_, name) => {
+  // `{name|singular|plural}` picks the noun form, as the Python catalog API does.
+  return REPORT_MESSAGES[language][key]
+    .replace(/\{(\w+)\|([^{}|]*)\|([^{}|]*)\}/g, (_, name, one, many) =>
+      Number(values[name]) === 1 ? one : many)
+    .replace(/\{(\w+)\}/g, (_, name) => {
     if (!(name in values)) throw Error("Missing report value: " + name);
     return String(values[name]);
   });
 };
-try {
-  document.documentElement.classList.toggle(
-    "dark",
-    localStorage.getItem("extract-theme") === "dark",
-  );
-} catch {}
-document.querySelector("#theme")?.addEventListener("click", () => {
-  document.documentElement.classList.toggle("dark");
-  try {
-    localStorage.setItem(
-      "extract-theme",
-      document.documentElement.classList.contains("dark") ? "dark" : "light",
-    );
-  } catch {}
-});
 const evidenceCache = new Map();
 async function evidence(src, key) {
   const url = new URL(src, document.baseURI).href;
@@ -43,12 +34,9 @@ async function evidence(src, key) {
   const value = await evidenceCache.get(url);
   return key ? value[key] : value;
 }
-const fieldNames = {
-  price: tr("field_labels_price"),
-  sku: tr("field_labels_sku"),
-  availability: tr("field_labels_availability"),
-  OutOfStock: tr("field_labels_OutOfStock"),
-};
+const fieldNames = Object.fromEntries(
+  REPORT_FIELDS.map((key) => [key, tr("field_labels_" + key)]),
+);
 const outcomeNames = {
   correct: tr("outcomes_correct"),
   missing: tr("outcomes_missing"),
@@ -57,7 +45,11 @@ const outcomeNames = {
   partial: tr("outcomes_partial"),
   invalid: tr("outcomes_invalid"),
   unavailable: tr("outcomes_unavailable"),
+  not_returned: tr("outcomes_not_returned"),
 };
+// A call without structured output has nothing to match, whatever the reference says.
+const shownOutcome = (row, status) =>
+  outcomeNames[row.compatibility === "structured_output" ? status : "not_returned"] || status;
 const stageNames = {
   client_transport: tr("stages_client_transport"),
   model_capacity: tr("stages_model_capacity"),
@@ -98,7 +90,7 @@ function show(dialog, button) {
   dialog.showModal();
   dialog.querySelector("[data-call-log-close]")?.focus();
 }
-function diagnosisContent(container, row, field, technical = false) {
+function diagnosisContent(container, row, field, technical = false, caseLabel = row.case_id) {
   if (technical) {
     container.replaceChildren(node("h3", tr("complete_request_response_and_repair_history")),
       node("pre", JSON.stringify(row, null, 2)));
@@ -106,14 +98,14 @@ function diagnosisContent(container, row, field, technical = false) {
   }
   if (row.record_schema) {
     container.replaceChildren();
-    container.append(node("p", `${row.method_label} · ${row.case_id} · HTTP ${row.http_status ?? "—"}`));
+    container.append(node("p", `${row.method_label} · ${caseLabel} · HTTP ${row.http_status ?? "—"}`));
     const table = document.createElement("table");
     const header = document.createElement("tr");
     for (const label of [tr("field"), tr(row.review ? "records_qualified_reference" : "reference"), tr("output"), tr("outcome_243a87d2")]) header.append(node("th", label));
     table.append(header);
     for (const [field, result] of Object.entries(row.field_results || {})) {
       const line = document.createElement("tr");
-      for (const value of [row.field_labels?.[field] || field, valueText(result.expected), valueText(result.actual), outcomeNames[result.status] || result.status]) line.append(node("td", value));
+      for (const value of [row.field_labels?.[field] || field, valueText(result.expected), valueText(result.actual), shownOutcome(row, result.status)]) line.append(node("td", value));
       table.append(line);
     }
     container.append(table);
@@ -132,19 +124,19 @@ function diagnosisContent(container, row, field, technical = false) {
   container.append(
     node(
       "p",
-      `${row.method_label || row.method} · ${row.case_id} · HTTP ${row.http_status ?? "—"}`,
+      `${row.method_label || row.method} · ${caseLabel} · HTTP ${row.http_status ?? "—"}`,
     ),
   );
   const facts = document.createElement("dl");
   facts.className = "diagnosis-grid";
   const diagnosis = row.diagnosis || {};
-  const diagnosisFields = ["price", "sku", "availability", "OutOfStock"];
+  const diagnosisFields = REPORT_FIELDS;
   const selectedField =
     field ||
     diagnosisFields.find(
       (key) => row.field_results?.[key] && row.field_results[key].status !== "correct",
     ) ||
-    "price";
+    diagnosisFields[0];
   const resultFinding = row.review?.reviewer_fields?.[selectedField];
   const add = (label, value) => {
     facts.append(node("dt", label), node("dd", value || "—"));
@@ -189,7 +181,7 @@ function diagnosisContent(container, row, field, technical = false) {
       fieldNames[key],
       valueText(item.expected),
       valueText(item.actual),
-      outcomeNames[item.status],
+      shownOutcome(row, item.status),
     ])
       r.append(node("td", text));
     table.append(r);
@@ -203,7 +195,7 @@ function diagnosisContent(container, row, field, technical = false) {
     details.append(
       node("summary", tr("source_evidence_and_audited_reference")),
     );
-    for (const key of ["price", "sku", "availability"]) {
+    for (const key of diagnosisFields) {
       const finding = row.review.source_field_review?.[key];
       const assessed = row.review.audited_fields?.[key];
       if (!finding || !assessed) continue;
@@ -258,7 +250,8 @@ document.addEventListener("click", async (event) => {
     const row = await evidence(button.dataset.src, button.dataset.key);
     if (!dialog.open || dialog.dataset.generation !== generation) return;
     if (dialog.querySelector("[data-diagnosis-body]"))
-      diagnosisContent(container, row, button.dataset.field, button.dataset.technicalRecord === "true");
+      diagnosisContent(container, row, button.dataset.field, button.dataset.technicalRecord === "true",
+        button.dataset.caseLabel || row.case_id);
     else container.textContent = JSON.stringify(row, null, 2);
   } catch (error) {
     if (!dialog.open || dialog.dataset.generation !== generation) return;
@@ -391,8 +384,11 @@ if (form) {
     control.addEventListener(control.tagName === "INPUT" ? "input" : "change", update);
   const comparison = form.querySelector("[data-case-comparison]");
   if (comparison) for (const control of comparison.querySelectorAll("select")) control.addEventListener("change", () => {
-    form.querySelector('[data-result-filter="status"]').value = "all";
-    form.querySelector('[data-result-filter="method"]').value = "";
+    // A restore of saved filters (shared inventory script) keeps the saved status and method.
+    if (document.documentElement?.dataset?.inventoryRestoring === undefined) {
+      form.querySelector('[data-result-filter="status"]').value = "all";
+      form.querySelector('[data-result-filter="method"]').value = "";
+    }
     update();
   });
   update();

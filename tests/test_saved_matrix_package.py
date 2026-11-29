@@ -30,8 +30,13 @@ def test_frozen_composition_packages_as_noncertified_report(tmp_path):
     assert (tmp_path/'combined.zip').is_file()
     page = BeautifulSoup((output/'index.html').read_text(), 'html.parser')
     check_presentation(page)
-    for table in page.select('table[data-highlight-ties]'):
-        del table['data-highlight-ties']
+    # Inject a false winner into an otherwise unhighlighted comparative cell.
+    cell = page.select_one('td[data-metric]:not(:has(strong.comparison-winner))')
+    assert cell is not None
+    wrong = page.new_tag('strong', attrs={'class':'comparison-winner good'})
+    for child in list(cell.contents):
+        wrong.append(child.extract())
+    cell.append(wrong)
     with pytest.raises(ValueError, match='extremum highlight'):
         check_presentation(page)
     (output/'dataset.json').write_text('{}')

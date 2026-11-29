@@ -20,7 +20,9 @@ def token_usage(records):
         observed = []
         for record in group:
             metadata = record.get('provider_metadata') or {}
-            usage = metadata.get('terminal_usage', metadata.get('subagent_usage'))
+            usage = metadata.get('terminal_usage')
+            if usage is None:
+                usage = metadata.get('subagent_usage')
             if usage is None:
                 continue
             fields = ('input_tokens', 'cached_input_tokens', 'output_tokens', 'total_tokens')

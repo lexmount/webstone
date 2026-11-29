@@ -25,7 +25,97 @@ from harness.web_extract.report import _check_rendered_report, check, image_widt
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize("raw", [
+    '{"password":"private-value","x":1,"x":2}',
+    '{"password":123privateSuffix}',
+    '{"password":trueprivateSuffix}',
+    '{"password":nullprivateSuffix}',
+])
+def test_invalid_native_json_never_retains_sensitive_value_fragments(monkeypatch, raw):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
+    )
+    row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
+    assert "private" not in json.dumps(row)
+    assert queries.scored_prediction(row, {}) is None
+
+
+@pytest.mark.parametrize(
+    "encoded", [r'\u0073upersecret', r'super\u0073ecret', r'\u0073\u0075persecret']
+)
+def test_escaped_environment_credentials_are_redacted_in_native_receipts(monkeypatch, encoded):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setenv("API_TOKEN", "supersecret")
+    raw = '{"message":"' + encoded + '","value":0.1234567890123456789}'
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
+    )
+    row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
+    assert "supersecret" not in json.dumps(json.loads(row["response_text"]))
+    assert "supersecret" not in json.dumps(row["response"])
+    assert "0.1234567890123456789" in row["response_text"]
+
+
+@pytest.mark.parametrize("prompt", [None, "Extract the requested value."])
+def test_native_instruction_delivery_preserves_boolean_property_semantics(monkeypatch, prompt):
+    from jsonschema import Draft202012Validator
+
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    captured = []
+
+    def send(url, **kwargs):
+        captured.append(kwargs["json_body"]["schema"])
+        return HttpResponse(200, url, {}, b'{}')
+
+    monkeypatch.setattr(pipeline, "request", send)
+    schema = {
+        "type":"object", "properties":{"value":True,"blocked":False},
+        "required":["value"], "additionalProperties":False,
+    }
+    pipeline.provider_call(
+        "browserbase-json", "input", "https://source", "https://snapshot",
+        schema=schema, prompt=prompt,
+    )
+    validator = Draft202012Validator(captured[0])
+    assert validator.is_valid({"value":123})
+    assert not validator.is_valid({"value":123,"blocked":"invented"})
+    assert schema["properties"] == {"value":True,"blocked":False}
+
+
 class PipelineScenarios(unittest.TestCase):
+    def test_native_response_redacts_returned_credentials_without_rounding_numbers(self):
+        from harness.http_client import HttpResponse
+        from harness.web_extract.pipeline import provider_call
+
+        raw = (
+            r'{"result":{"price":1234567890.123456789,"sku":"0007"},'
+            r'"access\u005ftoken":{"value":"generated-secret"},'
+            r'"items":[{"password":"new-password","promptTokens":12}],'
+            r'"message":"not a key: \"token\": 1"}'
+        )
+        response = HttpResponse(200, "https://api.browserbase.com/v1/fetch", {}, raw.encode())
+        with (
+            patch.dict(os.environ, {"BROWSERBASE_API_KEY": "synthetic"}),
+            patch("harness.web_extract.pipeline.request", return_value=response),
+        ):
+            row = provider_call("browserbase-json", "input", "https://source.example", "https://snapshot.example")
+        self.assertNotIn("generated-secret", json.dumps(row))
+        self.assertNotIn("new-password", json.dumps(row))
+        self.assertIn("1234567890.123456789", row["response_text"])
+        self.assertEqual(json.loads(row["response_text"])["result"]["sku"], "0007")
+        self.assertEqual(json.loads(row["response_text"])["items"][0]["promptTokens"], 12)
+        self.assertEqual(json.loads(row["response_text"])["message"], 'not a key: "token": 1')
+
     def test_browserbase_native_json_extracts_fields_without_external_model(self):
         from harness.http_client import HttpResponse
         from harness.web_extract.pipeline import SCHEMA, provider_call
@@ -412,7 +502,7 @@ class ReportScenarios(unittest.TestCase):
         for lang in ("en", "zh"):
             for path in (self.output / lang).glob("*.html"):
                 soup = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
-                primary = soup.select("nav > a")
+                primary = soup.select(".shell-links > a")
                 self.assertEqual(len(primary), 5, path.name)
                 self.assertEqual(
                     [a["href"] for a in primary],
@@ -421,23 +511,23 @@ class ReportScenarios(unittest.TestCase):
                         for route in ("index", "results", "dataset", "protocol", "interpretation")
                     ],
                 )
-                resources = soup.select_one("nav details.nav-more")
+                resources = soup.select_one("details.shell-more")
                 self.assertIsNotNone(resources, path.name)
                 self.assertEqual(len(resources.select("a")), 4)
-                self.assertEqual(len(soup.select(".report-tools #theme")), 1)
-                self.assertEqual(len(soup.select(".report-tools a")), 1)
+                self.assertEqual(len(soup.select(".shell-controls [data-shell-theme]")), 1)
+                self.assertEqual(len(soup.select(".shell-controls a")), 1)
 
     def test_release_rejects_flat_navigation_even_with_valid_file_hashes(self):
         path = self.output / "en/index.html"
         soup = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
-        for link in list(soup.select("nav details a")):
-            soup.nav.append(link.extract())
+        for link in list(soup.select(".shell-more a")):
+            soup.select_one(".shell-links").append(link.extract())
         path.write_text(str(soup), encoding="utf-8")
         manifest_path = self.output / "report-manifest.json"
         manifest = read_json(manifest_path)
         manifest["files"]["en/index.html"] = digest(path.read_bytes())
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "Report navigation"):
+        with self.assertRaisesRegex(ValueError, "[Nn]avigation"):
             _check_rendered_report(self.output)
 
     def test_chinese_only_build_keeps_an_actionable_english_notice(self):
@@ -469,9 +559,10 @@ class ReportScenarios(unittest.TestCase):
                 soup = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
                 self.assertEqual(soup.select_one('link[rel="stylesheet"]')["href"], "style.css")
                 self.assertEqual(soup.select_one("script[src]")["src"], "app.js")
-                self.assertIn(f"{lang}/index.html", [a["href"] for a in soup.select("nav a")])
+                pages = [a["href"] for a in soup.select(".shell-links a, .shell-more a")]
+                self.assertIn(f"{lang}/index.html", pages)
                 self.assertTrue(
-                    any(a["href"].startswith(other + "/") for a in soup.select(".report-tools a"))
+                    any(a["href"].startswith(other + "/") for a in soup.select(".shell-controls a"))
                 )
                 for el in soup.select("a[href],link[href],script[src],img[src],[data-src]"):
                     value = el.get("href") or el.get("src") or el.get("data-src")

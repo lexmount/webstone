@@ -218,8 +218,12 @@ setTimeout(()=>process.exit(0),20);
         provider.work.cleanup()
 
 
-@pytest.mark.parametrize('first_exit_code', [0, 7])
-def test_complete_jsonl_without_turn_completion_cannot_succeed_or_resume(tmp_path, monkeypatch, first_exit_code):
+@pytest.mark.parametrize('first_exit_code,first_state', [
+    (0,'incomplete'), (7,'incomplete'), (0,'success'),
+    (0,'missing_session'), (0,'unreadable_session'), (0,'success_with_child'),
+    (0,'cleanup_unobservable'),
+])
+def test_each_task_is_isolated_after_success_or_unreadable_records(tmp_path, monkeypatch, first_exit_code, first_state):
     from harness.web_fetch.providers.codex import CodexProvider
     node = shutil.which('node')
     if not node:
@@ -230,7 +234,7 @@ def test_complete_jsonl_without_turn_completion_cannot_succeed_or_resume(tmp_pat
     first_url, second_url = 'https://first.example.test/', 'https://second.example.test/'
     payload = {'first': dict(zip(('events', 'session'), trace([first_url]), strict=True)),
                'second': dict(zip(('events', 'session'), trace([second_url]), strict=True)),
-               'first_exit_code': first_exit_code}
+               'first_exit_code': first_exit_code, 'first_state':first_state}
     (tmp_path/'payload.json').write_text(json.dumps(payload), encoding='utf-8')
     binary = tmp_path/'synthetic-codex'
     binary.write_text(f'#!{node}\n' + r"""
@@ -241,21 +245,49 @@ fs.appendFileSync(home+'/arguments.jsonl',JSON.stringify(process.argv.slice(2))+
 const id=first?'12345678-1234-1234-1234-123456789abc':'12345678-1234-1234-1234-123456789abd';
 const data=first?payload.first:payload.second;
 fs.mkdirSync(home+'/sessions',{recursive:true});
-fs.writeFileSync(home+'/sessions/rollout-'+id+'.jsonl',data.session.map(JSON.stringify).join('\n')+'\n');
+if(!first || payload.first_state!=='missing_session')fs.writeFileSync(home+'/sessions/rollout-'+id+'.jsonl',data.session.map(JSON.stringify).join('\n')+'\n');
 process.stdout.write(JSON.stringify({type:'thread.started',thread_id:id})+'\n');
 for(const event of data.events)process.stdout.write(JSON.stringify(event)+'\n');
-if(!first)process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:5}})+'\n');
+if(!first || payload.first_state!=='incomplete')process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:5}})+'\n');
+if(first && payload.first_state==='success_with_child'){
+ const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+ fs.writeFileSync(home+'/child-pid',String(child.pid));child.unref();
+}
 process.exitCode=first?payload.first_exit_code:0;
 """, encoding='utf-8')
     binary.chmod(0o700)
+    if first_state == 'unreadable_session':
+        original_open = __import__('pathlib').Path.open
+        def unreadable(path, *args, **kwargs):
+            if path.name.endswith('12345678-1234-1234-1234-123456789abc.jsonl'):
+                raise PermissionError('Synthetic unreadable session')
+            return original_open(path, *args, **kwargs)
+        monkeypatch.setattr(__import__('pathlib').Path, 'open', unreadable)
     provider = CodexProvider('synthetic', {'mode':'single', 'executable':str(binary)})
     try:
+        if first_state == 'cleanup_unobservable':
+            from harness.web_fetch.providers.base import ProcessCleanupError
+            monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda process:False)
+            with pytest.raises(ProcessCleanupError) as failed:
+                provider.fetch(SimpleNamespace(url=first_url, task_prompt='Read.'), 5)
+            assert not failed.value.result.ok and provider.cleanup_unresolved
+            with pytest.raises(ProcessCleanupError, match='Prior Codex'):
+                provider.fetch(SimpleNamespace(url=second_url, task_prompt='Read.'), 5)
+            assert len((home/'arguments.jsonl').read_text().splitlines()) == 1
+            return
         first = provider.fetch(SimpleNamespace(url=first_url, task_prompt='Read.'), 5)
-        assert not first.ok
-        assert not first.metadata['turn_completed']
+        assert first.ok == first_state.startswith('success')
+        assert first.metadata['turn_completed'] == (first_state != 'incomplete')
         assert provider.thread is None and provider.session is None and provider.offset == 0
         diagnostic = json.loads(base64.b64decode(first.metadata['_diagnostic_log_b64']))
-        assert diagnostic['session'] and diagnostic['stdout']
+        assert diagnostic['stdout']
+        if first_state == 'unreadable_session':
+            assert diagnostic['record_error'] == 'PermissionError'
+        if first_state == 'success_with_child':
+            import subprocess
+            pid = (home/'child-pid').read_text()
+            state = subprocess.run(['ps','-p',pid,'-o','stat='],capture_output=True,text=True).stdout.strip()
+            assert not state or state.startswith('Z')
         second = provider.fetch(SimpleNamespace(url=second_url, task_prompt='Read.'), 5)
         assert second.ok and second.metadata['turn_completed']
         arguments = [json.loads(s) for s in (home/'arguments.jsonl').read_text().splitlines()]

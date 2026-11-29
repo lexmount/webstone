@@ -162,7 +162,7 @@
      "h1: fixture-0 / Fixture B",
      "h2: 网页发现参考",
      "h2: 实际请求参数",
-     "h2: 原始错误",
+     "h2: 本次调用指标",
      "h2: 同一查询的结果对照",
      "h2: 返回结果"
     ],
@@ -186,7 +186,7 @@
      "h1: fixture-0 / Fixture A",
      "h2: 网页发现参考",
      "h2: 实际请求参数",
-     "h2: 原始错误",
+     "h2: 本次调用指标",
      "h2: 同一查询的结果对照",
      "h2: 返回结果"
     ],
@@ -210,6 +210,7 @@
      "h1: fixture-1 / Fixture B",
      "h2: 网页发现参考",
      "h2: 实际请求参数",
+     "h2: 本次调用指标",
      "h2: 原始错误",
      "h2: 同一查询的结果对照",
      "h2: 返回结果"
@@ -234,7 +235,7 @@
      "h1: fixture-1 / Fixture A",
      "h2: 网页发现参考",
      "h2: 实际请求参数",
-     "h2: 原始错误",
+     "h2: 本次调用指标",
      "h2: 同一查询的结果对照",
      "h2: 返回结果"
     ],
@@ -271,7 +272,7 @@
      [
       "方法 | 非空／题数 | 平均 ms | P50 ms | P95 ms | 目标页进前5条 | 千次价格",
       "Fixture A | ★ 2/2 | ★ 100.00 | ★ 100.00 | ★ 100.00 | ★ 100.0% (2题) | — CNY",
-      "Fixture B | 1/2 | 200.00 | 200.00 | 200.00 | 50.0% (2题) | ★ 5.00 CNY"
+      "Fixture B | 1/2 | 200.00 | 200.00 | 200.00 | 50.0% (2题) | 5.00 CNY"
      ],
      [
       "场景 | 方法 | Hit@5 | MRR | 指定域名占比 | 重复占比",
@@ -305,7 +306,7 @@
      [
       "接口 | 返回结果的题数 | 已知页@5 | P50 ms | P95 ms | 本批估算费用",
       "Fixture A | ★ 2/2 | ★ 100.0% (n=2) | ★ 100.00 | ★ 100.00 | — CNY",
-      "Fixture B | 1/2 | 50.0% (n=2) | 200.00 | 200.00 | ★ 0.005 CNY"
+      "Fixture B | 1/2 | 50.0% (n=2) | 200.00 | 200.00 | 0.005 CNY"
      ],
      [
       "方法 | 规则分类 | 查询数 | 本方法查询总数",
@@ -388,23 +389,23 @@
    "calls/fixture-0-lexmount-r0.json cb52e64037188a38de19",
    "calls/fixture-1-deepseek-content-r0.json 5c120a40be700d465c31",
    "calls/fixture-1-lexmount-r0.json 6927ddb3cc59633bc9cf",
-   "changes.html 9ed70fa1985bd26af1fe",
-   "dataset.html 5f00d4232eb7745fe5df",
-   "details/fixture-0-deepseek-content-r0.html 6c5bb224b70c13dea489",
-   "details/fixture-0-lexmount-r0.html b53b0f88055939f63199",
-   "details/fixture-1-deepseek-content-r0.html dd9fdf7b0ca2b81ea494",
-   "details/fixture-1-lexmount-r0.html 0932eb1bf15796aa004e",
+   "changes.html 4d0038744232162a96d6",
+   "dataset.html 96349f104b3589bb128d",
+   "details/fixture-0-deepseek-content-r0.html 862fdf8bbcc7e5de8429",
+   "details/fixture-0-lexmount-r0.html bfbf8384210bc166315f",
+   "details/fixture-1-deepseek-content-r0.html a1ce8c52df8b5023d576",
+   "details/fixture-1-lexmount-r0.html 8c1f147c954595ae959b",
    "en/index.html 690db8438fa023e0159c",
-   "index.html e032a3c6f7a09f7f6b30",
-   "interpretation.html 002bd013f157e476485a",
+   "index.html ada58fbcb3018083b011",
+   "interpretation.html d9df4f639a7e6088826e",
    "manifest.json f5ffcf8f3d09207c19bf",
-   "performance.html 40f7c0143de3c37508b0",
+   "performance.html fb608b5a061504ae40f1",
    "query-catalog-license.txt 4787042ef9f5d9e353ed",
    "report-languages.json 15a1ff360d87e41f62e9",
-   "reproduce.html 3a6209edaab334512ef2",
-   "research.html 482f5b19ca80713cc53e",
-   "results.html 13ab9cd4c288c6a6b50e",
-   "review.html 93a7703c14fd52283f4a",
+   "reproduce.html ffb127d24090c4029e54",
+   "research.html 9f4b294f097b38535817",
+   "results.html 263d98603ca7d080dc43",
+   "review.html a4b48daf0308a1e9c7f8",
    "webstone-version.json 561aadb67df5738a512b"
   ]
  }

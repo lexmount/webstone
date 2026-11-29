@@ -163,6 +163,7 @@ class CodexProvider(Provider):
     def fetch(self, case, timeout, **kwargs):
         if self.cleanup_unresolved:
             raise ProcessCleanupError("Prior Codex process cleanup remains unresolved")
+        self.thread, self.session, self.offset, self.usage = None, None, 0, {}
         rule = (
             "End immediately after one call, even if incomplete."
             if self.mode == "single"
@@ -177,8 +178,6 @@ class CodexProvider(Provider):
             f"End with a short status.\nTask: {case.task_prompt}"
         )
         cmd = [self.cli, "exec"]
-        if self.thread:
-            cmd.extend(["resume", self.thread])
         cmd.extend(
             [
                 "--json",
@@ -225,6 +224,8 @@ class CodexProvider(Provider):
                 pipe_drain_incomplete = True
                 self.process.stdout.close()
                 self.process.stderr.close()
+        if not terminate_owned_process_tree(self.process):
+            cancellation_error = "ProcessCleanupError"
         events, session = [], []
         chunk, stdout_tail, session_tail = b"", b"", b""
         record_error = None
@@ -250,7 +251,7 @@ class CodexProvider(Provider):
             )
             result = parse_returns(case.url, self.mode, events, session)
             self.offset += consumed
-        except (ValueError, UnicodeDecodeError, KeyError, TypeError) as error:
+        except (OSError, ValueError, UnicodeDecodeError, KeyError, TypeError) as error:
             record_error = type(error).__name__
             result = ProviderResult(False, "", error_message="Invalid or incomplete Codex records")
         turn_completed = any(event.get("type") == "turn.completed" for event in events)
@@ -260,7 +261,7 @@ class CodexProvider(Provider):
         delta = {k: v - self.usage.get(k, 0) for k, v in usage.items()} if usage else None
         if usage:
             self.usage = usage
-        result.ok &= not timed_out and self.process.returncode == 0 and turn_completed
+        result.ok &= not timed_out and not cancellation_error and self.process.returncode == 0 and turn_completed
         if not result.ok and not result.error_message:
             result.error_message = (
                 "Codex timed out" if timed_out else
@@ -295,10 +296,8 @@ class CodexProvider(Provider):
             diagnostic_log_bytes=len(raw),
             diagnostic_log_sha256=hashlib.sha256(raw).hexdigest(),
         )
-        if (timed_out or record_error or stdout_tail or session_tail
-                or self.process.returncode != 0 or not turn_completed):
-            # Preserve diagnostics, but never append a task to an unknown turn boundary.
-            self.thread, self.session, self.offset, self.usage = None, None, 0, {}
+        # Every task has its own conversation, including after successful calls.
+        self.thread, self.session, self.offset, self.usage = None, None, 0, {}
         if pipe_drain_incomplete or cancellation_error:
             self.cleanup_unresolved = True
             emit("codex_process_cleanup_failed", process_id=self.process.pid,

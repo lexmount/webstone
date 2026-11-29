@@ -11,7 +11,7 @@
    },
    "zh/accounts.html": {
     "headings": [
-     "h1: 合成示例 · accounts",
+     "h1: 合成示例 · 价格与接入",
      "h2: 各方法价格"
     ],
     "tables": [
@@ -24,12 +24,12 @@
    },
    "zh/candidates.html": {
     "headings": [
-     "h1: 合成示例 · candidates"
+     "h1: 合成示例 · 服务目录"
     ]
    },
    "zh/case-<sha256>.html": {
     "headings": [
-     "h1: 同题方法比较 · 333333333333",
+     "h1: 同题方法比较 · example.org/product/3",
      "h2: 返回结构化字段",
      "h2: 开发者记录：请求、响应与调用历史"
     ],
@@ -49,7 +49,7 @@
    },
    "zh/dataset.html": {
     "headings": [
-     "h1: 合成示例 · dataset"
+     "h1: 合成示例 · 数据集"
     ],
     "tables": [
      [
@@ -62,7 +62,7 @@
    },
    "zh/index.html": {
     "headings": [
-     "h1: 合成示例 · index",
+     "h1: 合成示例 · 总览",
      "h2: 耗时与价格"
     ],
     "tables": [
@@ -93,7 +93,7 @@
    },
    "zh/interpretation.html": {
     "headings": [
-     "h1: 合成示例 · interpretation"
+     "h1: 合成示例 · 结果解读"
     ],
     "tables": [
      [
@@ -105,7 +105,7 @@
    },
    "zh/protocol.html": {
     "headings": [
-     "h1: 合成示例 · protocol",
+     "h1: 合成示例 · 评测方法",
      "h2: 实际调用配置",
      "h2: 调用耗时",
      "h2: 接口用量"
@@ -132,7 +132,7 @@
    },
    "zh/research.html": {
     "headings": [
-     "h1: 合成示例 · research",
+     "h1: 合成示例 · 研究参考",
      "h2: 历史结果复现 · 3 页"
     ],
     "tables": [
@@ -145,7 +145,7 @@
    },
    "zh/results.html": {
     "headings": [
-     "h1: 合成示例 · results",
+     "h1: 合成示例 · 评测结果",
      "h2: 字段与调用证据"
     ],
     "tables": [
@@ -154,7 +154,7 @@
       "synthetic-success | 111111111111 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
       "synthetic-success | 222222222222 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
       "synthetic-success | 333333333333 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
-      "synthetic-blocked | 111111111111 | 受阻 | 符合 | 漏提 | 漏提 | — | 1.00 | 查看证据 · 完整结果",
+      "synthetic-blocked | 111111111111 | 受阻 | 未返回 | 未返回 | 未返回 | — | 1.00 | 查看证据 · 完整结果",
       "synthetic-blocked | 222222222222 | 待执行 | — | — | — | — | — | —",
       "synthetic-blocked | 333333333333 | 待执行 | — | — | — | — | — | —"
      ]
@@ -162,42 +162,42 @@
    },
    "zh/review.html": {
     "headings": [
-     "h1: 合成示例 · review"
+     "h1: 合成示例 · 标注与复核"
     ]
    },
    "zh/source-<sha256>.html": {
     "headings": [
-     "h1: 页面与标注 · 333333333333",
+     "h1: 页面与标注 · example.org/product/3",
      "h2: 冻结 HTML 的文本与结构化数据"
     ]
    }
   },
   "routes": [
-   "app.js 675a47df17496c730267",
+   "app.js f1aa89fad2783894aabd",
    "data/completion-metrics.json b31afef92931dcd30a9b",
-   "en/index.html 0e651d4ae11591aad043",
+   "en/index.html 004bca1e880d0c57749c",
    "index.html 4df7b9d217d9cb156d68",
    "public-evidence/provenance/input-profile.json 85a23f5230a4318d2a73",
    "public-evidence/synthetic-blocked.json 6d7fe6339e8417cff708",
    "public-evidence/synthetic-success.json f3fdb19ca674b75b2509",
    "report-manifest.json 14e8361140770aa600b2",
-   "style.css 7b6049d240fd9b08e4f1",
+   "style.css e4bddd0147add02a1188",
    "webstone-version.json 561aadb67df5738a512b",
-   "zh/accounts.html 22669012f674e760edc5",
-   "zh/candidates.html d9d9f42a1d5050ae60b4",
-   "zh/case-<sha256>.html 31d576f66b5fb9bb0a49",
-   "zh/case-<sha256>.html 5112cceca0ee97e38817",
-   "zh/case-<sha256>.html a1231733a3f10e9d74d7",
-   "zh/dataset.html 560891b4aeea72d5aeed",
-   "zh/index.html 08dfd6a9bed53395ea33",
-   "zh/interpretation.html 8f9564875fa08c01d307",
-   "zh/protocol.html ac76d2a78fb8920e4d98",
-   "zh/research.html ddd2cf63bc349f9b7e8a",
-   "zh/results.html e13f2f2117e523151122",
-   "zh/review.html 20899014e7d9ab49dad9",
-   "zh/source-<sha256>.html 696d40bbd7a62c376919",
-   "zh/source-<sha256>.html c5238385fa209396bb4b",
-   "zh/source-<sha256>.html c5e4693578b84b69baf8"
+   "zh/accounts.html 9954bca64407ac6a87e1",
+   "zh/candidates.html cb618394703277400759",
+   "zh/case-<sha256>.html 54fbf678eeec5b96477c",
+   "zh/case-<sha256>.html 83a0c7f3a4badeff1dd1",
+   "zh/case-<sha256>.html 9cac26249bd1e5a2b854",
+   "zh/dataset.html 0f9da83ea54eccd65ec3",
+   "zh/index.html 5312492d495705ec7672",
+   "zh/interpretation.html 33d023860da07063f051",
+   "zh/protocol.html b828a1da82f6f4ed6c79",
+   "zh/research.html 525564b50181a05b133c",
+   "zh/results.html 3e77e8214cfe3f63a9a0",
+   "zh/review.html 4f3256c310dff194729d",
+   "zh/source-<sha256>.html 19ae5c8375641ee499be",
+   "zh/source-<sha256>.html 5cfbe28a8e20842c70e3",
+   "zh/source-<sha256>.html be15b5219779349cdd15"
   ]
  },
  "scored": {

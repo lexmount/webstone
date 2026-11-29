@@ -31,8 +31,9 @@ def terminate_owned_process_tree(process):
     If the process tree cannot be observed, leave the worker alive so the
     caller can quarantine unresolved work instead of claiming it stopped.
     """
-    if process is None or process.poll() is not None:
+    if process is None:
         return True
+    leader_exited = process.poll() is not None
     if os.name != 'posix':
         return False
     try:
@@ -47,16 +48,21 @@ def terminate_owned_process_tree(process):
         return False
     parents = {pid: parent for pid, parent, _ in rows}
     groups = {pid: group for pid, _, group in rows}
-    if groups.get(process.pid) != process.pid:
-        return process.poll() is not None
-    owned = {process.pid}
+    if leader_exited and process.pid in groups and groups[process.pid] != process.pid:
+        return False
+    if groups.get(process.pid) != process.pid and not leader_exited:
+        return False
+    # A reaped leader can leave children in its original session group.
+    owned = {pid for pid, group in groups.items() if group == process.pid} | {process.pid}
+    if leader_exited and owned == {process.pid} and process.pid not in groups:
+        return True
     while True:
         descendants = {pid for pid, parent in parents.items() if parent in owned}
         expanded = owned | descendants
         if expanded == owned:
             break
         owned = expanded
-    owned_groups = {groups[pid] for pid in owned}
+    owned_groups = {groups[pid] for pid in owned if pid in groups}
     if os.getpgrp() in owned_groups:
         return False
     # Descendants may call setsid (Playwright does this for Chromium). Stop

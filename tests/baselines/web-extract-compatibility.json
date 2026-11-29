@@ -11,7 +11,7 @@
    },
    "zh/accounts.html": {
     "headings": [
-     "h1: 合成示例 · accounts"
+     "h1: 合成示例 · 价格与接入"
     ],
     "tables": [
      [
@@ -23,12 +23,12 @@
    },
    "zh/candidates.html": {
     "headings": [
-     "h1: 合成示例 · candidates"
+     "h1: 合成示例 · 服务目录"
     ]
    },
    "zh/case-<sha256>.html": {
     "headings": [
-     "h1: 同题方法比较 · 333333333333",
+     "h1: 同题方法比较 · example.org/product/3",
      "h2: 返回结构化字段",
      "h2: 开发者记录：请求、响应与调用历史",
      "h2: 受阻",
@@ -37,7 +37,7 @@
     "tables": [
      [
       "方法 | 价格 | SKU | 库存 | 环节 | 秒",
-      "synthetic-blocked | null符合标注 | null漏提取 | null漏提取 | 客户端连接 | 1.00",
+      "synthetic-blocked | null未返回 | null未返回 | null未返回 | 客户端连接 | 1.00",
       "synthetic-success | null符合标注 | \"3\"符合标注 | null漏提取 | 字段匹配 | 1.00"
      ],
      [
@@ -49,16 +49,16 @@
      ],
      [
       "字段 | 参考值（可接受其一） | 输出 | 判定 | 命中 TP | 误报 FP | 漏报 FN",
-      "价格 | 无参考值 | 未返回值 | 符合标注 | 0 | 0 | 0",
-      "SKU | 3 | 未返回值 | 漏提取 | 0 | 0 | 1",
-      "库存 | InStock | 未返回值 | 漏提取 | 0 | 0 | 1",
-      "缺货识别 | 无参考值 | 未返回值 | 符合标注 | 0 | 0 | 0"
+      "价格 | 无参考值 | 未返回值 | 未返回 | 0 | 0 | 0",
+      "SKU | 3 | 未返回值 | 未返回 | 0 | 0 | 1",
+      "库存 | InStock | 未返回值 | 未返回 | 0 | 0 | 1",
+      "缺货识别 | 无参考值 | 未返回值 | 未返回 | 0 | 0 | 0"
      ]
     ]
    },
    "zh/dataset.html": {
     "headings": [
-     "h1: 合成示例 · dataset"
+     "h1: 合成示例 · 数据集"
     ],
     "tables": [
      [
@@ -71,7 +71,7 @@
    },
    "zh/index.html": {
     "headings": [
-     "h1: 合成示例 · index",
+     "h1: 合成示例 · 总览",
      "h2: 耗时与价格",
      "h2: 历史结果复现 · 3 页"
     ],
@@ -108,12 +108,12 @@
    },
    "zh/interpretation.html": {
     "headings": [
-     "h1: 合成示例 · interpretation"
+     "h1: 合成示例 · 结果解读"
     ]
    },
    "zh/protocol.html": {
     "headings": [
-     "h1: 合成示例 · protocol",
+     "h1: 合成示例 · 评测方法",
      "h2: 实际调用配置"
     ],
     "tables": [
@@ -126,12 +126,12 @@
    },
    "zh/research.html": {
     "headings": [
-     "h1: 合成示例 · research"
+     "h1: 合成示例 · 研究参考"
     ]
    },
    "zh/results.html": {
     "headings": [
-     "h1: 合成示例 · results",
+     "h1: 合成示例 · 评测结果",
      "h2: 字段与调用证据"
     ],
     "tables": [
@@ -140,27 +140,27 @@
       "synthetic-success | 111111111111 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
       "synthetic-success | 222222222222 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
       "synthetic-success | 333333333333 | 返回结构化字段 | 符合 | 符合 | 漏提 | 200 | 1.00 | 查看证据 · 完整结果",
-      "synthetic-blocked | 111111111111 | 受阻 | 符合 | 漏提 | 漏提 | — | 1.00 | 查看证据 · 完整结果",
-      "synthetic-blocked | 222222222222 | 受阻 | 符合 | 漏提 | 漏提 | — | 1.00 | 查看证据 · 完整结果",
-      "synthetic-blocked | 333333333333 | 受阻 | 符合 | 漏提 | 漏提 | — | 1.00 | 查看证据 · 完整结果"
+      "synthetic-blocked | 111111111111 | 受阻 | 未返回 | 未返回 | 未返回 | — | 1.00 | 查看证据 · 完整结果",
+      "synthetic-blocked | 222222222222 | 受阻 | 未返回 | 未返回 | 未返回 | — | 1.00 | 查看证据 · 完整结果",
+      "synthetic-blocked | 333333333333 | 受阻 | 未返回 | 未返回 | 未返回 | — | 1.00 | 查看证据 · 完整结果"
      ]
     ]
    },
    "zh/review.html": {
     "headings": [
-     "h1: 合成示例 · review"
+     "h1: 合成示例 · 标注与复核"
     ]
    },
    "zh/source-<sha256>.html": {
     "headings": [
-     "h1: 页面与标注 · 333333333333",
+     "h1: 页面与标注 · example.org/product/3",
      "h2: 冻结 HTML 的文本与结构化数据"
     ]
    }
   },
   "routes": [
-   "app.js 675a47df17496c730267",
-   "en/index.html 0e651d4ae11591aad043",
+   "app.js f1aa89fad2783894aabd",
+   "en/index.html 004bca1e880d0c57749c",
    "index.html 4df7b9d217d9cb156d68",
    "public-evidence/provenance/input-profile.json 85a23f5230a4318d2a73",
    "public-evidence/synthetic-blocked-<sha256>.json 7b601768341787e39dc4",
@@ -170,23 +170,23 @@
    "public-evidence/synthetic-success-<sha256>.json 88ca4f93fad69d16c156",
    "public-evidence/synthetic-success-<sha256>.json a5aa6fa77eaf01cb3389",
    "report-manifest.json b64f62d7e641e7a92185",
-   "style.css 7b6049d240fd9b08e4f1",
+   "style.css e4bddd0147add02a1188",
    "webstone-version.json 561aadb67df5738a512b",
-   "zh/accounts.html cad9d1f8ea42351a9f33",
-   "zh/candidates.html a1eb27410157f13883cc",
-   "zh/case-<sha256>.html 6a4f52d93f34c29c68ac",
-   "zh/case-<sha256>.html 77a3a8e15750bcec64df",
-   "zh/case-<sha256>.html b3a7458a9bc325b432c6",
-   "zh/dataset.html ca29903da57491488bd1",
-   "zh/index.html 1576290c415d34f4456a",
-   "zh/interpretation.html 99104b1904366c6b11d6",
-   "zh/protocol.html d21ace9fe7adf34dda4b",
-   "zh/research.html 2b242d83915bb241385a",
-   "zh/results.html e7795cf121f4e422d87e",
-   "zh/review.html f941b67232349cea620e",
-   "zh/source-<sha256>.html 1141599b091b6cdf8877",
-   "zh/source-<sha256>.html 498bd8121d5662cbea2e",
-   "zh/source-<sha256>.html d6122005a9f85450f7be"
+   "zh/accounts.html 06b208f96c428e783098",
+   "zh/candidates.html 87e85326153d3c1c310e",
+   "zh/case-<sha256>.html 846e1322d85371b2970f",
+   "zh/case-<sha256>.html b0ff407b5f17f468351c",
+   "zh/case-<sha256>.html e9518b3d4c2564960218",
+   "zh/dataset.html 93250ab3a8637f8eed0c",
+   "zh/index.html 3e98a1135fba2f52a240",
+   "zh/interpretation.html f98950856106b52f5410",
+   "zh/protocol.html 25b0cec3e5d713b4f259",
+   "zh/research.html 2c1666405fb5eaccb664",
+   "zh/results.html 78b94e8b3eb38dc8371f",
+   "zh/review.html a35a4c7e6dad86fc078f",
+   "zh/source-<sha256>.html c05665c32fe70d328489",
+   "zh/source-<sha256>.html db6110449c0ffb6afbe8",
+   "zh/source-<sha256>.html f9d442fbcfe5c5eea2b1"
   ]
  },
  "scored": {

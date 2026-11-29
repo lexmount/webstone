@@ -29,8 +29,9 @@ from harness.report_languages import (
     select_report_language,
     write_language_contract,
 )
+from harness.reporting import charts, explorer
 from harness.reporting.mermaid import mermaid_script_attributes
-from harness.reporting.presentation import check_presentation
+from harness.reporting.presentation import check_presentation, milliseconds, unit_number
 from harness.reporting.presentation import esc as escape_text
 from harness.reporting.publication import atomic_write
 from harness.reporting.publication_privacy import SENSITIVE_KEY, project_file
@@ -40,11 +41,11 @@ from harness.reporting.shell import (
     evidence_dialog,
     evidence_link,
     footer,
-    navigation,
     numeric_cell,
     numeric_winners,
     table,
 )
+from harness.reporting.shell import header as shell_header
 from harness.reporting.shell import page as page_shell
 from harness.reporting.templates import check_page, compose, recorded_variant, template_identity
 from harness.reporting.versions import (
@@ -111,11 +112,11 @@ from lexbench_websearch.scoring import (
 
 CHINESE_SEPARATORS = re.compile("[\u3001\uff1a\uff1b]")
 ASSETS = Path(__file__).with_name("assets")
-STYLE = ASSETS.joinpath("report.css").read_text(encoding="utf-8")
+STYLE = ASSETS.joinpath("report.css").read_text(encoding="utf-8") + explorer.INVENTORY_STYLE
 EVIDENCE_SCRIPT = ASSETS.joinpath("native-evidence-result.js").read_text(encoding="utf-8")
 SCRIPT = EVIDENCE_SCRIPT + ASSETS.joinpath("report.js").read_text(encoding="utf-8").replace(
     "/*mermaid-script-attributes*/", mermaid_script_attributes("s")
-)
+) + explorer.INVENTORY_SCRIPT
 
 
 # Search pages keep their established literal rendering of an absent value.
@@ -1036,15 +1037,15 @@ def _write_page(inputs: ReportInputs, edition: ReportEdition, route: str, title:
     path.parent.mkdir(parents=True, exist_ok=True)
     back = "../" if route.startswith("details/") else ""
     depth = "../" * (len(Path(prefix + route).parts) - 1 + bool(site_prefix))
-    links = navigation(edition.nav, route, back=back)
     other = "zh" if lang == "en" else "en"
     language_depth = "../" * (len(Path(prefix + route).parts) - 1)
     # A Chinese-only build links to the English not-generated notice at en/index.html.
     target = ("" if other == "zh" else other + "/") + (route if other in languages else "index.html")
-    links += f'<a href="{language_depth}{target}">' + (zh_text("Chinese") if other == "zh" else "English") + "</a>"
-    links += f"<button data-theme>{t('Theme')}</button>"
+    links = [(back + entry_route, label) for entry_route, label in edition.nav]
     if site_prefix:
-        links += f'<a href="{depth}index.html">' + t("Main comparison") + "</a>"
+        links.append((f"{depth}index.html", t("Main comparison")))
+    header = shell_header(language=lang, brand=t("Web Search"), home=back + "index.html", links=links,
+                          current=back + route, switch=(language_depth + target, other))
     notice_html = f'<p class="notice" data-state>{state}</p>' if state else ''
     proposal = authored.get('assessment_revision', {}).get('reference_dataset', {}).get('proposal')
     if proposal:
@@ -1053,7 +1054,7 @@ def _write_page(inputs: ReportInputs, edition: ReportEdition, route: str, title:
         notice_html += '<p class="notice" data-dataset-proposal><a href="' + esc(url) + '">' + label + '</a></p>'
     document = BeautifulSoup(page_shell(
         lang=lang, base=depth or './', title=f'{title} · {t("Web Search")}', heading=title, style=STYLE,
-        script=SCRIPT, nav=links, eyebrow=t("Webstone / Web Search"), notice=notice_html, role=role, body=body,
+        script=SCRIPT, header=header, eyebrow="", notice=notice_html, role=role, body=body,
         dialog=evidence_dialog(t("Response evidence"), t("Close"), t("Full result")),
         footer_html=footer(_footer_links(inputs, edition, back))), "html.parser")
     # Yours (formerly Artifact Site) injects a root base on every nested route. Local pages use
@@ -1076,6 +1077,25 @@ def _write_template_page(inputs: ReportInputs, edition: ReportEdition, key: str,
 
 def _known_page_metric(profile: dict[str, Any]) -> str:
     return "anchor_hit_5" if profile["protocol"]["top_k"] == 5 else "anchor_hit_10"
+
+
+def _home_charts(inputs: ReportInputs, edition: ReportEdition) -> str:
+    """Known-page hit rate per method over the queries that declare a known page."""
+    profile, summary, t = inputs.profile, inputs.overview_summary, edition.t
+    hit_key, cutoff = _known_page_metric(profile), profile["protocol"]["top_k"]
+    bars = []
+    for m in inputs.overview_methods:
+        s = summary.get(m["id"])
+        if not s:
+            continue
+        hit = s["metrics"][hit_key]
+        hits = None if hit["mean"] is None else round(hit["mean"] * hit["n"])
+        bars.append(charts.Bar(esc(m["label"]), hit["mean"], f"{hits}/{hit['n']}" if hits is not None else ""))
+    if not bars:
+        return ""
+    return charts.charts(charts.ranked_bars(
+        bars, title=t("Known page@{cutoff}", context="target rank", cutoff=cutoff),
+        caption=t("Ordered by hit rate; n/N is queries whose known page ranked in the top results.")))
 
 
 def _core_metrics_table(inputs: ReportInputs, edition: ReportEdition) -> tuple[list[str], list[str]]:
@@ -1121,7 +1141,7 @@ def _core_metrics_table(inputs: ReportInputs, edition: ReportEdition) -> tuple[l
             if i == 6:
                 label += " " + m["currency"]
             if i == 5 and value is not None:
-                label = t("{value:.1f}% ({n} queries)", value=value * 100, n=summary[m['id']]['metrics'][hit_key]['n'])
+                label = t("{value:.1f}% ({n} {n|query|queries})", value=value * 100, n=summary[m['id']]['metrics'][hit_key]['n'])
             win = i in winners and value == winners[i]
             td.append('<td>' + label + '</td>' if i == 0 else numeric_cell(label, value, ("method", "nonempty", "mean-ms", "p50-ms", "p95-ms", "target-hit", "price-per-1000")[i], directions.get(i, "neutral"), win))
         core.append("<tr>" + "".join(td) + "</tr>")
@@ -1217,10 +1237,10 @@ def _reading_model_home_fills(inputs: ReportInputs, edition: ReportEdition, head
     overview_case_ids = {r["case_id"] for r in overview_rows}
     target_count = sum(bool(c.get("anchors") or c.get("paper_ids") or c.get("repositories"))
                        for c in profile["cases"] if c["id"] in overview_case_ids)
-    core_comparison += '<p class="muted">' + t("Nonempty counts queries with at least one result. Mean, P50 (median) and P95 cover all {overview_cases} queries in this table; 95% finish within the P95 time. Known page@{cutoff} checks whether a target URL appears in the first {cutoff} results, across {target_count} predeclared target-page queries.", overview_cases=len(overview_case_ids), cutoff=cutoff, target_count=target_count) + '</p>'
+    core_comparison += '<p class="muted">' + t("Nonempty counts queries with at least one result. Mean, P50 (median) and P95 cover all {overview_cases} {overview_cases|query|queries} in this table; 95% finish within the P95 time. Known page@{cutoff} checks whether a target URL appears in the first {cutoff} {cutoff|result|results}, across {target_count} predeclared target-page queries.", overview_cases=len(overview_case_ids), cutoff=cutoff, target_count=target_count) + '</p>'
     core_comparison += table(headers, core, True)
     if profile["protocol"].get("retry"):
-        core_comparison += '<p class="lede">' + t("The same {cases} queries went to every provider. Each query has one final result; transport, HTTP or invalid-response failures receive one retry. Latency covers the complete user-visible request, including any retry. Empty valid results are not retried.", cases=len(profile['cases'])) + '</p>'
+        core_comparison += '<p class="lede">' + t("The same {cases} {cases|query|queries} went to every provider. Each query has one final result; transport, HTTP or invalid-response failures receive one retry. Latency covers the complete user-visible request, including any retry. Empty valid results are not retried.", cases=len(profile['cases'])) + '</p>'
     findings = ""
     for chapter in reading_sections:
         findings += (
@@ -1302,7 +1322,7 @@ def _review_coverage(inputs: ReportInputs, edition: ReportEdition) -> str:
     review_data, review_percent, t = inputs.review_data, inputs.review_percent, edition.t
     if not review_data:
         return ""
-    return f'<p data-review-coverage data-review-percent="{review_percent}" data-reviewed-queries="{review_data["case_reviewed"]}/{review_data["case_total"]}" data-reviewed-outputs="{review_data["output_reviewed"]}/{review_data["output_total"]}"><a href="review.html">{review_percent}% · ' + t("Reviewed {case_reviewed}/{case_total} queries and {output_reviewed}/{output_total} outputs", case_reviewed=review_data['case_reviewed'], case_total=review_data['case_total'], output_reviewed=review_data['output_reviewed'], output_total=review_data['output_total']) + '</a></p>'
+    return f'<p data-review-coverage data-review-percent="{review_percent}" data-reviewed-queries="{review_data["case_reviewed"]}/{review_data["case_total"]}" data-reviewed-outputs="{review_data["output_reviewed"]}/{review_data["output_total"]}"><a href="review.html">{review_percent}% · ' + t("Reviewed {case_reviewed}/{case_total} {case_total|query|queries} and {output_reviewed}/{output_total} {output_total|output|outputs}", case_reviewed=review_data['case_reviewed'], case_total=review_data['case_total'], output_reviewed=review_data['output_reviewed'], output_total=review_data['output_total']) + '</a></p>'
 
 
 def _write_home_page(inputs: ReportInputs, edition: ReportEdition) -> None:
@@ -1315,6 +1335,7 @@ def _write_home_page(inputs: ReportInputs, edition: ReportEdition) -> None:
     else:
         headers, core = _core_metrics_table(inputs, edition)
         fills = (_reading_model_home_fills if authored.get("reading_model") else _default_home_fills)(inputs, edition, headers, core)
+        fills["core-comparison"] = _home_charts(inputs, edition) + fills.get("core-comparison", "")
         if not any(c["key"] == "speed" for c in reading_sections):
             fills["findings"] = fills.get("findings", "") + mode_panel(profile, selected, zh)
         fills["coverage"] = _review_coverage(inputs, edition)
@@ -1481,7 +1502,7 @@ def _case_reference_detail(c: dict[str, Any], query_relevance: dict[str, Any] | 
 
 
 def _result_metrics_detail(r: dict[str, Any], c: dict[str, Any], hit_key: str, cutoff: int, t: Callable[..., str]) -> str:
-    detail = ""
+    detail = "<h2>" + t("Metrics for this call") + "</h2>"
     metric_labels = [
         (hit_key, t("Known target@{cutoff}", cutoff=cutoff)),
         ("reciprocal_rank", t("Reciprocal rank")),
@@ -1554,11 +1575,12 @@ def _wrap_result_detail(detail: str, status: str, t: Callable[..., str]) -> str:
             label.string = t("Inspect evidence")
             pre.wrap(disclosure)
             disclosure.insert(0, label)
-    diagnosis_node = detail_doc.new_tag("section", id="result-logs")
-    diagnosis_node["data-failure-diagnosis"] = ""
     error_node = detail_doc.select_one("[data-error]")
-    error_node["data-kind"] = "error"
-    error_node.parent.wrap(diagnosis_node)
+    if error_node is not None:
+        diagnosis_node = detail_doc.new_tag("section", id="result-logs")
+        diagnosis_node["data-failure-diagnosis"] = ""
+        error_node["data-kind"] = "error"
+        error_node.parent.wrap(diagnosis_node)
     detail = '<section data-report-detail="' + ("failed" if status == "fail" else "passed") + '">' + str(detail_doc) + '</section>'
     return detail
 
@@ -1578,7 +1600,19 @@ def _result_detail(
     cutoff = profile["protocol"]["top_k"]
     # Relative path from details/ to shared evidence at output root.
     ev = ("../../" if prefix else "../") + r["evidence"]["path"]
-    detail = f"<section data-summary><p>{esc(c['query'])}</p><p>HTTP {r['http_status']} · {fmt(r['elapsed_ms'])} ms · {len(r['results'])} {t('results')}</p></section>"
+    exact_error = error_evidence(r, payloads.get(r["id"], {}))
+    verdict = ""
+    if status == "fail":
+        verdict = f'<p data-verdict-error><b>{t("Failure reason")}</b> {reason_label}'
+        if exact_error:
+            first = exact_error.strip().splitlines()[0] if exact_error.strip() else ""
+            verdict += f'<br><b>{t("Exact error")}</b> <code>{esc(first[:300])}</code>'
+        verdict += "</p>"
+    back_link = '<p class="detail-back"><a data-back-results href="../results.html">← ' + t("Back to query comparison") + "</a></p>"
+    navigation = explorer.detail_navigation("../results.html", back=t("Back to query comparison"),
+                                            previous=t("Previous result"), next_label=t("Next result"),
+                                            back_attributes=" data-back-results")
+    detail = navigation + f"<section data-summary><p>{esc(c['query'])}</p><p>HTTP {r['http_status']} · {milliseconds(r['elapsed_ms'])} · {t('{count} {count|result|results}', count=len(r['results']))}</p>{verdict}</section>"
     detail += _case_reference_detail(c, query_relevance, cutoff, edition)
     if query_relevance:
         reason_label = t("Useful results: ") + str(query_relevance["useful"]) + f"/{cutoff}"
@@ -1599,16 +1633,16 @@ def _result_detail(
         detail += render_level_detail(inputs.level_views, r, zh)
     else:
         detail += _result_metrics_detail(r, c, _known_page_metric(profile), cutoff, t)
-    detail += (
-        "<h2>"
-        + t("Exact error")
-        + "</h2><pre data-error>"
-        + esc(
-            error_evidence(r, payloads.get(r["id"], {}))
-            or t("No API error reported; inspect the returned response for retrieval diagnostics.")
+    if exact_error:
+        detail += "<h2>" + t("Exact error") + "</h2><pre data-error>" + esc(exact_error) + "</pre>"
+    elif status == "fail":
+        detail += (
+            '<section id="result-logs" data-failure-diagnosis><h2>'
+            + t("Failure diagnosis")
+            + "</h2><p data-log-unavailable>"
+            + t("No API error reported; inspect the returned response for retrieval diagnostics.")
+            + "</p></section>"
         )
-        + "</pre>"
-    )
     detail += evidence_link(ev, t("Open response"))
     repeats = [x for x in rows if x["case_id"] == cid and x["method"] == r["method"]]
     detail += _physical_calls_detail(repeats, edition)
@@ -1621,6 +1655,7 @@ def _result_detail(
                 detail += '<article class="specimen"><p>' + str(item_index + 1) + '. ' + t('Invalid result slot') + '</p></article>'
                 continue
             detail += f'''<article class="specimen"><a href="{esc(item['url'])}">{esc(item['title'])}</a><p>{esc(item['snippet'])}</p>''' + evidence_link(ev, t("Summary and content"), result=item_index) + "</article>"
+    detail += back_link
     return _wrap_result_detail(detail, status, t)
 
 
@@ -1648,7 +1683,7 @@ def _write_result_pages(inputs: ReportInputs, edition: ReportEdition) -> list[st
             [
                 c["query"],
                 reason_label,
-                f"HTTP {r['http_status']}; {len(r['results'])} " + t("results"),
+                f"HTTP {r['http_status']}; " + t("{count} {count|result|results}", count=len(r['results'])),
                 error_evidence(r, payloads.get(r["id"], {}))
                 or (
                     t("Empty results array")
@@ -1684,14 +1719,13 @@ def _write_results_page(inputs: ReportInputs, edition: ReportEdition, inventory:
         ("probe", t("Unjudged queries")),
         ("all", t("All")),
     ]
-    default = "fail" if any('data-state="fail"' in r for r in inventory) else "all"
     controls = (
         "<label>"
         + t("Filter")
         + " <select data-filter>"
         + "".join(
             f'<option value="{v}"'
-            + (" selected" if v == default else "")
+            + (" selected" if v == "fail" else "")
             + ">"
             + label
             + "</option>"
@@ -1711,7 +1745,8 @@ def _write_results_page(inputs: ReportInputs, edition: ReportEdition, inventory:
         + " <input data-query></label>"
     )
     listing = (
-        origin_filter(profile, zh)
+        "<div" + explorer.inventory_attributes(result_control="select[data-filter]", fallback="all") + ">"
+        + origin_filter(profile, zh)
         + cohort_filter(profile, zh)
         + controls
         + table(
@@ -1732,6 +1767,8 @@ def _write_results_page(inputs: ReportInputs, edition: ReportEdition, inventory:
             + t("No authenticated cohort has been collected. Missing credentials are not provider failures.")
             + "</p>"
         )
+        + explorer.inventory_notice(t("No result failed; showing all results."), t("Show more"))
+        + "</div>"
     )
     _write_template_page(inputs, edition, "results", t("Query comparison"), {
         "inventory": listing,
@@ -1795,7 +1832,7 @@ def _write_reproduce_page(inputs: ReportInputs, edition: ReportEdition) -> None:
          + (" --content CONTENT.json" if inputs.content_bytes is not None else "")),
         (t("Check the report against its evidence"), "uv run --frozen webstone web-search check --output REPORT"),
     ]
-    commands = ('<p>' + t("The frozen profile declares {cases} queries and {methods} methods; credentials come from the repository .env.",
+    commands = ('<p>' + t("The frozen profile declares {cases} {cases|query|queries} and {methods} {methods|method|methods}; credentials come from the repository .env.",
                           cases=len(profile["cases"]), methods=len(profile["methods"])) + '</p>'
                 + '<ol data-reproduce>' + "".join(f'<li><p>{label}</p><pre>{esc(command)}</pre></li>' for label, command in steps)
                 + '</ol>')
@@ -2485,7 +2522,7 @@ def check(output, *, return_data=False, evidence_only=False):
                 hit = quality[method["id"]]["metrics"][hit_key]
                 expected = (
                     "—" if hit["mean"] is None else (
-                        report_text("{value:.1f}% ({n} queries)", soup.html["lang"] == "zh", value=hit['mean'] * 100, n=hit['n'])
+                        report_text("{value:.1f}% ({n} {n|query|queries})", soup.html["lang"] == "zh", value=hit['mean'] * 100, n=hit['n'])
                     )
                 )
                 if cell.get_text().replace("★", "").strip() != expected:
@@ -2498,9 +2535,6 @@ def check(output, *, return_data=False, evidence_only=False):
         if "details/" in route and relevance_scores:
             result_id = Path(route).stem
             row = next((r for r in manifest["rows"] if r["id"] == result_id), None)
-            expected_error = error_evidence(row, payloads.get(row["id"], {})) if row else ""
-            if expected_error and soup.select_one("[data-error]").get_text() != expected_error:
-                raise ValueError("Exact error details differ from native evidence")
             query_score = next((q for q in relevance_scores if row and q["case_id"] == row["case_id"] and q["method"] == row["method"]), None)
             if query_score:
                 expected = BeautifulSoup(relevance_detail(query_score, soup.html["lang"] == "zh"), "html.parser").select_one('[data-case-relevance]')
@@ -2508,15 +2542,22 @@ def check(output, *, return_data=False, evidence_only=False):
                     raise ValueError("Query quality calculation differs from frozen grades")
         if "details/" in route and (
             len(soup.select("[data-summary]")) != 1
-            or not soup.select("[data-error]")
             or not soup.select("[data-evidence]")
         ):
-            raise ValueError("Missing detail summary, error or evidence")
+            raise ValueError("Missing detail summary or evidence")
         if "details/" in route:
             row = next(r for r in manifest["rows"] if r["id"] == Path(route).stem)
             expected_error = error_evidence(row, payloads.get(row["id"], {}))
-            if expected_error and soup.select_one("[data-error]").get_text() != expected_error:
+            error_node = soup.select_one("[data-error]")
+            if bool(expected_error) != (error_node is not None):
+                raise ValueError("Exact error section must appear exactly when the call reported an error")
+            if expected_error and error_node.get_text() != expected_error:
                 raise ValueError("Exact error details differ from native evidence")
+            comparison_route = ("en/" if route.startswith("en/") else "") + "results.html"
+            allowed = {comparison_route, posixpath.join(manifest.get("site_prefix") or "", comparison_route)}
+            back_links = [a.get("href") for a in soup.select("a[data-back-results]")]
+            if len(back_links) != 2 or not set(back_links) <= allowed:
+                raise ValueError("Result detail must link back to the query comparison at top and bottom")
         for a in soup.select("[href],[data-evidence],[data-detail]"):
             if a.name == "base":
                 continue
@@ -2851,7 +2892,7 @@ def cohort_summary(profile, rows, zh):
         "<section data-cohort-summary><h2>"
         + t("Independent benchmarks, with separate collection cohorts")
         + "</h2><p>"
-        + t("{cases} queries and {rows} final logical results, from {physical_calls} physical requests including retries. The table preserves the selected source scopes; the combined count is not a same-window speed trial.", cases=len(profile['cases']), rows=len(rows), physical_calls=sum(len(r.get('attempts') or [r]) for r in rows), groups=len(profile.get("method_collections", groups)))
+        + t("{cases} {cases|query|queries} and {rows} final logical results, from {physical_calls} physical requests including retries. The table preserves the selected source scopes; the combined count is not a same-window speed trial.", cases=len(profile['cases']), rows=len(rows), physical_calls=sum(len(r.get('attempts') or [r]) for r in rows), groups=len(profile.get("method_collections", groups)))
         + "</p>"
         + table(
             [
@@ -3448,7 +3489,7 @@ def interface_example(profile, rows, case_id, zh):
             raise ValueError("Interface example must include every method")
         row = indexed[method["id"]]
         body += '<article class="specimen" data-interface-method="' + esc(method["id"]) + '"><h3>' + esc(method["label"]) + '</h3>'
-        body += '<p>' + report_text("{results} results returned", zh, results=len(row["results"])) + '</p>'
+        body += '<p>' + report_text("{results} {results|result|results} returned", zh, results=len(row["results"])) + '</p>'
         body += '<details><summary>' + report_text("Complete request parameters", zh) + '</summary><pre>' + esc(json.dumps(row.get("request", {}), ensure_ascii=False, indent=2)) + '</pre></details>'
         body += '<details><summary>' + report_text("All search results", zh) + '</summary><pre>' + esc(json.dumps(row["results"], ensure_ascii=False, indent=2)) + '</pre></details>'
         body += '<button data-evidence="' + esc(row["evidence"]["path"]) + '">' + report_text("Open native response", zh) + '</button></article>'
@@ -3573,7 +3614,7 @@ def relevance_panel(profile, scored, evidence, zh):
     audit = evidence["judge"]
     model = audit["kind"] == "model"
     count = len(evidence["plan"]["case_ids"])
-    title = report_text("In-house relevance: {count} queries", zh, count=count)
+    title = report_text("In-house relevance: {count} {count|query|queries}", zh, count=count)
     definitions = (
         report_text("Ranking quality is nDCG@{cutoff} × 100. Useful-result fraction counts grades 2 and 3 in {cutoff} slots; direct-match rate counts queries with at least one grade-3 result.", zh, cutoff=cutoff)
     )
@@ -3645,7 +3686,7 @@ def known_page_chart(profile, selected, zh):
     output = ['<h3>' + report_text("Known-page discovery", zh) + '</h3>']
     cutoff = profile["protocol"]["top_k"]
     output.append('<p>' + (
-        report_text("Known-page tasks test discovery: a target URL in the first {cutoff} results counts as a hit. Each row shows hits and eligible tasks; questions without a declared target are excluded. Public factual questions have separate source and answer checks.", zh, cutoff=cutoff)
+        report_text("Known-page tasks test discovery: a target URL in the first {cutoff} {cutoff|result|results} counts as a hit. Each row shows hits and eligible tasks; questions without a declared target are excluded. Public factual questions have separate source and answer checks.", zh, cutoff=cutoff)
     ) + '</p>')
     output.append('<div class="metric-bars" data-known-page-chart>')
     for method in profile["methods"]:
@@ -3743,7 +3784,7 @@ def performance_view(profile, diagnostics, zh, evidence_prefix=""):
     t = partial(report_text, zh=zh)
 
     methods = diagnostics["methods"]
-    body = '<section data-timing-decomposition><h2>' + t("Client and server timing: {cases} queries", cases=len(profile['cases'])) + "</h2>"
+    body = '<section data-timing-decomposition><h2>' + t("Client and server timing: {cases} {cases|query|queries}", cases=len(profile['cases'])) + "</h2>"
     rows = []
     for m in profile["methods"]:
         s = methods.get(m["id"])
@@ -3841,7 +3882,7 @@ def performance_view(profile, diagnostics, zh, evidence_prefix=""):
         body += (
             "<p>"
             + t("First upstream results / server completion / additional wait: ")
-            + f"{fmt(specimen['first_results_ms'])} / {fmt(specimen['server_ms'])} / {fmt(specimen['after_first_ms'])} ms</p>"
+            + f"{unit_number(specimen['first_results_ms'], 'ms')} / {unit_number(specimen['server_ms'], 'ms')} / {milliseconds(specimen['after_first_ms'])}</p>"
         )
         maximum = max([a["start"] + a["duration"] for a in specimen["timeline"]] + [1])
         rows = []
@@ -4052,7 +4093,7 @@ def population_summary(profile, selected, content, zh, *, diagnostics=False, rel
     prices = catalog_prices(profile, content)
     roots = [p for p in metric_populations(profile, content) if p.get("benchmark_root")] if independent else []
     heading = report_text("Core results by benchmark", zh)
-    scope = report_text("; ", zh).join(p["label"][lang] + " " + str(len(set(p["case_ids"]) - set(profile.get("factual_quality_exclusions", [])))) + report_text(" queries", zh) for p in roots)
+    scope = report_text("; ", zh).join(p["label"][lang] + " " + report_text("{count} {count|query|queries}", zh, count=len(set(p["case_ids"]) - set(profile.get("factual_quality_exclusions", [])))) for p in roots)
     note = ((scope + report_text(". Benchmarks are reported separately. ", zh)) if scope else "") + (
         report_text("Mean, P50 and P95 cover all requests and retry waits; fees estimate the calls in each population.", zh))
     if prices is not None:
@@ -4142,7 +4183,7 @@ def population_summary(profile, selected, content, zh, *, diagnostics=False, rel
                 html_cells.append('<td>' + label + '</td>' if i == 0 else numeric_cell(label, value, f"population-{i}", directions.get(i, "neutral"), win,
                                   significant=(bool(i == 1 and win and significant_lead) if intervals else None)))
             rendered.append('<tr>' + ''.join(html_cells) + '</tr>')
-        body += '<article data-population="' + esc(population['id']) + '"><h3>' + esc(population['label'][lang]) + f' · {denominator}' + report_text(" queries", zh) + '</h3>'
+        body += '<article data-population="' + esc(population['id']) + '"><h3>' + esc(population['label'][lang]) + ' · ' + report_text("{count} {count|query|queries}", zh, count=denominator) + '</h3>'
         if population.get('description'):
             body += '<p>' + esc(population['description'][lang]) + '</p>'
         headings = [report_text("Queries returning results", zh)]
@@ -4208,7 +4249,7 @@ def dataset_context(profile, content, zh, *, reference_profile=None):
     if exact:
         parts.append(report_text("{exact} original queries have traceable public sources", zh, exact=exact))
     if screenshots:
-        parts.append(report_text("{screenshots} queries were transcribed from user screenshots; their original authors and posts are unconfirmed", zh, screenshots=screenshots))
+        parts.append(report_text("{screenshots} {screenshots|query|queries} {screenshots|was|were} transcribed from user screenshots; their original authors and posts are unconfirmed", zh, screenshots=screenshots))
     note = report_text("; ", zh).join(parts)
     if note:
         note += report_text(". ", zh)
