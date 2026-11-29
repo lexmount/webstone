@@ -358,8 +358,8 @@ def test_receipt_protocol_rejects_unnecessary_agent_work(damage):
     assert bool(receipt_protocol_issues(terminal,script)) == (damage not in (None,'empty_transport_blocks'))
 
 
-@pytest.mark.parametrize('expired', [False, True])
-def test_blocking_api_capture_preserves_complete_response(tmp_path, expired):
+@pytest.mark.parametrize('fault', [None, 'expired', 'status', 'all', 'journal'])
+def test_blocking_api_capture_preserves_complete_response(tmp_path, fault):
     import select
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
@@ -398,13 +398,27 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path, expired):
         incoming='\n'.join([json.dumps(request),'{',json.dumps(invalid_init),
                             json.dumps(repeated),json.dumps(ping)])+'\n'
         preload = tmp_path/'api-clock-control.cjs'
-        preload.write_text('const expired='+json.dumps(expired)+';\n'+r'''
+        preload.write_text('const fault='+json.dumps(fault)+';\n'+r'''
 const fetchOriginal=fetch,now=Date.now,timer=setTimeout;
+const fs=require('node:fs'),write=fs.writeFileSync,append=fs.appendFileSync;
+let diskFailed=false;
+const full=()=>Object.assign(Error('Synthetic disk full'),{code:'ENOSPC'});
+fs.writeFileSync=(file,...args)=>{
+ if(['status','all'].includes(fault)&&String(file).endsWith('/status.json')){
+  diskFailed=true;throw full();
+ }
+ if(fault==='all'&&String(file).endsWith('/error.json'))throw full();
+ return write(file,...args);
+};
+fs.appendFileSync=(file,data,...args)=>{
+ if((fault==='all'&&diskFailed)||(fault==='journal'&&String(data).includes('"event":"receipt_sent"')))throw full();
+ return append(file,data,...args);
+};
 global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
 global.fetch=async(...args)=>{
  const response=await fetchOriginal(...args);
  response.arrayBuffer=()=>{throw Error('Unbounded response buffering');};
- if(expired)Date.now=()=>now()+60000;
+ if(fault==='expired')Date.now=()=>now()+60000;
  return response;
 };
 ''', encoding='utf-8')
@@ -416,6 +430,10 @@ global.fetch=async(...args)=>{
             for _ in range(5):
                 assert select.select([transport.stdout], [], [], 5)[0], 'Missing MCP response'
                 lines.append(transport.stdout.readline())
+            if fault in ('status', 'all', 'journal'):
+                transport.stdin.write((json.dumps({**request,'id':5})+'\n').encode()); transport.stdin.flush()
+                assert select.select([transport.stdout], [], [], 5)[0], 'Missing quarantine response'
+                assert json.loads(transport.stdout.readline())['error']['code'] == -32000
             remaining, stderr = transport.communicate(timeout=5)
             assert transport.returncode == 0 and not remaining and not stderr
         finally:
@@ -430,14 +448,21 @@ global.fetch=async(...args)=>{
         assert json.loads(replies[2]['result']['content'][0]['text']) == {
             'status':'failed','path':str(work/'response.bin')}
         assert json.loads(replies[1]['result']['content'][0]['text']) == {
-            'status':'failed' if expired else 'saved','path':str(work/'response.bin')}
-        if expired:
+            'status':'failed' if fault else 'saved','path':str(work/'response.bin')}
+        if fault == 'expired':
             assert not (work/'response.bin').exists() and not (work/'status.json').exists()
             assert json.loads((work/'error.json').read_text(encoding='utf-8'))['code'] == 'TimeoutError'
         else:
             assert (work/'response.bin').read_bytes() == payload
-            status = json.loads((work/'status.json').read_text(encoding='utf-8'))
-            assert status['bytes'] == len(payload) and status['sha256'] == hashlib.sha256(payload).hexdigest()
+            if fault in ('status', 'all'):
+                assert not (work/'status.json').exists()
+            else:
+                status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+                assert status['bytes'] == len(payload) and status['sha256'] == hashlib.sha256(payload).hexdigest()
+            if fault == 'all':
+                assert not (work/'error.json').exists()
+            elif fault:
+                assert json.loads((work/'error.json').read_text(encoding='utf-8'))['code'] == 'ENOSPC'
         assert requests == [{'extract':{'url':url,'options':{'engine_preference':'auto'}}}]
         assert b'complete body' not in output
     finally:

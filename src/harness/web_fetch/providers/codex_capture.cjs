@@ -445,10 +445,15 @@ async function handle({ method, id, params }, active = contract, work = folder) 
         try {
             event('tool_called');
             fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx' });
-        } catch {
+        } catch (error) {
+            if (error.code !== 'EEXIST') quarantined = true;
             return receipt(id, false, active);
         }
         const controller = new AbortController();
+        const persist = action => {
+            try { return action(); }
+            catch (error) { quarantined = true; throw error; }
+        };
         let requestFinished;
         activeRequests.set(controller, new Promise(resolve => { requestFinished = resolve; }));
         const deadlineTimer = setTimeout(() => controller.abort(
@@ -456,7 +461,7 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             Math.max(1, contract.deadline-Date.now()));
         try {
             const env = parseEnv(fs.readFileSync(envFile, 'utf8'));
-            event('api_started');
+            persist(() => event('api_started'));
             const started = performance.now();
             const response = await fetch((contract.endpoint || 'https://api.lexmount.com') + '/v1/extract', {
                 method: 'POST',
@@ -477,40 +482,44 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             };
             assertActive();
             const temporary = path.join(folder, 'response.bin.partial');
-            const descriptor = fs.openSync(temporary, 'wx');
+            const descriptor = persist(() => fs.openSync(temporary, 'wx'));
             const hash = createHash('sha256');
             let bytes = 0;
             try {
                 for await (const chunk of response.body ?? []) {
                     assertActive();
-                    fs.writeFileSync(descriptor, chunk);
+                    persist(() => fs.writeFileSync(descriptor, chunk));
                     hash.update(chunk);
                     bytes += chunk.length;
                 }
                 assertActive();
-                fs.fsyncSync(descriptor);
-            } finally { fs.closeSync(descriptor); }
+                persist(() => fs.fsyncSync(descriptor));
+            } finally { persist(() => fs.closeSync(descriptor)); }
             assertActive();
-            fs.linkSync(temporary, path.join(folder, 'response.bin'));
-            fs.unlinkSync(temporary);
-            fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
+            persist(() => fs.linkSync(temporary, path.join(folder, 'response.bin')));
+            persist(() => fs.unlinkSync(temporary));
+            persist(() => fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
                 status: response.status, bytes,
                 sha256: hash.digest('hex'),
                 elapsed_ms: performance.now() - started,
                 headers: { 'content-type': response.headers.get('content-type'),
                     'x-request-id': response.headers.get('x-request-id') },
-            }), { flag: 'wx', flush: true });
-            event('api_finished', { status: response.status, bytes,
-                elapsed_ms: performance.now() - started });
-            event('receipt_sent', { status: 'saved' });
+            }), { flag: 'wx', flush: true }));
+            persist(() => event('api_finished', { status: response.status, bytes,
+                elapsed_ms: performance.now() - started }));
+            persist(() => event('receipt_sent', { status: 'saved' }));
             receipt(id, true, active);
         } catch (error) {
             controller.abort();
-            const code = error.cause?.code || error.name;
-            fs.writeFileSync(path.join(folder, 'error.json'), JSON.stringify({
-                code: typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'Error',
-            }));
-            event('receipt_sent', { status: 'failed' });
+            const code = [error.cause?.code, error.code, error.name]
+                .find(value => typeof value === 'string' && /^[A-Za-z0-9_]+$/.test(value)) || 'Error';
+            try {
+                persist(() => fs.writeFileSync(path.join(folder, 'error.json'), JSON.stringify({
+                    code,
+                }), {flag:'wx', flush:true}));
+            } catch { /* The task receipt remains available when disk evidence fails. */ }
+            try { persist(() => event('receipt_sent', {status:'failed'})); }
+            catch { /* A journal failure must not replace the failed capture receipt. */ }
             receipt(id, false, active);
         } finally {
             clearTimeout(deadlineTimer);
