@@ -38,7 +38,14 @@ let stopping = false;
 let quarantined = false;
 function cleanupActiveOwner(owner) {
     const active = activeOwners.get(owner);
-    active.cleanup ??= finishOwner(owner, active.runtime, active.event);
+    active.cleanup ??= (async () => {
+        const complete = await finishOwner(owner, active.runtime, active.event);
+        if (complete) {
+            try { active.sanitize?.(); }
+            catch { quarantined = true; return false; }
+        }
+        return complete;
+    })();
     return active.cleanup;
 }
 async function shutdown(code) {
@@ -122,11 +129,16 @@ async function extractWithCli(id, active = contract, work = folder) {
     if (stopping || quarantined) return receipt(id, false, active);
     const contract = active;
     const folder = work;
-    const event = (name, details = {}) => log(name, details, active);
+    let journalFailed = false;
+    const event = (name, details = {}) => {
+        try { log(name, details, active); return true; }
+        catch { journalFailed = true; quarantined = true; return false; }
+    };
     let stdout, stderr, temporary;
+    let owner, stop, timer;
     let saved = false;
     try {
-        event('tool_called');
+        if (!event('tool_called')) throw new Error('Capture journal unavailable');
         fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true });
         const isMoli = contract.mode === 'moli-cli';
         const runtime = contract.cleanup_runtime;
@@ -135,7 +147,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         }
         // Some OS uptime APIs round to seconds. Use a conservative lower bound
         // so a newly launched child is never mistaken for an older process.
-        const owner = Math.max(1,Math.floor(uptime()*1000)-1000).toString(16).padStart(16,'0')
+        owner = Math.max(1,Math.floor(uptime()*1000)-1000).toString(16).padStart(16,'0')
             + randomUUID().replaceAll('-','').slice(0,16);
         const owners = [process.env.WEBSTONE_PROCESS_OWNER, owner].filter(Boolean).join(',');
         const env = isMoli ? {} : parseEnv(fs.readFileSync(envFile, 'utf8'));
@@ -146,13 +158,22 @@ async function extractWithCli(id, active = contract, work = folder) {
         }
         temporary = contract.answer + '.partial';
         stdout = fs.openSync(temporary, 'wx');
-        stderr = fs.openSync(contract.stderr, 'a');
+        const rawStderr = contract.stderr + '.raw';
+        stderr = fs.openSync(rawStderr, 'wx', 0o600);
         const started = performance.now();
-        event('client_launch');
+        if (!event('client_launch')) throw new Error('Capture journal unavailable');
         // Retain ownership before launching so forced-termination cleanup can
         // recover it from the private event journal independently of this PID.
-        event('ownership_assigned', {owner});
-        activeOwners.set(owner, {runtime, event});
+        if (!event('ownership_assigned', {owner})) throw new Error('Capture journal unavailable');
+        const sanitize = () => {
+            fs.fsyncSync(stderr);
+            let diagnostics = fs.readFileSync(rawStderr);
+            if (!isMoli) diagnostics = diagnostics.toString('utf8')
+                .replaceAll(LEXMOUNT_API_KEY, '[redacted]')
+                .replaceAll(LEXMOUNT_PROJECT_ID, '[redacted]');
+            fs.writeFileSync(contract.stderr, diagnostics, {flag:'wx', mode:0o600, flush:true});
+        };
+        activeOwners.set(owner, {runtime, event, sanitize});
         const args = isMoli ? ['fetch', '--dump', 'markdown', '--log-level', 'debug', contract.url]
             : ['extract', '--url', contract.url];
         const localEnvironment = Object.fromEntries([
@@ -173,8 +194,8 @@ async function extractWithCli(id, active = contract, work = folder) {
             stdio: ['ignore', stdout, stderr],
             detached: true,
         });
-        const stop = () => {
-            if (!child.pid) return false;
+        stop = () => {
+            if (!child.pid || child.exitCode !== null || child.signalCode !== null) return false;
             try {
                 process.kill(-child.pid, 'SIGKILL');
                 event('client_stopped', { process_group: child.pid });
@@ -184,15 +205,18 @@ async function extractWithCli(id, active = contract, work = folder) {
                 return error.code !== 'ESRCH';
             }
         };
-        const timer = setTimeout(stop, Math.max(0, contract.deadline - Date.now()));
+        timer = setTimeout(stop, Math.max(0, contract.deadline - Date.now()));
         process.once('exit', stop);
         const exit = await new Promise(resolve => {
             child.on('error', error => resolve({ error: error.code }));
             child.on('close', (code, signal) => resolve({ code, signal }));
-            child.on('spawn', () => event('client_started', { process_group: child.pid }));
+            child.on('spawn', () => {
+                if (!event('client_started', {process_group:child.pid})) {
+                    void cleanupActiveOwner(owner).then(() => resolve({error:'JournalWriteError'}));
+                }
+            });
         });
         clearTimeout(timer);
-        stop();
         exit.cleanup_complete = await cleanupActiveOwner(owner);
         event('group_cleanup_finished', { process_group: child.pid, complete: exit.cleanup_complete });
         if (!exit.cleanup_complete) {
@@ -200,14 +224,8 @@ async function extractWithCli(id, active = contract, work = folder) {
             throw new Error('Process group cleanup incomplete');
         }
         activeOwners.delete(owner);
-        if (stopping) throw new Error('Transport was interrupted');
+        if (stopping || journalFailed) throw new Error('Transport was interrupted');
         process.removeListener('exit', stop);
-        if (!isMoli) {
-            const diagnostics = fs.readFileSync(contract.stderr, 'utf8')
-                .replaceAll(LEXMOUNT_API_KEY, '[redacted]')
-                .replaceAll(LEXMOUNT_PROJECT_ID, '[redacted]');
-            fs.writeFileSync(contract.stderr, diagnostics, { flush: true });
-        }
         const output = fs.readFileSync(temporary);
         event('client_finished', { ...exit, elapsed_ms: performance.now() - started });
         if (exit.code === 0 || isMoli || standalone) {
@@ -219,15 +237,22 @@ async function extractWithCli(id, active = contract, work = folder) {
                 sha256: createHash('sha256').update(output).digest('hex'),
                 engine: engine && engine[1] !== '-' ? engine[1] : null,
             });
-            saved = exit.code === 0 && exit.cleanup_complete;
             if (isMoli || standalone) fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
                 ...exit, bytes: output.length, elapsed_ms: performance.now() - started,
                 sha256: createHash('sha256').update(output).digest('hex'),
             }), { flag: 'wx', flush: true });
+            saved = exit.code === 0 && exit.cleanup_complete && !journalFailed;
         }
     } catch (error) {
+        saved = false;
         event('tool_error', { code: error.code ?? error.name });
     } finally {
+        if (timer !== undefined) clearTimeout(timer);
+        if (owner && activeOwners.has(owner)) {
+            if (await cleanupActiveOwner(owner)) activeOwners.delete(owner);
+            else quarantined = true;
+        }
+        if (stop) process.removeListener('exit', stop);
         if (stdout !== undefined) fs.closeSync(stdout);
         if (stderr !== undefined) fs.closeSync(stderr);
         event('receipt_sent', { status: saved ? 'saved' : 'failed' });

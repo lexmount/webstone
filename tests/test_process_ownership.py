@@ -60,12 +60,11 @@ def test_nested_launch_retains_both_owners():
 def test_linux_ignores_only_proven_older_unreadable_processes(monkeypatch, older):
     import os
     from pathlib import Path
-    from types import SimpleNamespace
 
     owner, _ = owned_environment({})
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
-    monkeypatch.setattr('harness.process_ownership.subprocess.run', lambda *a, **kw:
-                        SimpleNamespace(stdout=f'27 {os.getuid()} S\n'.encode()))
+    monkeypatch.setattr('harness.process_ownership._process_listing', lambda:
+                        (f'27 {os.getuid()} S\n'.encode(), 99))
     def read_bytes(path):
         if path.name == 'stat':
             start = '0' if older else str(10**18)
@@ -80,8 +79,8 @@ def test_linux_signals_only_a_pinned_revalidated_owner(monkeypatch, replacement)
     import os
     import signal
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
-    populations = iter([{27}, set() if replacement else {27}, set()])
-    monkeypatch.setattr('harness.process_ownership.owned_processes', lambda _: next(populations))
+    populations = iter([{27}, set() if replacement else {27}, set(), set()])
+    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _: (next(populations), True))
     monkeypatch.setattr(os, 'pidfd_open', lambda pid: 73, raising=False)
     signals, closed = [], []
     monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signals.append((fd, sig)), raising=False)
@@ -95,8 +94,36 @@ def test_linux_signals_only_a_pinned_revalidated_owner(monkeypatch, replacement)
 def test_darwin_rejects_a_replaced_process_identity(monkeypatch):
     import os
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'darwin')
-    populations, identities = iter([{27}, {27}, set()]), iter([1, 2])
-    monkeypatch.setattr('harness.process_ownership.owned_processes', lambda _: next(populations))
+    populations, identities = iter([{27}, {27}, set(), set()]), iter([1, 2])
+    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _: (next(populations), True))
     monkeypatch.setattr('harness.process_ownership._darwin_identity', lambda _: next(identities))
     monkeypatch.setattr(os, 'kill', lambda *a: pytest.fail('Replaced process was signaled'))
     assert terminate_process_owner('owner')
+
+
+def test_linux_rescans_a_parent_that_forks_and_disappears_after_enumeration(monkeypatch):
+    import os
+    import signal
+    from pathlib import Path
+    from harness.process_ownership import OWNER_VARIABLE
+
+    owner, _ = owned_environment({})
+    monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
+    populations = iter([27, 28, 28, None, None])
+    def listing():
+        pid = next(populations)
+        return (f'{pid} {os.getuid()} S\n'.encode() if pid else b'', 99)
+    monkeypatch.setattr('harness.process_ownership._process_listing', listing)
+    def read_bytes(path):
+        if path.parent.name == '27':
+            raise FileNotFoundError('Parent exited after spawning child 28')
+        if path.name == 'stat':
+            return b'28 (worker) ' + ('S '+'0 '*18+str(10**18)).encode()
+        return f'{OWNER_VARIABLE}={owner}\0'.encode()
+    monkeypatch.setattr(Path, 'read_bytes', read_bytes)
+    monkeypatch.setattr(os, 'pidfd_open', lambda pid: pid, raising=False)
+    signaled = []
+    monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signaled.append(fd), raising=False)
+    monkeypatch.setattr(os, 'close', lambda _: None)
+    assert terminate_process_owner(owner)
+    assert signaled == [28]

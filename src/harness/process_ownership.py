@@ -30,7 +30,25 @@ def owned_environment(environment=None):
     return owner, environment
 
 
+def _process_listing():
+    process = subprocess.Popen(['ps', '-axo', 'pid=,uid=,stat='],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        output, _ = process.communicate(timeout=1)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    if process.returncode:
+        raise OSError('Cannot enumerate processes')
+    return output, process.pid
+
+
 def owned_processes(owner):
+    return process_snapshot(owner)[0]
+
+
+def process_snapshot(owner):
     if not re.fullmatch('[a-f0-9]{32}', owner):
         raise ValueError('Invalid process owner')
     prefix = f'{OWNER_VARIABLE}='.encode()
@@ -50,7 +68,7 @@ def owned_processes(owner):
                 found.add(int(parts[0]))
         if os.getpid() in found:
             raise OSError('Refusing to stop the cleanup owner')
-        return found
+        return found, True
     if sys.platform != 'linux':
         raise OSError('Unsupported process ownership inspection')
     # A process born before the marker was created cannot have inherited it.
@@ -61,13 +79,13 @@ def owned_processes(owner):
     if not 0 < birth_ms <= time.clock_gettime(clock) * 1000 + 1000:
         raise ValueError('Unverifiable process owner birth')
     earliest_tick = int(birth_ms * os.sysconf('SC_CLK_TCK') / 1000) - 1
-    listing = subprocess.run(['ps', '-axo', 'pid=,uid=,stat='],
-                             capture_output=True, check=True, timeout=1)
+    listing, inspector = _process_listing()
     found = set()
-    for line in listing.stdout.splitlines():
+    complete = True
+    for line in listing.splitlines():
         pid, uid, state = line.split()
         pid = int(pid)
-        if int(uid) != os.getuid() or state.startswith(b'Z'):
+        if pid == inspector or int(uid) != os.getuid() or state.startswith(b'Z'):
             continue
         try:
             stat = Path(f'/proc/{pid}/stat').read_bytes().rsplit(b')', 1)[1].split()
@@ -79,21 +97,24 @@ def owned_processes(owner):
             matched = any(value.startswith(prefix) and marker in value[len(prefix):].split(b',')
                           for value in environment)
         except (FileNotFoundError, ProcessLookupError):
+            complete = False
             continue
         if matched:
             if pid == os.getpid():
                 raise OSError('Refusing to stop the cleanup owner')
             found.add(pid)
-    return found
+    return found, complete
 
 
 def terminate_process_owner(owner, *, timeout=2):
     """Stop every marked process; observation failures never prove completion."""
     deadline = time.monotonic() + timeout
+    empty_observations = 0
     try:
         while True:
-            remaining = owned_processes(owner)
-            if not remaining:
+            remaining, complete = process_snapshot(owner)
+            empty_observations = empty_observations + 1 if not remaining and complete else 0
+            if empty_observations >= 2:
                 return True
             for pid in remaining:
                 try:

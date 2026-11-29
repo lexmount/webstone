@@ -478,6 +478,84 @@ process.stdout.write('body');
         transport.communicate(timeout=5)
 
 
+@pytest.mark.parametrize('damage', ['journal', 'status', 'cleanup', 'shutdown'])
+def test_cli_failures_never_report_saved_or_expose_raw_diagnostics(tmp_path, damage):
+    import os
+    import signal
+    import stat
+    import sys
+    from harness.process_ownership import owned_processes, terminate_process_owner
+
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n'+r'''
+process.stderr.write(process.env.LEXMOUNT_API_KEY+' '+process.env.LEXMOUNT_PROJECT_ID);
+process.stdout.write('saved body');
+'''+('setInterval(()=>{},1000);\n' if damage=='shutdown' else ''),encoding='utf-8')
+    binary.chmod(0o700)
+    runtime = cleanup_runtime()
+    if damage == 'cleanup':
+        helper = tmp_path/'cleanup.py'
+        helper.write_text('print(\'{"complete":false}\')\n',encoding='utf-8')
+        runtime.update(source=str(helper),sha256=hashlib.sha256(helper.read_bytes()).hexdigest(),python=sys.executable)
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='lexmount-cli',
+        url='https://example.test/',executable=str(binary),cleanup_runtime=runtime,
+        binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),deadline=int((time.time()+10)*1000),
+        answer=str(tmp_path/'answer.md'),stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))),encoding='utf-8')
+    env = tmp_path/'synthetic.env'
+    env.write_text('LEXMOUNT_API_KEY=synthetic-key\nLEXMOUNT_PROJECT_ID=synthetic-project\n',encoding='utf-8')
+    if damage == 'status':
+        (tmp_path/'status.json').write_bytes(b'original status')
+    command = [node]
+    if damage == 'journal':
+        preload = tmp_path/'preload.cjs'
+        preload.write_text(r'''
+const fs=require('node:fs'),append=fs.appendFileSync;
+fs.appendFileSync=(file,data,...args)=>{
+ if(String(data).includes('"event":"client_started"'))throw Object.assign(Error('disk full'),{code:'ENOSPC'});
+ return append(file,data,...args);
+};
+''',encoding='utf-8')
+        command += ['--require',str(preload)]
+    command += [str(BRIDGE),str(tmp_path),str(env),'--invoke-url','https://example.test/']
+    if damage == 'shutdown':
+        transport = subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        try:
+            deadline = time.monotonic()+5
+            raw = tmp_path/'debug.log.raw'
+            while not raw.exists() or b'synthetic-key' not in raw.read_bytes():
+                assert time.monotonic()<deadline
+                time.sleep(.01)
+            os.kill(transport.pid,signal.SIGTERM)
+            out, err = transport.communicate(timeout=8)
+            result = subprocess.CompletedProcess(command,transport.returncode,out,err)
+        finally:
+            if transport.poll() is None:
+                transport.kill()
+            transport.communicate(timeout=5)
+    else:
+        result = subprocess.run(command,capture_output=True,check=True,timeout=10)
+    assert not result.stdout or json.loads(result.stdout)['status']=='failed'
+    assert b'synthetic-key' not in result.stdout+result.stderr
+    events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+    owner = next(row['owner'] for row in events if row['event']=='ownership_assigned')
+    try:
+        assert not owned_processes(owner)
+        if damage == 'cleanup':
+            assert not (tmp_path/'debug.log').exists()
+            raw = tmp_path/'debug.log.raw'
+            assert b'synthetic-key' in raw.read_bytes()
+            assert stat.S_IMODE(raw.stat().st_mode)==0o600
+        else:
+            assert b'synthetic-key' not in (tmp_path/'debug.log').read_bytes()
+        if damage == 'status':
+            assert (tmp_path/'status.json').read_bytes()==b'original status'
+    finally:
+        terminate_process_owner(owner)
+
+
 def test_transport_reports_handler_rejection_without_exiting(tmp_path):
     node=shutil.which('node')
     if not node:

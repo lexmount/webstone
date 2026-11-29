@@ -6,7 +6,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -152,12 +151,6 @@ class CodexProvider(Provider):
         if self.process is not None:
             if terminate_owned_process_tree(self.process):
                 return
-            try:
-                os.killpg(self.process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except PermissionError as error:
-                return type(error).__name__
             return "ProcessCleanupError"
 
     @property

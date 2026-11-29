@@ -358,3 +358,17 @@ def test_pipe_read_exception_always_cleans_or_quarantines(tmp_path, monkeypatch,
         if provider.process.poll() is None:
             provider.process.kill()
         provider.process.wait(timeout=5)
+
+
+def test_cancel_never_falls_back_to_an_unverified_group(monkeypatch):
+    import os
+    from harness.web_fetch.providers.codex import CodexProvider
+
+    provider = CodexProvider('synthetic', {'mode':'single'})
+    provider.process = SimpleNamespace(pid=42)
+    monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda _: False)
+    monkeypatch.setattr(os, 'killpg', lambda *a: pytest.fail('Unverified process-group signal'))
+    try:
+        assert provider.cancel()=='ProcessCleanupError'
+    finally:
+        provider.work.cleanup()
