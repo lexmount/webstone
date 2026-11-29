@@ -6,6 +6,61 @@ const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { uptime } = require('node:os');
 
+function* fileChunks(file) {
+    const descriptor = fs.openSync(file, 'r');
+    const buffer = Buffer.alloc(64 * 1024);
+    try {
+        let count;
+        while ((count = fs.readSync(descriptor, buffer, 0, buffer.length, null))) {
+            yield buffer.subarray(0, count);
+        }
+    } finally { fs.closeSync(descriptor); }
+}
+
+function summarizeFile(file) {
+    const hash = createHash('sha256');
+    let bytes = 0, prefix = Buffer.alloc(0);
+    for (const chunk of fileChunks(file)) {
+        hash.update(chunk);
+        bytes += chunk.length;
+        if (prefix.length < 8192) prefix = Buffer.concat([prefix, chunk.subarray(0, 8192-prefix.length)]);
+    }
+    return {bytes, sha256:hash.digest('hex'), prefix};
+}
+
+function sanitizeFile(source, target, values) {
+    const secrets = values.map(value => Buffer.from(value)).sort((a,b) => b.length-a.length);
+    const overlap = Math.max(1, ...secrets.map(value => value.length))-1;
+    const descriptor = fs.openSync(target, 'wx', 0o600);
+    let carry = Buffer.alloc(0);
+    const consume = (chunk, final) => {
+        const data = Buffer.concat([carry, chunk]);
+        const limit = final ? data.length : Math.max(0, data.length-overlap);
+        let cursor = 0;
+        while (cursor < limit) {
+            let found = -1, secret;
+            for (const value of secrets) {
+                const index = data.indexOf(value, cursor);
+                if (index >= 0 && (found < 0 || index < found)) { found = index; secret = value; }
+            }
+            if (found < 0 || found >= limit) {
+                fs.writeFileSync(descriptor, data.subarray(cursor, limit));
+                cursor = limit;
+            } else {
+                fs.writeFileSync(descriptor, data.subarray(cursor, found));
+                fs.writeFileSync(descriptor, '[redacted]');
+                cursor = found+secret.length;
+            }
+        }
+        carry = data.subarray(cursor);
+    };
+    try {
+        for (const chunk of fileChunks(source)) consume(chunk, false);
+        consume(Buffer.alloc(0), true);
+        fs.fsyncSync(descriptor);
+    } finally { fs.closeSync(descriptor); }
+}
+
 const [launchFolder, environmentOrMode, invocationOrUrl, assignedUrl] = process.argv.slice(2);
 const localStandalone = environmentOrMode === '--moli-url';
 const envFile = localStandalone ? null : environmentOrMode;
@@ -184,11 +239,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         if (!event('ownership_assigned', {owner})) throw new Error('Capture journal unavailable');
         const sanitize = () => {
             fs.fsyncSync(stderr);
-            let diagnostics = fs.readFileSync(rawStderr);
-            if (!isMoli) diagnostics = diagnostics.toString('utf8')
-                .replaceAll(LEXMOUNT_API_KEY, '[redacted]')
-                .replaceAll(LEXMOUNT_PROJECT_ID, '[redacted]');
-            fs.writeFileSync(contract.stderr, diagnostics, {flag:'wx', mode:0o600, flush:true});
+            sanitizeFile(rawStderr, contract.stderr, isMoli ? [] : [LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID]);
             // Only confirmed cleanup can reach here. Keep the private 0600
             // spool for recovery if cleanup or sanitized persistence fails.
             fs.unlinkSync(rawStderr);
@@ -240,20 +291,20 @@ async function extractWithCli(id, active = contract, work = folder) {
         }
         activeOwners.delete(owner);
         if (stopping || journalFailed) throw new Error('Transport was interrupted');
-        const output = fs.readFileSync(temporary);
+        const output = summarizeFile(temporary);
         event('client_finished', { ...exit, elapsed_ms: performance.now() - started });
         if (exit.code === 0 || isMoli || standalone) {
             fs.fsyncSync(stdout);
             fs.renameSync(temporary, contract.answer);
-            const engine = output.toString('utf8', 0, 8192).match(/^- \*\*Engine:\*\* ([\w-]+)$/m);
+            const engine = output.prefix.toString('utf8').match(/^- \*\*Engine:\*\* ([\w-]+)$/m);
             event('answer_saved', {
-                bytes: output.length,
-                sha256: createHash('sha256').update(output).digest('hex'),
+                bytes: output.bytes,
+                sha256: output.sha256,
                 engine: engine && engine[1] !== '-' ? engine[1] : null,
             });
             if (isMoli || standalone) fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
-                ...exit, bytes: output.length, elapsed_ms: performance.now() - started,
-                sha256: createHash('sha256').update(output).digest('hex'),
+                ...exit, bytes: output.bytes, elapsed_ms: performance.now() - started,
+                sha256: output.sha256,
             }), { flag: 'wx', flush: true });
             saved = exit.code === 0 && exit.cleanup_complete && !journalFailed;
         }
@@ -420,21 +471,41 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                 }),
                 signal: controller.signal,
             });
-            const bytes = Buffer.from(await response.arrayBuffer());
-            if (stopping || controller.signal.aborted) throw new DOMException('Capture disconnected', 'AbortError');
-            fs.writeFileSync(path.join(folder, 'response.bin'), bytes, { flag: 'wx', flush: true });
+            const assertActive = () => {
+                if (Date.now() >= contract.deadline) throw new DOMException('Capture deadline reached', 'TimeoutError');
+                if (stopping || controller.signal.aborted) throw new DOMException('Capture disconnected', 'AbortError');
+            };
+            assertActive();
+            const temporary = path.join(folder, 'response.bin.partial');
+            const descriptor = fs.openSync(temporary, 'wx');
+            const hash = createHash('sha256');
+            let bytes = 0;
+            try {
+                for await (const chunk of response.body ?? []) {
+                    assertActive();
+                    fs.writeFileSync(descriptor, chunk);
+                    hash.update(chunk);
+                    bytes += chunk.length;
+                }
+                assertActive();
+                fs.fsyncSync(descriptor);
+            } finally { fs.closeSync(descriptor); }
+            assertActive();
+            fs.linkSync(temporary, path.join(folder, 'response.bin'));
+            fs.unlinkSync(temporary);
             fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
-                status: response.status, bytes: bytes.length,
-                sha256: createHash('sha256').update(bytes).digest('hex'),
+                status: response.status, bytes,
+                sha256: hash.digest('hex'),
                 elapsed_ms: performance.now() - started,
                 headers: { 'content-type': response.headers.get('content-type'),
                     'x-request-id': response.headers.get('x-request-id') },
             }), { flag: 'wx', flush: true });
-            event('api_finished', { status: response.status, bytes: bytes.length,
+            event('api_finished', { status: response.status, bytes,
                 elapsed_ms: performance.now() - started });
             event('receipt_sent', { status: 'saved' });
             receipt(id, true, active);
         } catch (error) {
+            controller.abort();
             const code = error.cause?.code || error.name;
             fs.writeFileSync(path.join(folder, 'error.json'), JSON.stringify({
                 code: typeof code === 'string' && /^[A-Za-z0-9_]+$/.test(code) ? code : 'Error',

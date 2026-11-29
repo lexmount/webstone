@@ -145,7 +145,15 @@ process.exitCode=process.argv.at(-1).endsWith('/failure')?1:0;
         'deadline': int((time.time() + 20) * 1000), 'answer': str(answer),
         'stderr': str(tmp_path / 'debug.log'), 'events': str(tmp_path / 'events.jsonl'),
     }), encoding='utf-8')
-    command = [node, str(BRIDGE), str(tmp_path), '--moli-url', url]
+    preload = tmp_path/'bounded-read-control.cjs'
+    preload.write_text(r'''
+const fs=require('node:fs'),read=fs.readFileSync;
+fs.readFileSync=(file,...args)=>{
+ if(String(file).endsWith('.partial')||String(file).endsWith('.raw'))throw Error('Unbounded artifact read');
+ return read(file,...args);
+};
+''', encoding='utf-8')
+    command = [node, '--require', str(preload), str(BRIDGE), str(tmp_path), '--moli-url', url]
     result = subprocess.run(command, capture_output=True, check=True, timeout=10)
     assert result.stderr == b''
     assert json.loads(result.stdout) == {'status': 'failed' if failure else 'saved', 'path': str(answer)}
@@ -350,19 +358,25 @@ def test_receipt_protocol_rejects_unnecessary_agent_work(damage):
     assert bool(receipt_protocol_issues(terminal,script)) == (damage not in (None,'empty_transport_blocks'))
 
 
-def test_blocking_api_capture_preserves_complete_response(tmp_path):
+@pytest.mark.parametrize('expired', [False, True])
+def test_blocking_api_capture_preserves_complete_response(tmp_path, expired):
     import select
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
     node = shutil.which('node')
     if not node:
         pytest.skip('Node.js is required')
-    payload = b'{"body":"complete body","links":["https://example.test/detail"]}'
+    payload = json.dumps({'body':'complete body '*100000,
+                          'links':['https://example.test/detail']}).encode()
     requests = []
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            self.send_response(200); self.end_headers(); self.wfile.write(payload)
+            self.send_response(200); self.end_headers()
+            try:
+                self.wfile.write(payload)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         def log_message(self, *args):
             pass
     server = ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -383,7 +397,18 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
         ping={'jsonrpc':'2.0','id':4,'method':'ping'}
         incoming='\n'.join([json.dumps(request),'{',json.dumps(invalid_init),
                             json.dumps(repeated),json.dumps(ping)])+'\n'
-        transport = subprocess.Popen([node,str(BRIDGE),str(work),str(env)],
+        preload = tmp_path/'api-clock-control.cjs'
+        preload.write_text('const expired='+json.dumps(expired)+';\n'+r'''
+const fetchOriginal=fetch,now=Date.now,timer=setTimeout;
+global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
+global.fetch=async(...args)=>{
+ const response=await fetchOriginal(...args);
+ response.arrayBuffer=()=>{throw Error('Unbounded response buffering');};
+ if(expired)Date.now=()=>now()+60000;
+ return response;
+};
+''', encoding='utf-8')
+        transport = subprocess.Popen([node,'--require',str(preload),str(BRIDGE),str(work),str(env)],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
         try:
             transport.stdin.write(incoming.encode()); transport.stdin.flush()
@@ -405,8 +430,14 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
         assert json.loads(replies[2]['result']['content'][0]['text']) == {
             'status':'failed','path':str(work/'response.bin')}
         assert json.loads(replies[1]['result']['content'][0]['text']) == {
-            'status':'saved','path':str(work/'response.bin')}
-        assert (work/'response.bin').read_bytes() == payload
+            'status':'failed' if expired else 'saved','path':str(work/'response.bin')}
+        if expired:
+            assert not (work/'response.bin').exists() and not (work/'status.json').exists()
+            assert json.loads((work/'error.json').read_text(encoding='utf-8'))['code'] == 'TimeoutError'
+        else:
+            assert (work/'response.bin').read_bytes() == payload
+            status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+            assert status['bytes'] == len(payload) and status['sha256'] == hashlib.sha256(payload).hexdigest()
         assert requests == [{'extract':{'url':url,'options':{'engine_preference':'auto'}}}]
         assert b'complete body' not in output
     finally:
@@ -678,7 +709,7 @@ def test_cli_failures_never_report_saved_or_expose_raw_diagnostics(tmp_path, dam
     if not node:
         pytest.skip('Node.js is required')
     binary = tmp_path/'synthetic-product'
-    binary.write_text(f'#!{node}\n'+r'''
+    binary.write_text(f'#!{node}\n'+('process.stderr.write("x".repeat(65530));\n' if damage is None else '')+r'''
 process.stderr.write(process.env.LEXMOUNT_API_KEY+' '+process.env.LEXMOUNT_PROJECT_ID);
 process.stdout.write('saved body');
 '''+('setInterval(()=>{},1000);\n' if damage=='shutdown' else ''),encoding='utf-8')
@@ -741,6 +772,9 @@ fs.appendFileSync=(file,data,...args)=>{
             assert stat.S_IMODE(raw.stat().st_mode)==0o600
         else:
             assert b'synthetic-key' not in (tmp_path/'debug.log').read_bytes()
+            assert b'synthetic-project' not in (tmp_path/'debug.log').read_bytes()
+            if damage is None:
+                assert (tmp_path/'debug.log').read_bytes() == b'x'*65530+b'[redacted] [redacted]'
             assert not (tmp_path/'debug.log.raw').exists()
         if damage == 'status':
             assert (tmp_path/'status.json').read_bytes()==b'original status'
