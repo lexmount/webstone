@@ -150,7 +150,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         catch { journalFailed = true; quarantined = true; return false; }
     };
     let stdout, stderr, temporary;
-    let owner, stop, timer;
+    let owner, timer;
     let saved = false;
     try {
         if (!event('tool_called')) throw new Error('Capture journal unavailable');
@@ -189,6 +189,9 @@ async function extractWithCli(id, active = contract, work = folder) {
                 .replaceAll(LEXMOUNT_API_KEY, '[redacted]')
                 .replaceAll(LEXMOUNT_PROJECT_ID, '[redacted]');
             fs.writeFileSync(contract.stderr, diagnostics, {flag:'wx', mode:0o600, flush:true});
+            // Only confirmed cleanup can reach here. Keep the private 0600
+            // spool for recovery if cleanup or sanitized persistence fails.
+            fs.unlinkSync(rawStderr);
         };
         activeOwners.set(owner, {runtime, event, sanitize});
         const args = isMoli ? ['fetch', '--dump', 'markdown', '--log-level', 'debug', contract.url]
@@ -211,20 +214,10 @@ async function extractWithCli(id, active = contract, work = folder) {
             stdio: ['ignore', stdout, stderr],
             detached: true,
         });
-        stop = () => {
-            if (!child.pid || child.exitCode !== null || child.signalCode !== null) return false;
-            try {
-                process.kill(-child.pid, 'SIGKILL');
-                event('client_stopped', { process_group: child.pid });
-                return true;
-            } catch (error) {
-                if (error.code !== 'ESRCH') event('cleanup_error', { code: error.code });
-                return error.code !== 'ESRCH';
-            }
-        };
-        timer = setTimeout(stop, Math.max(0, contract.deadline - Date.now()));
-        process.once('exit', stop);
         const exit = await new Promise(resolve => {
+            timer = setTimeout(() => {
+                void cleanupActiveOwner(owner).then(() => resolve({error:'DeadlineExceeded'}));
+            }, Math.max(0, contract.deadline - Date.now()));
             child.on('error', error => resolve({ error: error.code }));
             child.on('close', (code, signal) => resolve({ code, signal }));
             child.on('spawn', () => {
@@ -242,7 +235,6 @@ async function extractWithCli(id, active = contract, work = folder) {
         }
         activeOwners.delete(owner);
         if (stopping || journalFailed) throw new Error('Transport was interrupted');
-        process.removeListener('exit', stop);
         const output = fs.readFileSync(temporary);
         event('client_finished', { ...exit, elapsed_ms: performance.now() - started });
         if (exit.code === 0 || isMoli || standalone) {
@@ -269,7 +261,6 @@ async function extractWithCli(id, active = contract, work = folder) {
             if (await cleanupActiveOwner(owner)) activeOwners.delete(owner);
             else quarantined = true;
         }
-        if (stop) process.removeListener('exit', stop);
         if (stdout !== undefined) fs.closeSync(stdout);
         if (stderr !== undefined) fs.closeSync(stderr);
         if (!event('receipt_sent', { status: saved ? 'saved' : 'failed' })) saved = false;

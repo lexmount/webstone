@@ -189,6 +189,10 @@ setTimeout(()=>{process.stdout.write('# retained body\\n[link](https://example.t
         env = tmp_path/'synthetic.env'
         env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding="utf-8")
         command = [node,str(BRIDGE),str(work),str(env),'--invoke-url',url]
+    if expired:
+        preload = tmp_path/'reject-unpinned-signals.cjs'
+        preload.write_text("process.kill=()=>{throw Error('Unpinned numeric signal');};\n", encoding='utf-8')
+        command[1:1] = ['--require', str(preload)]
     result = subprocess.run(command,capture_output=True,timeout=15,check=True)
     assert result.stderr == b''
     assert json.loads(result.stdout) == {'status':'failed' if expired else 'saved','path':str(answer)}
@@ -554,7 +558,7 @@ process.stdout.write('body');
         transport.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('damage', ['journal', 'final_journal', 'status', 'cleanup', 'shutdown'])
+@pytest.mark.parametrize('damage', [None, 'journal', 'final_journal', 'status', 'cleanup', 'shutdown'])
 def test_cli_failures_never_report_saved_or_expose_raw_diagnostics(tmp_path, damage):
     import os
     import signal
@@ -614,7 +618,10 @@ fs.appendFileSync=(file,data,...args)=>{
             transport.communicate(timeout=5)
     else:
         result = subprocess.run(command,capture_output=True,check=True,timeout=10)
-    assert not result.stdout or json.loads(result.stdout)['status']=='failed'
+    if damage is None:
+        assert json.loads(result.stdout)['status']=='saved'
+    else:
+        assert not result.stdout or json.loads(result.stdout)['status']=='failed'
     assert b'synthetic-key' not in result.stdout+result.stderr
     events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
     owner = next(row['owner'] for row in events if row['event']=='ownership_assigned')
@@ -626,6 +633,7 @@ fs.appendFileSync=(file,data,...args)=>{
             assert stat.S_IMODE(raw.stat().st_mode)==0o600
         else:
             assert b'synthetic-key' not in (tmp_path/'debug.log').read_bytes()
+            assert not (tmp_path/'debug.log.raw').exists()
         if damage == 'status':
             assert (tmp_path/'status.json').read_bytes()==b'original status'
             assert any(row['event']=='tool_error' and row.get('code')=='EEXIST' for row in events)
