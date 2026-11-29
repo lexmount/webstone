@@ -216,7 +216,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         });
         const exit = await new Promise(resolve => {
             timer = setTimeout(() => {
-                void cleanupActiveOwner(owner).then(() => resolve({error:'DeadlineExceeded'}));
+                resolve({code:null, error:'DeadlineExceeded'});
             }, Math.max(0, contract.deadline - Date.now()));
             child.on('error', error => resolve({ error: error.code }));
             child.on('close', (code, signal) => resolve({ code, signal }));

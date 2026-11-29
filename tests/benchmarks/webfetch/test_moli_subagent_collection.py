@@ -204,7 +204,68 @@ setTimeout(()=>{process.stdout.write('# retained body\\n[link](https://example.t
         assert '[link](https://example.test/)' in answer.read_text(encoding="utf-8")
         assert 'retained body' not in result.stdout.decode()
     else:
-        assert json.loads((work/'status.json').read_text(encoding="utf-8"))['signal'] == 'SIGKILL'
+        status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+        assert status['error'] == 'DeadlineExceeded' and status['code'] is None
+
+
+@pytest.mark.parametrize('product', ['moli', 'lexmount'])
+def test_deadline_wins_over_a_zero_exit_during_cleanup(tmp_path, product):
+    import sys
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n'+r'''
+const fs=require('node:fs');
+fs.writeFileSync(__dirname+'/pid',String(process.pid));
+process.on('exit',code=>fs.writeFileSync(__dirname+'/exit-code',String(code)));
+process.stdout.write('retained body');
+setInterval(()=>{if(fs.existsSync(__dirname+'/release'))process.exit(0);},10);
+''', encoding='utf-8')
+    binary.chmod(0o700)
+    helper = tmp_path/'cleanup.py'
+    helper.write_text('''import json,time,psutil
+from pathlib import Path
+root=Path(__file__).parent
+process=psutil.Process(int((root/'pid').read_text()))
+(root/'release').touch()
+deadline=time.monotonic()+2
+while time.monotonic()<deadline:
+    if not process.is_running() or process.status()==psutil.STATUS_ZOMBIE:break
+    time.sleep(.01)
+else:raise RuntimeError('Synthetic child did not stop')
+print(json.dumps({'complete':True}))
+''', encoding='utf-8')
+    runtime = cleanup_runtime()
+    runtime.update(source=str(helper), sha256=hashlib.sha256(helper.read_bytes()).hexdigest(), python=sys.executable)
+    url = 'https://example.test/'
+    answer = tmp_path/'answer.md'
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode=product+'-cli', url=url,
+        executable=str(binary), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        cleanup_runtime=runtime, deadline=int((time.time()+1)*1000), answer=str(answer),
+        stderr=str(tmp_path/'debug.log'), events=str(tmp_path/'events.jsonl'))), encoding='utf-8')
+    if product == 'moli':
+        command = [node, str(BRIDGE), str(tmp_path), '--moli-url', url]
+    else:
+        env = tmp_path/'synthetic.env'
+        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
+        command = [node, str(BRIDGE), str(tmp_path), str(env), '--invoke-url', url]
+    try:
+        result = subprocess.run(command, capture_output=True, check=True, timeout=5)
+        assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
+        assert (tmp_path/'exit-code').read_text() == '0'
+        status = json.loads((tmp_path/'status.json').read_text())
+        assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+        assert status['cleanup_complete'] and answer.read_text() == 'retained body'
+    finally:
+        import psutil
+        if (tmp_path/'pid').exists():
+            try:
+                process = psutil.Process(int((tmp_path/'pid').read_text()))
+                if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
+                    process.kill(); process.wait(timeout=3)
+            except psutil.NoSuchProcess:
+                pass
 
 
 @pytest.mark.parametrize('damage', [None,'empty_transport_blocks','extra_wait','extra_message_tool','body_returned',
