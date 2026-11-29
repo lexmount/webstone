@@ -239,6 +239,7 @@ def test_receipt_protocol_rejects_unnecessary_agent_work(damage):
 
 
 def test_blocking_api_capture_preserves_complete_response(tmp_path):
+    import select
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from threading import Thread
     node = shutil.which('node')
@@ -270,10 +271,22 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
         ping={'jsonrpc':'2.0','id':4,'method':'ping'}
         incoming='\n'.join([json.dumps(request),'{',json.dumps(invalid_init),
                             json.dumps(repeated),json.dumps(ping)])+'\n'
-        result = subprocess.run([node,str(BRIDGE),str(work),str(env)],
-            input=incoming.encode(),capture_output=True,timeout=15,check=True)
-        replies={x['id']:x for x in map(json.loads,result.stdout.splitlines())}
-        assert len(replies)==5 and not result.stderr
+        transport = subprocess.Popen([node,str(BRIDGE),str(work),str(env)],
+            stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+        try:
+            transport.stdin.write(incoming.encode()); transport.stdin.flush()
+            lines = []
+            for _ in range(5):
+                assert select.select([transport.stdout], [], [], 5)[0], 'Missing MCP response'
+                lines.append(transport.stdout.readline())
+            remaining, stderr = transport.communicate(timeout=5)
+            assert transport.returncode == 0 and not remaining and not stderr
+        finally:
+            if transport.poll() is None:
+                transport.kill(); transport.communicate(timeout=5)
+        output = b''.join(lines)
+        replies={x['id']:x for x in map(json.loads,lines)}
+        assert len(replies)==5
         assert replies[None]['error']['code']==-32700
         assert replies[3]['error']['code']==-32602
         assert replies[4]['result']=={}
@@ -283,8 +296,63 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
             'status':'saved','path':str(work/'response.bin')}
         assert (work/'response.bin').read_bytes() == payload
         assert requests == [{'extract':{'url':url,'options':{'engine_preference':'auto'}}}]
-        assert b'complete body' not in result.stdout
+        assert b'complete body' not in output
     finally:
+        server.shutdown(); server.server_close(); thread.join()
+
+
+@pytest.mark.parametrize('phase', ['headers', 'body'])
+def test_api_disconnect_cancels_incomplete_response(tmp_path, phase):
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Event, Thread
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    reached, release = Event(), Event()
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers['Content-Length']))
+            if phase == 'body':
+                self.send_response(200); self.send_header('Content-Length', '10')
+                self.end_headers(); self.wfile.flush()
+            reached.set(); release.wait(10)
+            try:
+                if phase == 'headers':
+                    self.send_response(200); self.end_headers()
+                self.wfile.write(b'0123456789')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+        def log_message(self, *args):
+            pass
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = Thread(target=server.serve_forever, daemon=True); thread.start()
+    transport = None
+    try:
+        env = tmp_path/'synthetic.env'
+        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
+        work = tmp_path/('b'*32); work.mkdir()
+        url = 'https://example.test/'
+        (work/'contract.json').write_text(json.dumps(dict(mode='lexmount-api', url=url,
+            deadline=int((time.time()+30)*1000), endpoint=f'http://127.0.0.1:{server.server_port}',
+            events=str(work/'events.jsonl'), answerPath=str(work/'response.bin'))), encoding='utf-8')
+        transport = subprocess.Popen([node, str(BRIDGE), str(work), str(env)],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        transport.stdin.write((json.dumps(dict(jsonrpc='2.0', id=1, method='tools/call',
+            params={'name':'lexmount_fetch', 'arguments':{'url':url}}))+'\n').encode())
+        transport.stdin.flush()
+        assert reached.wait(5), 'Synthetic request did not reach its blocked stage'
+        transport.stdin.close(); transport.stdin = None
+        stdout, stderr = transport.communicate(timeout=5)
+        assert transport.returncode == 0 and not stderr
+        assert not (work/'response.bin').exists() and not (work/'status.json').exists()
+        replies = [json.loads(line) for line in stdout.splitlines()]
+        assert all(json.loads(reply['result']['content'][0]['text'])['status'] == 'failed'
+                   for reply in replies)
+        assert (work/'error.json').exists()
+    finally:
+        release.set()
+        if transport is not None and transport.poll() is None:
+            transport.kill(); transport.communicate(timeout=5)
         server.shutdown(); server.server_close(); thread.join()
 
 

@@ -34,6 +34,7 @@ const official = contract.mode === 'lexmount-cli';
 const localMoli = contract.mode === 'moli-cli';
 if (localStandalone !== localMoli) throw new Error('Local Moli requires its credential-free invocation');
 const activeOwners = new Map();
+const activeRequests = new Map();
 let stopping = false;
 let quarantined = false;
 let shutdownPromise;
@@ -53,7 +54,17 @@ function shutdown(code) {
     shutdownPromise ??= (async () => {
         stopping = true;
         for (const active of activeOwners.values()) active.event('transport_stopping', {code});
-        const results = await Promise.all([...activeOwners.keys()].map(cleanupActiveOwner));
+        const requests = [...activeRequests.entries()];
+        for (const [controller] of requests) controller.abort();
+        const cleanup = Promise.all([
+            ...[...activeOwners.keys()].map(cleanupActiveOwner),
+            ...requests.map(([, done]) => done.then(() => true)),
+        ]);
+        let timer;
+        const results = await Promise.race([cleanup, new Promise(resolve => {
+            timer = setTimeout(() => resolve([false]), 5000);
+        })]);
+        clearTimeout(timer);
         process.stdout.write('', () => process.exit(results.every(Boolean) ? code : 1));
     })();
     return shutdownPromise;
@@ -390,6 +401,12 @@ async function handle({ method, id, params }, active = contract, work = folder) 
         } catch {
             return receipt(id, false, active);
         }
+        const controller = new AbortController();
+        let requestFinished;
+        activeRequests.set(controller, new Promise(resolve => { requestFinished = resolve; }));
+        const deadlineTimer = setTimeout(() => controller.abort(
+            new DOMException('Capture deadline reached', 'TimeoutError')),
+            Math.max(1, contract.deadline-Date.now()));
         try {
             const env = parseEnv(fs.readFileSync(envFile, 'utf8'));
             event('api_started');
@@ -405,9 +422,10 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                 body: JSON.stringify({
                     extract: { url: contract.url, options: { engine_preference: 'auto' } },
                 }),
-                signal: AbortSignal.timeout(Math.max(1, contract.deadline - Date.now())),
+                signal: controller.signal,
             });
             const bytes = Buffer.from(await response.arrayBuffer());
+            if (stopping || controller.signal.aborted) throw new DOMException('Capture disconnected', 'AbortError');
             fs.writeFileSync(path.join(folder, 'response.bin'), bytes, { flag: 'wx', flush: true });
             fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
                 status: response.status, bytes: bytes.length,
@@ -427,6 +445,10 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             }));
             event('receipt_sent', { status: 'failed' });
             receipt(id, false, active);
+        } finally {
+            clearTimeout(deadlineTimer);
+            activeRequests.delete(controller);
+            requestFinished();
         }
     } else if (method === 'ping') {
         reply(id, {});
@@ -454,7 +476,6 @@ if (standalone) {
         }
         void handle(request).catch(() => protocolError(request.id, -32603, 'Request failed'));
     }).on('close', () => {
-        if (activeOwners.size) void shutdown(0);
-        else stopping = true;
+        void shutdown(0);
     });
 }

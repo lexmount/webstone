@@ -190,3 +190,49 @@ def test_cleanup_does_not_start_a_signal_after_its_budget(monkeypatch):
     monkeypatch.setattr(ownership, '_signal_owned_process', signal_process)
     assert not terminate_process_owner('owner', timeout=.1)
     assert len(calls)==1
+
+
+def test_unreadable_foreign_process_does_not_prevent_stopping_verified_children(monkeypatch):
+    import os
+    import signal
+    from harness import process_ownership as ownership
+    monkeypatch.setattr(ownership.sys, 'platform', 'linux')
+    owner, _ = owned_environment({})
+    signaled = []
+    def listing(**kwargs):
+        pids = [28] if signaled else [27, 28]
+        return ''.join(f'{pid} {os.getuid()} S\n' for pid in pids).encode(), 99
+    def matches(pid, *args, **kwargs):
+        if pid == 28:
+            raise PermissionError('Unrelated protected process')
+        return True
+    monkeypatch.setattr(ownership, '_process_listing', listing)
+    monkeypatch.setattr(ownership, '_linux_owned_pid', matches)
+    monkeypatch.setattr(os, 'pidfd_open', lambda pid: pid, raising=False)
+    monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signaled.append(fd), raising=False)
+    monkeypatch.setattr(os, 'close', lambda fd: None)
+    monkeypatch.setattr(os, 'kill', lambda *args: pytest.fail('Unpinned signal'))
+    assert not terminate_process_owner(owner, timeout=.05)
+    assert signaled == [27]
+
+
+def test_signal_time_disappearance_does_not_skip_remaining_children(monkeypatch):
+    import os
+    import signal
+    from harness import process_ownership as ownership
+    monkeypatch.setattr(ownership.sys, 'platform', 'linux')
+    populations = iter([{27, 28}, set(), set()])
+    monkeypatch.setattr(ownership, 'process_snapshot', lambda _, **kw: (next(populations), True))
+    def matches(pid, *args, **kwargs):
+        if pid == 27:
+            raise FileNotFoundError('Process exited during revalidation')
+        return True
+    monkeypatch.setattr(ownership, '_linux_owned_pid', matches)
+    monkeypatch.setattr(os, 'pidfd_open', lambda pid: pid, raising=False)
+    signaled, closed = [], []
+    monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signaled.append(fd), raising=False)
+    monkeypatch.setattr(os, 'close', closed.append)
+    monkeypatch.setattr(os, 'kill', lambda *args: pytest.fail('Unpinned signal'))
+    assert terminate_process_owner('owner')
+    assert signaled == [28]
+    assert sorted(closed) == [27, 28]

@@ -99,6 +99,9 @@ def process_snapshot(owner, *, deadline=None):
         except (FileNotFoundError, ProcessLookupError):
             complete = False
             continue
+        except OSError:
+            complete = False
+            continue
         if matched:
             if pid == os.getpid():
                 raise OSError('Refusing to stop the cleanup owner')
@@ -142,7 +145,9 @@ def terminate_process_owner(owner, *, timeout=2):
                 _remaining(deadline)
                 try:
                     _signal_owned_process(pid, owner, deadline=deadline)
-                except ProcessLookupError:
+                except (FileNotFoundError, ProcessLookupError):
+                    pass
+                except OSError:
                     pass
             if time.monotonic() >= deadline:
                 return False
@@ -239,7 +244,7 @@ def _darwin_snapshot(owner, *, deadline=None):
                 complete = False
             elif _marked_environment(environment, owner):
                 found.add(pid)
-        except ProcessLookupError:
+        except OSError:
             complete = False
     _remaining(deadline)
     return found, complete
