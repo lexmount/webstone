@@ -202,6 +202,9 @@ async function extractWithCli(id, active = contract, work = folder) {
             'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY',
         ].filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
         if (stopping || quarantined) throw new Error('Capture transport unavailable');
+        if (Date.now() >= contract.deadline) {
+            throw Object.assign(new Error('Capture deadline reached'), {code:'DeadlineExceeded'});
+        }
         const child = spawn(contract.executable, args, {
             cwd: folder,
             env: {...(isMoli ? localEnvironment : {
@@ -215,11 +218,13 @@ async function extractWithCli(id, active = contract, work = folder) {
             detached: true,
         });
         const exit = await new Promise(resolve => {
+            const settle = outcome => resolve(Date.now() >= contract.deadline
+                ? {code:null, error:'DeadlineExceeded'} : outcome);
             timer = setTimeout(() => {
                 resolve({code:null, error:'DeadlineExceeded'});
             }, Math.max(0, contract.deadline - Date.now()));
-            child.on('error', error => resolve({ error: error.code }));
-            child.on('close', (code, signal) => resolve({ code, signal }));
+            child.on('error', error => settle({ error: error.code }));
+            child.on('close', (code, signal) => settle({ code, signal }));
             child.on('spawn', () => {
                 if (!event('client_started', {process_group:child.pid})) {
                     void cleanupActiveOwner(owner).then(() => resolve({error:'JournalWriteError'}));

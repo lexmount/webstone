@@ -268,6 +268,53 @@ print(json.dumps({'complete':True}))
                 pass
 
 
+@pytest.mark.parametrize('product', ['moli', 'lexmount'])
+@pytest.mark.parametrize('phase', ['setup', 'close'])
+def test_absolute_deadline_survives_setup_delay_and_late_timer(tmp_path, product, phase):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n'+r'''
+require('node:fs').writeFileSync(__dirname+'/invoked','started');
+process.stdout.write('retained body');
+''', encoding='utf-8')
+    binary.chmod(0o700)
+    preload = tmp_path/'clock-control.cjs'
+    preload.write_text('const phase='+json.dumps(phase)+';\n'+r'''
+const fs=require('node:fs'),append=fs.appendFileSync,now=Date.now,timer=setTimeout;
+fs.appendFileSync=(file,data,...args)=>{
+ const result=append(file,data,...args);
+ const event=phase==='setup'?'ownership_assigned':'client_started';
+ if(String(data).includes('"event":"'+event+'"'))Date.now=()=>now()+60000;
+ return result;
+};
+global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
+''', encoding='utf-8')
+    url = 'https://example.test/'
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode=product+'-cli', url=url,
+        executable=str(binary), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        cleanup_runtime=cleanup_runtime(), deadline=int((time.time()+10)*1000),
+        answer=str(tmp_path/'answer.md'), stderr=str(tmp_path/'debug.log'),
+        events=str(tmp_path/'events.jsonl'))), encoding='utf-8')
+    command = [node, '--require', str(preload), str(BRIDGE), str(tmp_path)]
+    if product == 'moli':
+        command += ['--moli-url', url]
+    else:
+        env = tmp_path/'synthetic.env'
+        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
+        command += [str(env), '--invoke-url', url]
+    result = subprocess.run(command, capture_output=True, check=True, timeout=5)
+    assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
+    assert (tmp_path/'invoked').exists() is (phase == 'close')
+    if phase == 'close':
+        status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
+        assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+    else:
+        events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+        assert any(row['event'] == 'tool_error' and row.get('code') == 'DeadlineExceeded' for row in events)
+
+
 @pytest.mark.parametrize('damage', [None,'empty_transport_blocks','extra_wait','extra_message_tool','body_returned',
                                     'wrong_url','duplicate_product','final_message',
                                     'envelope_body','missing_usage','partial_usage','inconsistent_usage'])
