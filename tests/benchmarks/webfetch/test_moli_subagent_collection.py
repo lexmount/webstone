@@ -617,12 +617,17 @@ setInterval(()=>{},1000);
         inner = next(row['owner'] for row in events if row['event']=='ownership_assigned')
         assert worker_pid in owned_processes(inner)
         os.kill(transport.pid,getattr(signal,signal_name))
-        transport.communicate(timeout=8)
+        stdout, stderr = transport.communicate(timeout=8)
         if signal_name == 'SIGKILL':
             # The external owner survives in the private journal and inherited
             # chain even when the transport cannot execute a signal handler.
             assert worker_pid in owned_processes(inner)
             assert terminate_process_owner(outer)
+        else:
+            assert json.loads(stdout)['status'] == 'failed' and not stderr
+            terminal = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+            assert any(row['event'] == 'group_cleanup_finished' for row in terminal)
+            assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
         assert not owned_processes(inner)
         assert not answer.exists()
     finally:
@@ -674,7 +679,25 @@ process.stdout.write('body');
         events.append(event)
     env_file = tmp_path/'synthetic.env'
     env_file.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n',encoding='utf-8')
-    transport = subprocess.Popen([node,str(BRIDGE),str(tmp_path),str(env_file)],
+    command = [node]
+    if shutdown:
+        preload = tmp_path/'late-close-control.cjs'
+        preload.write_text('const target='+json.dumps(str(binary))+';\n'+r'''
+const cp=require('node:child_process'),spawn=cp.spawn;
+cp.spawn=(...args)=>{
+ const child=spawn(...args);
+ if(args[0]===target){
+  const on=child.on;
+  child.on=function(event,handler){
+   return on.call(this,event,event==='close'?(...values)=>setTimeout(()=>handler(...values),2000):handler);
+  };
+ }
+ return child;
+};
+''', encoding='utf-8')
+        command += ['--require', str(preload)]
+    command += [str(BRIDGE), str(tmp_path), str(env_file)]
+    transport = subprocess.Popen(command,
                                  stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     owners = []
     def request(index):
@@ -704,6 +727,12 @@ process.stdout.write('body');
             request(2)
         stdout, stderr = transport.communicate(timeout=8)
         replies = [json.loads(line) for line in stdout.splitlines()]
+        if shutdown:
+            first = next(row for row in replies if row.get('id') == 1)
+            assert json.loads(first['result']['content'][0]['text'])['status'] == 'failed'
+            terminal = [json.loads(line) for line in events[0].read_text(encoding='utf-8').splitlines()]
+            assert any(row['event'] == 'group_cleanup_finished' for row in terminal)
+            assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
         if shutdown != 'eof':
             assert any(row.get('id')==2 and row.get('error',{}).get('code')==-32000 for row in replies)
         else:

@@ -108,11 +108,16 @@ function cleanupActiveOwner(owner) {
 function shutdown(code) {
     shutdownPromise ??= (async () => {
         stopping = true;
-        for (const active of activeOwners.values()) active.event('transport_stopping', {code});
+        const owners = [...activeOwners.entries()];
+        for (const [, active] of owners) {
+            active.event('transport_stopping', {code});
+            active.cancel?.();
+        }
         const requests = [...activeRequests.entries()];
         for (const [controller] of requests) controller.abort();
         const cleanup = Promise.all([
-            ...[...activeOwners.keys()].map(cleanupActiveOwner),
+            ...owners.map(([owner]) => cleanupActiveOwner(owner)),
+            ...owners.map(([, active]) => active.finished.then(() => true)),
             ...requests.map(([, done]) => done.then(() => true)),
         ]);
         let timer;
@@ -207,6 +212,8 @@ async function extractWithCli(id, active = contract, work = folder) {
     let stdout, stderr, temporary;
     let owner, timer;
     let saved = false;
+    let finishInvocation, cancelWait;
+    const finished = new Promise(resolve => { finishInvocation = resolve; });
     try {
         if (!event('tool_called')) throw new Error('Capture journal unavailable');
         fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true });
@@ -244,7 +251,7 @@ async function extractWithCli(id, active = contract, work = folder) {
             // spool for recovery if cleanup or sanitized persistence fails.
             fs.unlinkSync(rawStderr);
         };
-        activeOwners.set(owner, {runtime, event, sanitize});
+        activeOwners.set(owner, {runtime, event, sanitize, finished, cancel:() => cancelWait?.()});
         const args = isMoli ? ['fetch', '--dump', 'markdown', '--log-level', 'debug', contract.url]
             : ['extract', '--url', contract.url];
         const localEnvironment = Object.fromEntries([
@@ -269,6 +276,7 @@ async function extractWithCli(id, active = contract, work = folder) {
             detached: true,
         });
         const exit = await new Promise(resolve => {
+            cancelWait = () => resolve({code:null, error:'CaptureCancelled'});
             const settle = outcome => resolve(Date.now() >= contract.deadline
                 ? {code:null, error:'DeadlineExceeded'} : outcome);
             timer = setTimeout(() => {
@@ -312,15 +320,25 @@ async function extractWithCli(id, active = contract, work = folder) {
         saved = false;
         event('tool_error', { code: error.code ?? error.name });
     } finally {
-        if (timer !== undefined) clearTimeout(timer);
-        if (owner && activeOwners.has(owner)) {
-            if (await cleanupActiveOwner(owner)) activeOwners.delete(owner);
-            else quarantined = true;
+        try {
+            if (timer !== undefined) clearTimeout(timer);
+            if (owner && activeOwners.has(owner)) {
+                if (await cleanupActiveOwner(owner)) activeOwners.delete(owner);
+                else quarantined = true;
+            }
+            for (const descriptor of [stdout, stderr]) {
+                if (descriptor === undefined) continue;
+                try { fs.closeSync(descriptor); }
+                catch (error) {
+                    saved = false; quarantined = true;
+                    event('tool_error', {code:error.code ?? error.name});
+                }
+            }
+            if (!event('receipt_sent', { status: saved ? 'saved' : 'failed' })) saved = false;
+            receipt(id, saved, active);
+        } finally {
+            finishInvocation();
         }
-        if (stdout !== undefined) fs.closeSync(stdout);
-        if (stderr !== undefined) fs.closeSync(stderr);
-        if (!event('receipt_sent', { status: saved ? 'saved' : 'failed' })) saved = false;
-        receipt(id, saved, active);
     }
 }
 
