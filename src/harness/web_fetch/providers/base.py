@@ -325,6 +325,7 @@ class Provider(ABC):
 # module and some carry their own optional dependencies.
 PROVIDERS: Registry[tuple[str, str]] = Registry("Web Fetch provider type")
 for _type, _entry in {
+    "codex_cli": ("codex", "CodexProvider"),
     "brightdata_unlocker": ("hosted_fetch", "BrightDataUnlockerProvider"),
     "browser_use_fetch": ("hosted_fetch", "BrowserUseFetchProvider"),
     "browserbase_fetch": ("hosted_fetch", "BrowserbaseFetchProvider"),

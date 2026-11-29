@@ -1660,6 +1660,7 @@ tables use final-call latency; accumulated retry cost stays in the evidence.
 - Native `provider_metadata.terminal_usage` or `subagent_usage` receipts produce one home-page token comparison. Total equals uncached input plus cached input plus output; cache is never added twice. Complete equal-size populations highlight the unique lower total. Partial telemetry shows the observed sum with an explicit subset label and receipt coverage, without winner styling. Missing receipts never become zero. The source-backed checker verifies values, coverage and highlights. All-result latency remains in the home ranking; task-passing latency lives on the analysis page.
 - `saved_reports` compositions may select `scope_notes`, `ranking` and canonical `report_families` labels while retaining source task definitions. Hash-pinned public-view or final snapshots use the existing frozen-report verifier; every file and original audit remains bound, and public evidence identities are retained through the full renderer. Explicit saved-result comparisons may show numeric extrema across recorded scorer editions. Incomplete populations keep row numbers rather than claimed ranks; missing calls remain missing.
 - This mode uses the existing Web Fetch renderer, including datasets, method pages and result/reference comparisons. Missing outcomes have a separate inventory. Keep the HTML pages and evidence directories together.
+- Saved-report selections retain caller token usage for the selected methods. An explicitly frozen published source may set `source_mode: frozen_report`; it uses the same complete file/hash verification as published extensions and preserves its historical scoring and review scope. Other sources keep full source validation.
 - Set `public_evidence_views: true` for a fixed text-output selection when native responses or diagnostic logs need inspectable public copies. The shared privacy owner creates separately hash-bound post-score views; original result records, source artifacts and scores remain immutable. A changed displayed answer must preserve task acceptance. Each evidence scope retains its view inventory and original/public identities, including declared split retries. The source-spec check reproduces these views from originals and rejects altered or missing copies. Scoring-only revisions with unchanged task contracts, call inputs and answer bytes are supported: the public predecessor is an explicitly labeled historical score summary bound to the original record hash, not a historical scorer replay. Original predecessor records remain in private evidence. Parameter candidates, adoptions, changed answer fields and superseded histories are excluded; this option does not weaken acquisition checks or add provider calls.
 - When quoted output passages or resource-URL diagnostics contain sensitive values, the same public-view mode projects only those diagnostic strings in the report copy of `record.json`. A separate `result-diagnostics-view.json` binds its original/public hashes and exact changed fields. All scores, counts, timings, verdicts and other result authority must remain identical; source-backed checks reproduce the projection and reject unrelated changes. Result pages disclose the projection and link its receipt. Original source records remain private and immutable.
 - Optional `pricing` binds an external public price catalog by path and SHA-256. It must cover every selected participant. The report copies it to `report-assets/provider-pricing.json`, renders prices and registered interfaces for the measured cohort, and checks the source bytes again during rebuild validation. Without this binding, historical saved reports retain their explicit unavailable-price state.
@@ -1865,3 +1866,82 @@ hash from the exact ordered source list in that revision's `scoring.py` and
 verify the projection source hash. A matching saved output alone is insufficient.
 The source-bound replay and rejection controls are in
 `tests/test_native_answer_projection.py`.
+
+### Reproduce the two Codex CLI Web Fetch methods
+
+Install a Codex CLI with Luna access, live web tools and local JSONL session
+logging. Authenticate the CLI on the machine running the benchmark. The original
+runs used Codex CLI 0.169.1 and 0.171.0-alpha.13 respectively. Use the
+content-scopes-530 dataset export described above.
+
+Use the same run, scoring and report commands as the other Web Fetch providers.
+Each Codex method starts a fresh conversation and uses it for subsequent URLs
+in the run. Both request complete content using Luna, medium reasoning, live
+web, high context and long tool returns. The scorer evaluates the content
+delivered by the tool. Select one method per run:
+
+- `codex-single` accepts exactly one open of the supplied URL.
+- `codex-same-page` allows the model to continue reading that page.
+
+From the repository root, supply the full dataset export with its reference
+assets. Choose a new output directory for each run:
+
+```bash
+uv run --frozen webstone run --dataset dataset.json --provider-config configs/providers.example.json --providers codex-single --runs 1 --timeout 300 --max-failure-retries 0 --content-scope full --score-scope full --no-report --output ~/codex-single-scored
+uv run --frozen webstone report ~/codex-single-scored --language zh
+```
+
+For continuation, select `--providers codex-same-page` and use its output
+directory for both commands. The run saves the original tool evidence, usage
+and scores. To recompute scores from saved evidence, run
+`webstone rescore RUN_DIR --dataset dataset.json --no-report`.
+
+
+## Receipt-only local Moli subagents
+
+Use `uv run --frozen python -m harness.web_fetch.lexmount_collection` with
+`moli-init`, `moli-reserve`, `moli-sync`, and `moli-admit` for credential-free
+local Moli. It uses the existing frozen 530-case export in the data home.
+Initialize a new external
+`moli-local-530-*` run with `--binary` and `--binary-sha256`. Reserve two
+outside-cohort URLs with `--url` for fresh-subagent preflight, synchronize their
+terminal usage, and admit the measured execution plan before reserving formal
+cases. `--wall-time-budget-seconds` explicitly selects the execution budget.
+The parent dispatches the returned prompts with `fork_turns="none"`; the collector
+does not create agents. Each assigned capture command executes exactly one
+`moli fetch --dump markdown --log-level debug URL`, preserving native readiness
+defaults and system DNS. This entry accepts no credential-file argument. It saves
+all stdout and stderr, including failed calls, and returns only status and path;
+an exclusive claim prevents duplicate provider execution. The parent must finish
+all declared subagents before scoring their saved answers.
+Run `moli-score --run /absolute/run --jobs 4` through the same module after
+collection. It requires complete, unique call and terminal evidence, verifies
+the frozen scorer and saved response hashes, and writes the shared report inputs
+under the run's new `scored/` directory without invoking a provider.
+
+The generated prompt supplies one exact `functions.exec` script with a
+300,000 ms outer wait. Process observations remain inside that script and only
+the final receipt is printed; there is no model-level `functions.wait` fallback.
+The capture program writes the files, waits for the product and stops its owned
+process group before finalizing the answer hash. The caller deadline remains
+300 seconds; product defaults are unchanged. Preflight and formal-case checks
+require one frozen script, one final status/path receipt, one provider invocation,
+the frozen model and effort in every context, no other tool calls (including native
+tools), no final message, and terminal usage. A violation stops later admission.
+`cli-*` selects the official CLI under the same collector; `api-*` selects API
+capture. All CLI and API exports use the shared `score_collection` owner. Run
+`api-score` for a completed API cohort; it verifies retained responses and child
+traces and selects answers through the frozen native API projection. API errors
+remain failures, and raw error envelopes never become answer text. Scoring sources
+are frozen at initialization and scoring starts only after cohort completion.
+Exports are built in a temporary sibling directory and published atomically only
+after every score is written. A failed offline export can be retried without
+fetching again; an existing completed export is never overwritten. Offline
+scoring validates frozen inputs and retained traces without requiring the original
+product executable or the current acquisition bridge; their frozen hashes remain
+provenance, rather than live scoring dependencies.
+Retained session snapshots can be synchronized without the mutable Codex session
+directory. Previously verified captures keep their actual script and source hash;
+inherited formal rows are checked by the same protocol, and admission budgets only
+the remaining new calls. Reuse selection must depend on protocol evidence, never
+on the URL, task score or measured token count.
