@@ -40,6 +40,31 @@ def test_single_open_only_scores_tool_text():
     assert not parse_returns("url", "single", *trace(["url", "view0"])).content
 
 
+@pytest.mark.parametrize('source', [
+    "let result=await tools.web__run({response_length:'long',open:[{ref_id:'url'}]});text(result)",
+    "text(await tools['web__run']({open:[{ref_id:'url',}],response_length:'long'}));",
+    "// native call\nconst r=await tools.web__run({response_length: 'long', /* scope */ open: [{ref_id: 'url'}]});text(r);",
+])
+def test_equivalent_native_call_syntax_retains_the_same_content(source):
+    events, session = trace(['url'])
+    session[0]['payload']['input'] = source
+    result = parse_returns('url','single',events,session)
+    assert result.ok and result.content=='paragraph 0'
+
+
+@pytest.mark.parametrize('source', [
+    "const r=await tools.web__run({open:[{ref_id:target}],response_length:'long'});text(r)",
+    "const r=await tools.web__run({open:[{ref_id:'url'}],response_length:'long'});text(r);other()",
+    "const r=await tools.web__run({open:[{ref_id:'other'}],response_length:'long'});text(r)",
+    "const r=await tools.web__run({get open(){return [{ref_id:'url'}]},response_length:'long'});text(r)",
+])
+def test_dynamic_or_out_of_scope_native_calls_are_not_executed_or_accepted(source):
+    events, session = trace(['url'])
+    session[0]['payload']['input'] = source
+    result = parse_returns('url','single',events,session)
+    assert not result.ok and not result.content
+
+
 @pytest.mark.parametrize('output', ['L0: paragraph 0', [{'text': 'L0: paragraph 0'}]])
 def test_native_tool_output_supports_string_and_blocks(output):
     events, session = trace(['url'])
@@ -370,5 +395,20 @@ def test_cancel_never_falls_back_to_an_unverified_group(monkeypatch):
     monkeypatch.setattr(os, 'killpg', lambda *a: pytest.fail('Unverified process-group signal'))
     try:
         assert provider.cancel()=='ProcessCleanupError'
+    finally:
+        provider.work.cleanup()
+
+
+def test_unavailable_identity_signals_reject_before_starting_a_cli(monkeypatch):
+    import subprocess
+    from harness.web_fetch.providers.codex import CodexProvider
+    monkeypatch.setattr('harness.process_ownership.identity_signals_available', lambda:False)
+    monkeypatch.setattr(subprocess,'Popen',lambda *a,**kw:pytest.fail('CLI was started'))
+    provider = CodexProvider('synthetic',{'mode':'single'})
+    try:
+        assert 'Identity-safe CLI process cleanup' in provider.validate()
+        with pytest.raises(OSError,match='Identity-safe'):
+            provider.fetch(SimpleNamespace(url='https://example.test/',task_prompt='Read.'),5)
+        assert provider.process is None
     finally:
         provider.work.cleanup()

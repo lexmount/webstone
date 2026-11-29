@@ -308,15 +308,15 @@ setTimeout(()=>{process.stdout.write('leader done\\n');process.exit(0);},200);
 """, encoding="utf-8")
     binary.chmod(0o700)
     answer=tmp_path/'answer.md';url='https://example.test/'
-    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli',url=url,cleanup_runtime=cleanup_runtime(),
+    runtime = cleanup_runtime()
+    if not cleanup_observable:
+        helper=tmp_path/'unobservable.py'
+        helper.write_text('print(\'{"complete":false}\')\n',encoding='utf-8')
+        runtime.update(source=str(helper),sha256=hashlib.sha256(helper.read_bytes()).hexdigest())
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli',url=url,cleanup_runtime=runtime,
         executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         deadline=int((time.time()+10)*1000),answer=str(answer),answerPath=str(answer),
         stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))), encoding="utf-8")
-    if not cleanup_observable:
-        fakebin=tmp_path/'bin';fakebin.mkdir()
-        (fakebin/'ps').write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
-        (fakebin/'ps').chmod(0o700)
-        monkeypatch.setenv('PATH',str(fakebin)+os.pathsep+os.environ['PATH'])
     try:
         result=subprocess.run([node,str(BRIDGE),str(tmp_path),'--moli-url',url],
             capture_output=True,check=True,timeout=5)
@@ -396,7 +396,7 @@ setInterval(()=>{},1000);
         transport.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('shutdown', [False, True])
+@pytest.mark.parametrize('shutdown', [False, True, 'eof'])
 def test_dispatch_rejects_new_work_during_shutdown_or_after_failed_cleanup(tmp_path, shutdown):
     import os
     import select
@@ -412,7 +412,7 @@ def test_dispatch_rejects_new_work_during_shutdown_or_after_failed_cleanup(tmp_p
 const fs=require('node:fs');
 fs.appendFileSync(__dirname+'/invocations','called\n');
 process.stdout.write('body');
-''', encoding='utf-8')
+'''+('setInterval(()=>{},1000);\n' if shutdown=='eof' else ''), encoding='utf-8')
     binary.chmod(0o700)
     # Delay cleanup to expose the actual admission boundary through the MCP
     # transport, rather than checking a private boolean.
@@ -452,7 +452,11 @@ process.stdout.write('body');
             while not (tmp_path/'invocations').exists():
                 assert time.monotonic()<deadline
                 time.sleep(.01)
-            os.kill(transport.pid,signal.SIGTERM)
+            if shutdown == 'eof':
+                transport.stdin.close()
+                transport.stdin = None
+            else:
+                os.kill(transport.pid,signal.SIGTERM)
             while not events[0].exists() or 'transport_stopping' not in events[0].read_text(encoding='utf-8'):
                 assert time.monotonic()<deadline
                 time.sleep(.01)
@@ -460,10 +464,14 @@ process.stdout.write('body');
             assert select.select([transport.stdout],[],[],5)[0]
             first = json.loads(transport.stdout.readline())
             assert json.loads(first['result']['content'][0]['text'])['status']=='failed'
-        request(2)
+        if shutdown != 'eof':
+            request(2)
         stdout, stderr = transport.communicate(timeout=8)
         replies = [json.loads(line) for line in stdout.splitlines()]
-        assert any(row.get('id')==2 and row.get('error',{}).get('code')==-32000 for row in replies)
+        if shutdown != 'eof':
+            assert any(row.get('id')==2 and row.get('error',{}).get('code')==-32000 for row in replies)
+        else:
+            assert not (tmp_path/f'{1:032x}'/'answer.md').exists()
         assert (tmp_path/'invocations').read_text(encoding='utf-8')=='called\n'
         assert not events[1].exists()
         assert stderr==b''
@@ -478,7 +486,7 @@ process.stdout.write('body');
         transport.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('damage', ['journal', 'status', 'cleanup', 'shutdown'])
+@pytest.mark.parametrize('damage', ['journal', 'final_journal', 'status', 'cleanup', 'shutdown'])
 def test_cli_failures_never_report_saved_or_expose_raw_diagnostics(tmp_path, damage):
     import os
     import signal
@@ -496,9 +504,10 @@ process.stdout.write('saved body');
 '''+('setInterval(()=>{},1000);\n' if damage=='shutdown' else ''),encoding='utf-8')
     binary.chmod(0o700)
     runtime = cleanup_runtime()
-    if damage == 'cleanup':
+    if damage in {'cleanup','status','final_journal'}:
         helper = tmp_path/'cleanup.py'
-        helper.write_text('print(\'{"complete":false}\')\n',encoding='utf-8')
+        complete = damage != 'cleanup'
+        helper.write_text('print('+repr(json.dumps({'complete':complete}))+')\n',encoding='utf-8')
         runtime.update(source=str(helper),sha256=hashlib.sha256(helper.read_bytes()).hexdigest(),python=sys.executable)
     (tmp_path/'contract.json').write_text(json.dumps(dict(mode='lexmount-cli',
         url='https://example.test/',executable=str(binary),cleanup_runtime=runtime,
@@ -509,12 +518,12 @@ process.stdout.write('saved body');
     if damage == 'status':
         (tmp_path/'status.json').write_bytes(b'original status')
     command = [node]
-    if damage == 'journal':
+    if damage in {'journal', 'final_journal'}:
         preload = tmp_path/'preload.cjs'
-        preload.write_text(r'''
+        preload.write_text('const event='+json.dumps('receipt_sent' if damage=='final_journal' else 'client_started')+';\n'+r'''
 const fs=require('node:fs'),append=fs.appendFileSync;
 fs.appendFileSync=(file,data,...args)=>{
- if(String(data).includes('"event":"client_started"'))throw Object.assign(Error('disk full'),{code:'ENOSPC'});
+ if(String(data).includes('"event":"'+event+'"'))throw Object.assign(Error('disk full'),{code:'ENOSPC'});
  return append(file,data,...args);
 };
 ''',encoding='utf-8')
@@ -543,8 +552,7 @@ fs.appendFileSync=(file,data,...args)=>{
     owner = next(row['owner'] for row in events if row['event']=='ownership_assigned')
     try:
         assert not owned_processes(owner)
-        if damage == 'cleanup':
-            assert not (tmp_path/'debug.log').exists()
+        if damage == 'cleanup' or not (tmp_path/'debug.log').exists():
             raw = tmp_path/'debug.log.raw'
             assert b'synthetic-key' in raw.read_bytes()
             assert stat.S_IMODE(raw.stat().st_mode)==0o600
@@ -552,6 +560,7 @@ fs.appendFileSync=(file,data,...args)=>{
             assert b'synthetic-key' not in (tmp_path/'debug.log').read_bytes()
         if damage == 'status':
             assert (tmp_path/'status.json').read_bytes()==b'original status'
+            assert any(row['event']=='tool_error' and row.get('code')=='EEXIST' for row in events)
     finally:
         terminate_process_owner(owner)
 
@@ -568,6 +577,25 @@ def test_transport_reports_handler_rejection_without_exiting(tmp_path):
     replies=[json.loads(x) for x in result.stdout.splitlines()]
     assert [x['id'] for x in replies]==[1,2]
     assert all(x['error']['code']==-32603 for x in replies)
+
+
+def test_transport_rejects_missing_identity_capability_before_product_launch(tmp_path):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    runtime = cleanup_runtime()
+    runtime['identity_signals'] = False
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\nrequire("node:fs").writeFileSync(__dirname+"/launched","");\n',encoding='utf-8')
+    binary.chmod(0o700)
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli',url='https://example.test/',
+        executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        cleanup_runtime=runtime,deadline=int((time.time()+10)*1000),answer=str(tmp_path/'answer.md'),
+        stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))),encoding='utf-8')
+    result = subprocess.run([node,str(BRIDGE),str(tmp_path),'--moli-url','https://example.test/'],
+                            capture_output=True,check=True,timeout=5)
+    assert json.loads(result.stdout)['status']=='failed'
+    assert not (tmp_path/'launched').exists()
 
 
 @pytest.mark.parametrize('extra_call', [False, True])

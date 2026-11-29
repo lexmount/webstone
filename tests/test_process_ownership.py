@@ -61,9 +61,9 @@ def test_linux_ignores_only_proven_older_unreadable_processes(monkeypatch, older
     import os
     from pathlib import Path
 
-    owner, _ = owned_environment({})
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
-    monkeypatch.setattr('harness.process_ownership._process_listing', lambda:
+    owner, _ = owned_environment({})
+    monkeypatch.setattr('harness.process_ownership._process_listing', lambda **kw:
                         (f'27 {os.getuid()} S\n'.encode(), 99))
     def read_bytes(path):
         if path.name == 'stat':
@@ -79,8 +79,9 @@ def test_linux_signals_only_a_pinned_revalidated_owner(monkeypatch, replacement)
     import os
     import signal
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
-    populations = iter([{27}, set() if replacement else {27}, set(), set()])
-    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _: (next(populations), True))
+    populations = iter([{27}, set(), set()])
+    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _, **kw: (next(populations), True))
+    monkeypatch.setattr('harness.process_ownership._linux_owned_pid', lambda *a: not replacement)
     monkeypatch.setattr(os, 'pidfd_open', lambda pid: 73, raising=False)
     signals, closed = [], []
     monkeypatch.setattr(signal, 'pidfd_send_signal', lambda fd, sig: signals.append((fd, sig)), raising=False)
@@ -91,14 +92,62 @@ def test_linux_signals_only_a_pinned_revalidated_owner(monkeypatch, replacement)
     assert closed == [73]
 
 
-def test_darwin_rejects_a_replaced_process_identity(monkeypatch):
+def test_darwin_signals_the_captured_identity_instead_of_a_reused_pid(monkeypatch):
+    import ctypes
+    import errno
     import os
+    from types import SimpleNamespace
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'darwin')
-    populations, identities = iter([{27}, {27}, set(), set()]), iter([1, 2])
-    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _: (next(populations), True))
-    monkeypatch.setattr('harness.process_ownership._darwin_identity', lambda _: next(identities))
+    populations = iter([{27}, set(), set()])
+    monkeypatch.setattr('harness.process_ownership.process_snapshot', lambda _, **kw: (next(populations), True))
+    token = (ctypes.c_uint32*8)();token[5]=27;token[7]=11
+    monkeypatch.setattr('harness.process_ownership._darwin_token', lambda _: token)
+    monkeypatch.setattr('harness.process_ownership._darwin_environment', lambda _: [b'WEBSTONE_PROCESS_OWNER=owner'])
+    received = []
+    class Signal:
+        def __call__(self, pointer, number):
+            received.append((pointer._obj[5],pointer._obj[7]))
+            return errno.ESRCH
+    monkeypatch.setattr(ctypes, 'CDLL', lambda *a,**kw: SimpleNamespace(proc_signal_with_audittoken=Signal()))
     monkeypatch.setattr(os, 'kill', lambda *a: pytest.fail('Replaced process was signaled'))
     assert terminate_process_owner('owner')
+    assert received==[(27,11)]
+
+
+@pytest.mark.skipif(sys.platform!='darwin',reason='Darwin process visibility')
+def test_hidden_platform_environment_never_proves_cleanup_complete(monkeypatch):
+    from harness import process_ownership as ownership
+    owner, environment = owned_environment()
+    process = subprocess.Popen([sys.executable,'-c','import time;time.sleep(10)'],env=environment,start_new_session=True)
+    original = ownership._darwin_environment
+    monkeypatch.setattr(ownership, '_darwin_environment', lambda pid: None if pid==process.pid else original(pid))
+    try:
+        assert not terminate_process_owner(owner,timeout=.1)
+        assert process.poll() is None
+    finally:
+        process.kill();process.wait(timeout=5)
+
+
+@pytest.mark.skipif(sys.platform!='darwin',reason='Darwin atomic identity signal')
+def test_real_darwin_signal_rejects_a_stale_identity_then_stops_the_owner(monkeypatch):
+    from harness import process_ownership as ownership
+    owner, environment = owned_environment()
+    process = subprocess.Popen([sys.executable,'-c','import time;time.sleep(10)'],env=environment,start_new_session=True)
+    original = ownership._darwin_token
+    def stale(pid):
+        token = original(pid)
+        token[7] += 1
+        return token
+    try:
+        monkeypatch.setattr(ownership, '_darwin_token', stale)
+        assert not terminate_process_owner(owner,timeout=.1)
+        assert process.poll() is None
+        monkeypatch.setattr(ownership, '_darwin_token', original)
+        assert terminate_process_owner(owner)
+        assert process.wait(timeout=2)<0
+    finally:
+        if process.poll() is None:process.kill()
+        process.wait(timeout=5)
 
 
 def test_linux_rescans_a_parent_that_forks_and_disappears_after_enumeration(monkeypatch):
@@ -107,10 +156,10 @@ def test_linux_rescans_a_parent_that_forks_and_disappears_after_enumeration(monk
     from pathlib import Path
     from harness.process_ownership import OWNER_VARIABLE
 
-    owner, _ = owned_environment({})
     monkeypatch.setattr('harness.process_ownership.sys.platform', 'linux')
-    populations = iter([27, 28, 28, None, None])
-    def listing():
+    owner, _ = owned_environment({})
+    populations = iter([27, 28, None, None])
+    def listing(**kwargs):
         pid = next(populations)
         return (f'{pid} {os.getuid()} S\n'.encode() if pid else b'', 99)
     monkeypatch.setattr('harness.process_ownership._process_listing', listing)
@@ -127,3 +176,17 @@ def test_linux_rescans_a_parent_that_forks_and_disappears_after_enumeration(monk
     monkeypatch.setattr(os, 'close', lambda _: None)
     assert terminate_process_owner(owner)
     assert signaled == [28]
+
+
+def test_cleanup_does_not_start_a_signal_after_its_budget(monkeypatch):
+    from harness import process_ownership as ownership
+    clock = [0.0]
+    monkeypatch.setattr(ownership.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(ownership, 'process_snapshot', lambda _, **kw: ({27,28}, True))
+    calls = []
+    def signal_process(pid, owner, *, deadline):
+        calls.append(pid)
+        clock[0] = deadline
+    monkeypatch.setattr(ownership, '_signal_owned_process', signal_process)
+    assert not terminate_process_owner('owner', timeout=.1)
+    assert len(calls)==1

@@ -53,6 +53,67 @@ def _jsonl_prefix(data, *, terminated):
     return records, consumed, b""
 
 
+def _open_arguments(source):
+    """Read a literal native call from an AST, without executing caller code."""
+    import esprima
+
+    def literal(node):
+        kind = node.get('type')
+        if kind == 'Literal' and not node.get('regex'):
+            value = node.get('value')
+            if type(value) in (str, int, float, bool, type(None)):
+                return int(value) if type(value) is float and value.is_integer() else value
+        if kind == 'ArrayExpression':
+            return [literal(value) for value in node['elements']]
+        if kind == 'ObjectExpression':
+            result = {}
+            for prop in node['properties']:
+                if prop.get('type') != 'Property' or prop.get('computed') or prop.get('method') or prop.get('kind') != 'init':
+                    raise ValueError('Expected literal data')
+                key = prop['key']['name'] if prop['key']['type'] == 'Identifier' else literal(prop['key'])
+                if not isinstance(key, str):
+                    raise ValueError('Expected string property')
+                result[key] = literal(prop['value'])
+            return result
+        raise ValueError('Expected literal data')
+
+    def text_argument(statement):
+        call = statement['expression']
+        if call['type'] != 'CallExpression' or call['callee'] != {'type':'Identifier','name':'text'} or len(call['arguments']) != 1:
+            raise ValueError('Expected native output')
+        return call['arguments'][0]
+
+    try:
+        program = esprima.parseScript('async function capture(){\n'+source+'\n}').toDict()['body']
+        if len(program) != 1 or program[0]['type'] != 'FunctionDeclaration' or program[0]['id']['name'] != 'capture':
+            return None
+        statements = [node for node in program[0]['body']['body'] if node['type'] != 'EmptyStatement']
+        if len(statements) == 1:
+            awaited = text_argument(statements[0])
+        elif len(statements) == 2 and statements[0]['type'] == 'VariableDeclaration':
+            declarations = statements[0]['declarations']
+            if len(declarations) != 1 or declarations[0]['id']['type'] != 'Identifier':
+                return None
+            if text_argument(statements[1]) != {'type':'Identifier','name':declarations[0]['id']['name']}:
+                return None
+            awaited = declarations[0]['init']
+        else:
+            return None
+        if awaited['type'] != 'AwaitExpression':
+            return None
+        call = awaited['argument']
+        callee = call['callee']
+        if (call['type'] != 'CallExpression' or callee['type'] != 'MemberExpression'
+                or callee['object'] != {'type':'Identifier','name':'tools'}
+                or (literal(callee['property']) if callee['computed'] else callee['property'].get('name')) != 'web__run'
+                or len(call['arguments']) != 1):
+            return None
+        value = literal(call['arguments'][0])
+        return value if isinstance(value, dict) else None
+    except (esprima.Error, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return None
+
+
 def parse_returns(url, mode, events, session):
     items = [e["payload"] for e in session if e.get("type") == "response_item"]
     calls = [p for p in items if p["type"].endswith("_call")]
@@ -69,19 +130,8 @@ def parse_returns(url, mode, events, session):
     files = []
     tool_error = False
     for i, (call, output, action) in enumerate(zip(calls, outputs, web, strict=False)):
-        # Only accept literal open requests and the corresponding text output.
-        pattern = (
-            r"\s*const\s+(\w+)\s*=\s*await\s+tools\.web__run\(\s*\{\s*open\s*:\s*"
-            r'(\[.*?\])\s*,\s*response_length\s*:\s*"long"\s*\}\s*\)\s*;\s*text\(\s*\1\s*\)\s*;?\s*'
-        )
-        match = re.fullmatch(pattern, call.get("input", ""), re.S)
-        entries = []
-        if match:
-            literal = re.sub(r"([,{]\s*)(ref_id|lineno)\s*:", r'\1"\2":', match[2])
-            try:
-                entries = json.loads(literal)
-            except ValueError:
-                pass
+        parameters = _open_arguments(call.get('input', ''))
+        entries = parameters.get('open', []) if parameters else []
         valid_entries = (
             isinstance(entries, list)
             and bool(entries)
@@ -96,6 +146,8 @@ def parse_returns(url, mode, events, session):
         )
         permitted &= bool(
             valid_entries
+            and set(parameters) <= {'open','response_length'}
+            and parameters.get('response_length') == 'long'
             and (i > 0 or entries == [{"ref_id": url}])
             and call.get("name") == "exec"
             and call.get("call_id") == output.get("call_id")
@@ -145,7 +197,9 @@ class CodexProvider(Provider):
         self.cleanup_unresolved = False
 
     def validate(self):
-        return [] if shutil.which(self.cli) else ["Codex CLI executable"]
+        from harness.process_ownership import identity_signals_available
+        return ([] if shutil.which(self.cli) else ['Codex CLI executable']) + (
+            [] if identity_signals_available() else ['Identity-safe CLI process cleanup'])
 
     def cancel(self):
         if self.process is not None:
@@ -185,6 +239,9 @@ class CodexProvider(Provider):
                         raise ProcessCleanupError('Codex cleanup failed after an exception') from original
 
     def _fetch(self, case, timeout, **kwargs):
+        from harness.process_ownership import identity_signals_available
+        if not identity_signals_available():
+            raise OSError('Identity-safe CLI process cleanup is unavailable')
         self.thread, self.session, self.offset, self.usage = None, None, 0, {}
         rule = (
             "End immediately after one call, even if incomplete."

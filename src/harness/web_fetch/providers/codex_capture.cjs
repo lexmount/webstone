@@ -36,6 +36,7 @@ if (localStandalone !== localMoli) throw new Error('Local Moli requires its cred
 const activeOwners = new Map();
 let stopping = false;
 let quarantined = false;
+let shutdownPromise;
 function cleanupActiveOwner(owner) {
     const active = activeOwners.get(owner);
     active.cleanup ??= (async () => {
@@ -48,11 +49,14 @@ function cleanupActiveOwner(owner) {
     })();
     return active.cleanup;
 }
-async function shutdown(code) {
-    stopping = true;
-    for (const active of activeOwners.values()) active.event('transport_stopping', {code});
-    const results = await Promise.all([...activeOwners.keys()].map(cleanupActiveOwner));
-    process.exit(results.every(Boolean) ? code : 1);
+function shutdown(code) {
+    shutdownPromise ??= (async () => {
+        stopping = true;
+        for (const active of activeOwners.values()) active.event('transport_stopping', {code});
+        const results = await Promise.all([...activeOwners.keys()].map(cleanupActiveOwner));
+        process.stdout.write('', () => process.exit(results.every(Boolean) ? code : 1));
+    })();
+    return shutdownPromise;
 }
 process.once('SIGTERM', () => void shutdown(143));
 process.once('SIGINT', () => void shutdown(130));
@@ -142,12 +146,14 @@ async function extractWithCli(id, active = contract, work = folder) {
         fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true });
         const isMoli = contract.mode === 'moli-cli';
         const runtime = contract.cleanup_runtime;
-        if (!runtime || createHash('sha256').update(fs.readFileSync(runtime.source)).digest('hex') !== runtime.sha256) {
+        if (!runtime || runtime.platform !== process.platform || runtime.identity_signals !== true
+            || createHash('sha256').update(fs.readFileSync(runtime.source)).digest('hex') !== runtime.sha256) {
             throw new Error('Missing or changed cleanup runtime');
         }
         // Some OS uptime APIs round to seconds. Use a conservative lower bound
         // so a newly launched child is never mistaken for an older process.
-        owner = Math.max(1,Math.floor(uptime()*1000)-1000).toString(16).padStart(16,'0')
+        const born = process.platform === 'darwin' ? Date.now() : Math.floor(uptime()*1000);
+        owner = Math.max(1,born-(process.platform === 'darwin' ? 1 : 1000)).toString(16).padStart(16,'0')
             + randomUUID().replaceAll('-','').slice(0,16);
         const owners = [process.env.WEBSTONE_PROCESS_OWNER, owner].filter(Boolean).join(',');
         const env = isMoli ? {} : parseEnv(fs.readFileSync(envFile, 'utf8'));
@@ -255,7 +261,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         if (stop) process.removeListener('exit', stop);
         if (stdout !== undefined) fs.closeSync(stdout);
         if (stderr !== undefined) fs.closeSync(stderr);
-        event('receipt_sent', { status: saved ? 'saved' : 'failed' });
+        if (!event('receipt_sent', { status: saved ? 'saved' : 'failed' })) saved = false;
         receipt(id, saved, active);
     }
 }
@@ -447,5 +453,8 @@ if (standalone) {
             return protocolError(request?.id, -32600, 'Invalid request');
         }
         void handle(request).catch(() => protocolError(request.id, -32603, 'Request failed'));
+    }).on('close', () => {
+        if (activeOwners.size) void shutdown(0);
+        else stopping = true;
     });
 }

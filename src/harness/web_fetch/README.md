@@ -569,6 +569,12 @@ Nested launches retain the outer ownership marker as well as their own. Private
 capture events retain the assigned owner before launch, so an external caller
 can recover it after forced termination. SIGTERM and SIGINT await bounded owner
 cleanup before the transport exits.
+Identity-safe signals use Linux pidfds or macOS audit tokens. The collector
+checks this capability before launching a CLI. A process whose ownership cannot
+be inspected makes cleanup inconclusive; it never proves successful completion.
+All cleanup inspection and signaling steps share one deadline. Native call
+arguments are read from a restricted JavaScript syntax tree without executing
+the script; whitespace, quote style and property order do not change acceptance.
 
 ### File bytes and missing measurements
 
