@@ -299,7 +299,7 @@ function saveNative(id, response) {
         return receipt(id, false);
     }
     const data = JSON.parse(response);
-    fs.writeFileSync(path.join(folder, `open-${savedCount + 1}.json`), response, { flag: 'wx' });
+    fs.writeFileSync(path.join(folder, `open-${savedCount + 1}.json`), response, { flag: 'wx', flush: true });
     savedCount += 1;
     if (contract.mode === 'single') return receipt(id, true);
 

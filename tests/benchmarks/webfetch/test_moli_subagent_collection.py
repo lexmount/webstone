@@ -227,7 +227,7 @@ setInterval(()=>{if(fs.existsSync(__dirname+'/release'))process.exit(0);},10);
     helper.write_text('''import json,time,psutil
 from pathlib import Path
 root=Path(__file__).parent
-process=psutil.Process(int((root/'pid').read_text()))
+process=psutil.Process(int((root/'pid').read_text(encoding='utf-8')))
 (root/'release').touch()
 deadline=time.monotonic()+2
 while time.monotonic()<deadline:
@@ -253,15 +253,15 @@ print(json.dumps({'complete':True}))
     try:
         result = subprocess.run(command, capture_output=True, check=True, timeout=5)
         assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
-        assert (tmp_path/'exit-code').read_text() == '0'
-        status = json.loads((tmp_path/'status.json').read_text())
+        assert (tmp_path/'exit-code').read_text(encoding='utf-8') == '0'
+        status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
         assert status['code'] is None and status['error'] == 'DeadlineExceeded'
-        assert status['cleanup_complete'] and answer.read_text() == 'retained body'
+        assert status['cleanup_complete'] and answer.read_text(encoding='utf-8') == 'retained body'
     finally:
         import psutil
         if (tmp_path/'pid').exists():
             try:
-                process = psutil.Process(int((tmp_path/'pid').read_text()))
+                process = psutil.Process(int((tmp_path/'pid').read_text(encoding='utf-8')))
                 if process.is_running() and process.status() != psutil.STATUS_ZOMBIE:
                     process.kill(); process.wait(timeout=3)
             except psutil.NoSuchProcess:
@@ -915,6 +915,42 @@ def test_visible_child_commentary_is_not_a_clean_receipt():
     projected=_trace_terminal(events)
     assert projected['assistant_messages']
     assert 'unexpected_final_message' in receipt_protocol_issues(projected,'script')
+
+
+@pytest.mark.parametrize('mode', ['single', 'same-page'])
+@pytest.mark.parametrize('fail', [False, True])
+def test_native_capture_flushes_before_acknowledging_or_advancing(tmp_path, mode, fail):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode=mode,
+        deadline=int((time.time()+10)*1000))), encoding='utf-8')
+    preload = tmp_path/'flush-control.cjs'
+    preload.write_text('const fail='+json.dumps(fail)+';\n'+r'''
+const fs=require('node:fs'),fsync=fs.fsyncSync;
+fs.fsyncSync=fd=>{
+ fs.writeFileSync(__dirname+'/flushed','called');
+ if(fail)throw Object.assign(Error('Synthetic flush failure'),{code:'EIO'});
+ return fsync(fd);
+};
+''', encoding='utf-8')
+    content = json.dumps('L0: retained native text')
+    requests = [dict(jsonrpc='2.0', id=i, method='tools/call',
+        params={'name':'save', 'arguments':{'response':content}}) for i in (1, 2)]
+    result = subprocess.run([node, '--require', str(preload), str(BRIDGE), str(tmp_path)],
+        input='\n'.join(map(json.dumps, requests))+'\n', capture_output=True, text=True, check=True, timeout=5)
+    texts = [json.loads(line)['result']['content'][0]['text'] for line in result.stdout.splitlines()]
+    replies = [dict(status=text) if text in ('saved', 'failed') else json.loads(text) for text in texts]
+    assert not result.stderr and (tmp_path/'flushed').read_text(encoding='utf-8') == 'called'
+    assert (tmp_path/'open-1.json').read_text(encoding='utf-8') == content
+    if fail:
+        # A failed flush retains its evidence and does not consume the next index.
+        assert [reply['status'] for reply in replies] == ['failed', 'failed']
+        assert not (tmp_path/'open-2.json').exists()
+    else:
+        assert replies[0]['status'] == 'saved'
+        assert replies[1]['status'] == ('failed' if mode == 'single' else 'saved')
+        assert (tmp_path/'open-2.json').exists() is (mode == 'same-page')
 
 
 @pytest.mark.parametrize('phrase', ['Internal Error', 'Failed to fetch'])
