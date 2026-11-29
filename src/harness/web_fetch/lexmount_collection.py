@@ -15,7 +15,10 @@ from pathlib import Path
 from uuid import uuid4
 
 from harness.benchmark_execution import assess_execution
-from harness.record_io import file_sha256, load_jsonl, read_json
+from harness.data_home import data_home as configured_home
+from harness.process_ownership import cleanup_runtime
+from harness.record_io import file_sha256, json_bytes, load_jsonl, read_json
+from harness.reporting.publication import atomic_write
 from harness.runtime_env import ROOT, repository_env
 from harness.web_fetch.config import load_dataset
 from harness.web_fetch.providers.codex import (
@@ -201,7 +204,7 @@ def subagent_tool_main(argv):
     parser.add_argument("--case-id")
     parser.add_argument("--preflight", type=Path)
     args = parser.parse_args(argv)
-    data_home = Path(os.environ.get("WEBSTONE_DATA_HOME", Path.home() / ".webstone")).resolve()
+    data_home = configured_home()
     root = args.run.resolve()
     if root.parent != data_home / "experiments" or not root.name.startswith("lexmount-api-530-"):
         parser.error("Use a new Lexmount experiment under the configured data home")
@@ -222,15 +225,16 @@ def subagent_tool_main(argv):
         binary.parent.mkdir(parents=True)
         shutil.copy2(executable, binary)
         executable = binary
-        _write_json(root / "contract.json", {
+        atomic_write(root / "contract.json", json_bytes({
             "mode": "lexmount-dispatch", "executable": str(executable), "endpoint": _ENDPOINT,
+            "cleanup_runtime": cleanup_runtime(),
             "cli_sha256": _CLI_SHA, "bridge_sha256": file_sha256(_BRIDGE),
             "dataset_sha256": _DATASET_SHA, "dataset_revision": _REVISION,
             "content_scope": "full", "score_scope": "full", "retries": 0,
             "formal_collection_admitted": False,
             "prompt": LEXMOUNT_CLI_PROMPT,
             "prompt_sha256": hashlib.sha256(LEXMOUNT_CLI_PROMPT.encode()).hexdigest(),
-        })
+        }))
         print(json.dumps({"run": str(root), "command": shutil.which("node"),
                           "args": [str(_BRIDGE), "--bound-dispatch", str(ROOT / ".env")]}))
         return
@@ -251,7 +255,7 @@ def subagent_tool_main(argv):
             and r["terminal_usage"] is not None for r in normal
         ):
             raise ValueError("Fresh-subagent preflight did not pass")
-        _write_json(root / "preflight.json", receipt)
+        atomic_write(root / "preflight.json", json_bytes(receipt))
         plan = {
             "execution_policy": {"purpose": "quality", "max_in_flight": 2,
                                  "resources": {"lexmount_account": {"capacity": 2}}},
@@ -262,14 +266,14 @@ def subagent_tool_main(argv):
         plan["preflight"].update(evidence_path="preflight.json",
                                  evidence_sha256=file_sha256(root / "preflight.json"))
         assessment = assess_execution(plan, evidence_root=root)
-        _write_json(root / "execution-plan.json", plan)
+        atomic_write(root / "execution-plan.json", json_bytes(plan))
         contract.update(formal_collection_admitted=True, execution_assessment=assessment,
                         plan_sha256=file_sha256(ROOT / "runs/lexmount-api-530-plan.zh.md"),
                         collection_sha256=file_sha256(Path(__file__)),
                         prompt=receipt["prompt_template"],
                         prompt_sha256=hashlib.sha256(receipt["prompt_template"].encode()).hexdigest(),
                         isolation=receipt["isolation"])
-        _write_json(root / "contract.json", contract)
+        atomic_write(root / "contract.json", json_bytes(contract))
         print(json.dumps(assessment))
         return
     if args.operation == "bind-tool":
@@ -280,7 +284,7 @@ def subagent_tool_main(argv):
                 for record in (previous / "dispatch").glob("*.json")
             ):
                 raise ValueError("The previously bound run still has unexpired reservations")
-        _write_json(_RUN_BINDING, {"run": str(root)})
+        atomic_write(_RUN_BINDING, json_bytes({"run": str(root)}))
         print(json.dumps({"run": str(root), "binding": str(_RUN_BINDING)}))
         return
     if not args.url or not args.case_id:
@@ -293,7 +297,7 @@ def subagent_tool_main(argv):
             raise ValueError("The formal case ID and URL do not match the frozen dataset")
     elif args.url in selected.values():
         raise ValueError("Formal dataset URLs cannot be used for preflight")
-    with (root / "run.lock").open("w") as lock:
+    with (root / "run.lock").open("w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         rows = load_jsonl(root / "cases.jsonl") if (root / "cases.jsonl").exists() else []
         if any(row["case_id"] == args.case_id for row in rows):
@@ -322,23 +326,13 @@ def subagent_tool_main(argv):
         row = {"case_id": args.case_id, "method": _METHOD, "slot": slot,
                "answer_path": f"{slot}/answer.md",
                "scope": "formal" if contract["formal_collection_admitted"] else "preflight"}
-        with (root / "cases.jsonl").open("a") as stream:
+        with (root / "cases.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(row) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
-        _write_json(reservation, {"url": args.url, "slot": slot,
-                                  "deadline": int((time.time() + 300) * 1000)})
+        atomic_write(reservation, json_bytes({"url": args.url, "slot": slot,
+                                  "deadline": int((time.time() + 300) * 1000)}))
         print(json.dumps(row))
-
-
-def _write_json(path, value):
-    temporary = path.with_suffix(".tmp")
-    with temporary.open("w") as stream:
-        json.dump(value, stream, indent=2)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
 
 
 def _inputs(data_home):
@@ -377,7 +371,7 @@ def api_collection_main(argv):
     markdown = local or official
     operation = 'api-' + args.operation.split('-', 1)[1]
     root = args.run.resolve()
-    home = Path(os.environ.get('WEBSTONE_DATA_HOME', Path.home() / '.webstone')).resolve()
+    home = configured_home()
     prefix = 'moli-local-530-' if local else 'lexmount-cli-530-' if official else 'lexmount-api-530-'
     if root.parent != home / 'experiments' or not root.name.startswith(prefix):
         parser.error('Use a fresh experiment under the data home')
@@ -408,7 +402,7 @@ def api_collection_main(argv):
                                       'capture bridge waits and saves bytes before its only receipt'])
         if markdown:
             contract.update(mode='moli-cli-receipt' if local else 'lexmount-cli-receipt', executable=str(args.binary.resolve()),
-                            binary_sha256=args.binary_sha256,
+                            binary_sha256=args.binary_sha256, cleanup_runtime=cleanup_runtime(),
                             request={'argv': ['fetch', '--dump', 'markdown', '--log-level', 'debug', '{url}'] if local
                                      else ['extract', '--url', '{url}']},
                             endpoint=None if local else _ENDPOINT,
@@ -419,16 +413,16 @@ def api_collection_main(argv):
         from harness.web_fetch.native_projection import native_projection_policy
         if not markdown:
             contract['native_projection_policy'] = native_projection_policy('lexmount')
-        _write_json(root / 'contract.json', contract)
+        atomic_write(root / 'contract.json', json_bytes(contract))
         from lexbench_webfetch.scoring import SCORING_SOURCE_FILES, SCORING_SOURCE_SHA256
         snapshots = root / 'private_artifacts/scoring-source'
         snapshots.mkdir(parents=True)
         for source in SCORING_SOURCE_FILES:
             shutil.copyfile(source, snapshots / source.name)
-        _write_json(root / 'scoring-contract.json', dict(
+        atomic_write(root / 'scoring-contract.json', json_bytes(dict(
             scoring_source_sha256=SCORING_SOURCE_SHA256,
             source_files={source.name: file_sha256(source) for source in SCORING_SOURCE_FILES},
-            phase='frozen_before_collection'))
+            phase='frozen_before_collection')))
         print(json.dumps({'run': str(root), 'cases': len(selected), 'admitted': False,
             'caller': {'tool': 'functions.exec', 'wait_ms': 300000, 'intermediate_model_returns': False}}))
         return
@@ -474,17 +468,18 @@ def api_collection_main(argv):
                   'Copy the complete script below exactly, including its pragma. Do not read response files.\n'
                   + caller_script)
         deadline = int((time.time()+300)*1000)
-        _write_json(work / 'contract.json', dict(mode='moli-cli' if local else 'lexmount-cli' if official else 'lexmount-api', url=url,
+        atomic_write(work / 'contract.json', json_bytes(dict(mode='moli-cli' if local else 'lexmount-cli' if official else 'lexmount-api', url=url,
                     endpoint=contract['endpoint'], deadline=deadline,
                     answerPath=str(work/('answer.md' if markdown else 'response.bin')),
                     events=str(work/'events.jsonl'),
                     **(dict(executable=contract['executable'], binary_sha256=contract['binary_sha256'],
+                            cleanup_runtime=contract['cleanup_runtime'],
                             answer=str(work/'answer.md'),
-                            stderr=str(work/'debug.log')) if markdown else {})))
+                            stderr=str(work/'debug.log')) if markdown else {}))))
         row = dict(case_id=case_id, url=url, scope=scope, slot=slot, agent=agent,
                    prompt=prompt, command=command, caller_script=caller_script, reserved_at=time.time(),
                    answer_path=slot+('/answer.md' if markdown else '/response.bin'))
-        with manifest.open('a') as stream:
+        with manifest.open('a', encoding="utf-8") as stream:
             stream.write(json.dumps(row)+'\n'); stream.flush(); os.fsync(stream.fileno())
         print(json.dumps({'agent': agent, 'prompt': prompt, 'scope': scope, 'case_id': case_id}))
         return
@@ -536,7 +531,7 @@ def api_collection_main(argv):
                     raise ValueError('Retained subagent trace changed')
                 result.update(session_snapshot=snapshot.relative_to(root).as_posix(),
                               session_snapshot_sha256=snapshot_sha)
-                _write_json(work/'terminal.json', result)
+                atomic_write(work/'terminal.json', json_bytes(result))
                 by_agent.pop(row['agent'])
                 if not by_agent:
                     break
@@ -546,7 +541,7 @@ def api_collection_main(argv):
                       preflight_reserved=len(preflight),
                       preflight_terminal=sum((root/r['slot']/'terminal.json').exists() for r in preflight),
                       active=[r['agent'] for r in rows if not (root/r['slot']/'terminal.json').exists()])
-        _write_json(root/'summary.json',result); print(json.dumps(result)); return
+        atomic_write(root/'summary.json', json_bytes(result)); print(json.dumps(result)); return
     if operation == 'api-admit':
         selected = [r for r in rows if r['scope']=='preflight']
         preflight = [read_json(root/r['slot']/'terminal.json') for r in selected]
@@ -568,7 +563,7 @@ def api_collection_main(argv):
         elapsed = max(__import__('datetime').datetime.fromisoformat(r['ended_at'].replace('Z','+00:00')).timestamp()
                       for r in preflight)-min(r['started_at'] for r in preflight)
         receipt=dict(completed_calls=2, wall_seconds=elapsed, max_in_flight=2, results=preflight)
-        _write_json(root/'preflight.json',receipt)
+        atomic_write(root/'preflight.json', json_bytes(receipt))
         plan=dict(execution_policy={'purpose':'quality','max_in_flight':2,
                   'resources':{('local_moli_host' if local else 'lexmount_account'):{'capacity':2}}},
                   planned_calls=contract.get('cases',530)-len(inherited),logical_cases=contract.get('cases',530),
@@ -576,9 +571,9 @@ def api_collection_main(argv):
                   wall_time_budget_seconds=args.wall_time_budget_seconds,preflight=dict(completed_calls=2,wall_seconds=elapsed,
                   max_in_flight=2,evidence_path='preflight.json',evidence_sha256=file_sha256(root/'preflight.json')))
         assessment=assess_execution(plan,evidence_root=root)
-        _write_json(root/'execution-plan.json',plan)
+        atomic_write(root/'execution-plan.json', json_bytes(plan))
         contract.update(admitted=True,execution_assessment=assessment)
-        _write_json(root/'contract.json',contract);print(json.dumps(assessment));return
+        atomic_write(root/'contract.json', json_bytes(contract));print(json.dumps(assessment));return
     if operation == 'api-score':
         print(json.dumps(score_collection(root, dataset, rows, contract, jobs=args.jobs)))
         return
@@ -599,7 +594,7 @@ def score_collection(root, dataset, rows, contract, *, jobs=1):
     """Publish one complete offline export atomically; captured calls stay immutable."""
     root = Path(root)
     destination = root / 'scored'
-    with (root / 'scoring.lock').open('a') as lock:
+    with (root / 'scoring.lock').open('a', encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if destination.exists() or destination.is_symlink():
             raise FileExistsError('Completed scoring export already exists')
@@ -790,7 +785,7 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
     finally:
         if executor:
             executor.shutdown()
-    with (output / 'results.jsonl').open('x') as stream:
+    with (output / 'results.jsonl').open('x', encoding="utf-8") as stream:
         for record in scored:
             stream.write(json.dumps(record) + '\n')
     result = dict(cases=len(scored), provider=provider,
@@ -799,7 +794,7 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
         scoring_source_sha256=SCORING_SOURCE_SHA256, provider_calls_added=0,
         dataset_sha256=file_sha256(output / 'dataset.json'),
         results_sha256=file_sha256(output / 'results.jsonl'))
-    _write_json(output / 'score-summary.json', result)
+    atomic_write(output / 'score-summary.json', json_bytes(result))
     return result
 
 

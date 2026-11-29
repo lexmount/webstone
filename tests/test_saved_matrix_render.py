@@ -68,11 +68,11 @@ def test_native_token_comparison_uses_receipts_and_rejects_presentation_errors(t
         input_tokens=200, cached_input_tokens=190, output_tokens=20, total_tokens=220)
     spec['providers'].append({'id': 'other', 'label': 'Other'})
     path = source/'results.jsonl'
-    path.write_text(''.join(json.dumps(r)+'\n' for r in (record, other)))
+    path.write_text(''.join(json.dumps(r)+'\n' for r in (record, other)), encoding="utf-8")
     spec['sources'][0]['results']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
     root = build(tmp_path, spec).parent
-    content = (root/'index.html').read_text()
-    records = [json.loads(line) for line in (root/'results.jsonl').read_text().splitlines()]
+    content = (root/'index.html').read_text(encoding="utf-8")
+    records = [json.loads(line) for line in (root/'results.jsonl').read_text(encoding="utf-8").splitlines()]
     check_token_usage_presentation(content, records)
     soup = BeautifulSoup(content, 'html.parser')
     table = soup.select_one('#token-usage')
@@ -168,8 +168,8 @@ def test_saved_report_shows_complete_caller_usage_without_double_counting_cache(
     spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
     root = build(tmp_path, spec).parent
     from harness.report_languages import REPORT_PAGE_MARKER
-    assert REPORT_PAGE_MARKER in (root/'index.html').read_text()
-    home = BeautifulSoup((root/'index.html').read_text(), 'html.parser')
+    assert REPORT_PAGE_MARKER in (root/'index.html').read_text(encoding="utf-8")
+    home = BeautifulSoup((root/'index.html').read_text(encoding="utf-8"), 'html.parser')
     usage = home.select_one('#token-usage tbody tr')
     assert [cell.get_text(strip=True) for cell in usage.find_all('td')][1:] == [
         '1/1', '107', '107.0', '107.0', '107.0', '20', '80', '7']

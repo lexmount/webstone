@@ -1,4 +1,4 @@
-"""Read one URL with the native web tool in a persistent Codex conversation."""
+"""Read one URL with the native web tool in a fresh Codex conversation."""
 
 import base64
 import hashlib
@@ -101,10 +101,17 @@ def parse_returns(url, mode, events, session):
             and call.get("call_id") == output.get("call_id")
         )
         targets.update(r["ref_id"] for r in action.get("results", []) if r.get("ref_id"))
-        for block in output.get("output", []):
+        blocks = output.get("output", [])
+        if isinstance(blocks, str):
+            blocks = [{"text": blocks}]
+        if not isinstance(blocks, list) or any(not isinstance(block, dict) for block in blocks):
+            raise ValueError("Invalid Codex tool output")
+        for block in blocks:
             if block.get("data") and block.get("mimeType"):
                 files.append({"data": base64.b64decode(block["data"], validate=True)})
             body = block.get("text", "")
+            if not isinstance(body, str):
+                raise ValueError("Invalid Codex tool text")
             first_line = re.search(r"^L\d+(?:@P\d+(?:-\d+)?)?:", body, re.M)
             header = body[:first_line.start()] if first_line else body
             tool_error |= bool(re.search(r"^(?:Error:\s*)?(?:Failed to fetch(?:\s+https?://\S+(?::\s.*)?)?\s*$|Internal Error(?:\s*\(\))?\s*$)", header, re.M))
@@ -125,7 +132,7 @@ def parse_returns(url, mode, events, session):
 class CodexProvider(Provider):
     def __init__(self, name, config):
         super().__init__(name, config)
-        self.mode = config["mode"]
+        self.mode = config.get("mode", "single")
         if self.mode not in {"single", "same-page"}:
             raise ValueError("Expected single or same-page")
         self.cli = config.get("executable", "codex")
@@ -202,6 +209,8 @@ class CodexProvider(Provider):
         timed_out = False
         pipe_drain_incomplete = False
         cancellation_error = None
+        from harness.process_ownership import owned_environment
+        owner, environment = owned_environment()
         self.process = subprocess.Popen(
             cmd,
             cwd=self.work.name,
@@ -209,7 +218,9 @@ class CodexProvider(Provider):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
+            env=environment,
         )
+        self.process._webstone_owner = owner
         try:
             stdout, stderr = self.process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:

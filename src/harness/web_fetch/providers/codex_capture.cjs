@@ -3,7 +3,7 @@ const path = require('node:path');
 const readline = require('node:readline');
 const { parseEnv } = require('node:util');
 const { spawn, execFile } = require('node:child_process');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 
 const [launchFolder, environmentOrMode, invocationOrUrl, assignedUrl] = process.argv.slice(2);
 const localStandalone = environmentOrMode === '--moli-url';
@@ -90,26 +90,14 @@ function log(event, details = {}, active = contract) {
     }) + '\n', { flush: true });
 }
 
-async function runningGroup(pid) {
-    const states = await new Promise((resolve, reject) => {
-        execFile('ps', ['-axo', 'pgid=,stat='], { timeout: 500, killSignal: 'SIGKILL' },
-            (error, stdout) => error ? reject(error) : resolve(stdout));
-    });
-    return states.split('\n').some(line => {
-        const [group, state] = line.trim().split(/\s+/);
-        return Number(group) === pid && state && !state.startsWith('Z');
-    });
-}
-
-async function finishGroup(pid, stop, event) {
-    if (!pid || !stop()) return true;
-    const deadline = performance.now() + 1000;
+async function finishOwner(owner, runtime, event) {
     try {
-        do {
-            if (!await runningGroup(pid)) return true;
-            stop();
-            await new Promise(resolve => setTimeout(resolve, 20));
-        } while (performance.now() < deadline);
+        const output = await new Promise((resolve, reject) => {
+            execFile(runtime.python, [runtime.source, owner],
+                {timeout:5000,killSignal:'SIGKILL'},
+                (error, stdout) => error ? reject(error) : resolve(stdout));
+        });
+        return JSON.parse(output).complete === true;
     } catch (error) {
         event('cleanup_error', { code: error.code ?? error.name });
     }
@@ -126,6 +114,11 @@ async function extractWithCli(id, active = contract, work = folder) {
         event('tool_called');
         fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true });
         const isMoli = contract.mode === 'moli-cli';
+        const runtime = contract.cleanup_runtime;
+        if (!runtime || createHash('sha256').update(fs.readFileSync(runtime.source)).digest('hex') !== runtime.sha256) {
+            throw new Error('Missing or changed cleanup runtime');
+        }
+        const owner = randomUUID().replaceAll('-', '');
         const env = isMoli ? {} : parseEnv(fs.readFileSync(envFile, 'utf8'));
         const { LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID } = env;
         if (!isMoli && (!LEXMOUNT_API_KEY || !LEXMOUNT_PROJECT_ID)) throw new Error('Missing credentials');
@@ -146,13 +139,13 @@ async function extractWithCli(id, active = contract, work = folder) {
         ].filter(key => process.env[key] !== undefined).map(key => [key, process.env[key]]));
         const child = spawn(contract.executable, args, {
             cwd: folder,
-            env: isMoli ? localEnvironment : {
+            env: {...(isMoli ? localEnvironment : {
                 HOME: folder,
                 PATH: process.env.PATH,
                 LEXMOUNT_API_KEY,
                 LEXMOUNT_PROJECT_ID,
                 LEXMOUNT_WEBFETCH_BASE_URL: contract.endpoint,
-            },
+            }), WEBSTONE_PROCESS_OWNER:owner},
             stdio: ['ignore', stdout, stderr],
             detached: true,
         });
@@ -175,7 +168,8 @@ async function extractWithCli(id, active = contract, work = folder) {
             child.on('spawn', () => event('client_started', { process_group: child.pid }));
         });
         clearTimeout(timer);
-        exit.cleanup_complete = await finishGroup(child.pid, stop, event);
+        stop();
+        exit.cleanup_complete = await finishOwner(owner, runtime, event);
         event('group_cleanup_finished', { process_group: child.pid, complete: exit.cleanup_complete });
         if (!exit.cleanup_complete) throw new Error('Process group cleanup incomplete');
         process.removeListener('exit', stop);
@@ -227,6 +221,7 @@ function dispatchContract(url) {
         active: {
             mode: 'lexmount-cli', url, deadline: reservation.deadline,
             executable: contract.executable, endpoint: contract.endpoint,
+            cleanup_runtime: contract.cleanup_runtime,
             answer: path.join(folder, slot, 'answer.md'), answerPath: slot + '/answer.md',
             stderr: path.join(privateFolder, 'cli.stderr.log'),
             events: path.join(folder, 'private_artifacts', 'live-logs', slot, 'events.jsonl'),

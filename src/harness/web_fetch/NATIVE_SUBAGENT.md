@@ -77,14 +77,19 @@ Bind `executionRoot`,
 directory must already exist and belong exclusively to that case.
 
 ```javascript
-const helper = await tools.exec_command({
+let helper = await tools.exec_command({
   cmd: "uv run --frozen --no-cache --no-sync python -m harness.web_fetch.native_subagent --capture-script",
   workdir: executionRoot, max_output_tokens: 4000
 });
+let helperOutput = helper.output || "";
+while (helper.session_id) {
+  helper = await tools.write_stdin({session_id:helper.session_id,max_output_tokens:4000});
+  helperOutput += helper.output || "";
+}
 if (helper.exit_code !== 0) throw new Error("Capture helper unavailable");
 const {captureNative} = new Function(
   "tools", "notify", "executionRoot",
-  helper.output + "\nreturn {captureNative};"
+  helperOutput + "\nreturn {captureNative};"
 )(tools, notify, executionRoot);
 ```
 

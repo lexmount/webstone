@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 import pytest
+from harness.process_ownership import cleanup_runtime
 
 BRIDGE = Path(__file__).parents[3] / "src/harness/web_fetch/providers/codex_capture.cjs"
 
@@ -28,20 +29,20 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
             'required_patterns': [{'id': 'saved', 'pattern': 'saved text'}]},
         'evidence': {'scope': 'synthetic reference', 'source_sha256': '0'*64},
     } for scope in ('main', 'full')}}
-    dataset.write_text(json.dumps({'tool': 'web_fetch', 'cases': [case]}))
+    dataset.write_text(json.dumps({'tool': 'web_fetch', 'cases': [case]}), encoding="utf-8")
     (tmp_path / 'scoring-contract.json').write_text(json.dumps({
-        'scoring_source_sha256': SCORING_SOURCE_SHA256}))
+        'scoring_source_sha256': SCORING_SOURCE_SHA256}), encoding="utf-8")
     work = tmp_path / 'slot'; work.mkdir()
     raw = b'# saved text\n\n[link](https://example.test/detail)\n'
     (work / 'answer.md').write_bytes(raw)
     (work / 'debug.log').write_bytes(b'')
     (work / 'called').touch()
     (work / 'status.json').write_text(json.dumps({'code': 0, 'bytes': len(raw),
-        'elapsed_ms': 100, 'sha256': hashlib.sha256(raw).hexdigest()}))
+        'elapsed_ms': 100, 'sha256': hashlib.sha256(raw).hexdigest()}), encoding="utf-8")
     terminal = dict(terminal_type='task_complete', usage={'input_tokens':40,'cached_input_tokens':30,'output_tokens':2,'total_tokens':42},
         session_id='synthetic-session', session_started_at='2026-11-25T00:00:00Z',
         ended_at='2026-11-25T00:00:01Z')
-    (work / 'terminal.json').write_text(json.dumps(terminal))
+    (work / 'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     events = [{'event': 'client_started'},
               {'event': 'group_cleanup_finished', 'complete': True},
               {'event': 'receipt_sent', 'timestamp': '2026-11-25T00:00:00.8Z'}]
@@ -51,7 +52,7 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
         (work / 'terminal.json').unlink()
     elif damage == 'second_provider_call':
         events.append({'event': 'client_started'})
-    (work / 'events.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in events))
+    (work / 'events.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in events), encoding="utf-8")
     rows = [dict(scope='formal', case_id='synthetic', agent='synthetic-agent',
                  slot='slot', url=case['url'])]
     contract = {'mode':product+'-cli-receipt',
@@ -65,7 +66,7 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
             tool_outputs=[json.dumps({'status':'saved','path':'answer.md'})],
             provider_invocations=1,capture_invocations=1,
             caller_contexts=[{'model':'another-model','effort':'medium'}])
-        (work/'terminal.json').write_text(json.dumps(terminal))
+        (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     if damage in ('missing_trace', 'changed_trace', 'forged_terminal'):
         from harness.web_fetch.lexmount_collection import _trace_terminal
         script = 'frozen capture script'
@@ -85,15 +86,15 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
                   '2026-11-25T00:00:01Z' if i==len(data)-1 else '2026-11-25T00:00:00Z'}
                  for i,(kind,payload) in enumerate(data)]
         snapshot = tmp_path/'trace.jsonl'
-        snapshot.write_text(''.join(json.dumps(e)+'\n' for e in trace))
+        snapshot.write_text(''.join(json.dumps(e)+'\n' for e in trace), encoding="utf-8")
         terminal.update(_trace_terminal(trace),provider_invocations=1,capture_invocations=1,
                         session_snapshot='trace.jsonl',
                         session_snapshot_sha256=hashlib.sha256(snapshot.read_bytes()).hexdigest())
         if damage=='missing_trace': snapshot.unlink()
-        elif damage=='changed_trace': snapshot.write_text('{}\n')
+        elif damage=='changed_trace': snapshot.write_text('{}\n', encoding="utf-8")
         else:
             terminal['usage']={**terminal['usage'],'input_tokens':41,'total_tokens':43}
-        (work/'terminal.json').write_text(json.dumps(terminal))
+        (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     if damage:
         expected = {'missing_trace':'trace integrity failure',
                     'changed_trace':'trace integrity failure',
@@ -110,7 +111,7 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
     contract['collection_sha256']='b'*64
     summary = score_collection(tmp_path, dataset, rows, contract)
     assert summary['passed'] == 1 and summary['provider_calls_added'] == 0
-    result = json.loads((tmp_path / 'scored/results.jsonl').read_text())
+    result = json.loads((tmp_path / 'scored/results.jsonl').read_text(encoding="utf-8"))
     assert result['provider'] == ('codex-moli-local-default' if product=='moli' else 'codex-lexmount-official-cli')
     assert (tmp_path / 'scored' / result['artifact_path']).read_bytes() == raw
     assert result['provider_metadata']['subagent_usage']['total_tokens'] == 42
@@ -139,7 +140,7 @@ process.exitCode=process.argv.at(-1).endsWith('/failure')?1:0;
     url = 'https://example.test/' + ('failure' if failure else 'success')
     answer = tmp_path / 'answer.md'
     (tmp_path / 'contract.json').write_text(json.dumps({
-        'mode': 'moli-cli', 'url': url, 'executable': str(binary),
+        'mode': 'moli-cli', 'url': url, 'executable': str(binary), 'cleanup_runtime':cleanup_runtime(),
         'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
         'deadline': int((time.time() + 20) * 1000), 'answer': str(answer),
         'stderr': str(tmp_path / 'debug.log'), 'events': str(tmp_path / 'events.jsonl'),
@@ -149,14 +150,14 @@ process.exitCode=process.argv.at(-1).endsWith('/failure')?1:0;
     assert result.stderr == b''
     assert json.loads(result.stdout) == {'status': 'failed' if failure else 'saved', 'path': str(answer)}
     assert answer.read_bytes() == payload
-    assert (tmp_path/'debug.log').read_text() == 'debug process detail'
-    status = json.loads((tmp_path/'status.json').read_text())
+    assert (tmp_path/'debug.log').read_text(encoding="utf-8") == 'debug process detail'
+    status = json.loads((tmp_path/'status.json').read_text(encoding="utf-8"))
     assert status['code'] == int(failure)
     assert status['sha256'] == hashlib.sha256(payload).hexdigest()
     repeated = subprocess.run(command, capture_output=True, check=True, timeout=10)
     assert json.loads(repeated.stdout)['status'] == 'failed'
-    assert len((tmp_path/'invocations').read_text().splitlines()) == 1
-    assert json.loads((tmp_path/'invocations').read_text()) == [
+    assert len((tmp_path/'invocations').read_text(encoding="utf-8").splitlines()) == 1
+    assert json.loads((tmp_path/'invocations').read_text(encoding="utf-8")) == [
         'fetch', '--dump', 'markdown', '--log-level', 'debug', url]
 
 
@@ -171,35 +172,35 @@ def test_capture_program_waits_and_emits_only_one_final_receipt(tmp_path, expire
 const fs=require('node:fs');
 fs.appendFileSync(__dirname+'/invocations','started\\n');
 setTimeout(()=>{process.stdout.write('# retained body\\n[link](https://example.test/)');},1200);
-""")
+""", encoding="utf-8")
     binary.chmod(0o700)
     work = tmp_path / 'work'; work.mkdir()
     url = 'https://example.test/'
     deadline = int((time.time() + (0.7 if expired else 10))*1000)
     answer = work/'answer.md'
-    (work/'contract.json').write_text(json.dumps(dict(mode=product+'-cli',url=url,
+    (work/'contract.json').write_text(json.dumps(dict(mode=product+'-cli',url=url,cleanup_runtime=cleanup_runtime(),
         executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         deadline=deadline,answer=str(answer),answerPath=str(answer),
-        stderr=str(work/'debug.log'),events=str(work/'events.jsonl'))))
+        stderr=str(work/'debug.log'),events=str(work/'events.jsonl'))), encoding="utf-8")
     started = time.monotonic()
     if product == 'moli':
         command = [node,str(BRIDGE),str(work),'--moli-url',url]
     else:
         env = tmp_path/'synthetic.env'
-        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n')
+        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding="utf-8")
         command = [node,str(BRIDGE),str(work),str(env),'--invoke-url',url]
     result = subprocess.run(command,capture_output=True,timeout=15,check=True)
     assert result.stderr == b''
     assert json.loads(result.stdout) == {'status':'failed' if expired else 'saved','path':str(answer)}
-    events = [json.loads(line) for line in (work/'events.jsonl').read_text().splitlines()]
+    events = [json.loads(line) for line in (work/'events.jsonl').read_text(encoding="utf-8").splitlines()]
     assert sum(e['event']=='client_started' for e in events) == 1
     if not expired:
-        assert (tmp_path/'invocations').read_text() == 'started\n'
+        assert (tmp_path/'invocations').read_text(encoding="utf-8") == 'started\n'
         assert time.monotonic()-started >= 1.2
-        assert '[link](https://example.test/)' in answer.read_text()
+        assert '[link](https://example.test/)' in answer.read_text(encoding="utf-8")
         assert 'retained body' not in result.stdout.decode()
     else:
-        assert json.loads((work/'status.json').read_text())['signal'] == 'SIGKILL'
+        assert json.loads((work/'status.json').read_text(encoding="utf-8"))['signal'] == 'SIGKILL'
 
 
 @pytest.mark.parametrize('damage', [None,'empty_transport_blocks','extra_wait','extra_message_tool','body_returned',
@@ -255,13 +256,13 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
     thread = Thread(target=server.serve_forever,daemon=True); thread.start()
     try:
         env = tmp_path/'synthetic.env'
-        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n')
+        env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding="utf-8")
         work = tmp_path/('b'*32); work.mkdir()
         url = 'https://example.test/'
         deadline = int((time.time()+10)*1000)
         (work/'contract.json').write_text(json.dumps(dict(mode='lexmount-api',url=url,
             deadline=deadline,endpoint=f'http://127.0.0.1:{server.server_port}',
-            events=str(work/'events.jsonl'),answerPath=str(work/'response.bin'))))
+            events=str(work/'events.jsonl'),answerPath=str(work/'response.bin'))), encoding="utf-8")
         request = dict(jsonrpc='2.0',id=1,method='tools/call',
             params={'name':'lexmount_fetch','arguments':{'url':url}})
         repeated={**request,'id':2}
@@ -288,31 +289,32 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path):
 
 
 @pytest.mark.parametrize('cleanup_observable', [False, True])
-def test_capture_stops_descendants_before_freezing_output(tmp_path, monkeypatch, cleanup_observable):
+@pytest.mark.parametrize('detached', [False, True])
+def test_capture_stops_descendants_before_freezing_output(tmp_path, monkeypatch, cleanup_observable, detached):
     import os
     import signal
     node=shutil.which('node')
     if not node:
         pytest.skip('Node.js is required')
     worker=tmp_path/'worker.cjs'
-    worker.write_text("setInterval(()=>process.stdout.write('worker output\\n'),20);\n")
+    worker.write_text("setInterval(()=>process.stdout.write('worker output\\n'),20);\n", encoding="utf-8")
     binary=tmp_path/'synthetic-product'
-    binary.write_text(f'#!{node}\n'+"""
+    binary.write_text(f'#!{node}\n'+f'const detached={json.dumps(detached)};\n'+"""
 const fs=require('node:fs');
 const child=require('node:child_process').spawn(process.execPath,[__dirname+'/worker.cjs'],
-    {stdio:['ignore',1,2]});
+    {stdio:['ignore',1,2],detached});
 fs.writeFileSync(__dirname+'/worker.pid',String(child.pid));
 setTimeout(()=>{process.stdout.write('leader done\\n');process.exit(0);},200);
-""")
+""", encoding="utf-8")
     binary.chmod(0o700)
     answer=tmp_path/'answer.md';url='https://example.test/'
-    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli',url=url,
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli',url=url,cleanup_runtime=cleanup_runtime(),
         executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         deadline=int((time.time()+10)*1000),answer=str(answer),answerPath=str(answer),
-        stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))))
+        stderr=str(tmp_path/'debug.log'),events=str(tmp_path/'events.jsonl'))), encoding="utf-8")
     if not cleanup_observable:
         fakebin=tmp_path/'bin';fakebin.mkdir()
-        (fakebin/'ps').write_text('#!/bin/sh\nexit 1\n')
+        (fakebin/'ps').write_text('#!/bin/sh\nexit 1\n', encoding="utf-8")
         (fakebin/'ps').chmod(0o700)
         monkeypatch.setenv('PATH',str(fakebin)+os.pathsep+os.environ['PATH'])
     try:
@@ -322,22 +324,22 @@ setTimeout(()=>{process.stdout.write('leader done\\n');process.exit(0);},200);
             assert json.loads(result.stdout)['status']=='failed'
             assert not answer.exists() and not (tmp_path/'status.json').exists()
             assert (tmp_path/'answer.md.partial').exists()
-            events=[json.loads(line) for line in (tmp_path/'events.jsonl').read_text().splitlines()]
+            events=[json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding="utf-8").splitlines()]
             assert any(e['event']=='group_cleanup_finished' and not e['complete'] for e in events)
             return
         assert json.loads(result.stdout)['status']=='saved'
-        status=json.loads((tmp_path/'status.json').read_text())
+        status=json.loads((tmp_path/'status.json').read_text(encoding="utf-8"))
         assert status['cleanup_complete']
         original=answer.read_bytes()
         assert hashlib.sha256(original).hexdigest()==status['sha256']
         time.sleep(0.1)
         assert answer.read_bytes()==original
-        pid=int((tmp_path/'worker.pid').read_text())
+        pid=int((tmp_path/'worker.pid').read_text(encoding="utf-8"))
         state=subprocess.run(['ps','-p',str(pid),'-o','stat='],capture_output=True,text=True).stdout.strip()
         assert not state or state.startswith('Z')
     finally:
         if (tmp_path/'worker.pid').exists():
-            try:os.kill(int((tmp_path/'worker.pid').read_text()),signal.SIGKILL)
+            try:os.kill(int((tmp_path/'worker.pid').read_text(encoding="utf-8")),signal.SIGKILL)
             except ProcessLookupError:pass
 
 
@@ -345,7 +347,7 @@ def test_transport_reports_handler_rejection_without_exiting(tmp_path):
     node=shutil.which('node')
     if not node:
         pytest.skip('Node.js is required')
-    (tmp_path/'contract.json').write_text(json.dumps({'mode':'lexmount-dispatch'}))
+    (tmp_path/'contract.json').write_text(json.dumps({'mode':'lexmount-dispatch'}), encoding="utf-8")
     (tmp_path/'private_artifacts/transport.events.jsonl').mkdir(parents=True)
     requests=[{'jsonrpc':'2.0','id':i,'method':'ping'} for i in (1,2)]
     result=subprocess.run([node,str(BRIDGE),str(tmp_path),str(tmp_path/'synthetic.env')],
@@ -362,7 +364,7 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
     monkeypatch.setenv('WEBSTONE_DATA_HOME',str(tmp_path))
     experiments=tmp_path/'experiments';experiments.mkdir()
     dataset=experiments/'codex-luna-single-530-20261122/dataset.json'
-    dataset.parent.mkdir();dataset.write_text('{}')
+    dataset.parent.mkdir();dataset.write_text('{}', encoding="utf-8")
     run=experiments/'moli-local-530-synthetic';run.mkdir()
     binary=tmp_path/'synthetic-binary';binary.write_bytes(b'never executed')
     script='frozen capture script'
@@ -371,7 +373,7 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
         dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=False,
         model='gpt-6-luna',reasoning_effort='medium',receipt_protocol='single_blocking_script_v1')
-    (run/'contract.json').write_text(json.dumps(contract))
+    (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     rows=[]
     for i in range(2):
         slot=str(i);work=run/slot;work.mkdir();url=f'https://example.test/{i}'
@@ -384,21 +386,21 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
             tool_outputs=[json.dumps({'status':'saved','path':'answer.md'})],protocol_issues=[])
         if extra_call and i==0:
             terminal['calls'].append({'name':'wait','input':'{}'})
-        (work/'terminal.json').write_text(json.dumps(terminal))
+        (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     if inherited:
         work=run/'inherited';work.mkdir()
-        (work/'terminal.json').write_text(json.dumps(terminal))
+        (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
         rows.append(dict(scope='formal',slot=work.name,url=url,caller_script=script,
                          inherited_source={'collection_sha256':'1'*64}))
-    (run/'cases.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in rows))
+    (run/'cases.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in rows), encoding="utf-8")
     if extra_call:
         with pytest.raises(ValueError,match='receipt-only preflight'):
             collector.api_collection_main(['moli-admit','--run',str(run)])
-        assert not json.loads((run/'contract.json').read_text())['admitted']
+        assert not json.loads((run/'contract.json').read_text(encoding="utf-8"))['admitted']
     else:
         collector.api_collection_main(['moli-admit','--run',str(run)])
-        assert json.loads((run/'contract.json').read_text())['admitted']
-        plan=json.loads((run/'execution-plan.json').read_text())
+        assert json.loads((run/'contract.json').read_text(encoding="utf-8"))['admitted']
+        plan=json.loads((run/'execution-plan.json').read_text(encoding="utf-8"))
         assert plan['planned_calls']==530-int(inherited)
         assert plan['inherited_calls']==int(inherited)
 
@@ -413,7 +415,7 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**k:pytest.fail('Initialization invoked a product'))
     (tmp_path/'experiments').mkdir()
     dataset=tmp_path/'experiments/codex-luna-single-530-20261122/dataset.json'
-    dataset.parent.mkdir();dataset.write_text('{}')
+    dataset.parent.mkdir();dataset.write_text('{}', encoding="utf-8")
     monkeypatch.setattr(collector,'_DATASET_SHA',hashlib.sha256(dataset.read_bytes()).hexdigest())
     name='moli-local-530-synthetic' if product=='moli' else 'lexmount-cli-530-synthetic'
     run=tmp_path/'experiments'/name
@@ -424,13 +426,13 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     assert output['caller']['wait_ms']==300000
     assert output['caller']['tool']=='functions.exec'
     assert not output['caller']['intermediate_model_returns']
-    frozen=json.loads((run/'scoring-contract.json').read_text())
+    frozen=json.loads((run/'scoring-contract.json').read_text(encoding="utf-8"))
     assert frozen['scoring_source_sha256']==SCORING_SOURCE_SHA256
     for source in SCORING_SOURCE_FILES:
         assert (run/'private_artifacts/scoring-source'/source.name).read_bytes()==source.read_bytes()
-    assert not json.loads((run/'contract.json').read_text())['admitted']
+    assert not json.loads((run/'contract.json').read_text(encoding="utf-8"))['admitted']
     collector.api_collection_main([product+'-reserve','--run',str(run),'--url','https://outside.test/'])
-    assigned=json.loads((run/'cases.jsonl').read_text())
+    assigned=json.loads((run/'cases.jsonl').read_text(encoding="utf-8"))
     assert assigned['caller_script']==collector.receipt_caller_script(assigned['command'])
     assert assigned['caller_script'].startswith('// @exec: {"yield_time_ms":300000,')
     assert assigned['caller_script'].count('text(')==1
@@ -446,7 +448,7 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     monkeypatch.setattr(Path,'home',lambda:tmp_path)
     experiments=tmp_path/'experiments';experiments.mkdir()
     dataset=experiments/'codex-luna-single-530-20261122/dataset.json'
-    dataset.parent.mkdir();dataset.write_text('{}')
+    dataset.parent.mkdir();dataset.write_text('{}', encoding="utf-8")
     run=experiments/'moli-local-530-synthetic';run.mkdir()
     binary=tmp_path/'synthetic-binary';binary.write_bytes(b'never executed')
     script='frozen capture script'
@@ -455,18 +457,18 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
         dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=True,
         model='gpt-6-luna',reasoning_effort='medium',receipt_protocol='single_blocking_script_v1')
-    (run/'contract.json').write_text(json.dumps(contract))
-    work=run/('a'*32);work.mkdir();(work/'answer.md').write_text('saved')
+    (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
+    work=run/('a'*32);work.mkdir();(work/'answer.md').write_text('saved', encoding="utf-8")
     (work/'events.jsonl').write_text(''.join(json.dumps({'event':name})+'\n'
-        for name in ('tool_called','client_started','receipt_sent')))
+        for name in ('tool_called','client_started','receipt_sent')), encoding="utf-8")
     if damage != 'cleanup_missing':
-        with (work/'events.jsonl').open('a') as stream:
+        with (work/'events.jsonl').open('a', encoding="utf-8") as stream:
             stream.write(json.dumps({'event':'group_cleanup_finished',
                                      'complete':damage != 'cleanup_failed'})+'\n')
     url='https://example.test/'
     row=dict(case_id='synthetic',scope='formal',slot=work.name,url=url,
         agent='moli_synthetic',reserved_at=0,caller_script=script)
-    (run/'cases.jsonl').write_text(json.dumps(row)+'\n')
+    (run/'cases.jsonl').write_text(json.dumps(row)+'\n', encoding="utf-8")
     payloads=[('session_meta',{'id':'synthetic','source':{'subagent':{'thread_spawn':{
         'agent_path':'/root/moli_synthetic'}}}}),
         ('event_msg',{'type':'task_started'})]
@@ -485,14 +487,14 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     session=tmp_path/'.codex/sessions/2026/11/26/synthetic.jsonl'
     session.parent.mkdir(parents=True)
     session.write_text(''.join(json.dumps({'type':kind,'payload':p,
-        'timestamp':'2026-11-26T00:00:00Z'})+'\n' for kind,p in payloads))
+        'timestamp':'2026-11-26T00:00:00Z'})+'\n' for kind,p in payloads), encoding="utf-8")
     original_session=session.read_bytes()
     session.write_bytes(original_session+b'{"type":')
     collector.api_collection_main(['moli-sync','--run',str(run)])
     assert not (work/'terminal.json').exists()
     session.write_bytes(original_session)
     collector.api_collection_main(['moli-sync','--run',str(run)])
-    terminal=json.loads((work/'terminal.json').read_text())
+    terminal=json.loads((work/'terminal.json').read_text(encoding="utf-8"))
     assert bool(terminal['protocol_issues']) == bool(damage)
     snapshot=run/terminal['session_snapshot']
     assert snapshot.read_bytes()==session.read_bytes()
@@ -500,12 +502,12 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     if damage:
         with pytest.raises(ValueError,match='Caller protocol failed'):
             collector.api_collection_main(['moli-reserve','--run',str(run)])
-        assert len((run/'cases.jsonl').read_text().splitlines())==1
+        assert len((run/'cases.jsonl').read_text(encoding="utf-8").splitlines())==1
     else:
         session.unlink()
         (work/'terminal.json').unlink()
         collector.api_collection_main(['moli-sync','--run',str(run)])
-        restored=json.loads((work/'terminal.json').read_text())
+        restored=json.loads((work/'terminal.json').read_text(encoding="utf-8"))
         assert restored['usage']==terminal['usage'] and not restored['protocol_issues']
 
 
@@ -543,7 +545,7 @@ def test_legacy_capture_does_not_treat_error_words_in_page_titles_as_failure(tmp
     node=shutil.which('node')
     if not node: pytest.skip('Node.js is required')
     (tmp_path/'contract.json').write_text(json.dumps({'mode':'same-page',
-        'deadline':int((time.time()+10)*1000)}))
+        'deadline':int((time.time()+10)*1000)}), encoding="utf-8")
     title=phrase if failed else phrase+' troubleshooting guide (https://example.test/)'
     body=title+'\nSource: open({}); Total lines: 1\nL0: useful content'
     request={'jsonrpc':'2.0','id':1,'method':'tools/call',
@@ -566,28 +568,28 @@ def _saved_api_cohort(tmp_path, monkeypatch, variant):
         'expected_any':['page content'],'content_scopes':{'version':1,**{scope:{
             'requirements':{'task_prompt':'Fetch the page.','required_patterns':[{'id':'body','pattern':'page content'}]},
             'evidence':{'scope':'synthetic','source_sha256':'0'*64}} for scope in ('main','full')}}}
-    dataset.write_text(json.dumps({'tool':'web_fetch','cases':[case]}))
+    dataset.write_text(json.dumps({'tool':'web_fetch','cases':[case]}), encoding="utf-8")
     run=experiments/'lexmount-api-530-synthetic';run.mkdir()
     contract={'mode':'lexmount-api-receipt','model':'gpt-6-luna','reasoning_effort':'medium',
         'receipt_protocol':'single_blocking_script_v1','request':{'extract':{'url':'{url}'}},
         'bridge_sha256':hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
         'dataset_sha256':hashlib.sha256(dataset.read_bytes()).hexdigest(),
         'native_projection_policy':native_projection_policy('lexmount')}
-    (run/'contract.json').write_text(json.dumps(contract))
-    (run/'scoring-contract.json').write_text(json.dumps({'scoring_source_sha256':SCORING_SOURCE_SHA256}))
+    (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
+    (run/'scoring-contract.json').write_text(json.dumps({'scoring_source_sha256':SCORING_SOURCE_SHA256}), encoding="utf-8")
     work=run/'slot';work.mkdir();(work/'called').touch()
     (work/'events.jsonl').write_text(''.join(json.dumps({'event':name,
         'timestamp':'2026-11-26T00:00:00.8Z'})+'\n'
-        for name in ('tool_called','api_started','receipt_sent')))
+        for name in ('tool_called','api_started','receipt_sent')), encoding="utf-8")
     payload={'result':{'main_text':'page content','title':'Native title','final_url':'https://example.test/final'}}
     if variant=='http_failure': payload={'error':{'message':'page content'}}
     raw=(b'not JSON: page content' if variant=='malformed' else json.dumps(payload).encode())
     if variant=='transport_error':
-        (work/'error.json').write_text(json.dumps({'code':'ECONNRESET'}))
+        (work/'error.json').write_text(json.dumps({'code':'ECONNRESET'}), encoding="utf-8")
     else:
         (work/'response.bin').write_bytes(raw)
         (work/'status.json').write_text(json.dumps({'status':429 if variant=='http_failure' else 200,
-            'elapsed_ms':100,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}))
+            'elapsed_ms':100,'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}), encoding="utf-8")
     script='frozen program'
     saved=variant!='transport_error'
     data=[('session_meta',{'id':'synthetic-session','source':{'subagent':{'thread_spawn':{'agent_path':'/root/agent'}}}}),
@@ -600,12 +602,12 @@ def _saved_api_cohort(tmp_path, monkeypatch, variant):
         ('event_msg',{'type':'task_complete','last_agent_message':''})]
     trace=[{'type':kind,'payload':payload,'timestamp':'2026-11-26T00:00:01Z' if i==len(data)-1
             else '2026-11-26T00:00:00Z'} for i,(kind,payload) in enumerate(data)]
-    snapshot=run/'trace.jsonl';snapshot.write_text(''.join(json.dumps(e)+'\n' for e in trace))
+    snapshot=run/'trace.jsonl';snapshot.write_text(''.join(json.dumps(e)+'\n' for e in trace), encoding="utf-8")
     terminal={**collector._trace_terminal(trace),'provider_invocations':1,'capture_invocations':1,
         'session_snapshot':'trace.jsonl','session_snapshot_sha256':hashlib.sha256(snapshot.read_bytes()).hexdigest()}
-    (work/'terminal.json').write_text(json.dumps(terminal))
+    (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     (run/'cases.jsonl').write_text(json.dumps({'scope':'formal','slot':'slot','agent':'agent',
-        'case_id':'synthetic','url':case['url'],'caller_script':script})+'\n')
+        'case_id':'synthetic','url':case['url'],'caller_script':script})+'\n', encoding="utf-8")
     return collector,run,work,raw
 
 
@@ -618,9 +620,9 @@ def test_api_score_public_entry_replays_saved_native_evidence_without_calls(tmp_
     elif variant=='changed_response':
         (work/'response.bin').write_bytes(b'changed')
     elif variant=='changed_projection':
-        contract=json.loads((run/'contract.json').read_text())
+        contract=json.loads((run/'contract.json').read_text(encoding="utf-8"))
         contract['native_projection_policy']={}
-        (run/'contract.json').write_text(json.dumps(contract))
+        (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     if variant in ('incomplete','changed_response','changed_projection'):
         with pytest.raises(ValueError,match='Missing completed|integrity failure|projection changed'):
             collector.api_collection_main(['api-score','--run',str(run)])
@@ -630,7 +632,7 @@ def test_api_score_public_entry_replays_saved_native_evidence_without_calls(tmp_
     summary=json.loads(capsys.readouterr().out)
     assert summary['cases']==1 and summary['passed']==int(variant=='success')
     assert summary['provider_calls_added']==0 and summary['provider']=='codex-lexmount-api-auto'
-    result=json.loads((run/'scored/results.jsonl').read_text())
+    result=json.loads((run/'scored/results.jsonl').read_text(encoding="utf-8"))
     answer=(run/'scored'/result['artifact_path']).read_bytes()
     assert answer==(b'page content' if variant=='success' else b'')
     assert result['provider_metadata']['subagent_usage']['total_tokens']==42
@@ -668,7 +670,7 @@ def test_scoring_failure_can_resume_offline_without_repeating_captured_calls(tmp
 @pytest.mark.parametrize('product', ['api', 'moli'])
 def test_offline_score_needs_no_current_acquisition_sources_or_product_binary(tmp_path, monkeypatch, capsys, product):
     collector,run,work,_=_saved_api_cohort(tmp_path,monkeypatch,'success')
-    contract=json.loads((run/'contract.json').read_text())
+    contract=json.loads((run/'contract.json').read_text(encoding="utf-8"))
     contract.update(bridge_sha256='0'*64, collection_sha256='1'*64)
     if product=='moli':
         contract.update(mode='moli-cli-receipt', executable=str(tmp_path/'not-installed'),
@@ -678,13 +680,13 @@ def test_offline_score_needs_no_current_acquisition_sources_or_product_binary(tm
         raw=b'page content'
         (work/'answer.md').write_bytes(raw);(work/'debug.log').write_bytes(b'')
         (work/'status.json').write_text(json.dumps({'code':0,'elapsed_ms':100,
-            'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}))
-        events=[json.loads(s) for s in (work/'events.jsonl').read_text().splitlines()]
+            'bytes':len(raw),'sha256':hashlib.sha256(raw).hexdigest()}), encoding="utf-8")
+        events=[json.loads(s) for s in (work/'events.jsonl').read_text(encoding="utf-8").splitlines()]
         for event in events:
             if event['event']=='api_started':event['event']='client_started'
         events.append({'event':'group_cleanup_finished','complete':True})
-        (work/'events.jsonl').write_text(''.join(json.dumps(e)+'\n' for e in events))
-    (run/'contract.json').write_text(json.dumps(contract))
+        (work/'events.jsonl').write_text(''.join(json.dumps(e)+'\n' for e in events), encoding="utf-8")
+    (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**k:pytest.fail('Offline score invoked a product'))
     collector.api_collection_main([product+'-score','--run',str(run)])
     assert json.loads(capsys.readouterr().out)['passed']==1

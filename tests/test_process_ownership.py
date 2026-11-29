@@ -1,0 +1,49 @@
+"""Local ownership survives reparenting without touching another invocation."""
+
+import subprocess
+import sys
+import time
+
+import pytest
+
+from harness.process_ownership import owned_environment, owned_processes, terminate_process_owner
+
+
+@pytest.mark.skipif(sys.platform not in {'linux', 'darwin'}, reason='POSIX CLI ownership')
+@pytest.mark.parametrize('depth', [1, 2])
+def test_detached_orphans_keep_ownership_after_all_ancestors_exit(tmp_path, depth):
+    worker = tmp_path / 'worker.py'
+    worker.write_text('''import os, subprocess, sys, time
+from pathlib import Path
+depth = int(sys.argv[1])
+if depth:
+    subprocess.Popen([sys.executable, __file__, str(depth-1)], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+else:
+    Path(__file__).with_suffix('.pid').write_text(str(os.getpid()), encoding='utf-8')
+    time.sleep(30)
+''', encoding='utf-8')
+    owner, environment = owned_environment()
+    unrelated = subprocess.Popen([sys.executable, '-c', 'import time;time.sleep(30)'])
+    leader = subprocess.Popen([sys.executable, str(worker), str(depth)], env=environment)
+    try:
+        leader.wait(timeout=5)
+        deadline = time.monotonic() + 5
+        while not worker.with_suffix('.pid').is_file():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        pid = int(worker.with_suffix('.pid').read_text(encoding='utf-8'))
+        assert pid in owned_processes(owner)
+        assert terminate_process_owner(owner)
+        assert not owned_processes(owner)
+        assert unrelated.poll() is None
+    finally:
+        terminate_process_owner(owner)
+        unrelated.kill()
+        unrelated.wait(timeout=5)
+
+
+def test_unobservable_processes_are_not_reported_as_complete(monkeypatch):
+    monkeypatch.setattr('harness.process_ownership.subprocess.run',
+                        lambda *a, **kw: (_ for _ in ()).throw(PermissionError()))
+    assert not terminate_process_owner('a' * 32)

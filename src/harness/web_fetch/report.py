@@ -888,8 +888,10 @@ def overview_card(records,cases,track,label,names,*,diagnostic=False, ctx):
  selected={k:c for k,c in cases.items() if report_family(c)==track}
  if not selected:return ''
  eligible=[r for r in records if r['case_id'] in selected and measured(r,selected[r['case_id']], ctx=ctx)]
- if (diagnostic or not ranking_readiness(records,selected,participants=family_participants(records,selected, ctx=ctx), ctx=ctx)[0]) and not (ctx.external_scope_notes and ctx.descriptive_ranks):
-  return (f"""<div class="card"><div class="eyebrow">{len(selected)}{t('report_tasks_e5ff3d', ' tasks')}</div><h3>{link('#home-rankings-' + track, label)}</h3><p>{t('report_these_saved_results_are_diagnostic_and_uncertified_543b73', 'These saved results are diagnostic and uncertified.')}</p></div>""")
+ ready=ranking_readiness(records,selected,participants=family_participants(records,selected, ctx=ctx), ctx=ctx)[0]
+ if not ready or (diagnostic and not (ctx.external_scope_notes and ctx.descriptive_ranks)):
+  note='' if ctx.external_scope_notes else '<p>'+t('report_these_saved_results_are_diagnostic_and_uncertified_543b73', 'These saved results are diagnostic and uncertified.')+'</p>'
+  return (f"""<div class="card"><div class="eyebrow">{len(selected)}{t('report_tasks_e5ff3d', ' tasks')}</div><h3>{link('#home-rankings-' + track, label)}</h3>{note}</div>""")
  rates={n:sum(succeeded(r,cases[r['case_id']], ctx=ctx) for r in eligible if r['provider']==n)/sum(r['provider']==n for r in eligible) for n in names if any(r['provider']==n for r in eligible)}
  maximum=max(rates.values(),default=None)
  winners='、'.join(provider_label(n, ctx=ctx) for n in names if rates.get(n)==maximum) if maximum else t('no_passing_tasks_in_this_run', 'No passing tasks in this run') if rates else t('no_call_records_yet', 'No call records yet')

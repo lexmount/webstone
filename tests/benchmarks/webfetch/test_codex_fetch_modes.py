@@ -40,6 +40,22 @@ def test_single_open_only_scores_tool_text():
     assert not parse_returns("url", "single", *trace(["url", "view0"])).content
 
 
+@pytest.mark.parametrize('output', ['L0: paragraph 0', [{'text': 'L0: paragraph 0'}]])
+def test_native_tool_output_supports_string_and_blocks(output):
+    events, session = trace(['url'])
+    session[1]['payload']['output'] = output
+    result = parse_returns('url', 'single', events, session)
+    assert result.ok and result.content == 'paragraph 0'
+
+
+@pytest.mark.parametrize('output', [None, 1, {}, ['text'], [{'text': 1}]])
+def test_native_tool_output_rejects_invalid_shapes(output):
+    events, session = trace(['url'])
+    session[1]['payload']['output'] = output
+    with pytest.raises(ValueError, match='Invalid Codex tool'):
+        parse_returns('url', 'single', events, session)
+
+
 def test_continuation_accepts_only_this_pages_references():
     result = parse_returns("url", "same-page", *trace(["url", "view0"]))
     assert result.ok and result.content == "paragraph 0\nparagraph 1"
@@ -77,7 +93,7 @@ fs.writeFileSync(process.env.CODEX_HOME+'/sessions/rollout-{ident}.jsonl',Buffer
 process.stdout.write(JSON.stringify({{type:'thread.started',thread_id:'{ident}'}})+'\\n');
 process.stdout.write('{{"type":"item');
 {'setInterval(()=>{},1000);' if terminated else ''}
-""")
+""", encoding="utf-8")
     binary.chmod(0o700)
     provider=CodexProvider('synthetic',{'mode':'single','executable':str(binary)})
     try:
@@ -124,15 +140,15 @@ else{
  for(const event of payload.events)process.stdout.write(JSON.stringify(event)+'\n');
  process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:5}})+'\n');
 }
-""")
-    (tmp_path/'payload.json').write_text(json.dumps(payload));binary.chmod(0o700)
+""", encoding="utf-8")
+    (tmp_path/'payload.json').write_text(json.dumps(payload), encoding="utf-8");binary.chmod(0o700)
     provider=CodexProvider('synthetic',{'mode':'single','executable':str(binary)})
     try:
         first=provider.fetch(SimpleNamespace(url='https://first.example.test/',task_prompt='Read.'),1)
         assert not first.ok and provider.thread is None and provider.session is None
         second=provider.fetch(SimpleNamespace(url=second_url,task_prompt='Read.'),5)
         assert second.ok and second.content=='paragraph 0'
-        arguments=[json.loads(s) for s in (home/'arguments.jsonl').read_text().splitlines()]
+        arguments=[json.loads(s) for s in (home/'arguments.jsonl').read_text(encoding="utf-8").splitlines()]
         assert len(arguments)==2 and all('resume' not in argv for argv in arguments)
         assert second.metadata['usage_delta']=={'input_tokens':100,'output_tokens':5}
         diagnostic=json.loads(base64.b64decode(first.metadata['_diagnostic_log_b64']))
@@ -212,7 +228,7 @@ setTimeout(()=>process.exit(0),20);
         provider.cancel()
         if pid_path.exists():
             try:
-                os.killpg(int(pid_path.read_text()), signal.SIGKILL)
+                os.killpg(int(pid_path.read_text(encoding="utf-8")), signal.SIGKILL)
             except ProcessLookupError:
                 pass
         provider.work.cleanup()
@@ -220,7 +236,7 @@ setTimeout(()=>process.exit(0),20);
 
 @pytest.mark.parametrize('first_exit_code,first_state', [
     (0,'incomplete'), (7,'incomplete'), (0,'success'),
-    (0,'missing_session'), (0,'unreadable_session'), (0,'success_with_child'),
+    (0,'missing_session'), (0,'unreadable_session'), (0,'success_with_child'), (0,'success_with_detached_child'),
     (0,'cleanup_unobservable'),
 ])
 def test_each_task_is_isolated_after_success_or_unreadable_records(tmp_path, monkeypatch, first_exit_code, first_state):
@@ -249,8 +265,9 @@ if(!first || payload.first_state!=='missing_session')fs.writeFileSync(home+'/ses
 process.stdout.write(JSON.stringify({type:'thread.started',thread_id:id})+'\n');
 for(const event of data.events)process.stdout.write(JSON.stringify(event)+'\n');
 if(!first || payload.first_state!=='incomplete')process.stdout.write(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,output_tokens:5}})+'\n');
-if(first && payload.first_state==='success_with_child'){
- const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+if(first && payload.first_state.startsWith('success_with_')){
+ const child=require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],
+  {stdio:'ignore',detached:payload.first_state==='success_with_detached_child'});
  fs.writeFileSync(home+'/child-pid',String(child.pid));child.unref();
 }
 process.exitCode=first?payload.first_exit_code:0;
@@ -273,7 +290,7 @@ process.exitCode=first?payload.first_exit_code:0;
             assert not failed.value.result.ok and provider.cleanup_unresolved
             with pytest.raises(ProcessCleanupError, match='Prior Codex'):
                 provider.fetch(SimpleNamespace(url=second_url, task_prompt='Read.'), 5)
-            assert len((home/'arguments.jsonl').read_text().splitlines()) == 1
+            assert len((home/'arguments.jsonl').read_text(encoding="utf-8").splitlines()) == 1
             return
         first = provider.fetch(SimpleNamespace(url=first_url, task_prompt='Read.'), 5)
         assert first.ok == first_state.startswith('success')
@@ -283,14 +300,14 @@ process.exitCode=first?payload.first_exit_code:0;
         assert diagnostic['stdout']
         if first_state == 'unreadable_session':
             assert diagnostic['record_error'] == 'PermissionError'
-        if first_state == 'success_with_child':
+        if first_state.startswith('success_with_'):
             import subprocess
-            pid = (home/'child-pid').read_text()
+            pid = (home/'child-pid').read_text(encoding="utf-8")
             state = subprocess.run(['ps','-p',pid,'-o','stat='],capture_output=True,text=True).stdout.strip()
             assert not state or state.startswith('Z')
         second = provider.fetch(SimpleNamespace(url=second_url, task_prompt='Read.'), 5)
         assert second.ok and second.metadata['turn_completed']
-        arguments = [json.loads(s) for s in (home/'arguments.jsonl').read_text().splitlines()]
+        arguments = [json.loads(s) for s in (home/'arguments.jsonl').read_text(encoding="utf-8").splitlines()]
         assert len(arguments) == 2 and all('resume' not in argv for argv in arguments)
         assert second.metadata['usage_delta'] == {'input_tokens':100, 'output_tokens':5}
     finally:

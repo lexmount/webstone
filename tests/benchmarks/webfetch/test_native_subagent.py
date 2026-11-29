@@ -25,8 +25,9 @@ from harness.web_fetch.report_usage import token_usage
 @pytest.mark.skipif(shutil.which("node") is None, reason="Native capture transfer uses Node")
 @pytest.mark.parametrize("retained", [False, True])
 @pytest.mark.parametrize("body_kind", ["unicode", "shell_escaping"])
-def test_documented_capture_transfer_preserves_shell_literals_and_split_unicode(tmp_path, retained, body_kind):
-    guide = Path("src/harness/web_fetch/NATIVE_SUBAGENT.md").read_text()
+@pytest.mark.parametrize("delayed", [False, True])
+def test_documented_capture_transfer_preserves_shell_literals_and_split_unicode(tmp_path, retained, body_kind, delayed):
+    guide = Path("src/harness/web_fetch/NATIVE_SUBAGENT.md").read_text(encoding="utf-8")
     capture = guide.split("```javascript\n")[2].split("```", 1)[0]
     directory = tmp_path / "case with spaces"
     directory.mkdir()
@@ -34,13 +35,19 @@ def test_documented_capture_transfer_preserves_shell_literals_and_split_unicode(
     script = r"""
 const fs = require('node:fs'), vm = require('node:vm'), cp = require('node:child_process');
 const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+let pending;
 const tools = {exec_command: async ({cmd,workdir}) => {
-  if(cmd.endsWith(' --capture-script')) return {exit_code:0,output:input.helper};
+  if(cmd.endsWith(' --capture-script'))
+    return input.delayed ? (pending=input.helper, {session_id:17,output:''}) : {exit_code:0,output:input.helper};
   if(cmd.startsWith(
     'uv run --frozen --no-cache --no-sync python -m harness.web_fetch.native_subagent '))
-    return {exit_code:0,output:'receipt'};
+    return input.delayed ? (pending='ipt', {session_id:17,output:'rece'}) : {exit_code:0,output:'receipt'};
   if(Buffer.byteLength(cmd,'utf8')>=131072) throw Error('Linux per-argument limit exceeded');
-  return {exit_code:0,output:cp.execSync(cmd,{cwd:workdir,encoding:'utf8'})};
+  const output=cp.execSync(cmd,{cwd:workdir,encoding:'utf8'});
+  return input.delayed ? (pending=output, {session_id:17,output:''}) : {exit_code:0,output};
+}, write_stdin: async ({session_id}) => {
+  if(session_id!==17) throw Error('Unexpected session');
+  return {exit_code:0,output:pending};
 }};
 const receipts = [];
 const context = {tools, notify:value=>receipts.push(value), executionRoot:input.directory, input};
@@ -59,6 +66,7 @@ ${input.capture}
                 "capture": capture,
                 "helper": CAPTURE_SCRIPT,
                 "retained": retained,
+                "delayed": delayed,
                 "directory": str(directory),
                 "body": body,
             }
@@ -71,8 +79,8 @@ ${input.capture}
     assert json.loads(completed.stdout) == ["receipt"]
     assert body not in completed.stdout
     save_native_response(directory, fetch_ms=12.5)
-    assert (directory / "answer.txt").read_text() == body
-    event = json.loads((directory / "events.jsonl").read_text())
+    assert (directory / "answer.txt").read_text(encoding="utf-8") == body
+    event = json.loads((directory / "events.jsonl").read_text(encoding="utf-8"))
     assert event["tool"] == "fixture_fetch"
     assert event["parameters"] == {"url": "https://example.test/"}
 
@@ -96,12 +104,12 @@ def test_capture_keeps_native_text_order_binary_and_raw_envelope(tmp_path, capsy
     assert receipt["saved_at"]
     assert (tmp_path / "raw-response.json").read_bytes() == raw
     assert (tmp_path / "answer.txt").read_bytes() == b"first\n\nlast"
-    assert (tmp_path / "block-0001.txt").read_text() == "resource text"
+    assert (tmp_path / "block-0001.txt").read_text(encoding="utf-8") == "resource text"
     assert (tmp_path / "block-0002.bin").read_bytes() == b"\x00\xff"
     for item in receipt["artifacts"]:
         body = (tmp_path / item["path"]).read_bytes()
         assert (len(body), hashlib.sha256(body).hexdigest()) == (item["bytes"], item["sha256"])
-    assert json.loads((tmp_path / "receipt.json").read_text()) == receipt
+    assert json.loads((tmp_path / "receipt.json").read_text(encoding="utf-8")) == receipt
     (tmp_path / ".raw-response.partial").write_bytes(raw)
     with pytest.raises(FileExistsError):
         save_native_response(tmp_path)
@@ -116,21 +124,21 @@ def test_capture_keeps_native_text_order_binary_and_raw_envelope(tmp_path, capsy
     ],
 )
 def test_capture_preserves_tool_failures_and_supported_envelopes(tmp_path, value, answer):
-    (tmp_path / ".raw-response.partial").write_text(json.dumps(value))
+    (tmp_path / ".raw-response.partial").write_text(json.dumps(value), encoding="utf-8")
     save_native_response(tmp_path)
-    assert (tmp_path / "answer.txt").read_text() == answer
-    assert json.loads((tmp_path / "raw-response.json").read_text()) == value
+    assert (tmp_path / "answer.txt").read_text(encoding="utf-8") == answer
+    assert json.loads((tmp_path / "raw-response.json").read_text(encoding="utf-8")) == value
 
 
 def test_capture_rejects_symlink_and_invalid_duration_before_claim(tmp_path):
     target = tmp_path / "target"
-    target.write_text('"saved"')
+    target.write_text('"saved"', encoding="utf-8")
     staged = tmp_path / ".raw-response.partial"
     staged.symlink_to(target)
     with pytest.raises(ValueError, match="regular staged"):
         save_native_response(tmp_path)
     staged.unlink()
-    staged.write_text('"saved"')
+    staged.write_text('"saved"', encoding="utf-8")
     with pytest.raises(ValueError, match="duration"):
         save_native_response(tmp_path, fetch_ms=float("nan"))
     assert not (tmp_path / ".native-save-claimed").exists()
@@ -313,7 +321,7 @@ def test_saved_native_delivery_projection_through_public_scorer(identifier):
     from lexbench_webfetch.metrics import task_passed
     from lexbench_webfetch.scoring import score_attempt
 
-    controls = json.loads(Path("src/harness/benchmarks/scoring-regressions.json").read_text())
+    controls = json.loads(Path("src/harness/benchmarks/scoring-regressions.json").read_text(encoding="utf-8"))
     row = next(row for row in controls["cases"] if row["id"] == identifier)
     result = project_native_delivery(row["native_delivery"])
     assert result.content == row["artifact"]

@@ -45,7 +45,7 @@ def test_ranked_extension_preserves_uncalled_position(tmp_path, damage):
             spec['missing'] = [{**identity, 'status': 'not_called',
                 'reason': 'Blocked before transport', 'receipt': receipt}]
         path = source / 'results.jsonl'
-        path.write_text(''.join(json.dumps(row) + '\n' for row in records))
+        path.write_text(''.join(json.dumps(row) + '\n' for row in records), encoding="utf-8")
         spec['sources'][0]['results']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
         root = build(folder, spec).parent
         if not index:
@@ -56,15 +56,15 @@ def test_ranked_extension_preserves_uncalled_position(tmp_path, damage):
                 '<td data-sort="240">240</td><td data-sort="30">30</td>'
                 '<td data-sort="200">200</td><td data-sort="10">10</td>'
                 '</tr></tbody></table>')
-            legacy = BeautifulSoup(home.read_text(), 'html.parser')
+            legacy = BeautifulSoup(home.read_text(encoding="utf-8"), 'html.parser')
             existing = legacy.select_one('#token-consumption') or legacy.select_one('#token-usage')
             if existing is not None:
                 existing.decompose()
             legacy.body.append(BeautifulSoup(token_table, 'html.parser'))
-            home.write_text(str(legacy))
+            home.write_text(str(legacy), encoding="utf-8")
         if not index and damage:
             if damage == 'drop_called':
-                (root / 'results.jsonl').write_text('')
+                (root / 'results.jsonl').write_text('', encoding="utf-8")
             else:
                 model = json.loads((root / 'matrix.json').read_bytes())
                 next(row for row in model['rows'] if row['status'] == 'not_called')['called'] = True
@@ -89,11 +89,11 @@ def test_ranked_extension_preserves_uncalled_position(tmp_path, damage):
         return
     build_published_extension(path, output)
     assert check_published_extension(output)['valid']
-    rows = [json.loads(line) for line in (output / 'results.jsonl').read_text().splitlines()]
+    rows = [json.loads(line) for line in (output / 'results.jsonl').read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 1
     model = json.loads((output / 'matrix.json').read_bytes())
     assert sum(row['status'] == 'not_called' for row in model['rows']) == 1
-    page = BeautifulSoup((output / 'index.html').read_text(), 'html.parser')
+    page = BeautifulSoup((output / 'index.html').read_text(encoding="utf-8"), 'html.parser')
     assert len(page.select('#ranking-overall tbody tr')) == 2
     assert '未完成' in page.select_one('#ranking-overall').get_text()
     method = next(row for row in page.select('#ranking-overall tbody tr')
@@ -110,7 +110,7 @@ def test_ranked_extension_preserves_uncalled_position(tmp_path, damage):
     assert len(token_rows) == 2
     assert token_rows[0].find_all('td')[2].get_text() == '240'
     assert token_rows[1].find_all('td')[2].get_text() == '480'
-    analysis = BeautifulSoup((output / 'analysis/index.html').read_text(), 'html.parser')
+    analysis = BeautifulSoup((output / 'analysis/index.html').read_text(encoding="utf-8"), 'html.parser')
     assert len(analysis.select('#filtered-table tbody tr')) == 3
     timings = next(row for row in analysis.select('#all-final-call-latency tbody tr')
                    if row.select_one('a')['href'] == '../additional/providers/method-1.html')

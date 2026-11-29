@@ -21,14 +21,14 @@ def test_frozen_composition_packages_as_noncertified_report(tmp_path):
     from harness.web_fetch.report_saved_matrix import build_saved_matrix
     from tests.test_saved_matrix_composition import reports
     path, _ = reports(tmp_path/'inputs')
-    spec = json.loads(path.read_text())
+    spec = json.loads(path.read_text(encoding="utf-8"))
     spec.update(ranking='saved_task_pass_rate', scope_notes='external')
-    path.write_text(json.dumps(spec))
+    path.write_text(json.dumps(spec), encoding="utf-8")
     output = build_saved_matrix(path, tmp_path/'combined').parent
     assert validate_release(output) is False
     package(output, tmp_path/'combined.zip')
     assert (tmp_path/'combined.zip').is_file()
-    page = BeautifulSoup((output/'index.html').read_text(), 'html.parser')
+    page = BeautifulSoup((output/'index.html').read_text(encoding="utf-8"), 'html.parser')
     check_presentation(page)
     # Inject a false winner into an otherwise unhighlighted comparative cell.
     cell = page.select_one('td[data-metric]:not(:has(strong.comparison-winner))')
@@ -39,7 +39,7 @@ def test_frozen_composition_packages_as_noncertified_report(tmp_path):
     cell.append(wrong)
     with pytest.raises(ValueError, match='extremum highlight'):
         check_presentation(page)
-    (output/'dataset.json').write_text('{}')
+    (output/'dataset.json').write_text('{}', encoding="utf-8")
     with pytest.raises(ValueError):
         validate_release(output)
 
@@ -52,7 +52,7 @@ def test_composed_public_answers_keep_original_profile_authority(tmp_path):
     from tests.test_saved_matrix_composition import reports
     path, _ = reports(tmp_path/'inputs', public=True)
     output = build_saved_matrix(path, tmp_path/'combined').parent
-    rows = [json.loads(line) for line in (output/'results.jsonl').read_text().splitlines()]
+    rows = [json.loads(line) for line in (output/'results.jsonl').read_text(encoding="utf-8").splitlines()]
     expected = rows[0]['metrics']['content_sha256']
     view = scored_public_view(output, rows[0], expected)
     assert view is not None and view[1]['original_sha256'] == expected

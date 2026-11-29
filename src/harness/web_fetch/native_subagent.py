@@ -20,7 +20,13 @@ from pathlib import Path
 # Loaded execution-side so children do not transcribe capture infrastructure.
 CAPTURE_SCRIPT = r"""const shellQuote = s => "'" + s.replaceAll("'", "'\\''") + "'";
 async function checkedCommand(cmd) {
-  const result = await tools.exec_command({cmd, workdir:executionRoot, max_output_tokens:2000});
+  let result = await tools.exec_command({cmd, workdir:executionRoot, max_output_tokens:2000});
+  let output = result.output || "";
+  while (result.session_id) {
+    result = await tools.write_stdin({session_id:result.session_id,max_output_tokens:2000});
+    output += result.output || "";
+  }
+  result = {...result, output};
   if (result.exit_code !== 0) throw new Error("Capture command failed: " + result.output);
   return result;
 }

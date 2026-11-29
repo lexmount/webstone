@@ -557,6 +557,15 @@ abandoned requests while preventing a partial run from being treated as a
 finished benchmark. Native subprocess adapters cancel their processes; cleanup
 is never extra answer budget.
 
+Codex CLI and receipt-only CLI capture attach a private per-call environment
+marker. The shared process owner finds normally inherited descendants even after
+their original parent exits or they create a new session. Capture freezes the
+answer only after marked processes stop; failed inspection blocks completion.
+This assumes cooperative tools preserve inherited ownership markers and is not
+a security boundary for executables that deliberately remove them. Node capture
+contracts bind the cleanup interpreter and helper source hash. Existing frozen
+contracts and measured outputs are not rewritten by this change.
+
 ### File bytes and missing measurements
 
 New file evaluations accept `ProviderResult.files` entries containing actual

@@ -1071,7 +1071,7 @@ def check_published_extension(output):
     if proof.get('presentation') == 'ranked':
         from harness.web_fetch.report_check import check_token_usage_presentation
         records = _joined_presentation(output, ctx=RenderContext())[1]
-        check_token_usage_presentation((output/'index.html').read_text(), records)
+        check_token_usage_presentation((output/'index.html').read_text(encoding="utf-8"), records)
     home = BeautifulSoup((output / 'index.html').read_text(encoding='utf-8'), 'html.parser')
     count = len(proof['providers'])
     homes = [home]

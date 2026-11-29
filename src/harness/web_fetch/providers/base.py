@@ -14,6 +14,7 @@ from lexbench_webfetch.models import EvalCase
 
 from harness.adapters import Capabilities, Registry
 from harness.call_diagnostics import emit
+from harness.process_ownership import terminate_process_owner
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.network_dns import public_dns_context, validate_dns_mode
 from harness.web_fetch.native_routes import (
@@ -33,6 +34,8 @@ def terminate_owned_process_tree(process):
     """
     if process is None:
         return True
+    if owner := getattr(process, '_webstone_owner', None):
+        return terminate_process_owner(owner)
     leader_exited = process.poll() is not None
     if os.name != 'posix':
         return False

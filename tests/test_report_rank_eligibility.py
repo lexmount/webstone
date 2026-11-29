@@ -115,7 +115,8 @@ def test_english_home_explains_unknown_and_missing_results(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize('declared_missing', [False, True])
-def test_family_participants_do_not_include_other_tracks(declared_missing):
+@pytest.mark.parametrize('external_notes', [False, True])
+def test_family_participants_do_not_include_other_tracks(declared_missing, external_notes):
     from harness.web_fetch import report
     web = case('web', kind='body', track='web')
     dynamic = case('dynamic', kind='body', track='dynamic')
@@ -123,13 +124,15 @@ def test_family_participants_do_not_include_other_tracks(declared_missing):
     first['provider'], other['provider'] = 'web-only', 'dynamic-only'
     plan = {'web': ['web-only'] + (['missing-web'] if declared_missing else []),
             'dynamic': ['dynamic-only']}
-    ctx = RenderContext(coverage_plan=plan)
+    ctx = RenderContext(coverage_plan=plan, external_scope_notes=external_notes,
+                        descriptive_ranks=external_notes)
     markup = report.ranking([first, other], {'web': web, 'dynamic': dynamic}, 'web', ctx=ctx)
     card = report.overview_card([first, other], {'web': web, 'dynamic': dynamic},
                                 'web', 'Web', ['web-only', 'dynamic-only'], ctx=ctx)
     soup = BeautifulSoup(markup, 'html.parser')
     assert bool(soup.select('td[data-rank]')) is (not declared_missing)
-    assert ('仅供诊断' in card) is declared_missing
+    assert ('本类最高' in card) is (not declared_missing)
+    assert ('仅供诊断' in card) is (declared_missing and not external_notes)
 
 
 def test_overall_ranks_require_even_wholly_missing_declared_methods():
