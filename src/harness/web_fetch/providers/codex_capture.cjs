@@ -6,21 +6,22 @@ const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { uptime } = require('node:os');
 
-function* fileChunks(file) {
-    const descriptor = fs.openSync(file, 'r');
+async function* fileChunks(file) {
+    const descriptor = await fs.promises.open(file, 'r');
     const buffer = Buffer.alloc(64 * 1024);
     try {
         let count;
-        while ((count = fs.readSync(descriptor, buffer, 0, buffer.length, null))) {
+        while ((count = (await descriptor.read(buffer, 0, buffer.length, null)).bytesRead)) {
             yield buffer.subarray(0, count);
         }
-    } finally { fs.closeSync(descriptor); }
+    } finally { await descriptor.close(); }
 }
 
-function summarizeFile(file) {
+async function summarizeFile(file) {
     const hash = createHash('sha256');
     let bytes = 0, prefix = Buffer.alloc(0);
-    for (const chunk of fileChunks(file)) {
+    for await (const chunk of fileChunks(file)) {
+        if (stopping) throw new Error('Capture interrupted');
         hash.update(chunk);
         bytes += chunk.length;
         if (prefix.length < 8192) prefix = Buffer.concat([prefix, chunk.subarray(0, 8192-prefix.length)]);
@@ -28,15 +29,16 @@ function summarizeFile(file) {
     return {bytes, sha256:hash.digest('hex'), prefix};
 }
 
-function sanitizeFile(source, target, values) {
+async function sanitizeFile(source, target, values) {
     const secrets = values.map(value => Buffer.from(value)).sort((a,b) => b.length-a.length);
     const overlap = Math.max(1, ...secrets.map(value => value.length))-1;
-    const descriptor = fs.openSync(target, 'wx', 0o600);
+    const descriptor = await fs.promises.open(target, 'wx', 0o600);
     let carry = Buffer.alloc(0);
-    const consume = (chunk, final) => {
+    const consume = async (chunk, final) => {
         const data = Buffer.concat([carry, chunk]);
         const limit = final ? data.length : Math.max(0, data.length-overlap);
         let cursor = 0;
+        const output = [];
         while (cursor < limit) {
             let found = -1, secret;
             for (const value of secrets) {
@@ -44,22 +46,26 @@ function sanitizeFile(source, target, values) {
                 if (index >= 0 && (found < 0 || index < found)) { found = index; secret = value; }
             }
             if (found < 0 || found >= limit) {
-                fs.writeFileSync(descriptor, data.subarray(cursor, limit));
+                output.push(data.subarray(cursor, limit));
                 cursor = limit;
             } else {
-                fs.writeFileSync(descriptor, data.subarray(cursor, found));
-                fs.writeFileSync(descriptor, '[redacted]');
+                output.push(data.subarray(cursor, found), Buffer.from('[redacted]'));
                 cursor = found+secret.length;
             }
         }
         carry = data.subarray(cursor);
+        if (output.length) await descriptor.writeFile(Buffer.concat(output));
     };
     try {
-        for (const chunk of fileChunks(source)) consume(chunk, false);
-        consume(Buffer.alloc(0), true);
-        fs.fsyncSync(descriptor);
-    } finally { fs.closeSync(descriptor); }
+        for await (const chunk of fileChunks(source)) await consume(chunk, false);
+        await consume(Buffer.alloc(0), true);
+        await descriptor.sync();
+    } finally { await descriptor.close(); }
 }
+
+const syncFile = descriptor => new Promise((resolve, reject) => {
+    fs.fsync(descriptor, error => error ? reject(error) : resolve());
+});
 
 const [launchFolder, environmentOrMode, invocationOrUrl, assignedUrl] = process.argv.slice(2);
 const localStandalone = environmentOrMode === '--moli-url';
@@ -98,7 +104,7 @@ function cleanupActiveOwner(owner) {
     active.cleanup ??= (async () => {
         const complete = await finishOwner(owner, active.runtime, active.event);
         if (complete) {
-            try { active.sanitize?.(); }
+            try { await active.sanitize?.(); }
             catch { quarantined = true; return false; }
         }
         return complete;
@@ -244,9 +250,9 @@ async function extractWithCli(id, active = contract, work = folder) {
         // Retain ownership before launching so forced-termination cleanup can
         // recover it from the private event journal independently of this PID.
         if (!event('ownership_assigned', {owner})) throw new Error('Capture journal unavailable');
-        const sanitize = () => {
-            fs.fsyncSync(stderr);
-            sanitizeFile(rawStderr, contract.stderr, isMoli ? [] : [LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID]);
+        const sanitize = async () => {
+            await syncFile(stderr);
+            await sanitizeFile(rawStderr, contract.stderr, isMoli ? [] : [LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID]);
             // Only confirmed cleanup can reach here. Keep the private 0600
             // spool for recovery if cleanup or sanitized persistence fails.
             fs.unlinkSync(rawStderr);
@@ -297,12 +303,13 @@ async function extractWithCli(id, active = contract, work = folder) {
             quarantined = true;
             throw new Error('Process group cleanup incomplete');
         }
-        activeOwners.delete(owner);
         if (stopping || journalFailed) throw new Error('Transport was interrupted');
-        const output = summarizeFile(temporary);
+        const output = await summarizeFile(temporary);
+        if (stopping || journalFailed) throw new Error('Transport was interrupted');
         event('client_finished', { ...exit, elapsed_ms: performance.now() - started });
         if (exit.code === 0 || isMoli || standalone) {
-            fs.fsyncSync(stdout);
+            await syncFile(stdout);
+            if (stopping || journalFailed) throw new Error('Transport was interrupted');
             fs.renameSync(temporary, contract.answer);
             const engine = output.prefix.toString('utf8').match(/^- \*\*Engine:\*\* ([\w-]+)$/m);
             event('answer_saved', {
@@ -511,7 +518,7 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                     bytes += chunk.length;
                 }
                 assertActive();
-                persist(() => fs.fsyncSync(descriptor));
+                await syncFile(descriptor).catch(error => { quarantined = true; throw error; });
             } finally { persist(() => fs.closeSync(descriptor)); }
             assertActive();
             persist(() => fs.linkSync(temporary, path.join(folder, 'response.bin')));

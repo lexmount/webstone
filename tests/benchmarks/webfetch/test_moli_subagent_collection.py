@@ -751,6 +751,75 @@ cp.spawn=(...args)=>{
         transport.communicate(timeout=5)
 
 
+@pytest.mark.parametrize('phase', ['stdout', 'stderr'])
+def test_signal_is_serviced_while_a_cli_artifact_read_is_pending(tmp_path, phase):
+    import os
+    import signal
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\nprocess.stdout.write("body");process.stderr.write("diagnostic");\n', encoding='utf-8')
+    binary.chmod(0o700)
+    target = tmp_path/('answer.md.partial' if phase == 'stdout' else 'debug.log.raw')
+    preload = tmp_path/'slow-read-control.cjs'
+    preload.write_text('const target='+json.dumps(str(target))+';\n'+r'''
+const fs=require('node:fs'),open=fs.promises.open,openSync=fs.openSync,readSync=fs.readSync;
+let held=false;const descriptors=new Set();
+const started=()=>fs.writeFileSync(__dirname+'/read-started','started');
+const finished=()=>fs.writeFileSync(__dirname+'/read-finished','finished');
+fs.openSync=(file,...args)=>{
+ const fd=openSync(file,...args);
+ if(String(file)===target)descriptors.add(fd);
+ return fd;
+};
+fs.readSync=(fd,...args)=>{
+ if(descriptors.has(fd)&&!held){
+  held=true;started();Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,1500);finished();
+ }
+ return readSync(fd,...args);
+};
+fs.promises.open=async(file,...args)=>{
+ const handle=await open(file,...args);
+ if(String(file)===target){
+  const read=handle.read.bind(handle);
+  handle.read=async(...values)=>{
+   if(!held){held=true;started();await new Promise(resolve=>setTimeout(resolve,1500));finished();}
+   return read(...values);
+  };
+ }
+ return handle;
+};
+''', encoding='utf-8')
+    url = 'https://example.test/'
+    events = tmp_path/'events.jsonl'
+    answer = tmp_path/'answer.md'
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='moli-cli', url=url,
+        executable=str(binary), binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        cleanup_runtime=cleanup_runtime(), deadline=int((time.time()+20)*1000),
+        answer=str(answer), stderr=str(tmp_path/'debug.log'), events=str(events))), encoding='utf-8')
+    transport = subprocess.Popen([node,'--require',str(preload),str(BRIDGE),str(tmp_path),'--moli-url',url],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        deadline = time.monotonic()+5
+        while not (tmp_path/'read-started').exists():
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        os.kill(transport.pid, signal.SIGTERM)
+        while 'transport_stopping' not in events.read_text(encoding='utf-8'):
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        assert not (tmp_path/'read-finished').exists(), 'Artifact scanning blocked the signal handler'
+        stdout, stderr = transport.communicate(timeout=6)
+        assert json.loads(stdout)['status'] == 'failed' and not stderr and not answer.exists()
+        terminal = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()]
+        assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
+    finally:
+        if transport.poll() is None:
+            transport.kill()
+        transport.communicate(timeout=5)
+
+
 @pytest.mark.parametrize('damage', [None, 'journal', 'final_journal', 'status', 'cleanup', 'shutdown'])
 def test_cli_failures_never_report_saved_or_expose_raw_diagnostics(tmp_path, damage):
     import os
