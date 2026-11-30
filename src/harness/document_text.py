@@ -183,6 +183,8 @@ def document_view(raw: bytes, media_type: str, *, encoding="utf-8") -> tuple[byt
 
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             for name, source_root in _docx_parts(archive):
+                if next(source_root.iter(f"{{{namespace}}}txbxContent"), None) is not None:
+                    raise ValueError("DOCX txbxContent requires an explicit block representation")
                 section = ET.SubElement(main, "section", {"data-part": name})
                 project(source_root, section)
         extractor = "docx_xml"
@@ -270,9 +272,8 @@ def _docx_root(archive, name):
         raise ValueError("DOCX AlternateContent requires an explicit rendering representation")
     if next(root.iter(namespace + "altChunk"), None) is not None:
         raise ValueError("DOCX altChunk requires an explicit embedded-content representation")
-    for name in ("txbxContent", "sym"):
-        if next(root.iter(namespace + name), None) is not None:
-            raise ValueError("DOCX " + name + " requires an explicit rendering representation")
+    if next(root.iter(namespace + "sym"), None) is not None:
+        raise ValueError("DOCX sym requires an explicit font rendering representation")
     revisions = {"ins", "del", "delText", "delInstrText", "cellIns", "cellDel", "cellMerge"}
     for node in root.iter():
         if node.tag.startswith(namespace):

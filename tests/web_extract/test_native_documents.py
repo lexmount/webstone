@@ -26,7 +26,7 @@ DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     '<w:sym w:font="Wingdings" w:char="F0FE"/>',
     '<w:sym w:font="Symbol" w:char="F061"/>',
 ])
-def test_docx_unrepresented_textboxes_and_font_symbols_fail_both_extraction_paths(content):
+def test_docx_unrepresented_rendering_rejects_views_and_preserves_supported_plain_text(content):
     from harness.document_text import extract_document_text
 
     ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -38,8 +38,11 @@ def test_docx_unrepresented_textboxes_and_font_symbols_fail_both_extraction_path
     raw = output.getvalue()
     with pytest.raises(ValueError, match="txbxContent|sym"):
         document_view(raw, DOCX)
-    with pytest.raises(ValueError, match="txbxContent|sym"):
-        extract_document_text(raw)
+    if "txbxContent" in content:
+        assert extract_document_text(raw)[0] == "North\nSouth\nBooks\n3"
+    else:
+        with pytest.raises(ValueError, match="sym"):
+            extract_document_text(raw)
 
 
 @pytest.mark.parametrize("kind", ["header", "footer"])
