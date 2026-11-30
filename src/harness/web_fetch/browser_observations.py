@@ -407,6 +407,15 @@ def capture(
                     )
                 if observation_scope == "visible_page":
                     page.wait_for_timeout(min(2000, remaining_ms(begin, timeout_ms) / 2))
+                page.wait_for_load_state(
+                    "domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
+                )
+                page.wait_for_function(
+                    "([selector, minimum]) => document.readyState !== 'loading' && "
+                    "document.querySelectorAll(selector).length >= minimum",
+                    arg=[policy.selector, policy.minimum],
+                    timeout=remaining_ms(begin, timeout_ms),
+                )
                 final_url, title = page.url, page.title()
                 document_language = page.locator("html").get_attribute(
                     "lang", timeout=remaining_ms(begin, timeout_ms)
@@ -415,12 +424,15 @@ def capture(
                     before = cdp.send("Page.getFrameTree")["frameTree"]["frame"]
                     snapshot = content_locator.evaluate("""element => ({
                       html: element.outerHTML, url: document.URL, title: document.title,
-                      language: document.documentElement.lang
+                      language: document.documentElement.lang,
+                      readyState: document.readyState, bodyPresent: !!document.body
                     })""")
                     after = cdp.send("Page.getFrameTree")["frameTree"]["frame"]
                     identity = (before["id"], before["loaderId"])
                     if identity != (after["id"], after["loaderId"]):
                         raise ValueError("Main document changed during source capture")
+                    if snapshot["readyState"] == "loading" or not snapshot["bodyPresent"]:
+                        raise ValueError("Active document body is not ready for source capture")
                     event = documents.get(identity)
                     if event is None:
                         raise ValueError("Active document has no retained network response")
@@ -461,6 +473,7 @@ def capture(
                         "rendered_frame_id": after["id"],
                         "rendered_loader_id": after["loaderId"],
                         "same_navigation": True,
+                        "document_ready_state": snapshot["readyState"],
                     }
                 else:
                     outer_html = content_locator.evaluate("(element) => element.outerHTML")

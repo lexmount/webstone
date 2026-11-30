@@ -204,6 +204,17 @@ def test_cli_duplicate_scope_fails_before_capture(tmp_path, monkeypatch, duplica
 def rendered_page():
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == '/streaming-final':
+                import time
+
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'<html><head><title>Streaming document</title></head>')
+                self.wfile.flush()
+                time.sleep(3)
+                self.wfile.write(b'<body><main>Final document content</main></body></html>')
+                return
             body = b"""<html><body><nav>Navigation only</nav><main>
             <div style="display:none">Hidden panel</div>
             <div style="opacity:0"><span>Transparent menu</span></div>
@@ -233,6 +244,10 @@ def rendered_page():
                                     b'<script>history.replaceState(null,"","/history-state");', 1)
             elif self.path == '/client-navigation':
                 body = b'<html><script>location.replace("/")</script></html>'
+            elif self.path == '/delayed-client-navigation':
+                body = (b'<html><body><main>Initial document</main><script>'
+                        b'setTimeout(()=>location.replace("/streaming-final"),500)'
+                        b'</script></body></html>')
             self.send_response(200)
             self.send_header("Content-Type", content_type)
             self.end_headers()
@@ -886,3 +901,22 @@ def test_browser_window_policy_selects_the_real_browser_mode(rendered_page, head
     assert ('HeadlessChrome/' in user_agent) is headless
     assert row['capture_policy']['headless'] is headless
     assert row['initial_document']['same_navigation'] is True
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_capture_waits_for_the_redirected_documents_streaming_body(rendered_page):
+    import base64
+
+    case = case_with({'retain_initial_document': True})
+    case['url'] = rendered_page + 'delayed-client-navigation'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'],
+                          observation_scope='visible_page')
+    assert row['completion']['satisfied'] is True
+    assert row['final_url'].endswith('/streaming-final')
+    assert 'Final document content' in row['content_text']
+    assert '<body>' in row['outer_html']
+    assert b'Final document content' in base64.b64decode(
+        row['initial_document']['body_base64'], validate=True
+    )
