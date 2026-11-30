@@ -5,6 +5,7 @@ const { parseEnv } = require('node:util');
 const { spawn, execFile } = require('node:child_process');
 const { createHash, randomUUID } = require('node:crypto');
 const { uptime } = require('node:os');
+const CLEANUP_TIMEOUT_MS = 5000;
 
 async function* fileChunks(file) {
     const descriptor = await fs.promises.open(file, 'r');
@@ -214,7 +215,7 @@ async function finishOwner(owner, runtime, event) {
     try {
         const output = await new Promise((resolve, reject) => {
             execFile(runtime.python, [runtime.source, owner],
-                {timeout:5000,killSignal:'SIGKILL'},
+                {timeout:CLEANUP_TIMEOUT_MS,killSignal:'SIGKILL'},
                 (error, stdout) => error ? reject(error) : resolve(stdout));
         });
         return JSON.parse(output).complete === true;
@@ -282,8 +283,12 @@ async function extractWithCli(id, active = contract, work = folder) {
         // recover it from the private event journal independently of this PID.
         if (!event('ownership_assigned', {owner})) throw new Error('Capture journal unavailable');
         const sanitize = async () => {
+            // Acquisition has stopped. Bound its failed-result preservation
+            // separately so an ordinary timeout can still retain diagnostics.
+            const finalizationDeadline = Date.now() + CLEANUP_TIMEOUT_MS;
             const observe = () => {
-                if (stopping || observeDeadline()) throw new Error('Diagnostic preservation interrupted');
+                observeDeadline();
+                if (stopping || Date.now() >= finalizationDeadline) throw new Error('Diagnostic preservation interrupted');
             };
             observe();
             await syncFile(stderr);
@@ -550,6 +555,10 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             try { return action(); }
             catch (error) { persistenceFailed = true; quarantined = true; throw error; }
         };
+        const persistAsync = async action => {
+            try { return await action(); }
+            catch (error) { persistenceFailed = true; quarantined = true; throw error; }
+        };
         let requestFinished;
         activeRequests.set(controller, new Promise(resolve => { requestFinished = resolve; }));
         const deadlineTimer = setTimeout(() => controller.abort(
@@ -578,19 +587,19 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             };
             assertActive();
             const temporary = path.join(folder, 'response.bin.partial');
-            const descriptor = persist(() => fs.openSync(temporary, 'wx'));
+            const descriptor = await persistAsync(() => fs.promises.open(temporary, 'wx'));
             const hash = createHash('sha256');
             let bytes = 0;
             try {
                 for await (const chunk of response.body ?? []) {
                     assertActive();
-                    persist(() => fs.writeFileSync(descriptor, chunk));
+                    await persistAsync(() => descriptor.writeFile(chunk));
                     hash.update(chunk);
                     bytes += chunk.length;
                 }
                 assertActive();
-                await syncFile(descriptor).catch(error => { persistenceFailed = true; quarantined = true; throw error; });
-            } finally { persist(() => fs.closeSync(descriptor)); }
+                await persistAsync(() => descriptor.sync());
+            } finally { await persistAsync(() => descriptor.close()); }
             assertActive();
             persist(() => fs.linkSync(temporary, path.join(folder, 'response.bin')));
             persist(() => fs.unlinkSync(temporary));

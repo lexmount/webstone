@@ -246,8 +246,9 @@ setTimeout(()=>{process.stdout.write('# retained body\\n[link](https://example.t
         assert '[link](https://example.test/)' in answer.read_text(encoding="utf-8")
         assert 'retained body' not in result.stdout.decode()
     else:
-        assert not (work/'status.json').exists()
-        assert (work/'debug.log.raw').exists() and (work/'answer.md.partial').exists()
+        status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+        assert status['error'] == 'DeadlineExceeded' and status['code'] is None
+        assert (work/'debug.log').exists() and not (work/'debug.log.raw').exists()
         assert any(event['event'] == 'capture_deadline_exceeded' for event in events)
 
 
@@ -297,9 +298,9 @@ print(json.dumps({'complete':True}))
         result = subprocess.run(command, capture_output=True, check=True, timeout=5)
         assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
         assert (tmp_path/'exit-code').read_text(encoding='utf-8') == '0'
-        assert not (tmp_path/'status.json').exists() and not answer.exists()
-        assert (tmp_path/'answer.md.partial').read_text(encoding='utf-8') == 'retained body'
-        assert (tmp_path/'debug.log.raw').exists()
+        status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
+        assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+        assert status['cleanup_complete'] and answer.read_text(encoding='utf-8') == 'retained body'
     finally:
         import psutil
         if (tmp_path/'pid').exists():
@@ -357,11 +358,15 @@ global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
     result = subprocess.run(command, capture_output=True, check=True, timeout=5)
     assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
     assert (tmp_path/'invoked').exists() is (phase != 'setup')
-    if phase == 'finalize':
+    if phase in ('finalize', 'close'):
         status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
         assert status['deadline_exceeded']
-        assert status['code'] == 0 and (tmp_path/'answer.md').read_bytes() == b'retained body'
-    elif phase in ('close', 'sanitize'):
+        assert (tmp_path/'answer.md').read_bytes() == b'retained body'
+        if phase == 'close':
+            assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+        else:
+            assert status['code'] == 0
+    elif phase == 'sanitize':
         assert not (tmp_path/'status.json').exists()
         assert (tmp_path/'debug.log.raw').exists() and (tmp_path/'answer.md.partial').exists()
     else:
@@ -404,7 +409,7 @@ def test_receipt_protocol_rejects_unnecessary_agent_work(damage):
     assert bool(receipt_protocol_issues(terminal,script)) == (damage not in (None,'empty_transport_blocks'))
 
 
-@pytest.mark.parametrize('fault', [None, 'expired', 'status', 'all', 'journal', 'late_journal'])
+@pytest.mark.parametrize('fault', [None, 'expired', 'status', 'all', 'journal', 'late_journal', 'body_write'])
 def test_blocking_api_capture_preserves_complete_response(tmp_path, fault):
     import select
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -416,9 +421,12 @@ def test_blocking_api_capture_preserves_complete_response(tmp_path, fault):
                           'links':['https://example.test/detail']}).encode()
     requests = []
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
         def do_POST(self):
             requests.append(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
-            self.send_response(200); self.end_headers()
+            self.send_response(200)
+            self.send_header('Content-Length', str(len(payload)))
+            self.end_headers()
             try:
                 self.wfile.write(payload)
             except (BrokenPipeError, ConnectionResetError):
@@ -449,6 +457,12 @@ const fetchOriginal=fetch,now=Date.now,timer=setTimeout;
 const fs=require('node:fs'),write=fs.writeFileSync,append=fs.appendFileSync;
 let diskFailed=false;
 const full=()=>Object.assign(Error('Synthetic disk full'),{code:'ENOSPC'});
+const open=fs.promises.open;
+fs.promises.open=async(file,...args)=>{
+ const descriptor=await open(file,...args);
+ if(fault==='body_write'&&String(file).endsWith('/response.bin.partial'))descriptor.writeFile=async()=>{throw full();};
+ return descriptor;
+};
 fs.writeFileSync=(file,...args)=>{
  if(['status','all'].includes(fault)&&String(file).endsWith('/status.json')){
   diskFailed=true;throw full();
@@ -478,12 +492,13 @@ global.fetch=async(...args)=>{
             for _ in range(5):
                 assert select.select([transport.stdout], [], [], 5)[0], 'Missing MCP response'
                 lines.append(transport.stdout.readline())
-            if fault in ('status', 'all', 'journal'):
+            if fault in ('status', 'all', 'journal', 'body_write'):
                 transport.stdin.write((json.dumps({**request,'id':5})+'\n').encode()); transport.stdin.flush()
                 assert select.select([transport.stdout], [], [], 5)[0], 'Missing quarantine response'
                 assert json.loads(transport.stdout.readline())['error']['code'] == -32000
             remaining, stderr = transport.communicate(timeout=5)
-            assert transport.returncode == 0 and not remaining and not stderr
+            assert transport.returncode == 0, stderr.decode('utf-8', 'replace')
+            assert not remaining and not stderr
         finally:
             if transport.poll() is None:
                 transport.kill(); transport.communicate(timeout=5)
@@ -497,9 +512,11 @@ global.fetch=async(...args)=>{
             'status':'failed','path':str(work/'response.bin')}
         assert json.loads(replies[1]['result']['content'][0]['text']) == {
             'status':'failed' if fault else 'saved','path':str(work/'response.bin')}
-        if fault == 'expired':
+        if fault in ('expired', 'body_write'):
             assert not (work/'response.bin').exists() and not (work/'status.json').exists()
-            assert json.loads((work/'error.json').read_text(encoding='utf-8'))['code'] == 'TimeoutError'
+            error = json.loads((work/'error.json').read_text(encoding='utf-8'))
+            assert error['code'] == ('TimeoutError' if fault == 'expired' else 'ENOSPC')
+            assert error['persistence_failed'] is (fault == 'body_write')
         else:
             assert (work/'response.bin').read_bytes() == payload
             if fault in ('status', 'all'):
@@ -518,6 +535,67 @@ global.fetch=async(...args)=>{
         assert b'complete body' not in output
     finally:
         server.shutdown(); server.server_close(); thread.join()
+
+
+@pytest.mark.parametrize('outcome', ['signal', 'late'])
+def test_api_async_writes_allow_cancellation_and_deadlines(tmp_path, outcome):
+    import os
+    import select
+    import signal
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    env = tmp_path/'synthetic.env'
+    env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
+    url = 'https://example.test/'
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode='lexmount-api',url=url,
+        deadline=int((time.time()+10)*1000),events=str(tmp_path/'events.jsonl'))), encoding='utf-8')
+    preload = tmp_path/'async-write-control.cjs'
+    preload.write_text('const outcome='+json.dumps(outcome)+';\n'+r'''
+const fs=require('node:fs'),open=fs.promises.open,now=Date.now;
+global.fetch=async()=>({status:200,headers:new Headers(),body:(async function*(){yield Buffer.alloc(256*1024,65);})()});
+process.on('SIGTERM',()=>fs.writeFileSync(__dirname+'/signal-serviced','yes'));
+fs.promises.open=async(...args)=>{
+ const descriptor=await open(...args),write=descriptor.writeFile.bind(descriptor);
+ descriptor.writeFile=async(...values)=>{
+  fs.writeFileSync(__dirname+'/write-started','yes');
+  await new Promise(resolve=>setTimeout(resolve,600));
+  await write(...values);
+  fs.writeFileSync(__dirname+'/write-finished','yes');
+  if(outcome==='late')Date.now=()=>now()+60000;
+ };
+ return descriptor;
+};
+''', encoding='utf-8')
+    transport = subprocess.Popen([node,'--require',str(preload),str(BRIDGE),str(tmp_path),str(env)],
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+    try:
+        request = dict(jsonrpc='2.0',id=1,method='tools/call',
+            params=dict(name='lexmount_fetch',arguments=dict(url=url)))
+        transport.stdin.write((json.dumps(request)+'\n').encode());transport.stdin.flush()
+        deadline = time.monotonic()+5
+        while not (tmp_path/'write-started').exists():
+            assert time.monotonic()<deadline
+            time.sleep(.01)
+        if outcome == 'signal':
+            os.kill(transport.pid,signal.SIGTERM)
+            while not (tmp_path/'signal-serviced').exists():
+                assert time.monotonic()<deadline
+                time.sleep(.01)
+            assert not (tmp_path/'write-finished').exists(), 'Disk write blocked cancellation'
+        assert select.select([transport.stdout],[],[],5)[0]
+        reply = json.loads(transport.stdout.readline())
+        assert json.loads(reply['result']['content'][0]['text'])['status'] == 'failed'
+        remaining, stderr = transport.communicate(timeout=5)
+        assert not remaining and not stderr
+        assert (tmp_path/'response.bin.partial').stat().st_size == 256*1024
+        assert not (tmp_path/'response.bin').exists() and not (tmp_path/'status.json').exists()
+        error = json.loads((tmp_path/'error.json').read_text(encoding='utf-8'))
+        assert error['code'] == ('AbortError' if outcome == 'signal' else 'TimeoutError')
+        assert error['persistence_failed'] is False
+    finally:
+        if transport.poll() is None:
+            transport.kill();transport.communicate(timeout=5)
 
 
 @pytest.mark.parametrize('phase', ['headers', 'body'])
