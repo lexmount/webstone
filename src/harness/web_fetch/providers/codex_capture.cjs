@@ -475,9 +475,10 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             return receipt(id, false, active);
         }
         const controller = new AbortController();
+        let persistenceFailed = false;
         const persist = action => {
             try { return action(); }
-            catch (error) { quarantined = true; throw error; }
+            catch (error) { persistenceFailed = true; quarantined = true; throw error; }
         };
         let requestFinished;
         activeRequests.set(controller, new Promise(resolve => { requestFinished = resolve; }));
@@ -518,7 +519,7 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                     bytes += chunk.length;
                 }
                 assertActive();
-                await syncFile(descriptor).catch(error => { quarantined = true; throw error; });
+                await syncFile(descriptor).catch(error => { persistenceFailed = true; quarantined = true; throw error; });
             } finally { persist(() => fs.closeSync(descriptor)); }
             assertActive();
             persist(() => fs.linkSync(temporary, path.join(folder, 'response.bin')));
@@ -540,7 +541,7 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                 .find(value => typeof value === 'string' && /^[A-Za-z0-9_]+$/.test(value)) || 'Error';
             try {
                 persist(() => fs.writeFileSync(path.join(folder, 'error.json'), JSON.stringify({
-                    code,
+                    code, persistence_failed:persistenceFailed,
                 }), {flag:'wx', flush:true}));
             } catch { /* The task receipt remains available when disk evidence fails. */ }
             try { persist(() => event('receipt_sent', {status:'failed'})); }

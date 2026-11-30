@@ -984,15 +984,24 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
     run=experiments/'moli-local-530-synthetic';run.mkdir()
     binary=tmp_path/'synthetic-binary';binary.write_bytes(b'never executed')
     script='frozen capture script'
-    contract=dict(executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    contract=dict(mode='moli-cli-receipt',executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
         dataset=str(dataset),dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),cases=530,admitted=False,
         model='gpt-6-luna',reasoning_effort='medium',receipt_protocol='single_blocking_script_v1')
     (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     rows=[]
+    def artifacts(work):
+        raw = b'saved'
+        (work/'called').touch(); (work/'answer.md').write_bytes(raw); (work/'debug.log').write_bytes(b'')
+        (work/'status.json').write_text(json.dumps(dict(code=0,bytes=len(raw),
+            sha256=hashlib.sha256(raw).hexdigest())), encoding='utf-8')
+        events = [dict(event=name) for name in ('tool_called','client_started','receipt_sent')]
+        events.insert(2, dict(event='group_cleanup_finished',complete=True))
+        (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events), encoding='utf-8')
     for i in range(2):
         slot=str(i);work=run/slot;work.mkdir();url=f'https://example.test/{i}'
+        artifacts(work)
         rows.append(dict(scope='preflight',slot=slot,url=url,caller_script=script))
         terminal=dict(response_saved=True,usage={'input_tokens':40,'cached_input_tokens':30,'output_tokens':2,'total_tokens':42},final_text='',
             model='gpt-6-luna',effort='medium',started_at=0,ended_at='1970-01-01T00:00:01Z',
@@ -1005,6 +1014,7 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
         (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
     if inherited:
         work=run/'inherited';work.mkdir()
+        artifacts(work)
         (work/'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
         rows.append(dict(scope='formal',slot=work.name,url=url,caller_script=script,
                          inherited_source={'collection_sha256':'1'*64}))
@@ -1053,7 +1063,7 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     assert not (run/assigned['slot']/'called').exists()
 
 
-def _complete_synthetic_capture(root, row, contract, *, markdown):
+def _complete_synthetic_capture(root, row, contract, *, markdown, receipt_status='saved'):
     """Supply explicit synthetic telemetry; never execute the reserved product command."""
     from datetime import datetime, timezone
     from harness.web_fetch.lexmount_collection import _trace_terminal
@@ -1073,6 +1083,7 @@ def _complete_synthetic_capture(root, row, contract, *, markdown):
               ('tool_called', 'client_started' if markdown else 'api_started', 'receipt_sent')]
     if markdown:
         events.insert(2, {'event':'group_cleanup_finished','timestamp':end,'complete':True})
+    events[-1]['status'] = receipt_status
     (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events), encoding='utf-8')
     data = [('session_meta', {'id':row['agent'], 'source':{'subagent':{'thread_spawn':{
                 'agent_path':'/root/'+row['agent']}}}}),
@@ -1080,7 +1091,7 @@ def _complete_synthetic_capture(root, row, contract, *, markdown):
             ('turn_context', {'model':contract['model'],'effort':contract['reasoning_effort']}),
             ('response_item', {'type':'custom_tool_call','name':'exec','input':row['caller_script']}),
             ('response_item', {'type':'custom_tool_call_output','output':json.dumps({
-                'status':'saved','path':str(work/name)})}),
+                'status':receipt_status,'path':str(work/name)})}),
             ('event_msg', {'type':'token_count','info':{'total_token_usage':{
                 'input_tokens':40,'cached_input_tokens':30,'output_tokens':2,'total_tokens':42}}}),
             ('event_msg', {'type':'task_complete','last_agent_message':''})]
@@ -1093,6 +1104,89 @@ def _complete_synthetic_capture(root, row, contract, *, markdown):
         'cleanup_complete':True, 'session_snapshot':snapshot.relative_to(root).as_posix(),
         'session_snapshot_sha256':hashlib.sha256(snapshot.read_bytes()).hexdigest()}
     (work/'terminal.json').write_text(json.dumps(terminal), encoding='utf-8')
+
+
+def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product):
+    from harness.web_fetch import lexmount_collection as collector
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
+    monkeypatch.setattr(collector, 'repository_env', lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a,**kw:pytest.fail('Lifecycle control invoked a product'))
+    profile, _ = _collection_profile(tmp_path/'selection', count=3)
+    binary = tmp_path/'binary'; binary.write_bytes(b'never executed')
+    run = tmp_path/'experiments'/'health-control'
+    collector.api_collection_main([product+'-init','--run',str(run),'--profile',str(profile),
+        '--binary',str(binary),'--binary-sha256',hashlib.sha256(binary.read_bytes()).hexdigest()])
+    capsys.readouterr()
+    contract = json.loads((run/'contract.json').read_text(encoding='utf-8'))
+    for index in range(2):
+        collector.api_collection_main([product+'-reserve','--run',str(run),'--url',f'https://preflight.test/{index}'])
+    capsys.readouterr()
+    for row in map(json.loads, (run/'cases.jsonl').read_text(encoding='utf-8').splitlines()):
+        _complete_synthetic_capture(run, row, contract, markdown=product!='api')
+    collector.api_collection_main([product+'-admit','--run',str(run)])
+    capsys.readouterr()
+    return collector, run, contract
+
+
+@pytest.mark.parametrize('product,wrong', [('cli','api'),('api','cli'),('moli','api'),
+                                         ('api','moli'),('cli','moli'),('moli','cli')])
+def test_collection_rejects_wrong_mode_commands_without_mutation(tmp_path, monkeypatch, capsys, product, wrong):
+    collector, run, _ = _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product)
+    before = {path.relative_to(run):path.read_bytes() for path in run.rglob('*') if path.is_file()}
+    for operation in ('reserve','sync'):
+        with pytest.raises(ValueError, match='prefix does not match'):
+            collector.api_collection_main([wrong+'-'+operation,'--run',str(run)])
+        assert {path.relative_to(run):path.read_bytes() for path in run.rglob('*') if path.is_file()} == before
+
+
+@pytest.mark.parametrize('product,state', [(p,s) for p in ('api','cli','moli')
+                                         for s in ('status','journal','ordinary')] + [('api','transport')])
+def test_run_quarantine_stops_persistence_failures_and_keeps_product_failures(tmp_path, monkeypatch, capsys, product, state):
+    collector, run, contract = _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product)
+    collector.api_collection_main([product+'-reserve','--run',str(run)])
+    capsys.readouterr()
+    row = json.loads((run/'cases.jsonl').read_text(encoding='utf-8').splitlines()[-1])
+    failed = state != 'ordinary' or product != 'api'
+    _complete_synthetic_capture(run, row, contract, markdown=product!='api',
+                                receipt_status='failed' if failed else 'saved')
+    work = run/row['slot']
+    if state == 'status':
+        (work/'status.json').unlink()
+        if product == 'api':
+            (work/'error.json').write_text(json.dumps({'code':'ENOSPC','persistence_failed':True}), encoding='utf-8')
+        else:
+            events = [json.loads(line) for line in (work/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+            events.insert(-1, dict(event='tool_error',code='ENOSPC'))
+            (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events), encoding='utf-8')
+        # A completed failed capture must block the free second slot even before sync.
+        (work/'terminal.json').unlink()
+    elif state == 'journal':
+        events = [json.loads(line) for line in (work/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+        (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events[:-1]), encoding='utf-8')
+    elif state == 'ordinary':
+        status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+        status['status' if product == 'api' else 'code'] = 503 if product == 'api' else 1
+        (work/'status.json').write_text(json.dumps(status), encoding='utf-8')
+    else:
+        (work/'status.json').unlink(); (work/'response.bin').unlink()
+        (work/'error.json').write_text(json.dumps({'code':'ECONNRESET','persistence_failed':False}), encoding='utf-8')
+    before = {path.relative_to(work):path.read_bytes() for path in work.rglob('*') if path.is_file()}
+    manifest = (run/'cases.jsonl').read_bytes()
+    if state != 'status':
+        collector.api_collection_main([product+'-sync','--run',str(run)])
+        assert json.loads(capsys.readouterr().out)['acquisition_quarantined'] is (state == 'journal')
+    if state in ('status','journal'):
+        for _ in range(2):
+            with pytest.raises(ValueError, match='Acquisition quarantined'):
+                collector.api_collection_main([product+'-reserve','--run',str(run)])
+        assert (run/'cases.jsonl').read_bytes() == manifest
+        assert json.loads((run/'acquisition-quarantine.json').read_text(encoding='utf-8'))['slot'] == row['slot']
+    else:
+        collector.api_collection_main([product+'-reserve','--run',str(run)])
+        assert json.loads(capsys.readouterr().out)['case_id'] != row['case_id']
+        assert not (run/'acquisition-quarantine.json').exists()
+    for name, raw in before.items():
+        assert (work/name).read_bytes() == raw
 
 
 @pytest.mark.parametrize('count,workers', [(2,2),(3,1)])
@@ -1264,7 +1358,7 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     run=experiments/'moli-local-530-synthetic';run.mkdir()
     binary=tmp_path/'synthetic-binary';binary.write_bytes(b'never executed')
     script='frozen capture script'
-    contract=dict(executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+    contract=dict(mode='moli-cli-receipt',executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
         dataset=str(dataset),dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=True,

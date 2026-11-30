@@ -2012,6 +2012,14 @@ collection. It requires complete, unique call and terminal evidence, verifies
 the frozen scorer and saved response hashes, and writes the shared report inputs
 under the run's new `scored/` directory without invoking a provider.
 
+The command prefix must match the run's frozen transport. A mismatched reserve or
+sync command is rejected before it changes the run. Sync and reservation inspect
+capture completion evidence; a persistence failure records
+`acquisition-quarantine.json` and stops further dispatches, preserving completed
+calls. Ordinary CLI failures, HTTP failures and network errors with complete
+failure evidence remain recorded task outcomes and do not trigger this quarantine.
+No acquisition is retried automatically.
+
 The generated prompt supplies one exact `functions.exec` script with a
 300,000 ms outer wait. Process observations remain inside that script and only
 the final receipt is printed; there is no model-level `functions.wait` fallback.

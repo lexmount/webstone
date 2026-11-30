@@ -448,6 +448,90 @@ def _run_dataset(root, contract):
     return dataset
 
 
+def _capture_persistence_issue(work, contract):
+    """Separate incomplete capture persistence from ordinary product outcomes."""
+    names = ('called', 'events.jsonl', 'terminal.json', 'status.json', 'error.json',
+             'answer.md', 'debug.log', 'response.bin')
+    if any((work / name).is_symlink() for name in names):
+        return 'symlinked_capture_evidence'
+    terminal = (work / 'terminal.json').is_file()
+    journal = work / 'events.jsonl'
+    try:
+        raw = journal.read_bytes() if journal.is_file() else b''
+        if not terminal:
+            raw = raw[:raw.rfind(b'\n')+1]
+        events = _session_events(raw)
+    except (ValueError, UnicodeDecodeError, OSError):
+        return 'unreadable_capture_journal'
+    if any(event.get('event') == 'tool_error' for event in events):
+        return 'capture_finalization_failed'
+    complete = any(event.get('event') == 'receipt_sent' for event in events)
+    api = contract['mode'] == 'lexmount-api-receipt'
+    if api and (work / 'error.json').is_file():
+        try:
+            if read_json(work / 'error.json').get('persistence_failed') is True:
+                return 'capture_storage_failed'
+        except (OSError, ValueError, AttributeError):
+            if terminal or complete:
+                return 'unreadable_transport_error_evidence'
+    if not terminal and not complete:
+        return None
+    if not complete:
+        return 'missing_terminal_journal'
+    started = 'api_started' if api else 'client_started'
+    if any(sum(event.get('event') == name for event in events) != 1 for name in ('tool_called', started)):
+        return 'incomplete_capture_invocation_evidence'
+    if not (work / 'called').is_file():
+        return 'missing_capture_claim'
+    response = work / ('response.bin' if api else 'answer.md')
+    status_path = work / 'status.json'
+    try:
+        if status_path.is_file():
+            status = read_json(status_path)
+            # Admission checks durable completion; offline aggregation verifies full hashes.
+            if (not response.is_file() or type(status['bytes']) is not int
+                    or response.stat().st_size != status['bytes']
+                    or not isinstance(status['sha256'], str)
+                    or not re.fullmatch('[a-f0-9]{64}', status['sha256'])):
+                return 'saved_response_persistence_incomplete'
+            if api:
+                if type(status['status']) is not int:
+                    return 'invalid_http_completion_status'
+            elif ('code' not in status or not (work / 'debug.log').is_file()
+                  or not _capture_cleanup_complete(events)):
+                return 'incomplete_cli_persistence'
+        elif api and not response.exists():
+            code = read_json(work / 'error.json')['code']
+            if not isinstance(code, str) or not code:
+                return 'invalid_transport_error_evidence'
+        else:
+            return 'missing_capture_completion_status'
+    except (OSError, ValueError, KeyError, TypeError):
+        return 'unreadable_capture_completion_evidence'
+    return None
+
+
+def _acquisition_quarantine(root, rows, contract):
+    from lexbench_webfetch.paths import contained_path
+    marker = contained_path(root, 'acquisition-quarantine.json', reject_symlinks=True)
+    if marker.exists():
+        return read_json(marker)
+    for row in rows:
+        work = contained_path(root, row['slot'], reject_symlinks=True)
+        reason = _capture_persistence_issue(work, contract)
+        if reason is None:
+            continue
+        state = dict(schema='webfetch_acquisition_quarantine/1', slot=row['slot'],
+                     case_id=row.get('case_id'), reason=reason, recorded_at=time.time())
+        try:
+            with marker.open('x', encoding='utf-8') as stream:
+                stream.write(json.dumps(state)+'\n'); stream.flush(); os.fsync(stream.fileno())
+        except FileExistsError:
+            return read_json(marker)
+        return state
+    return None
+
+
 def api_collection_main(argv):
     """Collect receipt-only provider responses through fresh parent-spawned subagents."""
     parser = argparse.ArgumentParser(description=api_collection_main.__doc__)
@@ -465,6 +549,7 @@ def api_collection_main(argv):
     local = args.operation.startswith('moli-')
     official = args.operation.startswith('cli-')
     markdown = local or official
+    expected_mode = 'moli-cli-receipt' if local else 'lexmount-cli-receipt' if official else 'lexmount-api-receipt'
     operation = 'api-' + args.operation.split('-', 1)[1]
     root = args.run.resolve()
     home = configured_home()
@@ -522,6 +607,8 @@ def api_collection_main(argv):
                 'model': contract['model'], 'reasoning_effort': contract['reasoning_effort'], 'fork_turns':'none'}}))
         return
     contract = read_json(root / 'contract.json')
+    if contract.get('mode') != expected_mode:
+        raise ValueError('Collection command prefix does not match the frozen run mode')
     dataset = _run_dataset(root, contract)
     if args.profile is not None:
         parser.error('--profile selects inputs only during initialization')
@@ -541,6 +628,8 @@ def api_collection_main(argv):
                 read_json(root/r['slot']/'terminal.json').get('protocol_issues', ['missing_protocol_audit'])
                 for r in rows if (root/r['slot']/'terminal.json').exists()):
             raise ValueError('Caller protocol failed; stop admission and preserve completed calls')
+        if _acquisition_quarantine(root, rows, contract):
+            raise ValueError('Acquisition quarantined after capture persistence failure; preserve completed calls')
         if sum(not (root / r['slot'] / 'terminal.json').exists() for r in rows) >= contract.get('max_in_flight', 2):
             raise ValueError('Frozen worker admission limit is full')
         selected = _inputs(dataset)
@@ -643,6 +732,7 @@ def api_collection_main(argv):
                       preflight_reserved=len(preflight),
                       preflight_terminal=sum((root/r['slot']/'terminal.json').exists() for r in preflight),
                       active=[r['agent'] for r in rows if not (root/r['slot']/'terminal.json').exists()])
+        result['acquisition_quarantined'] = bool(_acquisition_quarantine(root, rows, contract))
         atomic_write(root/'summary.json', json_bytes(result)); print(json.dumps(result)); return
     if operation == 'api-admit':
         selected = [r for r in rows if r['scope']=='preflight']
@@ -664,6 +754,8 @@ def api_collection_main(argv):
             r['model'] != contract['model'] or r['effort'] != contract['reasoning_effort']
             for r in preflight) or protocol_failed:
             raise ValueError('Complete receipt-only preflight subagents are required')
+        if _acquisition_quarantine(root, rows, contract):
+            raise ValueError('Acquisition quarantined after capture persistence failure; preserve completed calls')
         elapsed = max(__import__('datetime').datetime.fromisoformat(r['ended_at'].replace('Z','+00:00')).timestamp()
                       for r in preflight)-min(r['started_at'] for r in preflight)
         receipt=dict(completed_calls=required_preflight, wall_seconds=elapsed, max_in_flight=maximum, results=preflight)
