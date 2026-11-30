@@ -96,7 +96,8 @@ def measure_preflight(intervals):
     for _, delta in sorted(events):
         active += delta
         maximum = max(maximum, active)
-    return dict(completed_calls=len(events)//2, wall_seconds=max(t for t, _ in events)-min(t for t, _ in events),
+    return dict(completed_calls=len(events)//2,
+                wall_seconds=max(t for t, _ in events)-min(t for t, _ in events),
                 max_in_flight=maximum)
 
 
