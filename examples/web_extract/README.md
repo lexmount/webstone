@@ -156,8 +156,9 @@ another row cannot qualify a wrongly associated reference answer.
 
 For a complete list or table, bind its source collection with
 `evidence.scope_checks`. Each check contains a relative XPath `selector` and
-`text_sha256`. An optional `target_index` selects one primary target; omitting it
-checks all primary targets in source order, including newly added ones.
+`text_sha256`, an exact node `count`, or both. An optional `target_index` selects
+one primary target; omitting it checks all primary targets in source order,
+including newly added ones.
 Hash the selected nodes'
 DOM text joined with spaces, collapse whitespace runs to single spaces, trim the
 result, and encode it as UTF-8. The SHA-256 must match during qualification.
@@ -168,6 +169,8 @@ before historical-reference fallback. JavaScript-dependence checks use the
 answer evidence independently of these scope hashes.
 A named record can use the same checks to preserve its full context and reject
 duplicate matches or changed meaning when old value tokens remain present.
+For attribute-only collections, check the element count and hash the relevant
+attribute nodes. An extra empty `<source>` element otherwise changes no DOM text.
 
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,

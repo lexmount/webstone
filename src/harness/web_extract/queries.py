@@ -520,16 +520,23 @@ def _qualify_content(page, raw, rendered, encoding):
         for check in scope_checks:
             if (
                 not isinstance(check, dict)
-                or not {"selector", "text_sha256"} <= set(check) <= {
-                    "target_index", "selector", "text_sha256"
+                or "selector" not in check
+                or not {"text_sha256", "count"} & set(check)
+                or not set(check) <= {
+                    "target_index", "selector", "text_sha256", "count"
                 }
                 or "target_index" in check and (
                     type(check["target_index"]) is not int
                     or not 0 <= check["target_index"] < len(targets)
                 )
                 or not isinstance(check["selector"], str) or not check["selector"].strip()
-                or not isinstance(check["text_sha256"], str)
-                or not re.fullmatch(r"[0-9a-f]{64}", check["text_sha256"])
+                or "text_sha256" in check and (
+                    not isinstance(check["text_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", check["text_sha256"])
+                )
+                or "count" in check and (
+                    type(check["count"]) is not int or check["count"] < 0
+                )
             ):
                 raise ValueError("Invalid source scope check")
             scope_targets = (
@@ -537,10 +544,13 @@ def _qualify_content(page, raw, rendered, encoding):
             )
             selected = [node for target in scope_targets
                         for node in _source_nodes(target, check["selector"])]
+            if "count" in check and len(selected) != check["count"]:
+                raise ValueError("Source scope node count changed; refresh its reference")
             text = " ".join(_text(selected).split())
-            if not selected or not text or hashlib.sha256(text.encode()).hexdigest() != check[
-                "text_sha256"
-            ]:
+            if "text_sha256" in check and (
+                not selected or not text
+                or hashlib.sha256(text.encode()).hexdigest() != check["text_sha256"]
+            ):
                 raise ValueError("Source scope text changed; refresh its reference before scoring")
         record_regions = evidence.get("record_regions", {})
         if set(record_regions) != set(_record_paths(query["answer"])):
@@ -654,7 +664,7 @@ def _live_observation(page):
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
     if "locale" in rule:
-        from harness.web_fetch.browser_observations import capture_locale
+        from harness.browser_context import capture_locale
 
         capture_locale(rule["locale"])
     return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,

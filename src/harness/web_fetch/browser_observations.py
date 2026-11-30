@@ -23,6 +23,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urldefrag, urlsplit
 
+from harness.browser_context import capture_locale
 from harness.distribution import repository_root
 from harness.record_io import json_bytes
 from harness.reporting.publication import atomic_create
@@ -90,16 +91,6 @@ class CapturePolicy:
     headless: bool = True
     frame_selector: str | None = None
     locale: str | None = None
-
-
-def capture_locale(value):
-    """Validate the optional browser-context locale before launching Chromium."""
-    if value is not None and (
-        not isinstance(value, str)
-        or not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", value)
-    ):
-        raise ValueError("Invalid browser observation locale policy")
-    return value
 
 
 def capture_policy(case: dict, observation_scope: str = "reference") -> CapturePolicy:
@@ -806,6 +797,7 @@ def capture_source_identity() -> dict:
         "source_capture.py",
         "reference_lifecycle.py",
         "../safety.py",
+        "../browser_context.py",
         "data/browser-observation-contracts.json",
     )
     root = Path(__file__).parent

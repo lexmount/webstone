@@ -2115,10 +2115,10 @@ def collection_navigation_catalog(tmp_path):
 
 def test_complete_collection_rejects_a_new_record_even_when_all_old_facts_remain(tmp_path):
     source, value, _ = collection_navigation_catalog(tmp_path)
-    rendered = (tmp_path / 'rendered.html').read_text()
+    rendered = (tmp_path / 'rendered.html').read_text(encoding="utf-8")
     rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
                                 '<p class="price">£10</p></article></section>')
-    (tmp_path / 'rendered.html').write_text(rendered)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
     page = value['pages'][0]
     del page['source']['navigation_capture']
     page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
@@ -2136,7 +2136,7 @@ def test_collection_scope_accepts_same_text_and_unrelated_page_changes(tmp_path,
         rendered = rendered.replace('Desk Lamp', '<strong>Desk</strong> Lamp')
     else:
         rendered = rendered.replace('</html>', '<footer>New unrelated footer</footer></html>')
-    (tmp_path / 'rendered.html').write_text(rendered)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
     page = value['pages'][0]
     del page['source']['navigation_capture']
     page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
@@ -2154,7 +2154,7 @@ def test_scope_difference_cannot_turn_static_answer_data_into_javascript_depende
     raw = receipt['outer_html'].encode()
     rendered = receipt['outer_html'].replace('</section>', '<p>Updated helper text</p></section>')
     (tmp_path / 'static.html').write_bytes(raw)
-    (tmp_path / 'rendered.html').write_text(rendered)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
     from lxml import html
 
     root = html.fromstring(rendered).xpath('//section')[0]
@@ -2216,7 +2216,7 @@ def test_collection_scope_can_cover_a_growing_primary_target_population(tmp_path
     if changed:
         rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
                                     '<p class="price">£10</p></article></section>')
-    (tmp_path / 'rendered.html').write_text(rendered)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
     del page['source']['navigation_capture']
     page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
     pipeline.save_json(source, value)
@@ -2263,7 +2263,7 @@ def test_single_record_scope_rejects_changed_context_with_an_unchanged_old_price
     check = {'target_index': 0, 'selector': '.', 'text_sha256': pipeline.digest(
         ' '.join(queries._text([root]).split()).encode())}
     rendered = receipt['outer_html'].replace('£29.50', 'Previously £29.50; now £40.00')
-    (tmp_path / 'rendered.html').write_text(rendered)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
     del page['source']['navigation_capture']
     page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
     # Value presence alone still accepts the previous price in the changed sentence.
@@ -2272,3 +2272,103 @@ def test_single_record_scope_rejects_changed_context_with_an_unchanged_old_price
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='scope'):
         queries.prepare(tmp_path / 'home', source)
+
+
+def media_source_catalog(tmp_path):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][0]
+    raw = ('<html><body><video>Video fallback text'
+           '<source src="one.mp4" type="video/mp4">'
+           '<source src="one.webm" type="video/webm"></video></body></html>')
+    (tmp_path / 'media.html').write_text(raw, encoding="utf-8")
+    page.update(id='media', content_kind='media_sources',
+                required_characteristics=['media_sources'],
+                source={'input': 'media.html', 'sha256': pipeline.digest(raw.encode()),
+                        'annotation_status': 'verified', 'observed_at': '2026-01-01T00:00:00Z',
+                        'method': 'Synthetic media source fixture'},
+                regions=[{'id': 'media', 'selector': '//video', 'primary': True,
+                          'characteristics': ['media_sources']}])
+    from lxml import html
+
+    root = html.fromstring(raw).xpath('//video')[0]
+    projection = './/source/@src | .//source/@type'
+    digest = pipeline.digest(' '.join(queries._text(root.xpath(projection)).split()).encode())
+    page['queries'] = [{
+        'id': 'sources', 'query': 'Extract every video source src/type pair in document order.',
+        'schema': schema({'sources': {'type': 'array', 'items': schema({
+            'src': {'type': 'string'}, 'media_type': {'type': 'string'}})}}),
+        'answer': {'sources': [{'src': 'one.mp4', 'media_type': 'video/mp4'},
+                               {'src': 'one.webm', 'media_type': 'video/webm'}]},
+        'selection': {'region_id': 'media', 'rationale': 'Complete media-source declarations'},
+        'evidence': {
+            'leaves': [{'pointer': f'/sources/{i}/{key}', 'selector': './@'+attr,
+                        'raw_value': val} for i, pair in enumerate([
+                            ('one.mp4', 'video/mp4'), ('one.webm', 'video/webm')])
+                       for key, attr, val in [('src', 'src', pair[0]),
+                                               ('media_type', 'type', pair[1])]],
+            'record_regions': {f'/sources/{i}': {'target_index': 0,
+                               'selector': f'(.//source)[{i+1}]'} for i in range(2)},
+            'scope_checks': [{'selector': projection, 'text_sha256': digest},
+                             {'selector': './/source', 'count': 2}],
+            'negative_answers': [{'sources': []}],
+        },
+    }]
+    value['pages'] = [page]
+    pipeline.save_json(source, value)
+    return source, value, raw
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_attribute_collection_checks_count_even_when_added_node_has_no_text_or_attributes(
+    tmp_path, unit
+):
+    source, value, raw = media_source_catalog(tmp_path)
+    queries.prepare(tmp_path / 'original', source, unit=unit)
+    changed = raw.replace('</video>', '<source></video>')
+    (tmp_path / 'media.html').write_text(changed, encoding="utf-8")
+    page = value['pages'][0]
+    page['source']['sha256'] = pipeline.digest(changed.encode())
+    counts = page['queries'][0]['evidence']['scope_checks'].pop()
+    queries.qualify_page(page, tmp_path)  # Attribute values and their text hash remain unchanged.
+    page['queries'][0]['evidence']['scope_checks'].append(counts)
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='node count'):
+        queries.prepare(tmp_path / 'changed', source, unit=unit)
+
+
+@pytest.mark.parametrize('count', [True, -1, '2', None])
+def test_scope_node_count_rejects_invalid_declarations(tmp_path, count):
+    source, value, _ = media_source_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'][-1]['count'] = count
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('new_price,changes_answer', [('10', True), ('40', False)])
+def test_filtered_collection_scope_covers_future_matches_not_only_existing_record(
+    tmp_path, unit, new_price, changes_answer
+):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    query = page['queries'][0]
+    query['query'] = 'Extract all products priced below GBP30 in source order.'
+    query['evidence']['scope_checks'][0]['selector'] = './article[1]'
+    changed = receipt['outer_html'].replace(
+        '</section>', '<article><h2>New item</h2><p class="price">£'+new_price+
+        '</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(changed, encoding="utf-8")
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(changed.encode())
+    queries.qualify_page(page, tmp_path)  # Hashing just the old matching row misses new matches.
+    query['evidence']['scope_checks'][0]['selector'] = (
+        './/article[number(translate(normalize-space(p[@class="price"]), "£", "")) < 30]'
+    )
+    pipeline.save_json(source, value)
+    if changes_answer:
+        with pytest.raises(ValueError, match='scope'):
+            queries.prepare(tmp_path / 'home', source, unit=unit)
+    else:
+        queries.prepare(tmp_path / 'home', source, unit=unit)
