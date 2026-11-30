@@ -1112,7 +1112,8 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
         artifacts(work)
         rows.append(dict(scope='preflight',slot=slot,url=url,caller_script=script))
         terminal=dict(response_saved=True,usage={'input_tokens':40,'cached_input_tokens':30,'output_tokens':2,'total_tokens':42},final_text='',
-            model='gpt-6-luna',effort='medium',started_at=0,ended_at='1970-01-01T00:00:01Z',
+            model='gpt-6-luna',effort='medium',started_at=0,session_started_at='1970-01-01T00:00:00Z',
+            ended_at='1970-01-01T00:00:01Z',
             caller_contexts=[{'model':'gpt-6-luna','effort':'medium'}],
             terminal_type='task_complete',provider_invocations=1,capture_invocations=1,
             calls=[{'name':'exec','input':script}],
@@ -1214,7 +1215,7 @@ def _complete_synthetic_capture(root, row, contract, *, markdown, receipt_status
     (work/'terminal.json').write_text(json.dumps(terminal), encoding='utf-8')
 
 
-def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product):
+def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product, *, preflight_intervals=None):
     from harness.web_fetch import lexmount_collection as collector
     monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
     monkeypatch.setattr(collector, 'repository_env', lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
@@ -1229,11 +1230,34 @@ def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product):
     for index in range(2):
         collector.api_collection_main([product+'-reserve','--run',str(run),'--url',f'https://preflight.test/{index}'])
     capsys.readouterr()
-    for row in map(json.loads, (run/'cases.jsonl').read_text(encoding='utf-8').splitlines()):
-        _complete_synthetic_capture(run, row, contract, markdown=product!='api')
+    for index, row in enumerate(map(json.loads, (run/'cases.jsonl').read_text(encoding='utf-8').splitlines())):
+        duration = 1
+        if preflight_intervals is not None:
+            start, end = preflight_intervals[index]
+            row = {**row, 'reserved_at':row['reserved_at']+start}
+            duration = end-start
+        _complete_synthetic_capture(run, row, contract, markdown=product!='api', duration=duration)
     collector.api_collection_main([product+'-admit','--run',str(run)])
     capsys.readouterr()
     return collector, run, contract
+
+
+@pytest.mark.parametrize('product', ['api', 'cli', 'moli'])
+@pytest.mark.parametrize('overlap', [False, True])
+def test_preflight_admission_measures_session_overlap(tmp_path, monkeypatch, capsys, product, overlap):
+    intervals = [(0, 2), (1, 3)] if overlap else [(0, 1), (2, 3)]
+    if overlap:
+        _, run, _ = _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product,
+                                                  preflight_intervals=intervals)
+    else:
+        with pytest.raises(ValueError, match='Preflight concurrency differs'):
+            _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product,
+                                           preflight_intervals=intervals)
+        run = tmp_path/'experiments/health-control'
+    receipt = json.loads((run/'preflight.json').read_text(encoding='utf-8'))
+    assert receipt['max_in_flight'] == (2 if overlap else 1)
+    assert receipt['wall_seconds'] == pytest.approx(3, abs=.1)
+    assert json.loads((run/'contract.json').read_text(encoding='utf-8'))['admitted'] is overlap
 
 
 @pytest.mark.parametrize('product,wrong', [('cli','api'),('api','cli'),('moli','api'),

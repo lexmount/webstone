@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from harness.benchmark_execution import ExecutionPolicy, assess_execution
+from harness.benchmark_execution import ExecutionPolicy, assess_execution, measure_preflight
 from harness.data_home import data_home as configured_home
 from harness.process_ownership import cleanup_runtime
 from harness.record_io import file_sha256, json_bytes, load_jsonl, read_json
@@ -775,17 +775,18 @@ def api_collection_main(argv):
             raise ValueError('Complete receipt-only preflight subagents are required')
         if _acquisition_quarantine(root, rows, contract):
             raise ValueError('Acquisition quarantined after capture persistence failure; preserve completed calls')
-        elapsed = max(__import__('datetime').datetime.fromisoformat(r['ended_at'].replace('Z','+00:00')).timestamp()
-                      for r in preflight)-min(r['started_at'] for r in preflight)
-        receipt=dict(completed_calls=required_preflight, wall_seconds=elapsed, max_in_flight=maximum, results=preflight)
+        from datetime import datetime
+        measured = measure_preflight((
+            datetime.fromisoformat(r['session_started_at'].replace('Z','+00:00')).timestamp(),
+            datetime.fromisoformat(r['ended_at'].replace('Z','+00:00')).timestamp()) for r in preflight)
+        receipt=dict(**measured, results=preflight)
         atomic_write(root/'preflight.json', json_bytes(receipt))
         plan=dict(execution_policy=contract.get('execution_policy', {'purpose':'quality','max_in_flight':maximum,
                   'resources':{('local_moli_host' if local else 'lexmount_account'):{'capacity':maximum}}}),
                   planned_calls=contract['cases']-len(inherited),logical_cases=contract['cases'],
                   inherited_calls=len(inherited),setup_seconds=0,
                   wall_time_budget_seconds=contract.get('wall_time_budget_seconds', args.wall_time_budget_seconds or 14400),
-                  preflight=dict(completed_calls=required_preflight,wall_seconds=elapsed,
-                  max_in_flight=maximum,evidence_path='preflight.json',evidence_sha256=file_sha256(root/'preflight.json')))
+                  preflight=dict(**measured,evidence_path='preflight.json',evidence_sha256=file_sha256(root/'preflight.json')))
         assessment=assess_execution(plan,evidence_root=root)
         atomic_write(root/'execution-plan.json', json_bytes(plan))
         contract.update(admitted=True,execution_assessment=assessment)

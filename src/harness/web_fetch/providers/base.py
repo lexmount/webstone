@@ -38,6 +38,10 @@ def terminate_owned_process_tree(process):
     if isinstance(owner, str):
         return terminate_process_owner(owner)
     leader_exited = process.poll() is not None
+    if leader_exited:
+        # A reaped unmarked leader leaves no retained identity. Its numeric
+        # PID/group can now belong to unrelated work; never signal it.
+        return False
     if os.name != 'posix':
         return False
     try:
@@ -52,14 +56,9 @@ def terminate_owned_process_tree(process):
         return False
     parents = {pid: parent for pid, parent, _ in rows}
     groups = {pid: group for pid, _, group in rows}
-    if leader_exited and process.pid in groups and groups[process.pid] != process.pid:
+    if groups.get(process.pid) != process.pid:
         return False
-    if groups.get(process.pid) != process.pid and not leader_exited:
-        return False
-    # A reaped leader can leave children in its original session group.
     owned = {pid for pid, group in groups.items() if group == process.pid} | {process.pid}
-    if leader_exited and owned == {process.pid} and process.pid not in groups:
-        return True
     while True:
         descendants = {pid for pid, parent in parents.items() if parent in owned}
         expanded = owned | descendants
