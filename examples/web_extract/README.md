@@ -166,6 +166,8 @@ still appears. Changes outside the selected collection leave that check intact.
 A successful source observation with a changed collection stops collection
 before historical-reference fallback. JavaScript-dependence checks use the
 answer evidence independently of these scope hashes.
+A named record can use the same checks to preserve its full context and reject
+duplicate matches or changed meaning when old value tokens remain present.
 
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,

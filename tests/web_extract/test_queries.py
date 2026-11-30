@@ -2252,3 +2252,23 @@ def test_source_locale_is_replayed_privately_for_both_units(tmp_path, monkeypatc
     receipt['capture_policy']['locale'] = 'de-DE'
     with pytest.raises(ValueError, match='locale differs'):
         queries.qualify_live(home, list(truth))
+
+
+def test_single_record_scope_rejects_changed_context_with_an_unchanged_old_price(tmp_path):
+    from lxml import html
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    root = html.fromstring(receipt['outer_html']).xpath('//article')[0]
+    check = {'target_index': 0, 'selector': '.', 'text_sha256': pipeline.digest(
+        ' '.join(queries._text([root]).split()).encode())}
+    rendered = receipt['outer_html'].replace('£29.50', 'Previously £29.50; now £40.00')
+    (tmp_path / 'rendered.html').write_text(rendered)
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    # Value presence alone still accepts the previous price in the changed sentence.
+    queries.qualify_page(page, tmp_path)
+    page['queries'][0]['evidence']['scope_checks'] = [check]
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
