@@ -2202,3 +2202,26 @@ def test_collection_scope_requires_a_valid_hash_and_primary_region(tmp_path, che
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='scope|region'):
         queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_collection_scope_can_cover_a_growing_primary_target_population(tmp_path, changed):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['regions'][0]['selector'] += '/article'
+    evidence = page['queries'][0]['evidence']
+    evidence['record_regions']['/products/0']['selector'] = '.'
+    del evidence['scope_checks'][0]['target_index']
+    rendered = receipt['outer_html']
+    if changed:
+        rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
+                                    '<p class="price">£10</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(rendered)
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    if changed:
+        with pytest.raises(ValueError, match='scope'):
+            queries.prepare(tmp_path / 'home', source)
+    else:
+        queries.prepare(tmp_path / 'home', source)

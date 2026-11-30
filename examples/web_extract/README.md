@@ -155,8 +155,10 @@ relative `selector`. Field evidence is checked inside that record, so a value in
 another row cannot qualify a wrongly associated reference answer.
 
 For a complete list or table, bind its source collection with
-`evidence.scope_checks`. Each check contains `target_index`, a relative XPath
-`selector` inside that primary target, and `text_sha256`. Hash the selected nodes'
+`evidence.scope_checks`. Each check contains a relative XPath `selector` and
+`text_sha256`. An optional `target_index` selects one primary target; omitting it
+checks all primary targets in source order, including newly added ones.
+Hash the selected nodes'
 DOM text joined with spaces, collapse whitespace runs to single spaces, trim the
 result, and encode it as UTF-8. The SHA-256 must match during qualification.
 This detects extra, missing or reordered records even when every old answer

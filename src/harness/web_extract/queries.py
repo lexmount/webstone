@@ -516,15 +516,23 @@ def _qualify_content(page, raw, rendered, encoding):
         for check in scope_checks:
             if (
                 not isinstance(check, dict)
-                or set(check) != {"target_index", "selector", "text_sha256"}
-                or type(check["target_index"]) is not int
-                or not 0 <= check["target_index"] < len(targets)
+                or not {"selector", "text_sha256"} <= set(check) <= {
+                    "target_index", "selector", "text_sha256"
+                }
+                or "target_index" in check and (
+                    type(check["target_index"]) is not int
+                    or not 0 <= check["target_index"] < len(targets)
+                )
                 or not isinstance(check["selector"], str) or not check["selector"].strip()
                 or not isinstance(check["text_sha256"], str)
                 or not re.fullmatch(r"[0-9a-f]{64}", check["text_sha256"])
             ):
                 raise ValueError("Invalid source scope check")
-            selected = _source_nodes(targets[check["target_index"]], check["selector"])
+            scope_targets = (
+                [targets[check["target_index"]]] if "target_index" in check else targets
+            )
+            selected = [node for target in scope_targets
+                        for node in _source_nodes(target, check["selector"])]
             text = " ".join(_text(selected).split())
             if not selected or not text or hashlib.sha256(text.encode()).hexdigest() != check[
                 "text_sha256"
