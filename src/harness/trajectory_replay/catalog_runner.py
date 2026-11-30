@@ -260,6 +260,7 @@ def _request_bridge_options(
     environment_profile: dict,
     engine: str,
     task_origins: set[str],
+    remote_binding: dict | None = None,
 ) -> dict[str, object]:
     """Bind a hosted browser's local bridge to the deployment's declared host routing."""
 
@@ -271,6 +272,8 @@ def _request_bridge_options(
     return {
         "request_bridge_origins": task_origins,
         "request_bridge_host_overrides": environment_profile.get("host_overrides") or [],
+        **({"request_bridge_native_fallback": True}
+           if (remote_binding or {}).get("native_network_fallback") is True else {}),
     }
 
 
@@ -798,6 +801,8 @@ def main() -> None:
         binding["remote_browser"] = remote_binding
         binding["request_bridge"] = {
             "kind": "local_http_fulfill/1",
+            **({"native_network_fallback": True}
+               if remote_binding.get("native_network_fallback") is True else {}),
             "origins": sorted(
                 {
                     f"{urlsplit(url).scheme}://{urlsplit(url).netloc}"
@@ -867,7 +872,9 @@ def main() -> None:
                 if remote_binding is not None
                 else None
             ),
-            **_request_bridge_options(environment_profile, args.engine, task_origins),
+            **_request_bridge_options(
+                environment_profile, args.engine, task_origins, remote_binding
+            ),
             task_timeout_ms=args.task_timeout_ms,
         )
 

@@ -16,6 +16,7 @@ dependencies = [
   "idna==3.19",
   "markdown-it-py==4.2.0",
   "simplejson>=3.20,<4",
+  "esprima==4.0.1",
 ]
 
 [project.scripts]
@@ -200,6 +201,7 @@ include = ["harness*", "lexbench_webfetch*", "lexbench_websearch*"]
 "harness.browser_use" = ["messages.json"]
 "harness.lexbench" = ["assets/*.js", "assets/*.cjs", "template/*"]
 "harness.web_fetch" = ["messages.json", "report-translations.json", "data/*.json", "data/latency-certifiers/*.txt", "data/native-answer-policies/*", "templates/*.html", "assets/methodology/*.png", "assets/*.js", "html_to_markdown.mjs"]
+"harness.web_fetch.providers" = ["codex_capture.cjs"]
 "harness.web_fetch.workers" = ["*.mts", "*.mjs", "*.c"]
 "harness.environments.webarena" = ["runtime/*.ini", "topology.json"]
 

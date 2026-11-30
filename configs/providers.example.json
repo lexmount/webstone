@@ -13,6 +13,8 @@
     "crawl4ai-cloud"
   ],
   "providers": {
+    "codex-single": {"type": "codex_cli", "mode": "single"},
+    "codex-same-page": {"type": "codex_cli", "mode": "same-page"},
     "firecrawl-local": {
       "type": "firecrawl",
       "base_url": "http://127.0.0.1:3002",

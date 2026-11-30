@@ -2,7 +2,7 @@
 from bs4 import BeautifulSoup
 import pytest
 
-from harness.web_fetch.report import logical_execution_cost_ms, overall_ranking
+from harness.web_fetch.report import logical_execution_cost_ms, overall_ranking, successful_final_call_latency
 from harness.web_fetch.report_model import RenderContext
 
 
@@ -16,7 +16,7 @@ def test_fast_failure_cannot_win_latency_and_retry_cost_stays_out_of_ranking():
     rows = [result('fails-fast', key, 1, False) for key in cases]
     rows += [result('passes', 'a', 10, provider_metadata={'retry': {'execution_cost_ms': 30010}}),
              result('passes', 'b', 20)]
-    doc = BeautifulSoup(overall_ranking(rows, cases, ctx=RenderContext()), 'html.parser')
+    doc = BeautifulSoup(overall_ranking(rows, cases, passing_detail=False, ctx=RenderContext()), 'html.parser')
     main = doc.select_one('#ranking-overall')
     passed = next(row for row in main.select('tbody tr') if 'passes' in row.get_text())
     assert '15 ms' in passed.select('td')[-3].get_text()
@@ -24,7 +24,9 @@ def test_fast_failure_cannot_win_latency_and_retry_cost_stays_out_of_ranking():
     assert '累计执行耗时' not in main.get_text()
     assert all(not cell.select('.comparison-winner') for row in main.select('tbody tr')
                for cell in row.select('td')[-3:])
-    conditional = doc.select_one('#successful-final-call-latency')
+    assert doc.select_one('#successful-final-call-latency') is None
+    analysis = BeautifulSoup(successful_final_call_latency(rows, cases, prefix='../', ctx=RenderContext()), 'html.parser')
+    conditional = analysis.select_one('#successful-final-call-latency')
     failed = next(row for row in conditional.select('tbody tr') if 'fails-fast' in row.get_text())
     assert '0/2' in failed.get_text()
     assert not failed.select('.comparison-winner')
@@ -104,6 +106,8 @@ def test_new_metric_labels_and_scope_notes_have_english_views():
     rendered = overall_ranking([result('method', 'a', 10)], cases, ctx=RenderContext())
     english = localize_html(rendered, PurePosixPath('index.html'))
     assert 'Mean total execution cost' not in english
-    assert 'Final-call latency of task-passing results' in english
-    assert 'failures cannot win latency highlights' in english
+    analysis = successful_final_call_latency([result('method', 'a', 10)], cases, prefix='../', ctx=RenderContext())
+    analysis_english = localize_html(analysis, PurePosixPath('analysis/index.html'))
+    assert 'Final-call latency of task-passing results' in analysis_english
+    assert 'failures cannot win latency highlights' in analysis_english
     assert '累计执行耗时均值' not in english
