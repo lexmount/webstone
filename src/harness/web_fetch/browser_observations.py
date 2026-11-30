@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-from harness.record_io import json_bytes
-from harness.distribution import repository_root
-
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -23,12 +21,10 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
-from lexbench_webfetch.metrics import normalize_for_match
-from lexbench_webfetch.paths import safe_identifier
-from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
-
+from harness.distribution import repository_root
+from harness.record_io import json_bytes
 from harness.reporting.publication import atomic_create
 from harness.web_fetch.network_dns import (
     configure_chromium_dns_profile,
@@ -42,6 +38,9 @@ from harness.web_fetch.reference_lifecycle import (
     scope_identity,
 )
 from harness.web_fetch.source_capture import extract_html
+from lexbench_webfetch.metrics import normalize_for_match
+from lexbench_webfetch.paths import safe_identifier
+from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
 
 # innerText includes opacity-zero content. Descend only through ancestors of
 # transparent subtrees; unaffected branches retain the browser's text layout.
@@ -87,11 +86,16 @@ class CapturePolicy:
     text_mode: str = "reference"
     description: str = "body"
     retain_html: bool = False
+    retain_initial_document: bool = False
 
 
 def capture_policy(case: dict, observation_scope: str = "reference") -> CapturePolicy:
     if observation_scope == "visible_page":
-        return CapturePolicy(text_mode="visible")
+        rule = case.get("source_verification", {}).get("browser_observation", {})
+        retain = rule.get("retain_initial_document", False) if isinstance(rule, dict) else False
+        if type(retain) is not bool:
+            raise ValueError("Invalid browser observation policy")
+        return CapturePolicy(text_mode="visible", retain_initial_document=retain)
     if observation_scope != "reference":
         raise ValueError("Unknown browser observation scope")
     verification = case.get("source_verification", {})
@@ -125,6 +129,7 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
         or policy.minimum < 1
         or policy.text_mode not in {"reference", "visible", "dom"}
         or type(policy.retain_html) is not bool
+        or type(policy.retain_initial_document) is not bool
         or any(
             not isinstance(value, str) or not value.strip()
             for value in (policy.selector, policy.content_selector, policy.description)
@@ -322,6 +327,7 @@ def capture(
     dns_metadata = {"dns_mode": dns_mode}
     browser_version = None
     primary_response_server_addr = None
+    initial_document = None
     with sync_playwright() as playwright, ExitStack() as resources:
         launch_args = (
             [f"--host-resolver-rules={chromium_host_rule(host, resolved_ip)}"]
@@ -386,6 +392,22 @@ def capture(
                     "lang", timeout=remaining_ms(begin, timeout_ms)
                 )
                 outer_html = content_locator.evaluate("(element) => element.outerHTML")
+                if policy.retain_initial_document:
+                    if response is None:
+                        raise ValueError("Initial document capture requires a navigation response")
+                    body = response.body()
+                    if len(body) > 8 * 1024 * 1024:
+                        raise ValueError("Initial document exceeds the eight MiB capture limit")
+                    initial_document = {
+                        "url": response.url,
+                        "status": response.status,
+                        "content_type": response.headers.get("content-type", ""),
+                        "body_base64": base64.b64encode(body).decode("ascii"),
+                        "bytes": len(body),
+                        "sha256": hashlib.sha256(body).hexdigest(),
+                        "rendered_sha256": hashlib.sha256(outer_html.encode()).hexdigest(),
+                        "same_document_url": urldefrag(response.url)[0] == urldefrag(final_url)[0],
+                    }
                 count = page.locator(policy.selector).count()
                 if policy.text_mode == "dom":
                     content = (
@@ -487,9 +509,11 @@ def capture(
         "observation_method": observation_method,
         **(
             {"outer_html": outer_html, "settle_budget_ms": 2000, "visible_frames": frames}
-            if observation_scope == "visible_page" or policy.retain_html
+            if (observation_scope == "visible_page" or policy.retain_html
+                or policy.retain_initial_document)
             else {}
         ),
+        **({"initial_document": initial_document} if initial_document is not None else {}),
         "observed_records": count,
         "scope_identity": scope_identity(case),
         "observer": observer,

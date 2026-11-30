@@ -1792,3 +1792,142 @@ def test_javascript_required_documentation_qualifies_by_acquisition_not_content_
     else:
         with pytest.raises(ValueError, match='absent before JavaScript|embedded in static source'):
             queries.qualify_page(page, tmp_path)
+
+
+def navigation_catalog(tmp_path):
+    import base64
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][1]
+    value['pages'] = [page]
+    value['input_mode'] = 'live'
+    page['live_observation'] = {'selector': '#products article', 'minimum': 1}
+    raw = (tmp_path / 'static.html').read_bytes()
+    rendered = (tmp_path / 'rendered.html').read_text()
+    receipt = dict(
+        case_id=page['id'], url=page['url'], final_url=page['url'], status='success',
+        independent=True, checked_at=page['source']['observed_at'], outer_html=rendered,
+        capture_policy={'retain_initial_document': True}, completion={'satisfied': True},
+        initial_document=dict(url=page['url'], status=200, content_type='text/html',
+                              body_base64=base64.b64encode(raw).decode(), bytes=len(raw),
+                              sha256=pipeline.digest(raw), rendered_sha256=pipeline.digest(
+                                  rendered.encode()), same_document_url=True),
+    )
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture'] = {
+        'input': 'navigation.json',
+        'sha256': pipeline.digest((tmp_path / 'navigation.json').read_bytes()),
+    }
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+@pytest.mark.parametrize('mutation', ['raw', 'rendered', 'url', 'missing', 'flag'])
+def test_navigation_claim_rejects_unpaired_sources_even_when_answer_facts_match(tmp_path, mutation):
+    source, value, receipt = navigation_catalog(tmp_path)
+    if mutation == 'raw':
+        raw = (tmp_path / 'static.html').read_bytes() + b'<!-- another HTTP request -->'
+        (tmp_path / 'static.html').write_bytes(raw)
+        value['pages'][0]['source']['sha256'] = pipeline.digest(raw)
+    elif mutation == 'rendered':
+        rendered = (tmp_path / 'rendered.html').read_bytes() + b'<!-- another rendering -->'
+        (tmp_path / 'rendered.html').write_bytes(rendered)
+        value['pages'][0]['source']['rendered_sha256'] = pipeline.digest(rendered)
+    else:
+        if mutation == 'url':
+            receipt['url'] = 'https://other.example/page'
+        elif mutation == 'flag':
+            receipt['initial_document']['same_document_url'] = False
+        else:
+            del receipt['initial_document']
+        pipeline.save_json(tmp_path / 'navigation.json', receipt)
+        value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='navigation'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_navigation_reference_is_private_and_live_check_reuses_the_same_response(
+    tmp_path, monkeypatch, unit
+):
+    from harness import http_client
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    provenance = pipeline.read_json(home / 'dataset/provenance.json')
+    case_id = next(iter(provenance))
+    bound = provenance[case_id]['qualification']['source']['navigation_capture']
+    assert pipeline.digest((home / 'dataset' / bound['input']).read_bytes()) == bound['sha256']
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+    monkeypatch.setattr(queries, '_observe_live', lambda *args, **kwargs: {'catalog': receipt})
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail('A second HTTP request cannot establish same-navigation JavaScript dependence')
+
+    monkeypatch.setattr(http_client, 'request', unrelated_http)
+    rows = queries.qualify_live(home, [case_id])
+    assert rows[0]['observed_html_sha256'] == receipt['initial_document']['sha256']
+    assert rows[0]['source_attempts'][0]['route'] == 'browser_navigation_response'
+
+
+def test_navigation_capture_allows_static_snapshot_when_raw_body_supports_the_answers(tmp_path):
+    import base64
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['required_characteristics'] = ['primary_body']
+    page['regions'][0]['characteristics'] = ['primary_body', 'product_records']
+    raw = (tmp_path / 'rendered.html').read_bytes() + b'<!-- initial response framing -->'
+    (tmp_path / 'static.html').write_bytes(raw)
+    receipt['initial_document'].update(body_base64=base64.b64encode(raw).decode(),
+                                       bytes=len(raw), sha256=pipeline.digest(raw))
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source'].update(sha256=pipeline.digest(raw))
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    value['input_mode'] = 'snapshot'
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'home', source)
+    assert (tmp_path / 'home/dataset/manifest.json').is_file()
+
+
+@pytest.mark.parametrize('fresh', [True, False])
+def test_navigation_access_failure_uses_only_a_valid_explicit_captured_policy(
+    tmp_path, monkeypatch, fresh
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+    observed = datetime.now(UTC).isoformat() if fresh else '2000-01-01T00:00:00Z'
+    value['pages'][0]['source']['observed_at'] = observed
+    receipt['checked_at'] = observed
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    monkeypatch.setattr(
+        queries, '_observe_live', lambda *a, **kw: {'catalog': {'status': 'failure'}}
+    )
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail('Failed paired observation must not trigger an unrelated replacement request')
+
+    monkeypatch.setattr(http_client, 'request', unrelated_http)
+    if fresh:
+        row = queries.qualify_live(home, list(truth))[0]
+        assert row['verification_mode'] == 'independent_captured_reference'
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))

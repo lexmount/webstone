@@ -387,7 +387,8 @@ def score(truth, predictions, **options):
     return score_fields(truth, predictions, **options)
 
 
-def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None):
+def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None,
+                 source_responses=None):
     """Check declared original values on the current source, independently of answers."""
     import time
     from collections import defaultdict
@@ -402,6 +403,9 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     policy = read_json(home / "dataset/manifest.json").get("live_reference_policy")
     check = reference_support if source_check is None else source_check
     captured_check = check if captured_source_check is None else captured_source_check
+    source_responses = {} if source_responses is None else source_responses
+    if not isinstance(source_responses, dict) or set(source_responses) - set(case_ids):
+        raise ValueError("Preacquired source responses must name selected cases")
 
     def value_count(value):
         if isinstance(value, dict):
@@ -454,7 +458,13 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     def one(cid):
         reference = truth[cid]
         attempts = []
-        for index in range(3):
+        if cid in source_responses:
+            response = source_responses[cid]
+            if response is None:
+                return unavailable(cid, [{"source_observation_unavailable": True}])
+            attempts.append({"http_status": response.status,
+                             "route": "browser_navigation_response"})
+        for index in range(0 if cid in source_responses else 3):
             try:
                 response = request(
                     reference["url"],
@@ -525,7 +535,7 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     def origin_cases(ids):
         rows = []
         for index, cid in enumerate(ids):
-            if index:
+            if index and cid not in source_responses:
                 time.sleep(1)
             rows.append(one(cid))
         return rows

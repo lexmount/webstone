@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import json
 import re
@@ -9,7 +10,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
 from harness.record_io import json_dumps
 from harness.web_extract import query_contract, records
@@ -249,6 +250,38 @@ def _distinct_occurrences(pools):
     return all(assign(index, set()) for index in order)
 
 
+def _navigation_response(url, receipt, *, raw=None, rendered=None):
+    """Validate one browser navigation's initial response and rendered evidence."""
+    from harness.http_client import HttpResponse
+    from harness.web_extract.pipeline import digest
+
+    try:
+        initial = receipt["initial_document"]
+        body = base64.b64decode(initial["body_base64"], validate=True)
+        observed = receipt["outer_html"].encode("utf-8")
+        if (
+            receipt.get("status") != "success"
+            or receipt.get("independent") is not True
+            or receipt.get("completion", {}).get("satisfied") is not True
+            or receipt.get("url") != url
+            or receipt.get("capture_policy", {}).get("retain_initial_document") is not True
+            or initial.get("same_document_url") is not True
+            or urldefrag(initial["url"])[0] != urldefrag(receipt["final_url"])[0]
+            or initial.get("status") != 200
+            or initial.get("bytes") != len(body)
+            or len(body) > 8 * 1024 * 1024
+            or initial.get("sha256") != digest(body)
+            or initial.get("rendered_sha256") != digest(observed)
+            or raw is not None and body != raw
+            or rendered is not None and observed != rendered
+        ):
+            raise ValueError("Source evidence does not belong to one navigation")
+        return HttpResponse(200, initial["url"],
+                            {"content-type": initial.get("content_type", "")}, body)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise ValueError("Invalid same-navigation source evidence") from error
+
+
 def qualify_page(page, base):
     """Verify primary-region evidence, including raw-vs-rendered dynamic controls."""
     from harness.web_extract.pipeline import digest
@@ -269,6 +302,17 @@ def qualify_page(page, base):
         rendered = records._source_bytes(base, source["rendered_input"])
         if digest(rendered) != source["rendered_sha256"]:
             raise ValueError("Rendered page hash changed")
+    if "navigation_capture" in source:
+        binding = source["navigation_capture"]
+        if not isinstance(binding, dict) or set(binding) != {"input", "sha256"}:
+            raise ValueError("Invalid navigation capture binding")
+        receipt = records._source_bytes(base, binding["input"])
+        if digest(receipt) != binding["sha256"]:
+            raise ValueError("Bound navigation capture changed")
+        observed = json.loads(receipt)
+        if observed.get("checked_at") != source["observed_at"]:
+            raise ValueError("Bound navigation observation time changed")
+        _navigation_response(page["url"], observed, raw=raw, rendered=rendered)
     encoding = (
         records.source_encoding(raw, source.get("encoding"))
         if source.get("media_type", "text/html") == "text/html"
@@ -515,7 +559,8 @@ def _live_observation(page):
         or rule["minimum"] < 1
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
-    return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True}
+    return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,
+            **({"retain_initial_document": True} if page.get("same_navigation_source") else {})}
 
 
 def _observe_live(cases, *, timeout):
@@ -575,6 +620,7 @@ def qualify_live(home, case_ids, *, timeout=30):
                 "source_verification": {"browser_observation": _live_observation(task)},
             }
     observations = {}
+    source_responses = {}
     unavailable = set()
     if dynamic:
         observations = _observe_live(list(dynamic.values()), timeout=timeout)
@@ -589,9 +635,19 @@ def qualify_live(home, case_ids, *, timeout=30):
             ):
                 unavailable.add(pid)
 
+        for cid, reference in selected.items():
+            task = reference["task"]
+            if task.get("same_navigation_source"):
+                observed = observations.get(task["page_id"], {})
+                source_responses[cid] = (
+                    None if task["page_id"] in unavailable
+                    else _navigation_response(reference["url"], observed)
+                )
+
     def page_for(reference):
         task = reference["task"]
         return {
+            "url": reference["url"],
             "source": task.get("source_contract", {}),
             "queries": task["queries"],
             "regions": task["regions"],
@@ -648,6 +704,7 @@ def qualify_live(home, case_ids, *, timeout=30):
         timeout=timeout,
         source_check=support,
         captured_source_check=captured_support,
+        source_responses=source_responses,
     )
     for row in rows:
         pid = selected[row["case_id"]]["task"]["page_id"]
@@ -696,6 +753,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             # must independently support the answer, not only a private browser capture.
             served = copy.deepcopy(page)
             served["source"].pop("rendered_input")
+            served["source"].pop("navigation_capture", None)
             served["required_characteristics"] = [
                 tag for tag in served["required_characteristics"] if tag != "javascript"
             ]
@@ -732,6 +790,12 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                 }
             )
             source_receipt["rendered_input"] = path
+        if page["source"].get("navigation_capture"):
+            binding = page["source"]["navigation_capture"]
+            path = "references/" + compiled_case["id"] + "/navigation.json"
+            reference_files.append({"path": path, "input": binding["input"],
+                                    "sha256": binding["sha256"]})
+            source_receipt["navigation_capture"] = {"input": path, "sha256": binding["sha256"]}
         media_type = page["source"].get("media_type", "text/html")
         from harness.web_extract.dataset import case_input_relative
 
@@ -757,6 +821,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     "regions": page["regions"],
                     "required_characteristics": page["required_characteristics"],
                     "needs_rendered_source": bool(page["source"].get("rendered_input")),
+                    **({"same_navigation_source": True}
+                       if page["source"].get("navigation_capture") else {}),
                     **({"source_contract": {
                         "media_type": media_type,
                         "encoding": encoding,

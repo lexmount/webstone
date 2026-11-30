@@ -188,6 +188,25 @@ HTML; answers already available in static content or embedded state do not prove
 JavaScript dependence. Rendered qualification references are hash-bound under
 `references/`, separately from publishable input HTML and assets.
 
+For new JavaScript-required annotations, retain the initial response and DOM from
+one browser navigation. Set
+`source_verification.browser_observation.retain_initial_document: true` in the
+case passed to `webfetch headless-observations`. The observation includes
+`initial_document`: the response URL, status, content type, base64 body, byte
+count, body hash and rendered HTML hash. Response bodies are limited to eight MiB.
+`same_document_url` is false when the captured response and rendered document
+have different URLs, excluding fragments; such a pair cannot qualify a query.
+
+Save that observation JSON and bind its path and hash through
+`source.navigation_capture: {"input": "captures/page.json", "sha256": "..."}`.
+Use its decoded initial body as `source.input` and its `outer_html` as the rendered
+reference. Preparation verifies both against the observation and copies the
+receipt into private references. Live qualification requests the same capture
+and reuses its initial response through the shared source-check stage, avoiding
+a second HTTP request whose session, content or price might differ. Participant
+inputs remain URL, query and schema. Historical paired captures remain readable;
+they do not establish this stronger acquisition proof.
+
 Snapshot hosting disables scripts and remote resources. The served HTML must
 therefore support every answer independently of any private rendered capture.
 Preparation rejects an empty page shell whose answers appear only after rendering.

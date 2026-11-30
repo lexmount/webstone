@@ -333,6 +333,7 @@ def test_batch_preserves_browser_path_relative_to_external_caller(tmp_path, monk
     (None, 'driver'), (None, 'browser'), (None, 'driver-exit'), ('missing', 'driver')])
 def test_hung_driver_cleanup_removes_owned_chrome_and_preserves_another_browser(tmp_path, monkeypatch, discovery_failure, stalled_process):
     import subprocess
+
     from playwright.sync_api import sync_playwright
 
     monkeypatch.setenv('DEBUG_COLORS', '1')
@@ -750,3 +751,35 @@ def test_missing_process_tools_reject_real_browser_before_acquisition(monkeypatc
         capture.capture_batch([case_with()], timeout_ms=20, attempts=1,
                               browser_binary=os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
     assert launches == []
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('value', ['yes', 1, None])
+def test_initial_document_policy_requires_a_boolean_before_capture(scope, value):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with({'retain_initial_document': value}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+def test_initial_document_is_the_navigation_response_before_javascript(rendered_page, scope):
+    import base64
+    import hashlib
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='main',
+                          text_mode='visible', retain_initial_document=True))
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'],
+                          observation_scope=scope)
+    initial = row['initial_document']
+    raw = base64.b64decode(initial['body_base64'], validate=True)
+    assert initial['sha256'] == hashlib.sha256(raw).hexdigest()
+    assert initial['bytes'] == len(raw)
+    assert initial['url'] == rendered_page and initial['status'] == 200
+    assert initial['content_type'] == 'text/html'
+    assert initial['same_document_url'] is True
+    assert initial['rendered_sha256'] == hashlib.sha256(row['outer_html'].encode()).hexdigest()
+    assert b'setTimeout' in raw and b'Card 9' not in raw
+    assert 'Card 9' in row['content_text'] and 'Card 9' in row['outer_html']
