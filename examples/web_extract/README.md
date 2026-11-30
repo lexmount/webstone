@@ -110,6 +110,12 @@ documentation, API examples and records. Headings and loading indicators alone
 do not qualify. An inline script containing all answers is an **embedded-state**
 source, not sufficient evidence of JavaScript-required acquisition.
 
+Keep the original source track and category as provenance. Derive each Web Extract
+page's acquisition characteristics from its own primary-content evidence. When
+they differ, bind a correction receipt and propose the upstream correction through
+a dataset PR. Count only independently demonstrated JavaScript-dependent tasks
+in the JavaScript-required cohort.
+
 Inventory an existing locked population without dropping difficult pages:
 
 ```sh
