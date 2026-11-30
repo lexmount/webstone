@@ -880,8 +880,9 @@ cp.spawn=(...args)=>{
         transport.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('phase', ['stdout', 'stderr', 'slow_stderr'])
-def test_signal_is_serviced_while_a_cli_artifact_read_is_pending(tmp_path, phase):
+@pytest.mark.parametrize('phase,cancel', [('stdout', True), ('stderr', True),
+                                        ('slow_stderr', True), ('slow_stderr', False)])
+def test_cli_artifact_reads_respect_cancellation_and_deadline(tmp_path, phase, cancel):
     import os
     import signal
     node = shutil.which('node')
@@ -935,18 +936,26 @@ fs.promises.open=async(file,...args)=>{
         while not (tmp_path/'read-started').exists():
             assert time.monotonic() < deadline
             time.sleep(.01)
-        os.kill(transport.pid, signal.SIGTERM)
-        while 'transport_stopping' not in events.read_text(encoding='utf-8'):
-            assert time.monotonic() < deadline
-            time.sleep(.01)
-        assert not (tmp_path/'read-finished').exists(), 'Artifact scanning blocked the signal handler'
+        if cancel:
+            os.kill(transport.pid, signal.SIGTERM)
+            while 'transport_stopping' not in events.read_text(encoding='utf-8'):
+                assert time.monotonic() < deadline
+                time.sleep(.01)
+            assert not (tmp_path/'read-finished').exists(), 'Artifact scanning blocked the signal handler'
         stdout, stderr = transport.communicate(timeout=9)
-        assert json.loads(stdout)['status'] == 'failed' and not stderr and not answer.exists()
-        assert (tmp_path/'read-count').read_text(encoding='utf-8') == 'read\n'
-        if phase != 'stdout':
+        expected = 'failed' if cancel else 'saved'
+        assert json.loads(stdout)['status'] == expected and not stderr
+        assert answer.exists() is (not cancel)
+        if cancel:
+            assert (tmp_path/'read-count').read_text(encoding='utf-8') == 'read\n'
+        else:
+            assert answer.read_bytes() == b'body'
+            assert (tmp_path/'debug.log').stat().st_size > 128*1024
+            assert not (tmp_path/'debug.log.raw').exists()
+        if cancel and phase != 'stdout':
             assert (tmp_path/'debug.log.raw').stat().st_size > 128*1024
         terminal = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()]
-        assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
+        assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == expected
     finally:
         if transport.poll() is None:
             transport.kill()

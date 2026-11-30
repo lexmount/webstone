@@ -285,7 +285,7 @@ async function extractWithCli(id, active = contract, work = folder) {
         const sanitize = async () => {
             // Acquisition has stopped. Bound its failed-result preservation
             // separately so an ordinary timeout can still retain diagnostics.
-            const finalizationDeadline = Date.now() + CLEANUP_TIMEOUT_MS;
+            const finalizationDeadline = Math.max(contract.deadline, Date.now()) + CLEANUP_TIMEOUT_MS;
             const observe = () => {
                 observeDeadline();
                 if (stopping || Date.now() >= finalizationDeadline) throw new Error('Diagnostic preservation interrupted');
