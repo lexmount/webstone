@@ -185,7 +185,9 @@ references and offline scoring. Numeric strings remain strings.
 JavaScript-required answer data must be absent before rendering and supported by
 the independent rendered capture. An empty placeholder may exist in the original
 HTML; answers already available in static content or embedded state do not prove
-JavaScript dependence. Rendered qualification references are hash-bound under
+JavaScript dependence. This includes JSON objects or arrays serialized inside
+other JSON values. Embedded-state checks preserve record associations, order and
+duplicate counts. Rendered qualification references are hash-bound under
 `references/`, separately from publishable input HTML and assets.
 
 For new JavaScript-required annotations, retain the initial response and DOM from

@@ -438,8 +438,9 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     ([['A', 'Ada'], ['A', 'Ada']], [['A', 'Ada'], ['A', 'Ada']], True),
 ])
 @pytest.mark.parametrize("single_record", [False, True])
+@pytest.mark.parametrize("encoding", ["object", "serialized-state", "serialized-rows"])
 def test_embedded_record_support_preserves_associations_and_multiplicity(
-    tmp_path, static_rows, expected, embedded, single_record
+    tmp_path, static_rows, expected, embedded, single_record, encoding
 ):
     source = catalog(tmp_path)
     page = pipeline.read_json(source)["pages"][0]
@@ -447,6 +448,10 @@ def test_embedded_record_support_preserves_associations_and_multiplicity(
     page["regions"][0]["characteristics"] = ["javascript"]
     static = tmp_path / 'article.html'
     data = {'rows': [dict(company=a, contact=b) for a, b in static_rows]}
+    if encoding == 'serialized-state':
+        data = {'cache': json.dumps(data)}
+    elif encoding == 'serialized-rows':
+        data = {'rows': json.dumps(data['rows'])}
     static.write_text(
         '<html><main id="story"></main><script>var rows=' + json.dumps(data) + '</script></html>',
         encoding='utf-8',
@@ -1749,7 +1754,9 @@ def test_rendered_source_observation_uses_the_registered_artifact_stage(tmp_path
     assert seen == cases
 
 
-@pytest.mark.parametrize("initial_content", ["shell", "visible", "embedded"])
+@pytest.mark.parametrize("initial_content", [
+    "shell", "visible", "embedded", "encoded", "encoded-unrelated", "encoded-split",
+])
 def test_javascript_required_documentation_qualifies_by_acquisition_not_content_genre(
     tmp_path, initial_content
 ):
@@ -1766,6 +1773,18 @@ def test_javascript_required_documentation_qualifies_by_acquisition_not_content_
     elif initial_content == 'embedded':
         initial += '<script type="application/json">{"language":"Rust",' \
                    '"install":"cargo install lab-client"}</script>'
+    elif initial_content.startswith('encoded'):
+        import json
+
+        records = [{'language': 'Rust', 'install': 'cargo install lab-client'}]
+        if initial_content == 'encoded-unrelated':
+            records = [{'language': 'Go', 'install': 'go install lab-client'}]
+        elif initial_content == 'encoded-split':
+            records = [{'language': 'Rust', 'install': 'another command'},
+                       {'language': 'Go', 'install': 'cargo install lab-client'}]
+        initial += '<script type="application/json">' + json.dumps({
+            'cache': json.dumps({'records': records}),
+        }) + '</script>'
     for name, text in [('static.html', initial), ('rendered.html', rendered)]:
         (tmp_path / name).write_text(text, encoding='utf-8')
     page.update(content_kind='technical_documentation', url='https://source.example/guide')
@@ -1787,7 +1806,7 @@ def test_javascript_required_documentation_qualifies_by_acquisition_not_content_
         ], negative_answers=[{'language': 'Guide', 'install': 'Loading'}]),
     )]
     pipeline.save_json(source, value)
-    if initial_content == 'shell':
+    if initial_content in {'shell', 'encoded-unrelated', 'encoded-split'}:
         queries.qualify_page(page, tmp_path)
     else:
         with pytest.raises(ValueError, match='absent before JavaScript|embedded in static source'):

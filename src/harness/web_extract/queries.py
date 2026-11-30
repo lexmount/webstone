@@ -347,7 +347,16 @@ def _embedded_answers(static, query):
         selector = proofs.get(pointer, {}).get("selector", "")
         return {key, *re.findall(r"['\"]([\w-]+)['\"]", selector)}
 
+    def decode_state(value):
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            try:
+                return decoder.decode(value)
+            except ValueError:
+                pass
+        return value
+
     def supports(expected, actual, pointer):
+        actual = decode_state(actual)
         if isinstance(expected, dict):
             return isinstance(actual, dict) and all(
                 any(
@@ -371,6 +380,7 @@ def _embedded_answers(static, query):
     objects, arrays = [], []
 
     def collect(value):
+        value = decode_state(value)
         if isinstance(value, dict):
             objects.append(value)
             for child in value.values():
