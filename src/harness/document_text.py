@@ -80,7 +80,9 @@ def _media_metadata(raw, media_type, main):
                       "r_frame_rate", "sample_rate", "channels"):
             if field in stream:
                 ET.SubElement(section, "p", {"data-field": field}).text = str(stream[field])
-    return "ffprobe/" + binary_sha256
+    # Equivalent decoder builds may reproduce the same pinned metadata view.
+    # The local binary hash above guards replacement during this invocation.
+    return "ffprobe-metadata/1"
 
 
 def document_view(raw: bytes, media_type: str, *, encoding="utf-8") -> tuple[bytes, str]:

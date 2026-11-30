@@ -91938,6 +91938,20 @@
         ],
         "expected": true,
         "root_cause": "Document identity follows the frozen decoded view; container metadata changes with identical decoded content do not invalidate it."
+      },
+      {
+        "id": "native-view-accepts-equivalent-decoder-builds",
+        "mutation": "equivalent_decoder",
+        "formats": ["png", "webm", "mp4"],
+        "expected": true,
+        "root_cause": "A platform-specific decoder binary hash rejected identical metadata views from equivalent builds. Bind the projection contract and decoded view instead."
+      },
+      {
+        "id": "native-view-rejects-changed-decoder-metadata",
+        "mutation": "changed_decoder_metadata",
+        "formats": ["png", "webm", "mp4"],
+        "expected": false,
+        "root_cause": "Decoder portability must retain the pinned view check. A decoder that changes requested dimensions must fail source qualification even when original file bytes are unchanged."
       }
     ],
     "attribute-scope-order": [

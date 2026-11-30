@@ -225,7 +225,8 @@ the file provides it. Stream sections carry `data-stream` identities; their
 `data-field` elements keep video and audio attributes associated with the right
 stream. Missing metadata stays absent. These tasks measure file specifications;
 visual descriptions, speech and events within a video need separate annotations.
-The view identity binds the decoder binary hash and the view implementation.
+The view identity binds the metadata projection contract and its implementation.
+Equivalent decoder builds qualify when they reproduce the pinned view bytes.
 Decoding uses a local copy of the original bytes, disables network protocols and
 has a 15-second deadline. Prepared inputs retain their native file extensions.
 

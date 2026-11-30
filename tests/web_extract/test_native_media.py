@@ -6,6 +6,8 @@ using libvpx/libvorbis for WebM and libx264/aac for MP4. No website data is incl
 """
 
 import copy
+import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -46,11 +48,36 @@ def media(kind):
     )
 
 
-@pytest.mark.parametrize("kind", ["png", "webm", "mp4"])
+def decoder_controls():
+    registry = Path(__file__).parents[2] / "src/harness/benchmarks/scoring-regressions.json"
+    return [
+        pytest.param(control, kind, id=control["id"] + "-" + kind)
+        for control in pipeline.read_json(registry)["web_extract"]["native-document-view-version"]
+        if control["mutation"] in {"equivalent_decoder", "changed_decoder_metadata"}
+        for kind in control["formats"]
+    ]
+
+
+@pytest.mark.parametrize("control,kind", decoder_controls())
 @pytest.mark.parametrize("unit", ["query", "page"])
-def test_original_media_public_prepare_live_and_json_acceptance(tmp_path, monkeypatch, kind, unit):
-    if not shutil.which("ffprobe"):
+def test_original_media_public_prepare_live_and_json_acceptance(
+    tmp_path, monkeypatch, kind, unit, control
+):
+    executable = shutil.which("ffprobe")
+    if not executable:
         pytest.skip("Native media qualification requires ffprobe")
+    if os.name != "posix":
+        pytest.skip("Equivalent decoder wrappers use a POSIX shell")
+    wrappers = [tmp_path / name for name in ("decoder-a", "decoder-b")]
+    for index, wrapper in enumerate(wrappers):
+        command = f'exec {shlex.quote(executable)} "$@"'
+        if index and control["mutation"] == "changed_decoder_metadata":
+            command += ' | sed \'s/"width": 16/"width": 18/g\''
+        wrapper.write_text(
+            f"#!/bin/sh\n# Decoder build {index}\n{command}\n", encoding="utf-8"
+        )
+        wrapper.chmod(0o755)
+    monkeypatch.setattr(shutil, "which", lambda _: str(wrappers[0]))
     raw, mime, video_codec, audio_codec = media(kind)
     view, extractor = document_view(raw, mime)
     (tmp_path / ("source." + kind)).write_bytes(raw)
@@ -146,6 +173,14 @@ def test_original_media_public_prepare_live_and_json_acceptance(tmp_path, monkey
             status=200, url=url, body=raw, headers={"content-type": mime}
         ),
     )
+    monkeypatch.setattr(shutil, "which", lambda _: str(wrappers[1]))
+    accepted = True
+    try:
+        queries.qualify_live(home, [cid])
+    except ValueError:
+        accepted = False
+    assert accepted is control["expected"]
+    monkeypatch.setattr(shutil, "which", lambda _: str(wrappers[0]))
     assert queries.qualify_live(home, [cid])[0]["reference_values_verified"] == len(answer)
     prediction = answer if unit == "query" else {question["id"]: answer}
     assert queries.score(truth, {cid: prediction})["query_accuracy"]["accepted"] == 1
