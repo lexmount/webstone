@@ -1,6 +1,8 @@
 import base64
 import json
 
+import pytest
+
 from harness.environments.webarena.har import (
     CdpHarRecorder,
     _har_request,
@@ -1624,3 +1626,152 @@ def test_body_fallback_callbacks_do_not_mutate_frozen_lifecycle_snapshot(tmp_pat
     assert first["response"]["content"]["text"] == '{"ok":true}'
     assert second["response"]["status"] == 0
     assert second["_capture"]["state"] == "incomplete"
+
+
+@pytest.mark.parametrize("closed_stage", ["before", "during"])
+@pytest.mark.parametrize("outcome", ["finished", "failed", "timeout"])
+def test_playwright_finalization_waits_for_observed_document_only(
+    tmp_path, monkeypatch, outcome, closed_stage
+):
+    class Request:
+        method = "POST"
+        url = "http://example.test/save"
+        headers = {}
+        post_data = "name=Ada"
+        resource_type = "document"
+        failure = "connection reset"
+
+        def all_headers(self):
+            return self.headers
+
+    request = Request()
+    redirect = Request()
+    redirect.method = "GET"
+    redirect.url = "http://example.test/saved"
+    redirect.redirected_from = request
+
+    class Response:
+        status = 302
+        status_text = "Found"
+        headers = {"location": "/saved"}
+
+        def __init__(self):
+            self.request = request
+
+        def all_headers(self):
+            return self.headers
+
+    class Page:
+        def __init__(self):
+            self.handlers = {}
+            self.pumps = 0
+
+        def on(self, event, callback):
+            self.handlers[event] = callback
+
+        def remove_listener(self, event, callback):
+            self.handlers.pop(event, None)
+
+        def wait_for_timeout(self, milliseconds):
+            self.pumps += 1
+            if outcome == "finished" and self.pumps == 1:
+                self.handlers["response"](Response())
+                self.handlers["requestfinished"](request)
+                self.handlers["request"](redirect)
+            elif outcome == "finished":
+                response = Response()
+                response.request = redirect
+                response.status = 200
+                self.handlers["response"](response)
+                self.handlers["requestfinished"](redirect)
+            elif outcome == "failed":
+                self.handlers["requestfailed"](request)
+            # Future unrelated documents must neither extend the drain nor enter HAR.
+            future = Request()
+            future.url = "http://example.test/future"
+            self.handlers["request"](future)
+
+    page = Page()
+
+    class ClosingPage(Page):
+        closed = closed_stage == "before"
+
+        def is_closed(self):
+            return self.closed
+
+        def wait_for_timeout(self, milliseconds):
+            self.closed = True
+            raise RuntimeError("Page closed")
+
+    closed_page = ClosingPage()
+
+    class Context:
+        pages = [closed_page, page]
+
+        def on(self, *args):
+            pass
+
+        def remove_listener(self, *args):
+            pass
+
+    clock = iter(range(100))
+    monkeypatch.setattr("harness.environments.webarena.har.time.monotonic", lambda: next(clock))
+    recorder = CdpHarRecorder(capture_transport="playwright")
+    recorder.start(Context())
+    page.handlers["request"](request)
+    path = tmp_path / "pending-document.har"
+    recorder.stop(Context(), path)
+    entries = json.loads(path.read_text(encoding="utf-8"))["log"]["entries"]
+    assert page.pumps > 0
+    assert page.pumps <= 10
+    expected_urls = [request.url, redirect.url] if outcome == "finished" else [request.url]
+    assert [entry["request"]["url"] for entry in entries] == expected_urls
+    if outcome == "finished":
+        assert entries[1]["response"]["status"] == 200
+    assert entries[0]["response"]["status"] == (302 if outcome == "finished" else 0)
+    if outcome == "failed":
+        assert entries[0]["_capture"]["state"] == "failed"
+
+
+def test_playwright_finalization_does_not_wait_for_unfinished_subresource(tmp_path):
+    class Request:
+        method = "GET"
+        url = "http://example.test/stream"
+        headers = {}
+        post_data = None
+        resource_type = "fetch"
+
+        def all_headers(self):
+            return self.headers
+
+    class Page:
+        def __init__(self):
+            self.handlers = {}
+
+        def on(self, event, callback):
+            self.handlers[event] = callback
+
+        def remove_listener(self, *args):
+            pass
+
+        def wait_for_timeout(self, milliseconds):
+            raise AssertionError("An unfinished subresource must not delay finalization")
+
+    page = Page()
+
+    class Context:
+        pages = [page]
+
+        def on(self, *args):
+            pass
+
+        def remove_listener(self, *args):
+            pass
+
+    recorder = CdpHarRecorder(capture_transport="playwright")
+    recorder.start(Context())
+    page.handlers["request"](Request())
+    path = tmp_path / "stream.har"
+    recorder.stop(Context(), path)
+    entries = json.loads(path.read_text(encoding="utf-8"))["log"]["entries"]
+    assert entries[0]["response"]["status"] == 0
