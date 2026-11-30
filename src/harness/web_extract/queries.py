@@ -487,7 +487,8 @@ def _embedded_answers(static, query):
         return value
 
     def supports(expected, actual, pointer):
-        actual = decode_state(actual)
+        if isinstance(expected, (dict, list)):
+            actual = decode_state(actual)
         if isinstance(expected, dict):
             return isinstance(actual, dict) and all(
                 any(

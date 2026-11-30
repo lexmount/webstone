@@ -636,6 +636,9 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     ([['A', 'Ada'], ['B', 'Grace']], [['A', 'Ada'], ['B', 'Grace']], True),
     ([['A', 'Ada']], [['A', 'Ada'], ['A', 'Ada']], False),
     ([['A', 'Ada'], ['A', 'Ada']], [['A', 'Ada'], ['A', 'Ada']], True),
+    ([['A', '{"x":1}']], [['A', '{"x":1}']], True),
+    ([['A', '[1,2]']], [['A', '[1,2]']], True),
+    ([['A', '{"nested":["quoted"]}']], [['A', '{"nested":["quoted"]}']], True),
 ])
 @pytest.mark.parametrize("single_record", [False, True])
 @pytest.mark.parametrize("encoding", ["object", "serialized-state", "serialized-rows"])
@@ -2118,6 +2121,53 @@ def bundled_executable_catalog(tmp_path, *, execution="javascript"):
     )
     pipeline.save_json(source, value)
     return source, value
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("literal", ['{"x":1}', '[1,2]', '{"nested":["quoted"]}'])
+@pytest.mark.parametrize("embedded", [False, True])
+def test_literal_json_strings_in_frozen_resources_keep_their_scalar_identity(
+    tmp_path, unit, literal, embedded
+):
+    from lxml import html
+
+    source, value = bundled_executable_catalog(tmp_path)
+    page = value["pages"][0]
+    query = page["queries"][0]
+    query.update(query="Return the literal text of the rendered value paragraph.",
+                 schema=schema({"value": {"type": "string"}}), answer={"value": literal},
+                 evidence={"leaves": [{"pointer": "/value", "selector": ".//p[@class='literal']",
+                                      "raw_value": literal}],
+                           "negative_answers": [{"value": "Other value"}]})
+    page["queries"] = [query]
+    tree = html.fromstring((tmp_path / "rendered.html").read_bytes())
+    paragraph = html.Element("p", {"class": "literal"})
+    paragraph.text = literal
+    tree.xpath("//*[@id='products']/article")[0].append(paragraph)
+    rendered = html.tostring(tree, encoding="utf-8")
+    (tmp_path / "rendered.html").write_bytes(rendered)
+    page["source"]["rendered_sha256"] = pipeline.digest(rendered)
+    program = (tmp_path / "app.js").read_bytes() + (
+        "\nconst paragraph=document.createElement('p');paragraph.className='literal';"
+        "paragraph.textContent=String.fromCharCode(" + ",".join(map(str, map(ord, literal)))
+        + ");document.querySelector('#products article').append(paragraph);"
+    ).encode()
+    if embedded:
+        program += ("\nwindow.cache=" + json.dumps({"value": literal}) + ";").encode()
+    (tmp_path / "app.js").write_bytes(program)
+    page["assets"][0]["sha256"] = pipeline.digest(program)
+    receipt = pipeline.read_json(tmp_path / "navigation.json")
+    receipt["outer_html"] = rendered.decode()
+    receipt["initial_document"]["rendered_sha256"] = pipeline.digest(rendered)
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    if embedded:
+        with pytest.raises(ValueError, match="embedded"):
+            queries.prepare(tmp_path / "home", source, unit=unit)
+    else:
+        queries.prepare(tmp_path / "home", source, unit=unit)
 
 
 @pytest.mark.parametrize("unit", ["query", "page"])
