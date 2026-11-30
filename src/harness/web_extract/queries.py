@@ -361,8 +361,6 @@ def qualify_page(page, base):
     if digest(raw) != source["sha256"]:
         raise ValueError("Original page hash changed")
     if "representation" in source:
-        from harness.web_fetch.native_projection import native_field_value
-
         binding = source["representation"]
         if not isinstance(binding, dict) or set(binding) != {
             "input", "sha256", "identity_path", "body_path"
@@ -376,10 +374,20 @@ def qualify_page(page, base):
             raise ValueError("Source representation response changed")
         try:
             envelope = query_contract.strict_json(response.decode("utf-8"))
-            identity = native_field_value(envelope, binding["identity_path"])
-            body = native_field_value(envelope, binding["body_path"])
+            selected = []
+            for path in (binding["identity_path"], binding["body_path"]):
+                if not isinstance(path, list) or not path:
+                    raise ValueError("Source representation requires a nonempty field path")
+                value = envelope
+                for key in path:
+                    if not (isinstance(value, dict) and isinstance(key, str) or
+                            isinstance(value, list) and type(key) is int and key >= 0):
+                        raise ValueError("Source representation path is not structural")
+                    value = value[key]
+                selected.append(value)
+            identity, body = selected
             projected = body.encode("utf-8") if isinstance(body, str) else None
-        except (ValueError, UnicodeError) as error:
+        except (ValueError, UnicodeError, KeyError, IndexError) as error:
             raise ValueError("Invalid source representation projection") from error
         if identity != page["url"] or projected != raw:
             raise ValueError("Source representation URL or body differs from the page")
