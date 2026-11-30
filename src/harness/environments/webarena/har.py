@@ -153,6 +153,7 @@ class CdpHarRecorder:
         self._playwright_responses: dict[int, tuple[Any, dict[str, Any]]] = {}
         self._playwright_bodies: dict[int, dict[str, Any]] = {}
         self._playwright_failures: dict[int, str] = {}
+        self._playwright_finished: set[int] = set()
         self._playwright_pages: list[Any] = []
         self._stopped = False
         self.errors: list[str] = []
@@ -430,6 +431,9 @@ class CdpHarRecorder:
                 "headers": dict(request.headers),
                 "postData": request.post_data,
                 "__resource_type": str(request.resource_type).title(),
+                "__redirected_from": (
+                    id(parent) if (parent := getattr(request, "redirected_from", None)) else None
+                ),
             }
             self._transform_playwright_request(raw)
         except Exception as exc:
@@ -497,6 +501,7 @@ class CdpHarRecorder:
         key = id(request)
         self._record_playwright_request(request)
         self._capture_playwright_body(key)
+        self._playwright_finished.add(key)
 
     def _record_playwright_failed(self, request: Any) -> None:
         key = id(request)
@@ -516,8 +521,38 @@ class CdpHarRecorder:
         page.on("requestfailed", self._record_playwright_failed)
         self._playwright_pages.append(page)
 
+    def _drain_playwright_documents(self, boundary: tuple[int, ...]) -> set[int]:
+        eligible = {
+            key for key in boundary
+            if self._playwright_requests[key].get("__resource_type") == "Document"
+        }
+        pending = eligible.difference(self._playwright_finished, self._playwright_failures)
+        admitted = set(boundary)
+        if not pending or not self._playwright_pages:
+            return admitted
+        page = self._playwright_pages[0]
+        deadline = time.monotonic() + self._DOCUMENT_DRAIN_TIMEOUT_MS / 1000
+        while pending:
+            remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
+            if remaining_ms == 0:
+                break
+            try:
+                page.wait_for_timeout(min(50, remaining_ms))
+            except Exception:
+                break
+            for key in self._playwright_request_order:
+                if self._playwright_requests[key].get("__redirected_from") in eligible:
+                    eligible.add(key)
+                    admitted.add(key)
+            pending = eligible.difference(self._playwright_finished, self._playwright_failures)
+        return admitted
+
     def _stop_playwright(self, context: Any, path: Path) -> None:
         if self._payload is None:
+            # Match CDP's bounded drain for already-dispatched navigations.
+            # Future requests cannot enlarge this finalization boundary.
+            boundary = tuple(self._playwright_request_order)
+            admitted = self._drain_playwright_documents(boundary)
             if self._capture_new_pages:
                 try:
                     context.remove_listener("page", self._attach_playwright_page)
@@ -538,6 +573,8 @@ class CdpHarRecorder:
                         )
             entries: list[dict[str, Any]] = []
             for key in self._playwright_request_order:
+                if key not in admitted:
+                    continue
                 request = self._playwright_requests[key]
                 request_object = self._playwright_request_objects[key]
                 request["headers"] = self._playwright_headers(request_object)
