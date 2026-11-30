@@ -44,6 +44,7 @@ def hosted_cdp(values: dict[str, str]) -> tuple[str, dict[str, str], dict[str, o
             raise ValueError("Kitesurf container JavaScript engine must be boa or v8")
         return endpoint, {}, {
             "provider": "self-hosted",
+            "native_network_fallback": True,
             "browser": "kitesurf",
             "protocol": "cdp",
             "endpoint_contract": "kitesurf-container-devtools-browser/1",

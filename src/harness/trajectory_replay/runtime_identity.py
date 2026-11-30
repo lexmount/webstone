@@ -34,6 +34,8 @@ def request_bridge_identity(binding: dict[str, Any]) -> dict[str, object] | None
     if (
         not isinstance(bridge, dict)
         or bridge.get("kind") != "local_http_fulfill/1"
+        or ("native_network_fallback" in bridge
+            and not isinstance(bridge["native_network_fallback"], bool))
         or not isinstance(origins, list)
         or not origins
         or origins != sorted(set(origins))

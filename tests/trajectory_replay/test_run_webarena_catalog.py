@@ -987,8 +987,9 @@ def test_rows_can_rebind_accepted_actions_from_distinct_source_deployments() -> 
     assert rebound_b == rebound
 
 
+@pytest.mark.parametrize("native_fallback", [False, True])
 def test_remote_task_passes_host_overrides_to_playwright_tool(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, native_fallback: bool
 ) -> None:
     from harness.trajectory_replay import playwright_tool, remote_execution
 
@@ -1028,6 +1029,7 @@ def test_remote_task_passes_host_overrides_to_playwright_tool(
             cdp_headers={"Authorization": "Bearer secret"},
             request_bridge_origins={"http://shop.test"},
             request_bridge_host_overrides=overrides,
+            request_bridge_native_fallback=native_fallback,
         )
 
     assert observed == {
@@ -1036,6 +1038,7 @@ def test_remote_task_passes_host_overrides_to_playwright_tool(
         "headers": {"Authorization": "Bearer secret"},
         "request_bridge_origins": {"http://shop.test"},
         "request_bridge_host_overrides": overrides,
+        **({"request_bridge_native_fallback": True} if native_fallback else {}),
     }
 
 
@@ -1271,6 +1274,10 @@ def test_pinned_kitesurf_deployment_uses_existing_cdp_backend_without_cloud_cred
     assert actual_endpoint == endpoint
     assert headers == {}
     assert binding["provider"] == "self-hosted"
+    assert binding["native_network_fallback"] is True
+    assert _request_bridge_options({}, "kitesurf", {"http://shop.test"}, binding)[
+        "request_bridge_native_fallback"
+    ] is True
     assert binding["deployment_id_sha256"] == hashlib.sha256(b"private-deployment").hexdigest()
     assert "account_id_sha256" not in binding
     assert binding["image"] == image

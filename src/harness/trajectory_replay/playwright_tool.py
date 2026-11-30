@@ -382,6 +382,7 @@ class PlaywrightReplayTool:
         request_bridge_origins: set[str] | None = None,
         request_bridge_host_overrides: list[dict[str, str]] | None = None,
         navigation_wait_until: str | None = None,
+        request_bridge_native_fallback: bool = False,
     ):
         if engine not in BROWSERS:
             raise ValueError(f"unknown Playwright replay engine: {engine}")
@@ -412,6 +413,7 @@ class PlaywrightReplayTool:
         self.runtime_metadata: dict[str, Any] | None = None
         self.request_bridge_stats = {"requests": 0, "failures": 0}
         self._request_bridge_session = None
+        self._request_bridge_native_fallback = request_bridge_native_fallback
         self._request_bridge_origins: frozenset[str] = frozenset()
         self._request_bridge_bodies: dict[str, dict[str, Any]] = {}
         self._request_bridge_body_bytes = 0
@@ -537,6 +539,11 @@ class PlaywrightReplayTool:
                 capture_id = request_headers.get(REQUEST_BODY_CAPTURE_HEADER)
                 data = request.post_data_buffer
                 content_type = None
+                if capture_id is None and data is None and request.method not in {"GET", "HEAD"}:
+                    if self._request_bridge_native_fallback:
+                        route.continue_()
+                        return
+                    raise RuntimeError("native request body is unavailable to the HTTP bridge")
                 if capture_id is not None:
                     data, content_type = self._request_bridge_body_for_route(
                         capture_id, request.method, request.url
