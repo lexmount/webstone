@@ -568,11 +568,12 @@ def _live_observation(page):
     rule = page.get("live_observation")
     if (
         not isinstance(rule, dict)
-        or set(rule) != {"selector", "minimum"}
+        or not {"selector", "minimum"} <= set(rule) <= {"selector", "minimum", "headless"}
         or not isinstance(rule["selector"], str)
         or not rule["selector"].strip()
         or type(rule["minimum"]) is not int
         or rule["minimum"] < 1
+        or type(rule.get("headless", True)) is not bool
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
     return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,

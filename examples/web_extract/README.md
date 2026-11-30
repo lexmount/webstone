@@ -236,6 +236,10 @@ query adapter's evidence contract. If a source requires rendering, its page also
 declares a completion condition, for example
 `"live_observation": {"selector": ".quote", "minimum": 10}`. This condition uses
 CSS syntax and must describe the initial content needed by the question. The
+optional `headless: false` selects a visible Chromium window for independent
+source checks; it requires a desktop display. The default is headless. This
+source-check setting is recorded in the observation and does not change any
+participant's request or browser configuration. The
 shared Web Fetch observer captures the current rendered HTML once per page per
 source check; the query adapter verifies it against the current raw HTML and
 records both hashes. Install the `headless-eval` extra for these source checks;

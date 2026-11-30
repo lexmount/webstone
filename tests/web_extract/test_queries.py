@@ -1885,12 +1885,15 @@ def test_navigation_replay_uses_retained_encoding_instead_of_original_http_chars
 
 
 @pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('headless', [True, False])
 def test_navigation_reference_is_private_and_live_check_reuses_the_same_response(
-    tmp_path, monkeypatch, unit
+    tmp_path, monkeypatch, unit, headless
 ):
     from harness import http_client
 
     source, value, receipt = navigation_catalog(tmp_path)
+    value['pages'][0]['live_observation']['headless'] = headless
+    pipeline.save_json(source, value)
     home = tmp_path / 'home'
     queries.prepare(home, source, unit=unit)
     provenance = pipeline.read_json(home / 'dataset/provenance.json')
@@ -1899,7 +1902,11 @@ def test_navigation_reference_is_private_and_live_check_reuses_the_same_response
     assert pipeline.digest((home / 'dataset' / bound['input']).read_bytes()) == bound['sha256']
     compiled = query_contract.compile_cases(value, unit=unit)
     assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
-    monkeypatch.setattr(queries, '_observe_live', lambda *args, **kwargs: {'catalog': receipt})
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['headless'] is headless
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
 
     def unrelated_http(*args, **kwargs):
         pytest.fail('A second HTTP request cannot establish same-navigation JavaScript dependence')

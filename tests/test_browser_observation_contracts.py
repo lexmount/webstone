@@ -214,7 +214,8 @@ def rendered_page():
             <p>Inline <strong>formatting</strong> preserved</p>
             <div aria-hidden="true" style="display:none">Excluded panel</div>
             </main><footer>Footer only</footer>
-            <script>setTimeout(()=>{for(let i=0;i<10;i++){
+            <script>document.documentElement.dataset.userAgent=navigator.userAgent;
+            setTimeout(()=>{for(let i=0;i<10;i++){
             const p=document.createElement('p');p.className='quote';p.textContent='Card '+i;
             document.querySelector('main').append(p)}},100)</script></body></html>"""
             content_type = 'text/html'
@@ -791,6 +792,7 @@ def test_initial_document_is_the_navigation_response_before_javascript(rendered_
                           observation_scope=scope)
     initial = row['initial_document']
     raw = base64.b64decode(initial['body_base64'], validate=True)
+    assert row['outer_html'].lstrip().startswith('<html') is (scope == 'visible_page')
     assert initial['sha256'] == hashlib.sha256(raw).hexdigest()
     assert initial['bytes'] == len(raw)
     assert initial['url'] == rendered_page and initial['status'] == 200
@@ -860,3 +862,27 @@ def test_retained_text_response_declares_its_actual_utf8_encoding(rendered_page)
     assert initial['encoding'] == 'utf-8'
     assert 'Café' in base64.b64decode(initial['body_base64']).decode('utf-8')
     assert 'Café' in row['outer_html']
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('value', ['false', 0, None])
+def test_browser_window_policy_rejects_non_boolean_values_before_launch(scope, value):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with({'headless': value}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_HEADED_BROWSER'), reason='explicit display session required'
+)
+@pytest.mark.parametrize('headless', [True, False])
+def test_browser_window_policy_selects_the_real_browser_mode(rendered_page, headless):
+    from lxml import html
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='html',
+                          retain_initial_document=True, headless=headless))
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    user_agent = html.fromstring(row['outer_html']).get('data-user-agent')
+    assert ('HeadlessChrome/' in user_agent) is headless
+    assert row['capture_policy']['headless'] is headless
+    assert row['initial_document']['same_navigation'] is True

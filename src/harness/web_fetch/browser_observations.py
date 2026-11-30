@@ -87,15 +87,20 @@ class CapturePolicy:
     description: str = "body"
     retain_html: bool = False
     retain_initial_document: bool = False
+    headless: bool = True
 
 
 def capture_policy(case: dict, observation_scope: str = "reference") -> CapturePolicy:
     if observation_scope == "visible_page":
         rule = case.get("source_verification", {}).get("browser_observation", {})
         retain = rule.get("retain_initial_document", False) if isinstance(rule, dict) else False
-        if type(retain) is not bool:
+        headless = rule.get("headless", True) if isinstance(rule, dict) else True
+        if type(retain) is not bool or type(headless) is not bool:
             raise ValueError("Invalid browser observation policy")
-        return CapturePolicy(text_mode="visible", retain_initial_document=retain)
+        return CapturePolicy(
+            text_mode="visible", retain_initial_document=retain, headless=headless,
+            content_selector="html" if retain else "body",
+        )
     if observation_scope != "reference":
         raise ValueError("Unknown browser observation scope")
     verification = case.get("source_verification", {})
@@ -130,6 +135,7 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
         or policy.text_mode not in {"reference", "visible", "dom"}
         or type(policy.retain_html) is not bool
         or type(policy.retain_initial_document) is not bool
+        or type(policy.headless) is not bool
         or any(
             not isinstance(value, str) or not value.strip()
             for value in (policy.selector, policy.content_selector, policy.description)
@@ -336,7 +342,7 @@ def capture(
         )
         context = None
         launch = dict(
-            headless=True, executable_path=browser_binary, args=launch_args,
+            headless=policy.headless, executable_path=browser_binary, args=launch_args,
             timeout=remaining_ms(begin, timeout_ms),
         )
         if dns_mode == "public_doh":
