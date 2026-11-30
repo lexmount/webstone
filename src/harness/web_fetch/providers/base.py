@@ -14,6 +14,7 @@ from lexbench_webfetch.models import EvalCase
 
 from harness.adapters import Capabilities, Registry
 from harness.call_diagnostics import emit
+from harness.process_ownership import terminate_process_owner
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.network_dns import public_dns_context, validate_dns_mode
 from harness.web_fetch.native_routes import (
@@ -31,8 +32,16 @@ def terminate_owned_process_tree(process):
     If the process tree cannot be observed, leave the worker alive so the
     caller can quarantine unresolved work instead of claiming it stopped.
     """
-    if process is None or process.poll() is not None:
+    if process is None:
         return True
+    owner = getattr(process, '_webstone_owner', None)
+    if isinstance(owner, str):
+        return terminate_process_owner(owner)
+    leader_exited = process.poll() is not None
+    if leader_exited:
+        # A reaped unmarked leader leaves no retained identity. Its numeric
+        # PID/group can now belong to unrelated work; never signal it.
+        return False
     if os.name != 'posix':
         return False
     try:
@@ -48,15 +57,15 @@ def terminate_owned_process_tree(process):
     parents = {pid: parent for pid, parent, _ in rows}
     groups = {pid: group for pid, _, group in rows}
     if groups.get(process.pid) != process.pid:
-        return process.poll() is not None
-    owned = {process.pid}
+        return False
+    owned = {pid for pid, group in groups.items() if group == process.pid} | {process.pid}
     while True:
         descendants = {pid for pid, parent in parents.items() if parent in owned}
         expanded = owned | descendants
         if expanded == owned:
             break
         owned = expanded
-    owned_groups = {groups[pid] for pid in owned}
+    owned_groups = {groups[pid] for pid in owned if pid in groups}
     if os.getpgrp() in owned_groups:
         return False
     # Descendants may call setsid (Playwright does this for Chromium). Stop
@@ -325,6 +334,7 @@ class Provider(ABC):
 # module and some carry their own optional dependencies.
 PROVIDERS: Registry[tuple[str, str]] = Registry("Web Fetch provider type")
 for _type, _entry in {
+    "codex_cli": ("codex", "CodexProvider"),
     "brightdata_unlocker": ("hosted_fetch", "BrightDataUnlockerProvider"),
     "browser_use_fetch": ("hosted_fetch", "BrowserUseFetchProvider"),
     "browserbase_fetch": ("hosted_fetch", "BrowserbaseFetchProvider"),

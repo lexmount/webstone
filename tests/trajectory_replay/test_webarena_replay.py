@@ -980,3 +980,78 @@ def test_replay_suite_stops_before_sites_start_without_site_accounts(tmp_path, m
             cowagent_repo=tmp_path / "cowagent",
         )
     assert not (tmp_path / "output").exists()
+
+
+@pytest.mark.parametrize('has_selected_options', [False, True])
+@pytest.mark.parametrize('value,expected_status', [('open', 'success'), ('missing', 'error')])
+def test_select_success_depends_on_value_not_optional_text(
+    has_selected_options, value, expected_status
+):
+    import subprocess
+
+    driver = """
+      const fs = await import('node:fs');
+      const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+      const events = [];
+      let current = 'closed';
+      const element = {tagName: 'SELECT', dispatchEvent: event => events.push(event.type)};
+      Object.defineProperty(element, 'value', {
+        get: () => current,
+        set: value => {current = ['closed', 'open'].includes(value) ? value : '';}
+      });
+      if (input.hasSelectedOptions) element.selectedOptions = [{textContent: 'Open'}];
+      try {
+        const state = eval('(' + input.script + ')')(element, input.value);
+        console.log(JSON.stringify({state, events}));
+      } catch (error) {console.error(error.message); process.exitCode = 1;}
+    """
+    events = []
+
+    class Locator:
+        @property
+        def first(self):
+            return self
+        def count(self):
+            return 1
+        def evaluate(self, script, argument):
+            run = subprocess.run(
+                ['node', '--input-type=module', '-e', driver],
+                input=json.dumps({'script': script, 'value': argument,
+                                  'hasSelectedOptions': has_selected_options}),
+                text=True, capture_output=True, check=False,
+            )
+            if run.returncode:
+                raise RuntimeError(run.stderr)
+            result = json.loads(run.stdout)
+            events.extend(result['events'])
+            return result['state']
+
+    class Page:
+        def locator(self, selector):
+            return Locator()
+
+    class Service:
+        _page = Page()
+        layout_observer = None
+        def _submit(self, callback):
+            return callback()
+
+    class Tool:
+        def _get_service(self):
+            return Service()
+
+    diagnostics = {}
+    status, output = _execute_replay_call(
+        Tool(), {'action': 'select', 'selector': 'select', 'value': value,
+                 'replay_mode': 'snapshot_ref_semantics'}, diagnostics=diagnostics,
+    )
+    assert status == expected_status
+    if status == 'success':
+        assert diagnostics['select_dispatch_state'] == {
+            'before': 'closed', 'after': 'open',
+            'selectedText': 'Open' if has_selected_options else None,
+        }
+        assert events == ['input', 'change']
+    else:
+        assert 'select option value was not found' in output
+        assert events == []

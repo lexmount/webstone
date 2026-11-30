@@ -158,6 +158,7 @@ class RenderContext:
     descriptive_ranks: bool = False
     result_views: dict | None = None
     methods: MethodScope = field(default_factory=MethodScope)
+    external_scope_notes: bool = False
 
 
 def model_render_context(model=None, *, methods, descriptive_ranks=False, result_views=None):

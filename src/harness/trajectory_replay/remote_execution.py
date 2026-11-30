@@ -465,6 +465,7 @@ def run_replay_task(
     expected_runtime_metadata: dict[str, str] | None = None,
     request_bridge_origins: set[str] | None = None,
     request_bridge_host_overrides: list[dict[str, str]] | None = None,
+    request_bridge_native_fallback: bool = False,
     task_timeout_ms: int = 300_000,
 ) -> dict:
     if task_timeout_ms < 1:
@@ -492,6 +493,7 @@ def run_replay_task(
             headers=cdp_headers,
             request_bridge_origins=request_bridge_origins,
             request_bridge_host_overrides=request_bridge_host_overrides,
+            **({"request_bridge_native_fallback": True} if request_bridge_native_fallback else {}),
             **({"navigation_wait_until": navigation_wait_until}
                if navigation_wait_until is not None else {}),
         )
@@ -739,7 +741,7 @@ def run_replay_task(
             tool.close()
         except Exception as exc:
             error += f"\n{backend} close failed: {exc}"
-    if cdp_headers:
+    if cdp_headers is not None:
         error = sanitize_remote_text(error, endpoint, cdp_headers)
         records = _sanitize_remote_payload(records, endpoint, cdp_headers)  # type: ignore[assignment]
         readiness_records = _sanitize_remote_payload(  # type: ignore[assignment]
