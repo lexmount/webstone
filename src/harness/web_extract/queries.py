@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -489,7 +490,10 @@ def _qualify_content(page, raw, rendered, encoding):
                 original = {
                     **page,
                     "source": {},
-                    "queries": [query],
+                    "queries": [{**query, "evidence": {
+                        key: value for key, value in query["evidence"].items()
+                        if key != "scope_checks"
+                    }}],
                     "required_characteristics": [
                         tag for tag in page["required_characteristics"] if tag != "javascript"
                     ],
@@ -506,6 +510,26 @@ def _qualify_content(page, raw, rendered, encoding):
                     "and supported after rendering"
                 )
         evidence = query["evidence"]
+        scope_checks = evidence.get("scope_checks", [])
+        if not isinstance(scope_checks, list):
+            raise ValueError("Source scope checks must be a list")
+        for check in scope_checks:
+            if (
+                not isinstance(check, dict)
+                or set(check) != {"target_index", "selector", "text_sha256"}
+                or type(check["target_index"]) is not int
+                or not 0 <= check["target_index"] < len(targets)
+                or not isinstance(check["selector"], str) or not check["selector"].strip()
+                or not isinstance(check["text_sha256"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", check["text_sha256"])
+            ):
+                raise ValueError("Invalid source scope check")
+            selected = _source_nodes(targets[check["target_index"]], check["selector"])
+            text = " ".join(_text(selected).split())
+            if not selected or not text or hashlib.sha256(text.encode()).hexdigest() != check[
+                "text_sha256"
+            ]:
+                raise ValueError("Source scope text changed; refresh its reference before scoring")
         record_regions = evidence.get("record_regions", {})
         if set(record_regions) != set(_record_paths(query["answer"])):
             raise ValueError("Repeated object records need individual source-region bindings")

@@ -154,6 +154,17 @@ Arrays of objects bind each answer record to one source record using
 relative `selector`. Field evidence is checked inside that record, so a value in
 another row cannot qualify a wrongly associated reference answer.
 
+For a complete list or table, bind its source collection with
+`evidence.scope_checks`. Each check contains `target_index`, a relative XPath
+`selector` inside that primary target, and `text_sha256`. Hash the selected nodes'
+DOM text joined with spaces, collapse whitespace runs to single spaces, trim the
+result, and encode it as UTF-8. The SHA-256 must match during qualification.
+This detects extra, missing or reordered records even when every old answer
+still appears. Changes outside the selected collection leave that check intact.
+A successful source observation with a changed collection stops collection
+before historical-reference fallback. JavaScript-dependence checks use the
+answer evidence independently of these scope hashes.
+
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,
 `application/vnd.openxmlformats-officedocument.wordprocessingml.document` or

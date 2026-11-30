@@ -2086,3 +2086,119 @@ def test_live_frame_check_rejects_a_different_sibling_even_with_identical_answer
     truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
     with pytest.raises(ValueError, match='frame selection'):
         queries.qualify_live(home, list(truth))
+
+
+def collection_navigation_catalog(tmp_path):
+    from lxml import html
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    old = page['queries'][0]
+    page['regions'][0]['selector'] = "//section[@id='products']"
+    root = html.fromstring(receipt['outer_html']).xpath('//section')[0]
+    scope_hash = pipeline.digest(' '.join(queries._text([root]).split()).encode())
+    page['queries'] = [{
+        **old, 'query': 'Extract every product name and GBP price in the product list.',
+        'schema': schema({'products': {'type': 'array', 'items': old['schema']}}),
+        'answer': {'products': [old['answer']]},
+        'evidence': {
+            'leaves': [{**p, 'pointer': '/products/0'+p['pointer']}
+                       for p in old['evidence']['leaves']],
+            'record_regions': {'/products/0': {'target_index': 0, 'selector': './article[1]'}},
+            'scope_checks': [{'target_index': 0, 'selector': '.', 'text_sha256': scope_hash}],
+            'negative_answers': [{'products': []}],
+        },
+    }]
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+def test_complete_collection_rejects_a_new_record_even_when_all_old_facts_remain(tmp_path):
+    source, value, _ = collection_navigation_catalog(tmp_path)
+    rendered = (tmp_path / 'rendered.html').read_text()
+    rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
+                                '<p class="price">£10</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(rendered)
+    page = value['pages'][0]
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('change', ['markup', 'outside-region'])
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_collection_scope_accepts_same_text_and_unrelated_page_changes(tmp_path, change, unit):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    rendered = receipt['outer_html']
+    if change == 'markup':
+        rendered = rendered.replace('Desk Lamp', '<strong>Desk</strong> Lamp')
+    else:
+        rendered = rendered.replace('</html>', '<footer>New unrelated footer</footer></html>')
+    (tmp_path / 'rendered.html').write_text(rendered)
+    page = value['pages'][0]
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    assert queries.score(truth, {k: v['values'] for k, v in truth.items()})[
+        'query_accuracy']['rate'] == 1
+
+
+def test_scope_difference_cannot_turn_static_answer_data_into_javascript_dependence(tmp_path):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    raw = receipt['outer_html'].encode()
+    rendered = receipt['outer_html'].replace('</section>', '<p>Updated helper text</p></section>')
+    (tmp_path / 'static.html').write_bytes(raw)
+    (tmp_path / 'rendered.html').write_text(rendered)
+    from lxml import html
+
+    root = html.fromstring(rendered).xpath('//section')[0]
+    page['queries'][0]['evidence']['scope_checks'][0]['text_sha256'] = pipeline.digest(
+        ' '.join(queries._text([root]).split()).encode())
+    del page['source']['navigation_capture']
+    page['source']['sha256'] = pipeline.digest(raw)
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='absent before JavaScript'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_live_collection_growth_rejects_the_old_reference_before_fallback(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+    receipt['checked_at'] = datetime.now(UTC).isoformat()
+    value['pages'][0]['source']['observed_at'] = receipt['checked_at']
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    receipt['outer_html'] = receipt['outer_html'].replace(
+        '</section>', '<article><h2>New item</h2><p class="price">£10</p></article></section>')
+    receipt['initial_document']['rendered_sha256'] = pipeline.digest(
+        receipt['outer_html'].encode())
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **k: {'catalog': receipt})
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    with pytest.raises(ValueError, match='Live reference no longer supported'):
+        queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('check', [
+    {}, {'target_index': True, 'selector': '.', 'text_sha256': 'a'*64},
+    {'target_index': 0, 'selector': '.', 'text_sha256': 'bad'},
+    {'target_index': 0, 'selector': 'ancestor::html', 'text_sha256': 'a'*64},
+])
+def test_collection_scope_requires_a_valid_hash_and_primary_region(tmp_path, check):
+    source, value, _ = collection_navigation_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'] = [check]
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope|region'):
+        queries.prepare(tmp_path / 'home', source)
