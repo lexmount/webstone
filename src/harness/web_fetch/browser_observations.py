@@ -543,10 +543,6 @@ def capture(
                     arg=[policy.selector, policy.minimum],
                     timeout=remaining_ms(begin, timeout_ms),
                 )
-                final_url, title = scope.url, scope.title()
-                document_language = scope.locator("html").get_attribute(
-                    "lang", timeout=remaining_ms(begin, timeout_ms)
-                )
                 if policy.retain_initial_document:
                     initial_document, snapshot, active_response = retained_document(
                         cdp, documents, content_locator,
@@ -563,7 +559,14 @@ def capture(
                         if source in active_response
                     } or None
                 else:
-                    outer_html = content_locator.evaluate("(element) => element.outerHTML")
+                    snapshot = content_locator.evaluate("""(element) => ({
+                        html: element.outerHTML, url: element.ownerDocument.URL,
+                        title: element.ownerDocument.title,
+                        language: element.ownerDocument.documentElement.lang
+                    })""", timeout=remaining_ms(begin, timeout_ms))
+                    outer_html = snapshot["html"]
+                    final_url, title = snapshot["url"], snapshot["title"]
+                    document_language = snapshot["language"]
                 count = scope.locator(policy.selector).count()
                 if policy.text_mode == "dom":
                     content = (

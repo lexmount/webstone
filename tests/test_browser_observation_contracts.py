@@ -248,6 +248,11 @@ def rendered_page():
                 body = (b'<html><body><p id="date"></p><script>'
                         b'document.querySelector("#date").textContent='
                         b'new Date(2020,8,12).toLocaleDateString();</script></body></html>')
+            elif self.path == '/nested-html':
+                body = (b'<html lang="en"><head><title>Outer document</title></head>'
+                        b'<body><main>Primary records</main><script>'
+                        b'const nested=document.createElement("html");nested.lang="fr";'
+                        b'document.body.append(nested);</script></body></html>')
             elif self.path in {'/frame-host', '/duplicate-frame-host', '/hidden-frame-host'}:
                 body = (b'<html><body>Parent shell'
                         b'<iframe id="target" src="/"></iframe>'
@@ -1000,6 +1005,20 @@ def test_browser_source_locale_controls_actual_date_rendering(rendered_page, loc
     assert row['completion']['satisfied']
     assert row['capture_policy']['locale'] == locale
     assert date in row['content_text']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('retain', [False, True])
+def test_capture_metadata_uses_the_active_document_with_nested_html(rendered_page, retain):
+    case = case_with({'selector': 'main', 'content_selector': 'body', 'text_mode': 'dom',
+                      'retain_html': True, 'retain_initial_document': retain})
+    case['url'] = rendered_page + 'nested-html'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied'] and 'Primary records' in row['content_text']
+    assert row['title'] == 'Outer document' and row['document_language'] == 'en'
+    assert row['final_url'] == case['url']
 
 
 @pytest.mark.skipif(
