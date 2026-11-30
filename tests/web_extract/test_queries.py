@@ -1952,6 +1952,236 @@ def executable_catalog(tmp_path, *, extra_script=""):
     return source, value
 
 
+def executable_resource_controls():
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    return pipeline.read_json(registry)["web_extract"]["executable-snapshot-resources"]
+
+
+def bundled_executable_catalog(tmp_path, *, execution="javascript"):
+    import base64
+
+    from lxml import html
+
+    source, value = executable_catalog(tmp_path)
+    page = value["pages"][0]
+    tree = html.fromstring(
+        (tmp_path / "static.html").read_bytes(), parser=html.HTMLParser(encoding="utf-8")
+    )
+    script = tree.xpath("//script")[0]
+    program = script.text
+    if execution == "javascript-eval":
+        program = "Function(" + json.dumps(program) + ")();"
+    script.text = None
+    script.set("src", "assets/products/app.js")
+    style = html.Element("link", rel="stylesheet", href="assets/products/app.css")
+    tree.insert(0, style)
+    raw = html.tostring(tree, encoding="utf-8")
+    (tmp_path / "static.html").write_bytes(raw)
+    page.update(snapshot_execution=execution, asset_scope="products", assets=[])
+    for name, body in [("app.js", program.encode()), ("app.css", b"#products{color:navy}")]:
+        (tmp_path / name).write_bytes(body)
+        page["assets"].append({"name": name, "input": name, "sha256": pipeline.digest(body)})
+    page["source"]["sha256"] = pipeline.digest(raw)
+    receipt = pipeline.read_json(tmp_path / "navigation.json")
+    receipt["initial_document"].update(
+        body_base64=base64.b64encode(raw).decode(), bytes=len(raw), sha256=pipeline.digest(raw)
+    )
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes()
+    )
+    pipeline.save_json(source, value)
+    return source, value
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("execution", [
+    c["mutation"] for c in executable_resource_controls() if c["expected"]
+])
+def test_frozen_application_resources_are_shared_across_request_units(tmp_path, unit, execution):
+    from harness.web_extract import snapshots
+
+    source, value = bundled_executable_catalog(tmp_path, execution=execution)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert all(ref["asset_scope"] == "products" for ref in truth.values())
+    assert snapshots.resource_inventory(home) == {
+        "assets/products/" + a["name"]: a["sha256"] for a in value["pages"][0]["assets"]
+    }
+    assert queries.score(truth, {cid: r["values"] for cid, r in truth.items()})[
+        "query_accuracy"
+    ]["rate"] == 1
+    built = snapshots.build({"synthetic": home}, tmp_path / "site", huggingface={
+        "repository": "example/data", "revision": "a" * 40,
+    })
+    item = built["datasets"]["synthetic"]
+    for name in item["resources"]:
+        assert (tmp_path / "site" / item["path"] / name).read_bytes() == (
+            home / "dataset" / name
+        ).read_bytes()
+    policy = (tmp_path / "site/_headers").read_text(encoding="utf-8")
+    assert "connect-src 'self'" in policy
+    assert ("unsafe-eval" in policy) is (execution == "javascript-eval")
+
+
+@pytest.mark.parametrize("mutation", [
+    c["mutation"] for c in executable_resource_controls() if not c["expected"]
+])
+def test_frozen_application_rejects_unbound_resources(tmp_path, mutation):
+    source, value = bundled_executable_catalog(tmp_path)
+    page = value["pages"][0]
+    if mutation == "missing":
+        page["assets"].pop(0)
+    elif mutation == "hash":
+        (tmp_path / "app.js").write_bytes(b"changed application")
+    elif mutation == "unsafe-name":
+        page["assets"][0]["name"] = "../app.js"
+    elif mutation == "payload":
+        body = (tmp_path / "app.js").read_bytes() + (
+            "\nwindow.answer=" + json.dumps(page["queries"][0]["answer"]) + ";"
+        ).encode()
+        (tmp_path / "app.js").write_bytes(body)
+        page["assets"][0]["sha256"] = pipeline.digest(body)
+    elif mutation == "json-payload":
+        body = json.dumps(page["queries"][0]["answer"]).encode()
+        (tmp_path / "answer.json").write_bytes(body)
+        page["assets"].append({
+            "name": "answer.json", "input": "answer.json", "sha256": pipeline.digest(body)
+        })
+    else:
+        page["asset_scope"] = "../other"
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError):
+        queries.prepare(tmp_path / "home", source)
+
+
+def test_shared_application_resource_cannot_be_overwritten_by_another_page(tmp_path):
+    import copy
+
+    source, value = bundled_executable_catalog(tmp_path)
+    second = copy.deepcopy(value["pages"][0])
+    second.update(id="second", source_task_ids=["second"])
+    changed = (tmp_path / "app.js").read_bytes() + b"\n// same output, different source"
+    (tmp_path / "second.js").write_bytes(changed)
+    second["assets"][0].update(input="second.js", sha256=pipeline.digest(changed))
+    value["pages"].append(second)
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match="resource"):
+        queries.prepare(tmp_path / "home", source)
+
+
+@pytest.mark.parametrize("embedded", [c["embedded"] for c in pipeline.read_json(
+    Path(__file__).resolve().parents[2] / "src/harness/benchmarks/scoring-regressions.json"
+)["web_extract"]["embedded-state-decoder"]])
+def test_large_application_source_is_qualified_within_a_bounded_budget(tmp_path, embedded):
+    import subprocess
+    import sys
+
+    source, value = bundled_executable_catalog(tmp_path)
+    program = b"//" + b"x" * 4_000_000 + b"\n" + b"void {notJson:1};" * 50_000
+    program += (tmp_path / "app.js").read_bytes()
+    if embedded:
+        payload = {**value["pages"][0]["queries"][0]["answer"], "padding": "x" * 2_000_000}
+        program += ("\nwindow.answer=" + json.dumps(payload) + ";").encode()
+    (tmp_path / "app.js").write_bytes(program)
+    value["pages"][0]["assets"][0]["sha256"] = pipeline.digest(program)
+    pipeline.save_json(source, value)
+    code = """
+import sys
+from pathlib import Path
+from harness.web_extract import queries
+from harness.web_extract.pipeline import read_json
+try:
+    queries.prepare(Path(sys.argv[2]), Path(sys.argv[1]))
+    truth = read_json(Path(sys.argv[2]) / 'dataset/dataset/ground-truth.json')
+    gold = {cid:r['values'] for cid,r in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+except ValueError as error:
+    assert sys.argv[3] == 'True' and 'embedded' in str(error), str(error)
+else:
+    assert sys.argv[3] == 'False', 'Complete answer payload was accepted'
+"""
+    subprocess.run(
+        [sys.executable, "-c", code, str(source), str(tmp_path / "home"), str(embedded)],
+        check=True, capture_output=True, timeout=15,
+    )
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("execution", [
+    c["mutation"] for c in executable_resource_controls() if c["expected"]
+])
+def test_local_server_runs_only_frozen_application_resources(
+    tmp_path, monkeypatch, unit, execution
+):
+    import http.server
+    import os
+    import threading
+
+    engine = pytest.importorskip("playwright.sync_api")
+    from harness.reporting.visual import browser_executable
+
+    try:
+        binary = os.environ.get("WEBSTONE_TEST_BROWSER_BINARY") or browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    source, value = bundled_executable_catalog(tmp_path, execution=execution)
+    program = (tmp_path / "app.js").read_bytes() + (
+        b'fetch("https://remote.example/current").catch(()=>'
+        b'document.documentElement.dataset.remoteBlocked="yes");'
+    )
+    (tmp_path / "app.js").write_bytes(program)
+    value["pages"][0]["assets"][0]["sha256"] = pipeline.digest(program)
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(("127.0.0.1", 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    try:
+        with engine.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=binary, headless=True)
+            try:
+                page = browser.new_page()
+                attempted = []
+                page.route("https://remote.example/**", lambda route: (
+                    attempted.append(route.request.url), route.abort()
+                ))
+                response = page.goto(f"http://127.0.0.1:{server.server_port}/{cid}.html")
+                assert ("unsafe-eval" in response.headers["content-security-policy"]) is (
+                    execution == "javascript-eval"
+                )
+                assert page.locator("#products h2").inner_text() == "Desk Lamp"
+                assert page.locator("#products .price").inner_text() == "£29.50"
+                assert page.locator("#products").evaluate(
+                    "e=>getComputedStyle(e).color"
+                ) == "rgb(0, 0, 128)"
+                page.wait_for_function("document.documentElement.dataset.remoteBlocked==='yes'")
+                assert attempted == []
+                assert page.request.get(
+                    f"http://127.0.0.1:{server.server_port}/assets/products/undeclared.js"
+                ).status == 404
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.parametrize("unit", ["query", "page"])
 def test_executable_snapshot_keeps_original_url_and_native_json_contract(tmp_path, unit):
     from harness.web_extract import snapshots

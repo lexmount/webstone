@@ -218,6 +218,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
                 **({"document_base_url": base} if base != case["url"] else {}),
                 **({"query": case["query"]} if case.get("query") else {}),
                 **({"task": case["task"]} if "task" in case else {}),
+                **({"asset_scope": case["asset_scope"]} if "asset_scope" in case else {}),
             }
             schemas[cid] = schema
             provenance[cid] = {
@@ -227,15 +228,20 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             }
             for prefix, resources in (("assets", case.get("assets", [])),
                                       ("references", case.get("reference_files", []))):
+                scope = case.get("asset_scope", cid) if prefix == "assets" else cid
+                if not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", scope):
+                    raise ValueError("Invalid source resource scope")
                 for asset in resources:
                     name = Path(asset["path"])
                     if (name.is_absolute() or ".." in name.parts
-                            or name.parts[:2] != (prefix, cid)):
-                        raise ValueError("Source resources must belong to their case")
+                            or name.parts[:2] != (prefix, scope)):
+                        raise ValueError("Source resources must belong to their declared scope")
                     blob = _source_bytes(source.parent, asset["input"])
                     if digest(blob) != asset["sha256"]:
                         raise ValueError("Source resource differs from qualification")
                     path = root / name
+                    if path.exists() and path.read_bytes() != blob:
+                        raise ValueError("Conflicting shared source resource")
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(blob)
         save_json(root / "dataset/ground-truth.json", truth)

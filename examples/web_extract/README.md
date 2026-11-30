@@ -277,18 +277,27 @@ Snapshot hosting blocks scripts by default. Static snapshots must contain every
 answer in their served HTML; a private rendered capture cannot supply missing
 content. A flattened rendered snapshot measures extraction from that saved content.
 
-A self-contained JavaScript snapshot declares `"snapshot_execution": "javascript"`
-on its page in a snapshot-mode catalog. Inline its script and style dependencies,
-and fix random seeds and data clocks in the input. Keep the original website URL
+A frozen JavaScript snapshot declares `"snapshot_execution": "javascript"`
+on its page in a snapshot-mode catalog. Inline its script and style dependencies
+or bind them through the page's `assets`, and fix random seeds and data clocks
+in the input. Bundled resources require an `asset_scope`, a stable identifier
+shared by that page's query and page requests. Resource URLs use
+`assets/<asset_scope>/<name>` relative to the input. Each asset declares its
+`name`, source `input` and `sha256`; preparation rejects missing or changed bytes
+and conflicting resources in a shared scope. Keep the original website URL
 in `page.url`; `source.input_url` identifies the replica used for the retained
 same-navigation raw/rendered capture. Both captures and the original URL remain
 in the prepared evidence. Preparation still checks that the answers require
 JavaScript and rejects pre-rendered answers and embedded answer payloads.
+The embedded-state check also inspects bundled scripts.
 
 Snapshot identity includes the execution policy as well as the input bytes.
-Declared executable inputs can run inline scripts; remote resources and `eval`
-remain blocked. Other inputs keep the default script policy. The local `serve`
-command and snapshot packages apply the same policy. Remote input qualification
+Declared executable inputs can run inline scripts and their frozen local
+resources. Applications that compile examples dynamically can declare
+`"snapshot_execution": "javascript-eval"`. That policy also permits `eval`;
+ordinary `javascript` snapshots keep it blocked. Both policies block external
+origins. The local `serve` command exposes only frozen HTML and declared assets,
+and snapshot packages apply the same execution policy. Remote input qualification
 checks the response policy before admitting calls to an executable snapshot.
 Executable snapshots measure
 JavaScript acquisition from that frozen version; live runs measure the original

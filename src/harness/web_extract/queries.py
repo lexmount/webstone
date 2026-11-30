@@ -346,7 +346,9 @@ def qualify_page(page, base):
     from harness.web_extract.pipeline import digest
 
     source = page["source"]
-    if "input_url" in source and page.get("snapshot_execution") != "javascript":
+    if "input_url" in source and page.get("snapshot_execution") not in {
+        "javascript", "javascript-eval"
+    }:
         raise ValueError("A separate input URL requires explicit snapshot execution")
     if source.get("annotation_status") != "verified":
         raise ValueError(
@@ -361,7 +363,34 @@ def qualify_page(page, base):
     if page.get("snapshot_execution"):
         from harness.web_extract.snapshots import validate_execution
 
-        validate_execution(raw, page["snapshot_execution"])
+        assets = page.get("assets", [])
+        if assets and not page.get("asset_scope"):
+            raise ValueError("Executable resources require an explicit shared asset scope")
+        blobs = {}
+        for asset in assets:
+            name = Path(asset["name"])
+            if (name.is_absolute() or not name.parts or ".." in name.parts
+                    or "\\" in asset["name"]):
+                raise ValueError("Unsafe executable resource name")
+            blob = records._source_bytes(base, asset["input"])
+            if digest(blob) != asset["sha256"]:
+                raise ValueError("Executable resource differs from the frozen input")
+            path = "assets/" + page["asset_scope"] + "/" + name.as_posix()
+            if path in blobs:
+                raise ValueError("Duplicate executable resource")
+            blobs[path] = blob
+        scripts = validate_execution(raw, page["snapshot_execution"], assets=blobs)
+        scripts |= {path for path in blobs if Path(path).suffix in {".js", ".mjs", ".json"}}
+        if scripts:
+            from lxml import html
+
+            static = html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8"))
+            for path in sorted(scripts):
+                node = html.Element("script")
+                node.text = blobs[path].decode("utf-8-sig")
+                static.append(node)
+            if any(_embedded_answers(static, query) for query in page["queries"]):
+                raise ValueError("Target answers are already embedded in frozen script resources")
     rendered = raw
     if source.get("rendered_input"):
         rendered = records._source_bytes(base, source["rendered_input"])
@@ -461,6 +490,24 @@ def _embedded_answers(static, query):
             for child in value:
                 collect(child)
 
+    def decode_at(text, start):
+        # JSON errors count preceding newlines. Passing a whole minified bundle
+        # for every JavaScript brace makes rejected candidates quadratic.
+        remaining = len(text) - start
+        width = min(256, remaining)
+        while True:
+            fragment = text[start:start + width]
+            try:
+                value, end = decoder.raw_decode(fragment)
+                return value, start + end
+            except json.JSONDecodeError as error:
+                # A cutoff may split a string, escape, number or JSON literal.
+                # Expand those candidates without limiting valid payload size.
+                if (width == remaining or error.pos < width - 16
+                        and not error.msg.startswith("Unterminated string")):
+                    raise
+                width = min(remaining, width * 2)
+
     for script in static.xpath("//script"):
         text = script.text or ""
         consumed = 0
@@ -468,7 +515,7 @@ def _embedded_answers(static, query):
             if opening.start() < consumed:
                 continue
             try:
-                data, consumed = decoder.raw_decode(text, opening.start())
+                data, consumed = decode_at(text, opening.start())
             except ValueError:
                 continue
             collect(data)
@@ -957,7 +1004,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         )
         raw, encoding = sources[page["id"]]
         assets = [
-            {**asset, "path": "assets/" + compiled_case["id"] + "/" + asset["name"]}
+            {**asset, "path": "assets/" + page.get("asset_scope", compiled_case["id"])
+             + "/" + asset["name"]}
             for asset in page.get("assets", [])
         ]
         source_receipt = dict(page["source"])
@@ -1030,6 +1078,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     "source": source_receipt,
                 },
                 "assets": assets,
+                **({"asset_scope": page["asset_scope"]} if "asset_scope" in page else {}),
                 "reference_files": reference_files,
             }
         )

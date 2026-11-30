@@ -281,7 +281,8 @@ def validate_dataset(dataset):
         if execution is not None:
             input_url = urlsplit(page["source"].get("input_url", ""))
             if (
-                execution != "javascript" or dataset.get("input_mode") != "snapshot"
+                execution not in {"javascript", "javascript-eval"}
+                or dataset.get("input_mode") != "snapshot"
                 or "javascript" not in characteristics
                 or not page["source"].get("navigation_capture")
                 or not page["source"].get("rendered_input")
@@ -292,6 +293,11 @@ def validate_dataset(dataset):
                 raise ValueError("Declare a self-contained JavaScript snapshot and its input URL")
         elif "input_url" in page["source"]:
             raise ValueError("A separate input URL requires explicit snapshot execution")
+        if "asset_scope" in page and (
+            not isinstance(page["asset_scope"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", page["asset_scope"])
+        ):
+            raise ValueError("Invalid shared asset scope")
         query_ids = set()
         for query in page["queries"]:
             if (

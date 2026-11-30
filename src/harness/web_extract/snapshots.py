@@ -24,9 +24,9 @@ from harness.web_extract.pipeline import (
 _SNAPSHOT_HTTP = local()
 
 
-def validate_execution(raw, execution):
-    """Executable inputs must carry their scripts and styles in the frozen HTML."""
-    if execution != "javascript":
+def validate_execution(raw, execution, *, assets=()):
+    """Executable inputs may load only declared, frozen local resources."""
+    if execution not in {"javascript", "javascript-eval"}:
         raise ValueError("Unsupported snapshot execution policy")
     from lxml import html
 
@@ -35,10 +35,18 @@ def validate_execution(raw, execution):
     except UnicodeDecodeError as error:
         raise ValueError("Executable snapshot inputs must use UTF-8") from error
     tree = html.document_fromstring(text)
-    if tree.xpath("//script[@src] | //link[@rel='stylesheet' and @href]"):
-        raise ValueError("Executable snapshots require self-contained scripts and styles")
-    if not any((node.text or "").strip() for node in tree.xpath("//script[not(@src)]")):
-        raise ValueError("Executable snapshot has no frozen inline script")
+    for node in tree.xpath("//script[@src] | //link[@rel='stylesheet' and @href]"):
+        url = urlsplit(node.get("src") or node.get("href"))
+        name = url.path.removeprefix("./")
+        if (url.scheme or url.netloc or url.query or url.fragment or name not in assets
+                or Path(name).is_absolute() or ".." in Path(name).parts):
+            raise ValueError("Executable snapshot references an unbound resource")
+    if not tree.xpath("//script[@src]") and not any(
+        (node.text or "").strip() for node in tree.xpath("//script[not(@src)]")
+    ):
+        raise ValueError("Executable snapshot has no frozen script")
+    return {urlsplit(n.get("src")).path.removeprefix("./")
+            for n in tree.xpath("//script[@src]")}
 
 
 def execution_inventory(home):
@@ -54,6 +62,7 @@ def execution_inventory(home):
         raise ValueError("Snapshot execution differs from the prepared tasks")
     if execution and manifest.get("input_mode", "snapshot") != "snapshot":
         raise ValueError("Snapshot execution cannot select original live URL behavior")
+    resources = resource_inventory(home)
     for cid, policy in execution.items():
         name = "html/" + cid + ".html"
         if not re.fullmatch(r"[A-Za-z0-9_-]+", cid) or name not in manifest["files"]:
@@ -62,16 +71,19 @@ def execution_inventory(home):
         raw = path.read_bytes()
         if path.is_symlink() or bytes_sha256(raw) != manifest["files"][name]["sha256"]:
             raise ValueError("Executable snapshot differs from the frozen input")
-        validate_execution(raw, policy)
+        prefix = "assets/" + truth[cid].get("asset_scope", cid) + "/"
+        validate_execution(raw, policy, assets={p for p in resources if p.startswith(prefix)})
     return execution
 
 
 def content_security_policy(execution=None, *, assets=False):
-    if execution is not None and execution != "javascript":
+    if execution is not None and execution not in {"javascript", "javascript-eval"}:
         raise ValueError("Unsupported snapshot execution policy")
     return (
         "default-src 'none'; "
-        + ("script-src 'unsafe-inline'; " if execution else "")
+        + (("script-src " + ("'self' " if assets else "") + "'unsafe-inline'"
+            + (" 'unsafe-eval'" if execution == "javascript-eval" else "") + "; "
+            + ("connect-src 'self'; " if assets else "")) if execution else "")
         + ("style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
            if assets else "style-src 'unsafe-inline'; img-src data:; ")
         + "base-uri 'none'; form-action 'none'"
@@ -196,19 +208,20 @@ def build(homes, output, *, huggingface):
         if not execution:
             continue
         paths = (
-            ["/" + item["path"] + "/*"] if len(execution) == len(item["cases"])
-            else ["/" + item["path"] + "/" + cid + suffix
+            [("/" + item["path"] + "/*", next(iter(execution.values())))]
+            if len(execution) == len(item["cases"]) and len(set(execution.values())) == 1
+            else [("/" + item["path"] + "/" + cid + suffix, execution[cid])
                   for cid in sorted(execution) for suffix in ("", ".html")]
         )
         overrides.extend(paths)
     if len(overrides) >= 100:
         raise ValueError("Snapshot execution exceeds the static host's 100 header-rule limit")
-    for path in overrides:
+    for path, policy in overrides:
         # Pages merges matching headers; detach the default before replacing it.
         # https://developers.cloudflare.com/pages/configuration/headers/#detach-a-header
         headers += (
             "\n" + path + "\n  ! Content-Security-Policy\n  Content-Security-Policy: "
-            + content_security_policy("javascript", assets=has_assets) + "\n"
+            + content_security_policy(policy, assets=has_assets) + "\n"
         )
     (output / "_headers").write_text(headers, encoding="utf-8")
     # Cloudflare Pages otherwise serves its root document as a missing-path fallback.
@@ -219,7 +232,7 @@ def build(homes, output, *, huggingface):
     (output / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>LexBench HTML snapshots</title>'
         "<h1>LexBench HTML snapshots</h1><p>Frozen inputs for structured extraction APIs. "
-        "Frozen HTML bytes are preserved. External resources are disabled. Inline scripts "
+        "Frozen HTML bytes are preserved. External origins are blocked. Scripts "
         "run only for inputs explicitly registered as executable snapshots.</p><ul>"
         + "".join(
             f"<li>{name}: {len(item['cases'])} pages — "

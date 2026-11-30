@@ -92082,6 +92082,70 @@
         "root_cause": "WeChat environment verification returned HTTP200 with no article; recognize its active verification control and page identity instead of treating access failure as reference drift."
       }
     ],
+    "embedded-state-decoder": [
+      {
+        "id": "large-script-computed-only",
+        "embedded": false,
+        "expected": true,
+        "root_cause": "Rejected JSON candidates in large minified scripts must not repeatedly scan the preceding source text."
+      },
+      {
+        "id": "large-script-embedded-answer",
+        "embedded": true,
+        "expected": false,
+        "root_cause": "Bounded error contexts must still expand to inspect complete answer payloads of any supported script size."
+      }
+    ],
+    "executable-snapshot-resources": [
+      {
+        "id": "executable-bundle-computed-records",
+        "mutation": "javascript",
+        "expected": true,
+        "root_cause": "Frozen application resources must retain their bytes and relative URLs across query and page requests."
+      },
+      {
+        "id": "executable-bundle-dynamic-compilation",
+        "mutation": "javascript-eval",
+        "expected": true,
+        "root_cause": "Applications that compile examples at runtime require an explicitly bound execution policy."
+      },
+      {
+        "id": "executable-bundle-rejects-missing",
+        "mutation": "missing",
+        "expected": false,
+        "root_cause": "A local URL without frozen resource bytes is not a reproducible application."
+      },
+      {
+        "id": "executable-bundle-rejects-changed-bytes",
+        "mutation": "hash",
+        "expected": false,
+        "root_cause": "Application dependencies must match their independently recorded hashes."
+      },
+      {
+        "id": "executable-bundle-rejects-unsafe-path",
+        "mutation": "unsafe-name",
+        "expected": false,
+        "root_cause": "Resource names must remain inside the declared frozen asset scope."
+      },
+      {
+        "id": "executable-bundle-rejects-unsafe-scope",
+        "mutation": "unsafe-scope",
+        "expected": false,
+        "root_cause": "A shared asset identifier must not escape its prepared resource directory."
+      },
+      {
+        "id": "executable-bundle-rejects-embedded-answer",
+        "mutation": "payload",
+        "expected": false,
+        "root_cause": "Moving complete answer payloads into a script file does not establish JavaScript-required acquisition."
+      },
+      {
+        "id": "executable-bundle-rejects-json-answer",
+        "mutation": "json-payload",
+        "expected": false,
+        "root_cause": "Bundled JSON must not expose the complete answer to a task classified as JavaScript-required acquisition."
+      }
+    ],
     "executable-snapshot-input": [
       {
         "id": "executable-snapshot-computed-records",

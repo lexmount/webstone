@@ -1480,17 +1480,24 @@ def serve_fixtures(home: Path, *, port=8767):
     """Expose only the selected public snapshot files, without changing their bytes."""
     from functools import lru_cache
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from mimetypes import guess_type
 
     validate_dataset(home)
-    from harness.web_extract.snapshots import content_security_policy, execution_inventory
+    from harness.web_extract.snapshots import (
+        content_security_policy,
+        execution_inventory,
+        resource_inventory,
+    )
 
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     execution = execution_inventory(home)
-    allowed = {key + ".html" for key in truth}
+    resources = resource_inventory(home)
+    allowed = {key + ".html": "html/" + key + ".html" for key in truth}
+    allowed.update({name: name for name in resources})
 
     @lru_cache(maxsize=140)
     def encoded(name, compressed):
-        raw = (home / "dataset/html" / name).read_bytes()
+        raw = (home / "dataset" / allowed[name]).read_bytes()
         return gzip.compress(raw, mtime=0) if compressed else raw
 
     class Handler(BaseHTTPRequestHandler):
@@ -1508,9 +1515,11 @@ def serve_fixtures(home: Path, *, port=8767):
             compressed = "gzip" in self.headers.get("Accept-Encoding", "")
             raw = encoded(name, compressed)
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            media_type = guess_type(name)[0] if name in resources else "text/html"
+            self.send_header("Content-Type", (media_type or "application/octet-stream")
+                             + ("; charset=utf-8" if media_type == "text/html" else ""))
             self.send_header("Content-Security-Policy", content_security_policy(
-                execution.get(name.removesuffix(".html"))))
+                execution.get(name.removesuffix(".html")), assets=bool(resources)))
             self.send_header("Cache-Control", "no-transform")
             self.send_header("Vary", "Accept-Encoding")
             if compressed:
