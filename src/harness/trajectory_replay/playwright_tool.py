@@ -539,7 +539,9 @@ class PlaywrightReplayTool:
                 capture_id = request_headers.get(REQUEST_BODY_CAPTURE_HEADER)
                 data = request.post_data_buffer
                 content_type = None
-                normalized_headers = {name.lower(): value for name, value in request_headers.items()}
+                normalized_headers = {
+                    name.lower(): value for name, value in request_headers.items()
+                }
                 explicitly_empty = (
                     normalized_headers.get("content-length", "").strip() == "0"
                     and "transfer-encoding" not in normalized_headers
