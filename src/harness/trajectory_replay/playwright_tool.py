@@ -540,11 +540,10 @@ class PlaywrightReplayTool:
                 data = request.post_data_buffer
                 content_type = None
                 if (capture_id is None and data is None
-                        and request.method not in {"GET", "HEAD", "OPTIONS"}):
-                    if self._request_bridge_native_fallback:
-                        route.continue_()
-                        return
-                    raise RuntimeError("native request body is unavailable to the HTTP bridge")
+                        and request.method not in {"GET", "HEAD", "OPTIONS"}
+                        and self._request_bridge_native_fallback):
+                    route.continue_()
+                    return
                 if capture_id is not None:
                     data, content_type = self._request_bridge_body_for_route(
                         capture_id, request.method, request.url

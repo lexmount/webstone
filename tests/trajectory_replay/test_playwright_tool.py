@@ -1911,10 +1911,11 @@ def test_playwright_backend_executes_portable_and_snapshot_ref_calls(tmp_path: P
 
 
 @pytest.mark.parametrize("native_fallback", [False, True])
-@pytest.mark.parametrize("request_method", ["POST", "OPTIONS"])
+@pytest.mark.parametrize("request_method", ["POST", "DELETE", "OPTIONS"])
+@pytest.mark.parametrize("explicitly_empty", [False, True])
 @pytest.mark.parametrize("body", [None, b"", b"name=Ada"])
-def test_request_bridge_never_forwards_an_unobserved_native_body(
-    monkeypatch, native_fallback, body, request_method
+def test_request_bridge_respects_native_body_capture_capability(
+    monkeypatch, native_fallback, body, request_method, explicitly_empty
 ):
     from harness.trajectory_replay.playwright_tool import PlaywrightReplayTool
 
@@ -1936,7 +1937,10 @@ def test_request_bridge_never_forwards_an_unobserved_native_body(
         url = "http://private.test/save"
         post_data_buffer = body
         def all_headers(self):
-            return {"content-type": "application/x-www-form-urlencoded"}
+            return {
+                "content-type": "application/x-www-form-urlencoded",
+                **({"Content-Length": "0"} if explicitly_empty else {}),
+            }
     class Route:
         request = Request()
         def continue_(self):
@@ -1949,13 +1953,9 @@ def test_request_bridge_never_forwards_an_unobserved_native_body(
     tool.request_bridge_stats = {"requests": 0, "failures": 0}
     tool._request_bridge_native_fallback = native_fallback
     tool._install_request_bridge({"http://private.test"})
-    if body is None and request_method == "POST" and native_fallback:
+    if body is None and request_method != "OPTIONS" and native_fallback:
         tool._context.handler(Route())
         assert events == [("continue",)]
-    elif body is None and request_method == "POST":
-        with pytest.raises(RuntimeError, match="native request body is unavailable"):
-            tool._context.handler(Route())
-        assert events == [("abort", "failed")]
     else:
         with pytest.raises(RuntimeError, match="observed forwarding"):
             tool._context.handler(Route())
