@@ -89,6 +89,17 @@ class CapturePolicy:
     retain_initial_document: bool = False
     headless: bool = True
     frame_selector: str | None = None
+    locale: str | None = None
+
+
+def capture_locale(value):
+    """Validate the optional browser-context locale before launching Chromium."""
+    if value is not None and (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*", value)
+    ):
+        raise ValueError("Invalid browser observation locale policy")
+    return value
 
 
 def capture_policy(case: dict, observation_scope: str = "reference") -> CapturePolicy:
@@ -97,6 +108,7 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
         retain = rule.get("retain_initial_document", False) if isinstance(rule, dict) else False
         headless = rule.get("headless", True) if isinstance(rule, dict) else True
         frame_selector = rule.get("frame_selector") if isinstance(rule, dict) else None
+        locale = capture_locale(rule.get("locale") if isinstance(rule, dict) else None)
         if (type(retain) is not bool or type(headless) is not bool
                 or frame_selector is not None and (
                     not isinstance(frame_selector, str) or not frame_selector.strip() or not retain
@@ -105,6 +117,7 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
         return CapturePolicy(
             text_mode="visible", retain_initial_document=retain, headless=headless,
             content_selector="html" if retain else "body", frame_selector=frame_selector,
+            locale=locale,
         )
     if observation_scope != "reference":
         raise ValueError("Unknown browser observation scope")
@@ -134,6 +147,7 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
             **rule,
         }
     )
+    capture_locale(policy.locale)
     if (
         type(policy.minimum) is not int
         or policy.minimum < 1
@@ -418,6 +432,7 @@ def capture(
             else []
         )
         context = None
+        context_options = {"locale": policy.locale} if policy.locale is not None else {}
         launch = dict(
             headless=policy.headless, executable_path=browser_binary, args=launch_args,
             timeout=remaining_ms(begin, timeout_ms),
@@ -427,12 +442,14 @@ def capture(
                 tempfile.TemporaryDirectory(prefix="browser-observation-dns-")
             )
             dns_metadata = configure_chromium_dns_profile(profile, dns_mode)
-            context = playwright.chromium.launch_persistent_context(profile, **launch)
+            context = playwright.chromium.launch_persistent_context(
+                profile, **launch, **context_options
+            )
             browser = context.browser
             page = context.new_page()
         else:
             browser = playwright.chromium.launch(**launch)
-            page = browser.new_page()
+            page = browser.new_page(**context_options)
         documents = {}
         document_requests = {}
         cdp = None

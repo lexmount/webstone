@@ -244,6 +244,10 @@ def rendered_page():
                                     b'<script>history.replaceState(null,"","/history-state");', 1)
             elif self.path == '/client-navigation':
                 body = b'<html><script>location.replace("/")</script></html>'
+            elif self.path == '/locale-date':
+                body = (b'<html><body><p id="date"></p><script>'
+                        b'document.querySelector("#date").textContent='
+                        b'new Date(2020,8,12).toLocaleDateString();</script></body></html>')
             elif self.path in {'/frame-host', '/duplicate-frame-host', '/hidden-frame-host'}:
                 body = (b'<html><body>Parent shell'
                         b'<iframe id="target" src="/"></iframe>'
@@ -974,3 +978,25 @@ def test_capture_waits_for_the_redirected_documents_streaming_body(rendered_page
     assert b'Final document content' in base64.b64decode(
         row['initial_document']['body_base64'], validate=True
     )
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('locale', [True, [], '', 'en_US', 123])
+def test_invalid_locale_rejected_before_browser_launch(scope, locale):
+    with pytest.raises(ValueError, match='locale'):
+        capture.capture_policy(case_with({'locale': locale}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('locale,date', [('en-US', '9/12/2020'), ('de-DE', '12.9.2020')])
+def test_browser_source_locale_controls_actual_date_rendering(rendered_page, locale, date):
+    case = case_with({'selector': '#date', 'locale': locale,
+                      'retain_initial_document': True, 'content_selector': 'html',
+                      'text_mode': 'visible'})
+    case['url'] = rendered_page + 'locale-date'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied']
+    assert row['capture_policy']['locale'] == locale
+    assert date in row['content_text']

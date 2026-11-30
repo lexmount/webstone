@@ -2225,3 +2225,30 @@ def test_collection_scope_can_cover_a_growing_primary_target_population(tmp_path
             queries.prepare(tmp_path / 'home', source)
     else:
         queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_source_locale_is_replayed_privately_for_both_units(tmp_path, monkeypatch, unit):
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['live_observation']['locale'] = 'en-US'
+    receipt['capture_policy']['locale'] = 'en-US'
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['locale'] == 'en-US'
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    queries.qualify_live(home, list(truth))
+    receipt['capture_policy']['locale'] = 'de-DE'
+    with pytest.raises(ValueError, match='locale differs'):
+        queries.qualify_live(home, list(truth))

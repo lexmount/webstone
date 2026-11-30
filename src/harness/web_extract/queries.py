@@ -353,6 +353,10 @@ def qualify_page(page, base):
             "live_observation", {}
         ).get("frame_selector"):
             raise ValueError("Bound navigation frame selection changed")
+        if observed.get("capture_policy", {}).get("locale") != page.get(
+            "live_observation", {}
+        ).get("locale"):
+            raise ValueError("Bound navigation locale changed")
         _navigation_response(page["url"], observed, raw=raw, rendered=rendered)
     elif page.get("live_observation", {}).get("frame_selector") is not None:
         raise ValueError("Frame sources require parent and child navigation evidence")
@@ -637,7 +641,7 @@ def _live_observation(page):
     if (
         not isinstance(rule, dict)
         or not {"selector", "minimum"} <= set(rule) <= {
-            "selector", "minimum", "headless", "frame_selector"
+            "selector", "minimum", "headless", "frame_selector", "locale"
         }
         or not isinstance(rule["selector"], str)
         or not rule["selector"].strip()
@@ -649,6 +653,10 @@ def _live_observation(page):
         )
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
+    if "locale" in rule:
+        from harness.web_fetch.browser_observations import capture_locale
+
+        capture_locale(rule["locale"])
     return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,
             **({"retain_initial_document": True} if page.get("same_navigation_source") else {})}
 
@@ -722,6 +730,12 @@ def qualify_live(home, case_ids, *, timeout=30):
                 != case["source_verification"]["browser_observation"].get("frame_selector")
             ):
                 raise ValueError("Live browser frame selection differs from the task scope")
+            if (
+                observed.get("status") == "success"
+                and observed.get("capture_policy", {}).get("locale")
+                != case["source_verification"]["browser_observation"].get("locale")
+            ):
+                raise ValueError("Live browser locale differs from the task scope")
             if (
                 observed.get("status") != "success"
                 or not observed.get("independent")

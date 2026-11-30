@@ -252,7 +252,11 @@ CSS syntax and must describe the initial content needed by the question. The
 optional `headless: false` selects a visible Chromium window for independent
 source checks; it requires a desktop display. The default is headless. This
 source-check setting is recorded in the observation and does not change any
-participant's request or browser configuration. The
+participant's request or browser configuration. An optional `locale`, such as
+`"en-US"`, fixes the reference browser's language and locale-dependent text
+formatting. The saved capture and live source checks must use that same locale.
+Request calendar components as integers when display formatting is irrelevant
+to the task. The
 shared Web Fetch observer captures the current rendered HTML once per page per
 source check; the query adapter verifies it against the current raw HTML and
 records both hashes. Install the `headless-eval` extra for these source checks;
