@@ -685,6 +685,12 @@ def qualify_live(home, case_ids, *, timeout=30):
         for pid, case in dynamic.items():
             observed = observations.get(pid, {})
             if (
+                observed.get("status") == "success"
+                and observed.get("capture_policy", {}).get("frame_selector")
+                != case["source_verification"]["browser_observation"].get("frame_selector")
+            ):
+                raise ValueError("Live browser frame selection differs from the task scope")
+            if (
                 observed.get("status") != "success"
                 or not observed.get("independent")
                 or observed.get("url") != case["url"]

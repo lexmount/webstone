@@ -2069,3 +2069,20 @@ def test_frame_source_cannot_be_hosted_as_an_unrelated_flat_snapshot(tmp_path):
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='Snapshot'):
         queries.prepare(tmp_path / 'home', source)
+
+
+def test_live_frame_check_rejects_a_different_sibling_even_with_identical_answers(
+    tmp_path, monkeypatch
+):
+    source, _, receipt = frame_navigation_catalog(tmp_path)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    receipt['capture_policy']['frame_selector'] = '#other'
+    receipt['frame_source']['selector'] = '#other'
+    receipt['initial_document']['url'] = 'https://source.example/other'
+    receipt['initial_document']['frame_id'] = 'other-frame'
+    receipt['initial_document']['rendered_frame_id'] = 'other-frame'
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **k: {'catalog': receipt})
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    with pytest.raises(ValueError, match='frame selection'):
+        queries.qualify_live(home, list(truth))
