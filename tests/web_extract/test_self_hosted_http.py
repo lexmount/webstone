@@ -30,6 +30,8 @@ def isolated_http_startup(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "harness.web_extract.self_hosted.ADMISSION_DIRECTORY", tmp_path / "admission")
     monkeypatch.setenv("EXTRACTION_MAX_WORKERS", "1")
+    monkeypatch.delenv("NODE_OPTIONS", raising=False)
+    monkeypatch.delenv("NODE_PATH", raising=False)
     with patch("harness.web_extract.self_hosted.prepare_environment",
                return_value=(SimpleNamespace(cleanup=lambda: None), None)):
         yield
