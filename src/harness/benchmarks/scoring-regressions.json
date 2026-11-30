@@ -87775,6 +87775,162 @@
         "answer_format": "markdown"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "source-reference-refresh-complete",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "A changed source body needs an independently frozen current reference;old text or a keyword-only substitute must not satisfy the new whole-body contract.",
+      "case": {
+        "id": "current-source",
+        "name": "Synthetic current source reference",
+        "url": "https://example.test/manual",
+        "category": "server_rendered_documentation",
+        "track": "web",
+        "ground_truth_main_content": "Orchid Compiler is distributed as a complete bundle. Linux packages contain the compiler and runtime libraries. Install the operating-system package before compiling the first program. On macOS, install the compiler and IDE together with the bundled installer. Separate compiler installation is unnecessary when that bundle is selected.",
+        "body_requirements": {
+          "version": 3,
+          "unit": "region_compact_hexagram_recall",
+          "minimum_coverage": 0.8,
+          "minimum_floor": 0.8,
+          "minimum_region_passes": 2,
+          "segmentation_method": "sentences",
+          "regions": [
+            {
+              "id": "body-region-1",
+              "text": "orchid compiler is distributed as a complete bundle linux packages contain the compiler and runtime libraries",
+              "source_text": "Orchid Compiler is distributed as a complete bundle.\n\nLinux packages contain the compiler and runtime libraries.",
+              "segmentation_method": "sentences"
+            },
+            {
+              "id": "body-region-2",
+              "text": "install the operating system package before compiling the first program on macos install the compiler and ide together with the bundled installer separate compiler installation is unnecessary when that bundle is selected",
+              "source_text": "Install the operating-system package before compiling the first program.\n\nOn macOS, install the compiler and IDE together with the bundled installer.\n\nSeparate compiler installation is unnecessary when that bundle is selected.",
+              "segmentation_method": "sentences"
+            }
+          ]
+        }
+      },
+      "artifact": "Orchid Compiler is distributed as a complete bundle. Linux packages contain the compiler and runtime libraries. Install the operating-system package before compiling the first program. On macOS, install the compiler and IDE together with the bundled installer. Separate compiler installation is unnecessary when that bundle is selected.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "source-reference-refresh-obsolete-body",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "A changed source body needs an independently frozen current reference;old text or a keyword-only substitute must not satisfy the new whole-body contract.",
+      "case": {
+        "id": "current-source",
+        "name": "Synthetic current source reference",
+        "url": "https://example.test/manual",
+        "category": "server_rendered_documentation",
+        "track": "web",
+        "ground_truth_main_content": "Orchid Compiler is distributed as a complete bundle. Linux packages contain the compiler and runtime libraries. Install the operating-system package before compiling the first program. On macOS, install the compiler and IDE together with the bundled installer. Separate compiler installation is unnecessary when that bundle is selected.",
+        "body_requirements": {
+          "version": 3,
+          "unit": "region_compact_hexagram_recall",
+          "minimum_coverage": 0.8,
+          "minimum_floor": 0.8,
+          "minimum_region_passes": 2,
+          "segmentation_method": "sentences",
+          "regions": [
+            {
+              "id": "body-region-1",
+              "text": "orchid compiler is distributed as a complete bundle linux packages contain the compiler and runtime libraries",
+              "source_text": "Orchid Compiler is distributed as a complete bundle.\n\nLinux packages contain the compiler and runtime libraries.",
+              "segmentation_method": "sentences"
+            },
+            {
+              "id": "body-region-2",
+              "text": "install the operating system package before compiling the first program on macos install the compiler and ide together with the bundled installer separate compiler installation is unnecessary when that bundle is selected",
+              "source_text": "Install the operating-system package before compiling the first program.\n\nOn macOS, install the compiler and IDE together with the bundled installer.\n\nSeparate compiler installation is unnecessary when that bundle is selected.",
+              "segmentation_method": "sentences"
+            }
+          ]
+        }
+      },
+      "artifact": "The legacy garden project has been retired. Its old deployment guide describes unrelated services and obsolete release channels.",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "source-note-wording-current",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "A removed editorial Note prefix must not invalidate the same complete installation fact,while a product heading without that fact still fails.",
+      "case": {
+        "id": "source-wording",
+        "name": "Synthetic source wording revision",
+        "url": "https://example.test/install",
+        "category": "synthetic",
+        "track": "web",
+        "required_facts": [
+          {
+            "id": "bundle-installation",
+            "alternatives": [
+              "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
+              "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler."
+            ]
+          }
+        ],
+        "fact_coverage_threshold": 1.0
+      },
+      "artifact": "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "source-note-wording-historical",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "A removed editorial Note prefix must not invalidate the same complete installation fact,while a product heading without that fact still fails.",
+      "case": {
+        "id": "source-wording",
+        "name": "Synthetic source wording revision",
+        "url": "https://example.test/install",
+        "category": "synthetic",
+        "track": "web",
+        "required_facts": [
+          {
+            "id": "bundle-installation",
+            "alternatives": [
+              "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
+              "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler."
+            ]
+          }
+        ],
+        "fact_coverage_threshold": 1.0
+      },
+      "artifact": "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "source-note-wording-missing-fact",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "A removed editorial Note prefix must not invalidate the same complete installation fact,while a product heading without that fact still fails.",
+      "case": {
+        "id": "source-wording",
+        "name": "Synthetic source wording revision",
+        "url": "https://example.test/install",
+        "category": "synthetic",
+        "track": "web",
+        "required_facts": [
+          {
+            "id": "bundle-installation",
+            "alternatives": [
+              "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
+              "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler."
+            ]
+          }
+        ],
+        "fact_coverage_threshold": 1.0
+      },
+      "artifact": "Sunflower IDE installation overview.",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
