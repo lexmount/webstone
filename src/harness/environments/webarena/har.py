@@ -530,15 +530,20 @@ class CdpHarRecorder:
         admitted = set(boundary)
         if not pending or not self._playwright_pages:
             return admitted
-        page = self._playwright_pages[0]
         deadline = time.monotonic() + self._DOCUMENT_DRAIN_TIMEOUT_MS / 1000
         while pending:
+            page = next((page for page in self._playwright_pages
+                         if not getattr(page, "is_closed", lambda: False)()), None)
+            if page is None:
+                break
             remaining_ms = max(0, int((deadline - time.monotonic()) * 1000))
             if remaining_ms == 0:
                 break
             try:
                 page.wait_for_timeout(min(50, remaining_ms))
             except Exception:
+                if getattr(page, "is_closed", lambda: False)():
+                    continue
                 break
             for key in self._playwright_request_order:
                 if self._playwright_requests[key].get("__redirected_from") in eligible:

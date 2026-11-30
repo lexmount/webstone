@@ -1628,8 +1628,11 @@ def test_body_fallback_callbacks_do_not_mutate_frozen_lifecycle_snapshot(tmp_pat
     assert second["_capture"]["state"] == "incomplete"
 
 
+@pytest.mark.parametrize("closed_stage", ["before", "during"])
 @pytest.mark.parametrize("outcome", ["finished", "failed", "timeout"])
-def test_playwright_finalization_waits_for_observed_document_only(tmp_path, monkeypatch, outcome):
+def test_playwright_finalization_waits_for_observed_document_only(
+    tmp_path, monkeypatch, outcome, closed_stage
+):
     class Request:
         method = "POST"
         url = "http://example.test/save"
@@ -1690,8 +1693,20 @@ def test_playwright_finalization_waits_for_observed_document_only(tmp_path, monk
 
     page = Page()
 
+    class ClosingPage(Page):
+        closed = closed_stage == "before"
+
+        def is_closed(self):
+            return self.closed
+
+        def wait_for_timeout(self, milliseconds):
+            self.closed = True
+            raise RuntimeError("Page closed")
+
+    closed_page = ClosingPage()
+
     class Context:
-        pages = [page]
+        pages = [closed_page, page]
 
         def on(self, *args):
             pass
