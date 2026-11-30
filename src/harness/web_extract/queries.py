@@ -852,14 +852,28 @@ def qualify_live(home, case_ids, *, timeout=30):
             return [str(error)]
         return []
 
-    rows = records.qualify_live(
-        home,
-        case_ids,
-        timeout=timeout,
-        source_check=support,
-        captured_source_check=captured_support,
-        source_responses=source_responses,
-    )
+    try:
+        rows = records.qualify_live(
+            home,
+            case_ids,
+            timeout=timeout,
+            source_check=support,
+            captured_source_check=captured_support,
+            source_responses=source_responses,
+        )
+    except records.LiveSourceAccessError as error:
+        reference = selected.get(error.case_id)
+        pid = reference['task']['page_id'] if reference else error.case_id
+        if pid not in unavailable or pid not in observations:
+            raise
+        detail = {
+            key: value for key, value in observations[pid].items()
+            if key not in {'outer_html', 'initial_document', 'frame_source', 'content_text'}
+        }
+        raise records.LiveSourceAccessError(
+            error.case_id,
+            [*error.source_attempts, {'current_browser_observation': detail}],
+        ) from error
     for row in rows:
         pid = selected[row["case_id"]]["task"]["page_id"]
         if pid in dynamic:

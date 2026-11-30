@@ -1975,6 +1975,51 @@ def test_navigation_access_failure_uses_only_a_valid_explicit_captured_policy(
             queries.qualify_live(home, list(truth))
 
 
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('captured_fallback', [False, True])
+def test_navigation_access_failures_retain_browser_diagnostics(
+    tmp_path, monkeypatch, unit, captured_fallback
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    if captured_fallback:
+        value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+        observed = datetime.now(UTC).isoformat()
+        value['pages'][0]['source']['observed_at'] = receipt['checked_at'] = observed
+        pipeline.save_json(tmp_path / 'navigation.json', receipt)
+        value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    observation = {
+        'status': 'failure', 'independent': True,
+        'url': value['pages'][0]['url'], 'attempt_count': 1,
+        'attempt_errors': [{'attempt': 1, 'type': 'Error',
+                            'message': 'Page.goto: Download is starting'}],
+        'completion': {'satisfied': False, 'timeout_ms': 30000},
+    }
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **kw: {'catalog': observation})
+    monkeypatch.setattr(http_client, 'request', lambda *a, **kw: pytest.fail(
+        'A failed browser navigation cannot trigger an unrelated replacement request'))
+    if captured_fallback:
+        rows = queries.qualify_live(home, list(truth))
+        diagnostics = [row['current_browser_observation'] for row in rows]
+        assert all(row['source_state'] == 'access_unavailable' for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError) as caught:
+            queries.qualify_live(home, list(truth))
+        assert caught.value.validity == 'unresolved'
+        diagnostics = [caught.value.source_attempts[-1]['current_browser_observation']]
+    assert all(detail['attempt_errors'] == observation['attempt_errors'] for detail in diagnostics)
+    assert all(detail['completion'] == observation['completion'] for detail in diagnostics)
+
+
 def frame_navigation_catalog(tmp_path):
     import base64
     import copy
