@@ -91942,14 +91942,22 @@
       {
         "id": "native-view-accepts-equivalent-decoder-builds",
         "mutation": "equivalent_decoder",
-        "formats": ["png", "webm", "mp4"],
+        "formats": [
+          "png",
+          "webm",
+          "mp4"
+        ],
         "expected": true,
         "root_cause": "A platform-specific decoder binary hash rejected identical metadata views from equivalent builds. Bind the projection contract and decoded view instead."
       },
       {
         "id": "native-view-rejects-changed-decoder-metadata",
         "mutation": "changed_decoder_metadata",
-        "formats": ["png", "webm", "mp4"],
+        "formats": [
+          "png",
+          "webm",
+          "mp4"
+        ],
         "expected": false,
         "root_cause": "Decoder portability must retain the pinned view check. A decoder that changes requested dimensions must fail source qualification even when original file bytes are unchanged."
       }
@@ -92176,6 +92184,206 @@
         "mutation": "flattened",
         "expected": false,
         "root_cause": "Pre-rendered answer rows do not demonstrate JavaScript acquisition."
+      }
+    ],
+    "literal-field-text": [
+      {
+        "id": "literal-copy-preserves-qualifier-and-case",
+        "query": {
+          "id": "literal-fields",
+          "query": "Copy the complete area phrase,including its approximation marker and unit,and copy the displayed category label with its original capitalization.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "area": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "area",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "area": "Approximately 10 m²",
+            "category": "Shared-state"
+          }
+        },
+        "prediction": {
+          "area": "Approximately 10 m²",
+          "category": "Shared-state"
+        },
+        "expected": true,
+        "root_cause": "Exact source-copy fields must retain requested qualifiers,units and capitalization. A reference omitting a source qualifier changes the fact being tested."
+      },
+      {
+        "id": "literal-copy-rejects-omitted-approximation",
+        "query": {
+          "id": "literal-fields",
+          "query": "Copy the complete area phrase,including its approximation marker and unit,and copy the displayed category label with its original capitalization.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "area": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "area",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "area": "Approximately 10 m²",
+            "category": "Shared-state"
+          }
+        },
+        "prediction": {
+          "area": "10 m²",
+          "category": "Shared-state"
+        },
+        "expected": false,
+        "root_cause": "Exact source-copy fields must retain requested qualifiers,units and capitalization. A reference omitting a source qualifier changes the fact being tested."
+      },
+      {
+        "id": "literal-copy-rejects-omitted-unit",
+        "query": {
+          "id": "literal-fields",
+          "query": "Copy the complete area phrase,including its approximation marker and unit,and copy the displayed category label with its original capitalization.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "area": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "area",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "area": "Approximately 10 m²",
+            "category": "Shared-state"
+          }
+        },
+        "prediction": {
+          "area": "Approximately 10",
+          "category": "Shared-state"
+        },
+        "expected": false,
+        "root_cause": "Exact source-copy fields must retain requested qualifiers,units and capitalization. A reference omitting a source qualifier changes the fact being tested."
+      },
+      {
+        "id": "literal-copy-rejects-lowercased-label",
+        "query": {
+          "id": "literal-fields",
+          "query": "Copy the complete area phrase,including its approximation marker and unit,and copy the displayed category label with its original capitalization.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "area": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "area",
+              "category"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "area": "Approximately 10 m²",
+            "category": "Shared-state"
+          }
+        },
+        "prediction": {
+          "area": "Approximately 10 m²",
+          "category": "shared-state"
+        },
+        "expected": false,
+        "root_cause": "Exact source-copy fields must retain requested qualifiers,units and capitalization. A reference omitting a source qualifier changes the fact being tested."
+      },
+      {
+        "id": "literal-field-association-correct",
+        "query": {
+          "id": "field-association",
+          "query": "Copy the Status and Location values into their corresponding JSON fields.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "location"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "status": "Paused",
+            "location": "North"
+          }
+        },
+        "prediction": {
+          "status": "Paused",
+          "location": "North"
+        },
+        "expected": true,
+        "root_cause": "Two real source strings with valid JSON types still fail when assigned to the wrong fields. Derive source values before comparing a proposed reference."
+      },
+      {
+        "id": "literal-field-association-swapped",
+        "query": {
+          "id": "field-association",
+          "query": "Copy the Status and Location values into their corresponding JSON fields.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string"
+              },
+              "location": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "location"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "status": "Paused",
+            "location": "North"
+          }
+        },
+        "prediction": {
+          "status": "North",
+          "location": "Paused"
+        },
+        "expected": false,
+        "root_cause": "Two real source strings with valid JSON types still fail when assigned to the wrong fields. Derive source values before comparing a proposed reference."
       }
     ]
   }
