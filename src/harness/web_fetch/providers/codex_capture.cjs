@@ -100,6 +100,7 @@ const activeRequests = new Map();
 let stopping = false;
 let quarantined = false;
 let shutdownPromise;
+let nativeSaves = Promise.resolve();
 function cleanupActiveOwner(owner) {
     const active = activeOwners.get(owner);
     active.cleanup ??= (async () => {
@@ -113,7 +114,14 @@ function cleanupActiveOwner(owner) {
     return active.cleanup;
 }
 function shutdown(code) {
+    if (native && code !== 0) {
+        stopping = true;
+        for (const controller of activeRequests.keys()) controller.abort();
+    }
     shutdownPromise ??= (async () => {
+        // EOF after submitting native responses is a graceful drain. Signals
+        // still cancel an in-flight save and wait for its failed receipt.
+        if (native && code === 0) await nativeSaves;
         stopping = true;
         const owners = [...activeOwners.entries()];
         for (const [, active] of owners) {
@@ -122,16 +130,14 @@ function shutdown(code) {
         }
         const requests = [...activeRequests.entries()];
         for (const [controller] of requests) controller.abort();
-        const cleanup = Promise.all([
+        // finishOwner bounds descendant cleanup itself. Artifact persistence
+        // and receipt finalization must finish before transport exit.
+        const results = await Promise.all([
             ...owners.map(([owner]) => cleanupActiveOwner(owner)),
             ...owners.map(([, active]) => active.finished.then(() => true)),
             ...requests.map(([, done]) => done.then(() => true)),
+            nativeSaves.then(() => true),
         ]);
-        let timer;
-        const results = await Promise.race([cleanup, new Promise(resolve => {
-            timer = setTimeout(() => resolve([false]), 5000);
-        })]);
-        clearTimeout(timer);
         process.stdout.write('', () => process.exit(results.every(Boolean) ? code : 1));
     })();
     return shutdownPromise;
@@ -232,7 +238,11 @@ async function extractWithCli(id, active = contract, work = folder) {
     const finished = new Promise(resolve => { finishInvocation = resolve; });
     try {
         if (!event('tool_called')) throw new Error('Capture journal unavailable');
-        fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true });
+        try { fs.writeFileSync(path.join(folder, 'called'), '', { flag: 'wx', flush: true }); }
+        catch (error) {
+            if (error.code !== 'EEXIST') quarantined = true;
+            throw error;
+        }
         const isMoli = contract.mode === 'moli-cli';
         const runtime = contract.cleanup_runtime;
         if (!runtime || runtime.platform !== process.platform || runtime.identity_signals !== true
@@ -252,9 +262,9 @@ async function extractWithCli(id, active = contract, work = folder) {
             throw new Error('Executable changed');
         }
         temporary = contract.answer + '.partial';
-        stdout = fs.openSync(temporary, 'wx');
+        stdout = await persist(() => fs.openSync(temporary, 'wx'));
         const rawStderr = contract.stderr + '.raw';
-        stderr = fs.openSync(rawStderr, 'wx', 0o600);
+        stderr = await persist(() => fs.openSync(rawStderr, 'wx', 0o600));
         const started = performance.now();
         if (!event('client_launch')) throw new Error('Capture journal unavailable');
         // Retain ownership before launching so forced-termination cleanup can
@@ -397,35 +407,58 @@ let savedCount = 0;
 const seenLines = new Set();
 
 function saveNative(id, response) {
+    const result = nativeSaves.then(() => persistNative(id, response));
+    nativeSaves = result.catch(() => {});
+    return result;
+}
+
+async function persistNative(id, response) {
+    if (quarantined) return protocolError(id, -32000, 'Capture transport unavailable');
+    if (stopping || Date.now() >= contract.deadline) return receipt(id, false);
     if (typeof response !== 'string' || (savedCount && contract.mode === 'single')) {
         return receipt(id, false);
     }
     const data = JSON.parse(response);
-    fs.writeFileSync(path.join(folder, `open-${savedCount + 1}.json`), response, { flag: 'wx', flush: true });
-    savedCount += 1;
-    if (contract.mode === 'single') return receipt(id, true);
+    const controller = new AbortController();
+    let finish;
+    activeRequests.set(controller, new Promise(resolve => { finish = resolve; }));
+    try {
+        let descriptor;
+        try {
+            descriptor = await fs.promises.open(path.join(folder, `open-${savedCount + 1}.json`), 'wx');
+            try { await descriptor.writeFile(response); await descriptor.sync(); }
+            finally { await descriptor.close(); }
+        } catch (error) { quarantined = true; throw error; }
+        savedCount += 1;
+        if (stopping || controller.signal.aborted || Date.now() >= contract.deadline) return receipt(id, false);
+        if (contract.mode === 'single') return receipt(id, true);
 
-    // The native text response starts with one tool-generated header. Lines
-    // from the page are numbered, so only use the unnumbered header for refs.
-    const body = typeof data === 'string' ? data : '';
-    const index = body.search(/^L\d+(?:@P\d+(?:-\d+)?)?:/m);
-    const header = index < 0 ? body : body.slice(0, index);
-    const ref = header.match(/^cite(turn\d+view\d+) .*?; Source: open\(/m)?.[1];
-    const total = header.match(/; Total lines: (\d+)/)?.[1];
-    const numbers = [...body.matchAll(/^L(\d+)(?:@P\d+(?:-\d+)?)?:/gm)]
-        .map(match => Number(match[1]));
-    const previous = seenLines.size;
-    for (const number of numbers) seenLines.add(number);
-    const result = {
-        status: 'saved',
-        ref_id: ref || null,
-        total_lines: total === undefined ? null : Number(total),
-        first_line: numbers[0] ?? null,
-        last_line: numbers.at(-1) ?? null,
-        new_lines: seenLines.size - previous,
-        error: /^(?:Error:\s*)?(?:Failed to fetch(?:\s+https?:\/\/\S+(?::\s.*)?)?\s*$|Internal Error(?:\s*\(\))?\s*$)/m.test(header),
-    };
-    return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
+        // The native text response starts with one tool-generated header. Lines
+        // from the page are numbered, so only use the unnumbered header for refs.
+        const body = typeof data === 'string' ? data : '';
+        const index = body.search(/^L\d+(?:@P\d+(?:-\d+)?)?:/m);
+        const header = index < 0 ? body : body.slice(0, index);
+        const ref = header.match(/^cite(turn\d+view\d+) .*?; Source: open\(/m)?.[1];
+        const total = header.match(/; Total lines: (\d+)/)?.[1];
+        const numbers = [...body.matchAll(/^L(\d+)(?:@P\d+(?:-\d+)?)?:/gm)]
+            .map(match => Number(match[1]));
+        const previous = seenLines.size;
+        for (const number of numbers) seenLines.add(number);
+        const result = {
+            status: 'saved',
+            ref_id: ref || null,
+            total_lines: total === undefined ? null : Number(total),
+            first_line: numbers[0] ?? null,
+            last_line: numbers.at(-1) ?? null,
+            new_lines: seenLines.size - previous,
+            error: /^(?:Error:\s*)?(?:Failed to fetch(?:\s+https?:\/\/\S+(?::\s.*)?)?\s*$|Internal Error(?:\s*\(\))?\s*$)/m.test(header),
+        };
+        if (stopping || controller.signal.aborted || Date.now() >= contract.deadline) return receipt(id, false);
+        return reply(id, { content: [{ type: 'text', text: JSON.stringify(result) }] });
+    } finally {
+        activeRequests.delete(controller);
+        finish();
+    }
 }
 
 async function handle({ method, id, params }, active = contract, work = folder) {
@@ -478,7 +511,7 @@ async function handle({ method, id, params }, active = contract, work = folder) 
                 return receipt(id, false);
             }
             try {
-                return saveNative(id, params.arguments?.response);
+                return await saveNative(id, params.arguments?.response);
             } catch {
                 return receipt(id, false);
             }

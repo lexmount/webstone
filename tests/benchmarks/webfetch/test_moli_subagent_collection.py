@@ -801,7 +801,7 @@ cp.spawn=(...args)=>{
         transport.communicate(timeout=5)
 
 
-@pytest.mark.parametrize('phase', ['stdout', 'stderr'])
+@pytest.mark.parametrize('phase', ['stdout', 'stderr', 'slow_stderr'])
 def test_signal_is_serviced_while_a_cli_artifact_read_is_pending(tmp_path, phase):
     import os
     import signal
@@ -813,7 +813,7 @@ def test_signal_is_serviced_while_a_cli_artifact_read_is_pending(tmp_path, phase
     binary.chmod(0o700)
     target = tmp_path/('answer.md.partial' if phase == 'stdout' else 'debug.log.raw')
     preload = tmp_path/'slow-read-control.cjs'
-    preload.write_text('const target='+json.dumps(str(target))+';\n'+r'''
+    preload.write_text('const target='+json.dumps(str(target))+';const delay='+str(6000 if phase == 'slow_stderr' else 1500)+';\n'+r'''
 const fs=require('node:fs'),open=fs.promises.open,openSync=fs.openSync,readSync=fs.readSync;
 let held=false;const descriptors=new Set();
 const started=()=>fs.writeFileSync(__dirname+'/read-started','started');
@@ -834,7 +834,7 @@ fs.promises.open=async(file,...args)=>{
  if(String(file)===target){
   const read=handle.read.bind(handle);
   handle.read=async(...values)=>{
-   if(!held){held=true;started();await new Promise(resolve=>setTimeout(resolve,1500));finished();}
+   if(!held){held=true;started();await new Promise(resolve=>setTimeout(resolve,delay));finished();}
    return read(...values);
   };
  }
@@ -860,7 +860,7 @@ fs.promises.open=async(file,...args)=>{
             assert time.monotonic() < deadline
             time.sleep(.01)
         assert not (tmp_path/'read-finished').exists(), 'Artifact scanning blocked the signal handler'
-        stdout, stderr = transport.communicate(timeout=6)
+        stdout, stderr = transport.communicate(timeout=9)
         assert json.loads(stdout)['status'] == 'failed' and not stderr and not answer.exists()
         terminal = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()]
         assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
@@ -1348,7 +1348,7 @@ def test_dispatch_tool_uses_the_same_explicit_frozen_input_profile(tmp_path, mon
     assert contract['cases'] == 2 and contract['dataset'] == 'inputs/dataset.json'
 
 
-@pytest.mark.parametrize('fault', [None, 'fsync', 'rename', 'close'])
+@pytest.mark.parametrize('fault', [None, 'fsync', 'rename', 'close', 'called', 'open_stdout', 'open_stderr'])
 def test_public_dispatch_persists_receipts_and_quarantines_disk_failures(tmp_path, monkeypatch, capsys, fault):
     import select
     from harness.web_fetch import lexmount_collection as collector
@@ -1381,11 +1381,17 @@ process.stderr.write('Authorization: Bearer synthetic-secret\n');
     env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
     preload = tmp_path/'disk-fault.cjs'
     preload.write_text('const fault='+json.dumps(fault)+';\n'+r'''
-const fs=require('node:fs'),open=fs.openSync,sync=fs.fsync,rename=fs.renameSync,close=fs.closeSync;
+const fs=require('node:fs'),open=fs.openSync,sync=fs.fsync,rename=fs.renameSync,close=fs.closeSync,write=fs.writeFileSync;
 let answerFd,failed=false;
 const failure=()=>Object.assign(Error('Synthetic persistence failure'),{code:'EIO'});
 fs.openSync=(file,...args)=>{
+ if(!failed&&((fault==='open_stdout'&&String(file).endsWith('/answer.md.partial'))||
+   (fault==='open_stderr'&&String(file).endsWith('/cli.stderr.log.raw')))){failed=true;throw failure();}
  const fd=open(file,...args);if(String(file).endsWith('/answer.md.partial'))answerFd=fd;return fd;
+};
+fs.writeFileSync=(file,...args)=>{
+ if(fault==='called'&&String(file).endsWith('/called')&&!failed){failed=true;throw failure();}
+ return write(file,...args);
 };
 fs.fsync=(fd,callback)=>{
  if(fault==='fsync'&&fd===answerFd&&!failed){failed=true;return callback(failure());}
@@ -1421,7 +1427,11 @@ fs.closeSync=fd=>{
                     assert 'synthetic-secret' not in diagnostic.read_text(encoding='utf-8')
         remaining, stderr = transport.communicate(timeout=8)
         assert transport.returncode == 0 and not remaining and not stderr
-        assert (run/'private_artifacts/bin/invocations').read_text(encoding='utf-8') == 'called\n'*(1 if fault else 2)
+        invocations = run/'private_artifacts/bin/invocations'
+        if fault in ('called', 'open_stdout', 'open_stderr'):
+            assert not invocations.exists()
+        else:
+            assert invocations.read_text(encoding='utf-8') == 'called\n'*(1 if fault else 2)
     finally:
         if transport.poll() is None:
             transport.kill(); transport.communicate(timeout=5)
@@ -1586,6 +1596,91 @@ def test_visible_child_commentary_is_not_a_clean_receipt():
     assert 'unexpected_final_message' in receipt_protocol_issues(projected,'script')
 
 
+@pytest.mark.parametrize('receipt_at', [0, 1])
+def test_receipt_script_retains_output_before_empty_completion(receipt_at):
+    from harness.web_fetch.lexmount_collection import receipt_caller_script
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    receipt = json.dumps({'status':'saved','path':'answer.md'})+'\n'
+    responses = [dict(session_id=1, output=receipt if receipt_at == 0 else ''),
+                 dict(session_id=1, output=receipt if receipt_at == 1 else ''),dict(output='')]
+    script = receipt_caller_script('synthetic command')
+    program = '''const responses=JSON.parse(process.argv[1]),script=process.argv[2];
+const outputs=[];const tools={exec_command:async()=>responses.shift(),write_stdin:async()=>responses.shift()};
+const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
+new AsyncFunction('tools','text',script)(tools,value=>outputs.push(value)).then(()=>{
+ if(responses.length)throw Error('Missing completion poll');
+ process.stdout.write(JSON.stringify(outputs));
+});'''
+    result = subprocess.run([node,'-e',program,json.dumps(responses),script],
+        capture_output=True,text=True,check=True,timeout=5)
+    assert json.loads(result.stdout) == [receipt] and not result.stderr
+
+
+@pytest.mark.parametrize('mode', ['single', 'same-page'])
+@pytest.mark.parametrize('outcome', ['late', 'cancel', 'cancel_after_eof', 'invalid_json'])
+def test_native_save_deadlines_cancellation_and_input_errors(tmp_path, mode, outcome):
+    import os
+    import select
+    import signal
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode=mode,
+        deadline=int((time.time()+10)*1000))), encoding='utf-8')
+    preload = tmp_path/'native-write-control.cjs'
+    preload.write_text('const outcome='+json.dumps(outcome)+';\n'+r'''
+const fs=require('node:fs'),open=fs.promises.open,now=Date.now;
+fs.promises.open=async(...args)=>{
+ const handle=await open(...args),write=handle.writeFile.bind(handle);
+ handle.writeFile=async(...values)=>{
+  fs.writeFileSync(__dirname+'/write-started','started');
+  await new Promise(resolve=>setTimeout(resolve,300));
+  await write(...values);
+  if(outcome==='late')Date.now=()=>now()+60000;
+ };
+ return handle;
+};
+''', encoding='utf-8')
+    transport = subprocess.Popen([node,'--require',str(preload),str(BRIDGE),str(tmp_path)],
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+    content = json.dumps('L0: saved text')
+    def request(index, response):
+        transport.stdin.write((json.dumps(dict(jsonrpc='2.0',id=index,method='tools/call',
+            params=dict(name='save',arguments=dict(response=response))))+'\n').encode())
+        transport.stdin.flush()
+    def reply():
+        assert select.select([transport.stdout],[],[],5)[0], 'Missing native save receipt'
+        return json.loads(transport.stdout.readline())['result']['content'][0]['text']
+    try:
+        if outcome == 'invalid_json':
+            request(1, '{')
+            assert reply() == 'failed'
+        request(2, content)
+        if outcome in ('cancel', 'cancel_after_eof'):
+            deadline = time.monotonic()+5
+            while not (tmp_path/'write-started').exists():
+                assert time.monotonic()<deadline
+                time.sleep(.01)
+            if outcome == 'cancel_after_eof':
+                transport.stdin.close()
+                transport.stdin = None
+            os.kill(transport.pid,signal.SIGTERM)
+        result = reply()
+        if outcome != 'invalid_json':
+            assert result == 'failed'
+        else:
+            assert (result if mode == 'single' else json.loads(result)['status']) == 'saved'
+        remaining, stderr = transport.communicate(timeout=5)
+        assert not remaining and not stderr
+        assert (tmp_path/'open-1.json').read_text(encoding='utf-8') == content
+        assert not (tmp_path/'open-2.json').exists()
+    finally:
+        if transport.poll() is None:
+            transport.kill(); transport.communicate(timeout=5)
+
+
 @pytest.mark.parametrize('mode', ['single', 'same-page'])
 @pytest.mark.parametrize('fail', [False, True])
 def test_native_capture_flushes_before_acknowledging_or_advancing(tmp_path, mode, fail):
@@ -1596,11 +1691,15 @@ def test_native_capture_flushes_before_acknowledging_or_advancing(tmp_path, mode
         deadline=int((time.time()+10)*1000))), encoding='utf-8')
     preload = tmp_path/'flush-control.cjs'
     preload.write_text('const fail='+json.dumps(fail)+';\n'+r'''
-const fs=require('node:fs'),fsync=fs.fsyncSync;
-fs.fsyncSync=fd=>{
- fs.writeFileSync(__dirname+'/flushed','called');
- if(fail)throw Object.assign(Error('Synthetic flush failure'),{code:'EIO'});
- return fsync(fd);
+const fs=require('node:fs'),open=fs.promises.open;
+fs.promises.open=async(...args)=>{
+ const descriptor=await open(...args),sync=descriptor.sync.bind(descriptor);
+ descriptor.sync=async()=>{
+  fs.writeFileSync(__dirname+'/flushed','called');
+  if(fail)throw Object.assign(Error('Synthetic flush failure'),{code:'EIO'});
+  return sync();
+ };
+ return descriptor;
 };
 ''', encoding='utf-8')
     content = json.dumps('L0: retained native text')
@@ -1608,13 +1707,15 @@ fs.fsyncSync=fd=>{
         params={'name':'save', 'arguments':{'response':content}}) for i in (1, 2)]
     result = subprocess.run([node, '--require', str(preload), str(BRIDGE), str(tmp_path)],
         input='\n'.join(map(json.dumps, requests))+'\n', capture_output=True, text=True, check=True, timeout=5)
-    texts = [json.loads(line)['result']['content'][0]['text'] for line in result.stdout.splitlines()]
+    messages = [json.loads(line) for line in result.stdout.splitlines()]
+    texts = [message.get('result',{}).get('content',[{'text':'failed'}])[0]['text'] for message in messages]
     replies = [dict(status=text) if text in ('saved', 'failed') else json.loads(text) for text in texts]
     assert not result.stderr and (tmp_path/'flushed').read_text(encoding='utf-8') == 'called'
     assert (tmp_path/'open-1.json').read_text(encoding='utf-8') == content
     if fail:
-        # A failed flush retains its evidence and does not consume the next index.
+        # A failed flush retains its evidence and quarantines later saves.
         assert [reply['status'] for reply in replies] == ['failed', 'failed']
+        assert messages[1]['error']['code'] == -32000
         assert not (tmp_path/'open-2.json').exists()
     else:
         assert replies[0]['status'] == 'saved'

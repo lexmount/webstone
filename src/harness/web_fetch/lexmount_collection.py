@@ -40,9 +40,9 @@ def receipt_caller_script(command):
             'let r = await tools.exec_command({cmd:' + json.dumps(command) +
             ',sandbox_permissions:"require_escalated",'
             'justification:"Fetch the assigned URL once and save its response for this authorized benchmark",'
-            'yield_time_ms:30000,max_output_tokens:100});\n'
+            'yield_time_ms:30000,max_output_tokens:100});\nlet output = r.output || "";\n'
             'while (r.session_id) { r = await tools.write_stdin({session_id:r.session_id,'
-            'yield_time_ms:30000,max_output_tokens:100}); }\ntext(r.output);')
+            'yield_time_ms:30000,max_output_tokens:100}); output += r.output || ""; }\ntext(output);')
 
 
 def _receipt_value(terminal):
