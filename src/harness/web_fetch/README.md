@@ -1950,12 +1950,45 @@ and scores. To recompute scores from saved evidence, run
 
 Use `uv run --frozen python -m harness.web_fetch.lexmount_collection` with
 `moli-init`, `moli-reserve`, `moli-sync`, and `moli-admit` for credential-free
-local Moli. It uses the existing frozen 530-case export in the data home.
-Initialize a new external
-`moli-local-530-*` run with `--binary` and `--binary-sha256`. Reserve two
-outside-cohort URLs with `--url` for fresh-subagent preflight, synchronize their
-terminal usage, and admit the measured execution plan before reserving formal
-cases. `--wall-time-budget-seconds` explicitly selects the execution budget.
+local Moli. Initialize a new run under `WEBSTONE_DATA_HOME/experiments/` with
+`--profile /absolute/collection-profile.json`, `--binary` and `--binary-sha256`.
+The same profile selects inputs for `cli-init`, `api-init` and `setup-tool`;
+no historical experiment directory or cohort size is assumed.
+
+```json
+{
+  "schema": "webfetch_subagent_collection/1",
+  "dataset": "prepared/dataset.json",
+  "dataset_sha256": "<SHA-256 of the selected dataset bytes>",
+  "execution_policy": {
+    "purpose": "quality",
+    "max_in_flight": 2,
+    "resources": {"local_host": {"capacity": 2}}
+  },
+  "timeout_seconds": 300,
+  "wall_time_budget_seconds": 14400,
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium"
+}
+```
+
+Dataset paths resolve relative to the external profile. Use an already prepared
+Web Fetch dataset with full-content annotations and its verified reference inputs.
+Initialization uses the shared input resolver and reference materializer to freeze
+the selected dataset and reference trees under the run's `inputs/`, together with
+`profile.json` and hash bindings. Task count and versions come from those inputs.
+Later reservation, admission and offline scoring use only the run's frozen copy;
+changing or deleting the selection source cannot alter the run. A changed frozen
+dataset, reference or profile is rejected before another reservation or score.
+Frozen inputs resolve relative to the run, including after it moves to another
+data home; they do not require the selection source.
+
+Reserve outside-cohort URLs with `--url` for fresh-subagent preflight: one sample
+per frozen worker slot. Synchronize their terminal usage, then admit the measured
+execution plan before reserving formal cases. The profile freezes concurrency,
+resources, caller, capture deadline (at most 300 seconds) and wall-time budget.
+An exclusive resource or serial run requires its reason under the shared execution
+contract. An optional `--wall-time-budget-seconds` must agree with the frozen value.
 The parent dispatches the returned prompts with `fork_turns="none"`; the collector
 does not create agents. Each assigned capture command executes exactly one
 `moli fetch --dump markdown --log-level debug URL`, preserving native readiness

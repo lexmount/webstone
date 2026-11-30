@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shlex
@@ -14,13 +15,13 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
-from harness.benchmark_execution import assess_execution
+from harness.benchmark_execution import ExecutionPolicy, assess_execution
 from harness.data_home import data_home as configured_home
 from harness.process_ownership import cleanup_runtime
 from harness.record_io import file_sha256, json_bytes, load_jsonl, read_json
 from harness.reporting.publication import atomic_write
 from harness.runtime_env import ROOT, repository_env
-from harness.web_fetch.config import load_dataset
+from harness.web_fetch.config import add_run_arguments, load_dataset
 from harness.web_fetch.providers.codex import (
     _BRIDGE,
     LEXMOUNT_CLI_PROMPT,
@@ -28,10 +29,6 @@ from harness.web_fetch.providers.codex import (
 )
 from lexbench_webfetch.scoring import load_list_reference
 
-_REVISION = "e4e036818c48a813f9a40f6e8f350c55e8132c59"
-_DEFINITION_SHA = "6ae76832f1594e410ab36371c7841a5bd6b4fa65dab39bd6496a8f07c5b22b85"
-_DATASET_SHA = "9026e89de17d87e3cb2f374618c5df79195cf55e555dab29910a920a6d1d2de9"
-_CLI_SHA = "11981bab56ff55141aa868e4cd059ea09bc80a6db5707b647a32c21cfe5182ca"
 _ENDPOINT = "https://api.lexmount.com"
 _METHOD = "codex-lexmount-official-cli"
 _RUN_BINDING = ROOT / "runs/.lexmount-active-run.json"
@@ -203,23 +200,22 @@ def subagent_tool_main(argv):
     parser.add_argument("--url")
     parser.add_argument("--case-id")
     parser.add_argument("--preflight", type=Path)
+    add_run_arguments(parser, 'profile')
     args = parser.parse_args(argv)
     data_home = configured_home()
     root = args.run.resolve()
-    if root.parent != data_home / "experiments" or not root.name.startswith("lexmount-api-530-"):
+    if root.parent != data_home / "experiments":
         parser.error("Use a new Lexmount experiment under the configured data home")
     os.umask(0o077)
     if args.operation == "setup-tool":
-        if args.webfetch_cli is None:
-            parser.error("--webfetch-cli is required")
+        if args.webfetch_cli is None or args.profile is None:
+            parser.error("--webfetch-cli and --profile are required")
         executable = args.webfetch_cli.resolve()
-        if file_sha256(executable) != _CLI_SHA:
-            raise ValueError("The official CLI binary changed")
-        _inputs(data_home)
+        binary_sha256 = file_sha256(executable)
         credentials = repository_env()
         if not all(credentials.get(k) for k in ("LEXMOUNT_API_KEY", "LEXMOUNT_PROJECT_ID")):
             raise ValueError("Missing repository credentials")
-        root.mkdir(exist_ok=False)
+        inputs = _freeze_inputs(root, args.profile)
         (root / "dispatch").mkdir()
         binary = root / "private_artifacts/bin/webfetch-cli"
         binary.parent.mkdir(parents=True)
@@ -228,8 +224,8 @@ def subagent_tool_main(argv):
         atomic_write(root / "contract.json", json_bytes({
             "mode": "lexmount-dispatch", "executable": str(executable), "endpoint": _ENDPOINT,
             "cleanup_runtime": cleanup_runtime(),
-            "cli_sha256": _CLI_SHA, "bridge_sha256": file_sha256(_BRIDGE),
-            "dataset_sha256": _DATASET_SHA, "dataset_revision": _REVISION,
+            **inputs,
+            "cli_sha256": binary_sha256, "bridge_sha256": file_sha256(_BRIDGE),
             "content_scope": "full", "score_scope": "full", "retries": 0,
             "formal_collection_admitted": False,
             "prompt": LEXMOUNT_CLI_PROMPT,
@@ -239,6 +235,7 @@ def subagent_tool_main(argv):
                           "args": [str(_BRIDGE), "--bound-dispatch", str(ROOT / ".env")]}))
         return
     contract = read_json(root / "contract.json")
+    dataset = _run_dataset(root, contract)
     if (contract["mode"] != "lexmount-dispatch"
             or contract["bridge_sha256"] != file_sha256(_BRIDGE)
             or contract["cli_sha256"] != file_sha256(Path(contract["executable"]))):
@@ -250,16 +247,16 @@ def subagent_tool_main(argv):
         if receipt["bridge_sha256"] != file_sha256(_BRIDGE):
             raise ValueError("The preflight bridge identity changed")
         normal = [r for r in receipt["results"] if not r["artificial_wait_control"]]
-        if not receipt["active_agent_interruption_verified"] or len(normal) != 2 or not all(
+        if not receipt["active_agent_interruption_verified"] or len(normal) != contract['preflight_calls'] or not all(
             r["source"] == "subagent" and r["tool_calls"] == r["cli_invocations"] == 1
             and r["terminal_usage"] is not None for r in normal
         ):
             raise ValueError("Fresh-subagent preflight did not pass")
         atomic_write(root / "preflight.json", json_bytes(receipt))
         plan = {
-            "execution_policy": {"purpose": "quality", "max_in_flight": 2,
-                                 "resources": {"lexmount_account": {"capacity": 2}}},
-            "planned_calls": 530, "setup_seconds": 0, "wall_time_budget_seconds": 14400,
+            "execution_policy": contract['execution_policy'],
+            "planned_calls": contract['cases'], "setup_seconds": 0,
+            "wall_time_budget_seconds": contract['wall_time_budget_seconds'],
             "preflight": {k: receipt[k] for k in
                           ("completed_calls", "wall_seconds", "max_in_flight")},
         }
@@ -268,7 +265,7 @@ def subagent_tool_main(argv):
         assessment = assess_execution(plan, evidence_root=root)
         atomic_write(root / "execution-plan.json", json_bytes(plan))
         contract.update(formal_collection_admitted=True, execution_assessment=assessment,
-                        plan_sha256=file_sha256(ROOT / "runs/lexmount-api-530-plan.zh.md"),
+                        plan_sha256=file_sha256(root / 'execution-plan.json'),
                         collection_sha256=file_sha256(Path(__file__)),
                         prompt=receipt["prompt_template"],
                         prompt_sha256=hashlib.sha256(receipt["prompt_template"].encode()).hexdigest(),
@@ -291,7 +288,7 @@ def subagent_tool_main(argv):
         parser.error("--url and --case-id are required")
     if read_json(_RUN_BINDING)["run"] != str(root):
         raise ValueError("The reservation directory must match the project tool binding")
-    selected = dict(_inputs(data_home))
+    selected = dict(_inputs(dataset))
     if contract["formal_collection_admitted"]:
         if selected.get(args.case_id) != args.url:
             raise ValueError("The formal case ID and URL do not match the frozen dataset")
@@ -305,8 +302,8 @@ def subagent_tool_main(argv):
         if contract["formal_collection_admitted"]:
             pending = [r for r in rows if not (root / "private_artifacts/live-logs" /
                        r["slot"] / "terminal.json").exists()]
-            if len(pending) >= 2:
-                raise ValueError("The two-worker admission limit is full")
+            if len(pending) >= contract['max_in_flight']:
+                raise ValueError("The frozen worker admission limit is full")
         key = hashlib.sha256(args.url.encode()).hexdigest()
         reservation = root / "dispatch" / (key + ".json")
         if reservation.exists():
@@ -331,26 +328,88 @@ def subagent_tool_main(argv):
             stream.flush()
             os.fsync(stream.fileno())
         atomic_write(reservation, json_bytes({"url": args.url, "slot": slot,
-                                  "deadline": int((time.time() + 300) * 1000)}))
+                                  "deadline": int((time.time() + contract['timeout_seconds']) * 1000)}))
         print(json.dumps(row))
 
 
-def _inputs(data_home):
-    edition = read_json(ROOT / "src/harness/benchmarks/data-lock.json")["datasets"]["webfetch"]
-    definition = edition["datasets"]["content-scopes-530"]
-    tasks = data_home / "datasets/webfetch" / _REVISION / "definitions" / definition["path"]
-    dataset = data_home / "experiments/codex-luna-single-530-20261122/dataset.json"
-    if (edition["revision"] != _REVISION or definition["sha256"] != _DEFINITION_SHA
-            or file_sha256(tasks) != _DEFINITION_SHA or file_sha256(dataset) != _DATASET_SHA):
-        raise ValueError("The frozen content-scopes-530 input changed")
+def _inputs(dataset):
+    from harness.web_fetch.reference_inputs import input_tree
     _, cases = load_dataset(dataset, content_scope="full", scoring_scope="full")
     selected = [(case.id, case.url) for case in cases]
-    pinned = [(row["id"], row["url"]) for row in read_json(tasks)["cases"]]
-    if len(selected) != 530 or selected != pinned:
-        raise ValueError("The full input does not match the 530 pinned task IDs and URLs")
+    if not selected or len({identifier for identifier, _ in selected}) != len(selected):
+        raise ValueError('Collection requires a nonempty unique task population')
+    reference_root = input_tree(dataset, 'list-references').parent
     for case in cases:
-        load_list_reference(case, dataset.parent)
+        load_list_reference(case, reference_root)
     return selected
+
+
+def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None):
+    """Freeze an explicitly selected dataset and references through shared owners."""
+    from harness.safety import reject_evidence_symlinks
+    from harness.web_fetch.artifacts import materialize_task_references
+    from harness.web_fetch.reference_inputs import input_tree, read_dataset_bytes
+    from harness.web_fetch.storage import frozen_input_bindings
+
+    profile_path = profile_path.resolve()
+    profile = read_json(profile_path)
+    if profile.get('schema') != 'webfetch_subagent_collection/1':
+        raise ValueError('Expected a webfetch_subagent_collection/1 profile')
+    if profile.get('content_scope', 'full') != 'full' or profile.get('score_scope', 'full') != 'full':
+        raise ValueError('Receipt-only collection requires full content and scoring scopes')
+    dataset = profile_path.parent / profile['dataset']
+    reject_evidence_symlinks(dataset)
+    raw = read_dataset_bytes(dataset)
+    if hashlib.sha256(raw).hexdigest() != profile['dataset_sha256']:
+        raise ValueError('Selected dataset hash differs from the profile')
+    selected = _inputs(dataset)
+    policy = ExecutionPolicy.from_dict(profile['execution_policy'])
+    if policy.max_in_flight > min(len(selected), *policy.resources.values()):
+        raise ValueError('Single-method concurrency exceeds its task or resource capacity')
+    timeout = profile.get('timeout_seconds', 300)
+    budget = profile.get('wall_time_budget_seconds', 14400)
+    if wall_time_budget_seconds is not None and wall_time_budget_seconds != budget:
+        raise ValueError('The execution budget must match the frozen profile')
+    if (type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 300
+            or type(budget) not in (int, float) or not math.isfinite(budget) or budget <= 0):
+        raise ValueError('Declare a positive budget and a capture deadline of at most 300 seconds')
+    caller = {key: profile.get(key, default) for key, default in
+              (('model', 'gpt-6-luna'), ('reasoning_effort', 'medium'))}
+    if any(not isinstance(value, str) or not value.strip() for value in caller.values()):
+        raise ValueError('Declare the caller model and reasoning effort')
+    root.mkdir(exist_ok=False)
+    inputs = root / 'inputs'
+    inputs.mkdir()
+    atomic_write(inputs / 'dataset.json', raw)
+    materialize_task_references(inputs, {name: input_tree(dataset, name)
+        for name in ('sources', 'list-references')}, [identifier for identifier, _ in selected])
+    if _inputs(inputs / 'dataset.json') != selected:
+        raise ValueError('Frozen task population differs from the selected dataset')
+    frozen_profile = {**profile, **caller, 'dataset': 'inputs/dataset.json',
+        'timeout_seconds': timeout, 'wall_time_budget_seconds': budget}
+    atomic_write(root / 'profile.json', json_bytes(frozen_profile))
+    return dict(dataset='inputs/dataset.json', dataset_sha256=profile['dataset_sha256'],
+        frozen_inputs=frozen_input_bindings(inputs), profile_sha256=file_sha256(root / 'profile.json'),
+        cases=len(selected), execution_policy=profile['execution_policy'],
+        max_in_flight=policy.max_in_flight, preflight_calls=policy.max_in_flight,
+        timeout_seconds=timeout, wall_time_budget_seconds=budget, **caller)
+
+
+def _run_dataset(root, contract):
+    """Read only the run's explicit input binding; never reconstruct a historical path."""
+    from lexbench_webfetch.paths import contained_path
+    from harness.web_fetch.storage import frozen_input_bindings
+    if contract.get('frozen_inputs') is not None:
+        dataset = contained_path(root, contract['dataset'], reject_symlinks=True)
+        if (file_sha256(contained_path(root, 'profile.json', reject_symlinks=True)) != contract['profile_sha256']
+                or frozen_input_bindings(dataset.parent) != contract['frozen_inputs']):
+            raise ValueError('Frozen collection inputs changed')
+    else:
+        # Historical runs already name their dataset; their measured bytes stay immutable.
+        dataset = Path(contract['dataset'])
+    if file_sha256(dataset) != contract['dataset_sha256']:
+        raise ValueError('Frozen collection inputs changed')
+    return dataset
 
 
 def api_collection_main(argv):
@@ -363,7 +422,8 @@ def api_collection_main(argv):
     parser.add_argument('--url')
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--binary-sha256')
-    parser.add_argument('--wall-time-budget-seconds', type=int, default=14400)
+    add_run_arguments(parser, 'profile')
+    parser.add_argument('--wall-time-budget-seconds', type=int)
     parser.add_argument('--jobs', type=int, default=1)
     args = parser.parse_args(argv)
     local = args.operation.startswith('moli-')
@@ -372,31 +432,29 @@ def api_collection_main(argv):
     operation = 'api-' + args.operation.split('-', 1)[1]
     root = args.run.resolve()
     home = configured_home()
-    prefix = 'moli-local-530-' if local else 'lexmount-cli-530-' if official else 'lexmount-api-530-'
-    if root.parent != home / 'experiments' or not root.name.startswith(prefix):
+    if root.parent != home / 'experiments':
         parser.error('Use a fresh experiment under the data home')
     os.umask(0o077)
-    dataset = home / 'experiments/codex-luna-single-530-20261122/dataset.json'
     if operation == 'api-init':
-        selected = _inputs(home)
+        if args.profile is None:
+            parser.error('--profile is required for initialization')
         if not local and not all(repository_env().get(k) for k in ('LEXMOUNT_API_KEY', 'LEXMOUNT_PROJECT_ID')):
             raise ValueError('Missing repository credentials')
         if markdown and (args.binary is None or not args.binary_sha256 or
                       file_sha256(args.binary) != args.binary_sha256):
             raise ValueError('Bind the exact executable and SHA-256')
-        root.mkdir(exist_ok=False)
+        inputs = _freeze_inputs(root, args.profile, wall_time_budget_seconds=args.wall_time_budget_seconds)
         contract = dict(mode='lexmount-api-receipt', endpoint=_ENDPOINT,
                         request={'extract': {'url': '{url}', 'options': {'engine_preference': 'auto'}}},
-                        dataset=str(dataset), dataset_sha256=_DATASET_SHA, cases=len(selected),
+                        **inputs,
                         bridge=str(_BRIDGE), bridge_sha256=file_sha256(_BRIDGE),
                         collection_sha256=file_sha256(Path(__file__)),
-                        retries=0, timeout_seconds=300, max_in_flight=2,
-                        model='gpt-6-luna', reasoning_effort='medium', fork_turns='none',
+                        retries=0, fork_turns='none',
                         content_scope='full', score_scope='full', admitted=False,
                         transport='one frozen functions.exec script; model waits up to 300 seconds for its final receipt',
                         receipt_protocol='single_blocking_script_v1', caller_wait_ms=300000,
                         output='unaltered complete HTTP response bytes; receipt only to subagent',
-                        scoring='after all 530 subagents terminate; shared native API projection and score_attempt',
+                        scoring='after the declared cohort terminates; shared native API projection and score_attempt',
                         plan_changes=['direct API with explicit auto replaces default CLI Markdown',
                                       'native API fields replace CLI Markdown as scoring input',
                                       'capture bridge waits and saves bytes before its only receipt'])
@@ -407,7 +465,7 @@ def api_collection_main(argv):
                                      else ['extract', '--url', '{url}']},
                             endpoint=None if local else _ENDPOINT,
                             output='complete native Markdown stdout; receipt only to subagent',
-                            scoring='after all 530 subagents terminate; shared score_attempt and task predicate',
+                            scoring='after the declared cohort terminates; shared score_attempt and task predicate',
                             plan_changes=['local Moli defaults; explicit Markdown and debug only'] if local else
                                          ['official CLI defaults; single-script receipt-only transport'])
         from harness.web_fetch.native_projection import native_projection_policy
@@ -423,10 +481,17 @@ def api_collection_main(argv):
             scoring_source_sha256=SCORING_SOURCE_SHA256,
             source_files={source.name: file_sha256(source) for source in SCORING_SOURCE_FILES},
             phase='frozen_before_collection')))
-        print(json.dumps({'run': str(root), 'cases': len(selected), 'admitted': False,
-            'caller': {'tool': 'functions.exec', 'wait_ms': 300000, 'intermediate_model_returns': False}}))
+        print(json.dumps({'run': str(root), 'cases': contract['cases'], 'admitted': False,
+            'caller': {'tool': 'functions.exec', 'wait_ms': 300000, 'intermediate_model_returns': False,
+                'model': contract['model'], 'reasoning_effort': contract['reasoning_effort'], 'fork_turns':'none'}}))
         return
     contract = read_json(root / 'contract.json')
+    dataset = _run_dataset(root, contract)
+    if args.profile is not None:
+        parser.error('--profile selects inputs only during initialization')
+    if (args.wall_time_budget_seconds is not None and 'wall_time_budget_seconds' in contract
+            and args.wall_time_budget_seconds != contract['wall_time_budget_seconds']):
+        parser.error('The execution budget must match the frozen profile')
     if operation != 'api-score' and markdown and file_sha256(Path(contract['executable'])) != contract['binary_sha256']:
         raise ValueError('Frozen executable changed')
     if ((operation != 'api-score' and (file_sha256(_BRIDGE) != contract['bridge_sha256']
@@ -440,9 +505,9 @@ def api_collection_main(argv):
                 read_json(root/r['slot']/'terminal.json').get('protocol_issues', ['missing_protocol_audit'])
                 for r in rows if (root/r['slot']/'terminal.json').exists()):
             raise ValueError('Caller protocol failed; stop admission and preserve completed calls')
-        if sum(not (root / r['slot'] / 'terminal.json').exists() for r in rows) >= 2:
-            raise ValueError('Two-worker admission is full')
-        selected = _inputs(home)
+        if sum(not (root / r['slot'] / 'terminal.json').exists() for r in rows) >= contract.get('max_in_flight', 2):
+            raise ValueError('Frozen worker admission limit is full')
+        selected = _inputs(dataset)
         if args.url:
             if contract['admitted'] or args.url in dict(selected).values():
                 raise ValueError('Preflight must use an outside-cohort URL before admission')
@@ -467,7 +532,7 @@ def api_collection_main(argv):
                   'Never use collaboration.send_message or another communication tool; do not report to the parent. '
                   'Copy the complete script below exactly, including its pragma. Do not read response files.\n'
                   + caller_script)
-        deadline = int((time.time()+300)*1000)
+        deadline = int((time.time()+contract['timeout_seconds'])*1000)
         atomic_write(work / 'contract.json', json_bytes(dict(mode='moli-cli' if local else 'lexmount-cli' if official else 'lexmount-api', url=url,
                     endpoint=contract['endpoint'], deadline=deadline,
                     answerPath=str(work/('answer.md' if markdown else 'response.bin')),
@@ -481,7 +546,8 @@ def api_collection_main(argv):
                    answer_path=slot+('/answer.md' if markdown else '/response.bin'))
         with manifest.open('a', encoding="utf-8") as stream:
             stream.write(json.dumps(row)+'\n'); stream.flush(); os.fsync(stream.fileno())
-        print(json.dumps({'agent': agent, 'prompt': prompt, 'scope': scope, 'case_id': case_id}))
+        print(json.dumps({'agent': agent, 'prompt': prompt, 'scope': scope, 'case_id': case_id,
+            'model':contract['model'], 'reasoning_effort':contract['reasoning_effort'], 'fork_turns':'none'}))
         return
     if operation == 'api-sync':
         by_agent = {r['agent']: r for r in rows if not (root/r['slot']/'terminal.json').exists()}
@@ -554,22 +620,25 @@ def api_collection_main(argv):
         protocol_failed = any(receipt_protocol_issues(terminal, row['caller_script'],
                               model=contract['model'], effort=contract['reasoning_effort'])
                               for row, terminal in zip(selected, preflight, strict=True))
-        if contract['admitted'] or len(preflight)!=2 or any(
+        required_preflight = contract.get('preflight_calls', 2)
+        maximum = contract.get('max_in_flight', 2)
+        if contract['admitted'] or len(preflight)!=required_preflight or any(
             not r['response_saved'] or r['usage'] is None or r['final_text'] or
             r.get('protocol_issues', ['missing_protocol_audit']) or
             r['model'] != contract['model'] or r['effort'] != contract['reasoning_effort']
             for r in preflight) or protocol_failed:
-            raise ValueError('Two complete receipt-only preflight subagents are required')
+            raise ValueError('Complete receipt-only preflight subagents are required')
         elapsed = max(__import__('datetime').datetime.fromisoformat(r['ended_at'].replace('Z','+00:00')).timestamp()
                       for r in preflight)-min(r['started_at'] for r in preflight)
-        receipt=dict(completed_calls=2, wall_seconds=elapsed, max_in_flight=2, results=preflight)
+        receipt=dict(completed_calls=required_preflight, wall_seconds=elapsed, max_in_flight=maximum, results=preflight)
         atomic_write(root/'preflight.json', json_bytes(receipt))
-        plan=dict(execution_policy={'purpose':'quality','max_in_flight':2,
-                  'resources':{('local_moli_host' if local else 'lexmount_account'):{'capacity':2}}},
-                  planned_calls=contract.get('cases',530)-len(inherited),logical_cases=contract.get('cases',530),
+        plan=dict(execution_policy=contract.get('execution_policy', {'purpose':'quality','max_in_flight':maximum,
+                  'resources':{('local_moli_host' if local else 'lexmount_account'):{'capacity':maximum}}}),
+                  planned_calls=contract['cases']-len(inherited),logical_cases=contract['cases'],
                   inherited_calls=len(inherited),setup_seconds=0,
-                  wall_time_budget_seconds=args.wall_time_budget_seconds,preflight=dict(completed_calls=2,wall_seconds=elapsed,
-                  max_in_flight=2,evidence_path='preflight.json',evidence_sha256=file_sha256(root/'preflight.json')))
+                  wall_time_budget_seconds=contract.get('wall_time_budget_seconds', args.wall_time_budget_seconds or 14400),
+                  preflight=dict(completed_calls=required_preflight,wall_seconds=elapsed,
+                  max_in_flight=maximum,evidence_path='preflight.json',evidence_sha256=file_sha256(root/'preflight.json')))
         assessment=assess_execution(plan,evidence_root=root)
         atomic_write(root/'execution-plan.json', json_bytes(plan))
         contract.update(admitted=True,execution_assessment=assessment)
@@ -593,6 +662,8 @@ def _score_record(arguments):
 def score_collection(root, dataset, rows, contract, *, jobs=1):
     """Publish one complete offline export atomically; captured calls stay immutable."""
     root = Path(root)
+    if contract.get('frozen_inputs') is not None and Path(dataset).resolve() != _run_dataset(root, contract):
+        raise ValueError('Scoring must use the run-frozen dataset')
     destination = root / 'scored'
     with (root / 'scoring.lock').open('a', encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)

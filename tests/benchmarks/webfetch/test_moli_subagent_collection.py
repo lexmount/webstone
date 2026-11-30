@@ -13,6 +13,40 @@ from harness.process_ownership import cleanup_runtime
 BRIDGE = Path(__file__).parents[3] / "src/harness/web_fetch/providers/codex_capture.cjs"
 
 
+def _collection_profile(directory, *, count=2, workers=2):
+    directory.mkdir(parents=True)
+    cases = []
+    for index in range(count):
+        identifier = f'case-{index}'
+        source = directory/'sources'/identifier/'reference.txt'
+        source.parent.mkdir(parents=True)
+        source.write_text('saved text', encoding='utf-8')
+        reference = directory/'list-references'/f'{identifier}.json'
+        reference.parent.mkdir(exist_ok=True)
+        reference.write_text(json.dumps({'reference':'saved text'}), encoding='utf-8')
+        cases.append(dict(id=identifier, name=identifier, category='synthetic',
+            url=f'https://example.test/{identifier}', expected_any=['saved text'],
+            content_scopes={'version':1, **{scope:{
+                'requirements':{'task_prompt':'Return the saved text.',
+                    'required_patterns':[{'id':'saved','pattern':'saved text'}]},
+                'evidence':{'scope':'synthetic reference',
+                    'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest()}}
+                for scope in ('main','full')}}))
+    dataset = directory/'dataset.json'
+    dataset.write_text(json.dumps({'tool':'web_fetch','cases':cases}), encoding='utf-8')
+    policy = {'purpose':'quality','max_in_flight':workers,
+              'resources':{'synthetic_host':{'capacity':workers}}}
+    if workers == 1:
+        policy.update(serial_reason='One synthetic execution slot')
+        policy['resources']['synthetic_host']['reason'] = 'One synthetic execution slot'
+    profile = directory/'profile.json'
+    profile.write_text(json.dumps(dict(schema='webfetch_subagent_collection/1', dataset='dataset.json',
+        dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),
+        execution_policy=policy, timeout_seconds=12.5, wall_time_budget_seconds=900,
+        model='gpt-6-luna', reasoning_effort='medium', benchmark_revision=f'synthetic-{count}')), encoding='utf-8')
+    return profile, dataset
+
+
 @pytest.mark.parametrize('damage', [None, 'changed_answer', 'missing_terminal', 'second_provider_call', 'wrong_model', 'missing_trace', 'changed_trace', 'forged_terminal'])
 @pytest.mark.parametrize('product', ['moli', 'lexmount'])
 def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch, damage, product):
@@ -953,7 +987,7 @@ def test_preflight_admission_rechecks_actual_calls(tmp_path, monkeypatch, extra_
     contract=dict(executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
-        dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=False,
+        dataset=str(dataset),dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),cases=530,admitted=False,
         model='gpt-6-luna',reasoning_effort='medium',receipt_protocol='single_blocking_script_v1')
     (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     rows=[]
@@ -992,17 +1026,14 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     from harness.web_fetch import lexmount_collection as collector
     from lexbench_webfetch.scoring import SCORING_SOURCE_FILES, SCORING_SOURCE_SHA256
     monkeypatch.setenv('WEBSTONE_DATA_HOME',str(tmp_path))
-    monkeypatch.setattr(collector,'_inputs',lambda home:[('synthetic','https://example.test/')])
     monkeypatch.setattr(collector,'repository_env',lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**k:pytest.fail('Initialization invoked a product'))
     (tmp_path/'experiments').mkdir()
-    dataset=tmp_path/'experiments/codex-luna-single-530-20261122/dataset.json'
-    dataset.parent.mkdir();dataset.write_text('{}', encoding="utf-8")
-    monkeypatch.setattr(collector,'_DATASET_SHA',hashlib.sha256(dataset.read_bytes()).hexdigest())
+    profile, dataset = _collection_profile(tmp_path/'selected-inputs')
     name='moli-local-530-synthetic' if product=='moli' else 'lexmount-cli-530-synthetic'
     run=tmp_path/'experiments'/name
     binary=tmp_path/'synthetic-binary';binary.write_bytes(b'never executed')
-    collector.api_collection_main([product+'-init','--run',str(run),'--binary',str(binary),
+    collector.api_collection_main([product+'-init','--run',str(run),'--profile',str(profile),'--binary',str(binary),
         '--binary-sha256',hashlib.sha256(binary.read_bytes()).hexdigest()])
     output=json.loads(capsys.readouterr().out)
     assert output['caller']['wait_ms']==300000
@@ -1022,6 +1053,146 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     assert not (run/assigned['slot']/'called').exists()
 
 
+def _complete_synthetic_capture(root, row, contract, *, markdown):
+    """Supply explicit synthetic telemetry; never execute the reserved product command."""
+    from datetime import datetime, timezone
+    from harness.web_fetch.lexmount_collection import _trace_terminal
+    work = root/row['slot']
+    name = 'answer.md' if markdown else 'response.bin'
+    raw = b'# saved text' if markdown else json.dumps({'result':{'main_text':'saved text'}}).encode()
+    (work/name).write_bytes(raw)
+    (work/'called').touch()
+    if markdown:
+        (work/'debug.log').write_bytes(b'')
+    status = {'code':0,'cleanup_complete':True} if markdown else {'status':200}
+    status.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(), elapsed_ms=100)
+    (work/'status.json').write_text(json.dumps(status), encoding='utf-8')
+    start = datetime.fromtimestamp(row['reserved_at'], timezone.utc).isoformat()
+    end = datetime.fromtimestamp(row['reserved_at']+1, timezone.utc).isoformat()
+    events = [{'event':name,'timestamp':end} for name in
+              ('tool_called', 'client_started' if markdown else 'api_started', 'receipt_sent')]
+    if markdown:
+        events.insert(2, {'event':'group_cleanup_finished','timestamp':end,'complete':True})
+    (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events), encoding='utf-8')
+    data = [('session_meta', {'id':row['agent'], 'source':{'subagent':{'thread_spawn':{
+                'agent_path':'/root/'+row['agent']}}}}),
+            ('event_msg', {'type':'task_started'}),
+            ('turn_context', {'model':contract['model'],'effort':contract['reasoning_effort']}),
+            ('response_item', {'type':'custom_tool_call','name':'exec','input':row['caller_script']}),
+            ('response_item', {'type':'custom_tool_call_output','output':json.dumps({
+                'status':'saved','path':str(work/name)})}),
+            ('event_msg', {'type':'token_count','info':{'total_token_usage':{
+                'input_tokens':40,'cached_input_tokens':30,'output_tokens':2,'total_tokens':42}}}),
+            ('event_msg', {'type':'task_complete','last_agent_message':''})]
+    trace = [{'type':kind,'payload':payload,'timestamp':end if i==len(data)-1 else start}
+             for i,(kind,payload) in enumerate(data)]
+    snapshot = work/'caller.jsonl'
+    snapshot.write_text(''.join(json.dumps(event)+'\n' for event in trace), encoding='utf-8')
+    terminal = {**_trace_terminal(trace), 'started_at':row['reserved_at'], 'response_saved':True,
+        'provider_invocations':1, 'capture_invocations':1, 'protocol_issues':[],
+        'cleanup_complete':True, 'session_snapshot':snapshot.relative_to(root).as_posix(),
+        'session_snapshot_sha256':hashlib.sha256(snapshot.read_bytes()).hexdigest()}
+    (work/'terminal.json').write_text(json.dumps(terminal), encoding='utf-8')
+
+
+@pytest.mark.parametrize('count,workers', [(2,2),(3,1)])
+@pytest.mark.parametrize('product', ['api','cli','moli'])
+def test_public_collection_reproduces_from_independent_run_frozen_inputs(tmp_path, monkeypatch, capsys, count, workers, product):
+    from harness.web_fetch import lexmount_collection as collector
+    home = tmp_path/'home'; (home/'experiments').mkdir(parents=True)
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(home))
+    monkeypatch.setattr(collector,'repository_env',lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
+    monkeypatch.setattr(subprocess,'Popen',lambda *a,**kw:pytest.fail('Synthetic lifecycle invoked a product'))
+    profile, source = _collection_profile(tmp_path/'selected', count=count, workers=workers)
+    expected = source.read_bytes()
+    run = home/'experiments'/'custom-cohort'
+    binary = tmp_path/'synthetic-binary'; binary.write_bytes(b'never executed')
+    collector.api_collection_main([product+'-init','--run',str(run),'--profile',str(profile),
+        '--binary',str(binary),'--binary-sha256',hashlib.sha256(binary.read_bytes()).hexdigest()])
+    assert json.loads(capsys.readouterr().out)['cases'] == count
+    assert (run/'inputs/dataset.json').read_bytes() == expected
+    assert not (home/'experiments/codex-luna-single-530-20261122').exists()
+    # The run travels with its references and no longer needs the selection source.
+    destination = tmp_path/'relocated'; (destination/'experiments').mkdir(parents=True)
+    moved = destination/'experiments'/'custom-cohort'; run.rename(moved); run = moved
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(destination))
+    shutil.rmtree(profile.parent)
+    contract = json.loads((run/'contract.json').read_text(encoding='utf-8'))
+    assert contract['cases'] == count and contract['max_in_flight'] == workers
+    assert contract['timeout_seconds'] == 12.5 and contract['wall_time_budget_seconds'] == 900
+    for index in range(workers):
+        collector.api_collection_main([product+'-reserve','--run',str(run),'--url',f'https://preflight.test/{index}'])
+    capsys.readouterr()
+    rows = [json.loads(line) for line in (run/'cases.jsonl').read_text(encoding='utf-8').splitlines()]
+    for row in rows:
+        _complete_synthetic_capture(run, row, contract, markdown=product!='api')
+    collector.api_collection_main([product+'-admit','--run',str(run)])
+    assert json.loads(capsys.readouterr().out)['planned_calls'] == count
+    for _ in range(count):
+        collector.api_collection_main([product+'-reserve','--run',str(run)])
+        capsys.readouterr()
+        row = json.loads((run/'cases.jsonl').read_text(encoding='utf-8').splitlines()[-1])
+        _complete_synthetic_capture(run, row, contract, markdown=product!='api')
+    collector.api_collection_main([product+'-reserve','--run',str(run)])
+    assert json.loads(capsys.readouterr().out)['remaining'] == 0
+    before = {str(path.relative_to(run)):path.read_bytes() for path in run.rglob('*') if path.is_file()}
+    collector.api_collection_main([product+'-score','--run',str(run)])
+    summary = json.loads(capsys.readouterr().out)
+    assert summary['cases'] == summary['passed'] == count and summary['provider_calls_added'] == 0
+    assert (run/'scored/dataset.json').read_bytes() == expected
+    for index in range(count):
+        assert (run/f'scored/sources/case-{index}/reference.txt').read_text(encoding='utf-8') == 'saved text'
+    for name, raw in before.items():
+        assert (run/name).read_bytes() == raw
+
+
+@pytest.mark.parametrize('relative', ['profile.json','inputs/dataset.json','inputs/sources/case-0/reference.txt'])
+def test_frozen_collection_rejects_input_drift_before_reserving(tmp_path, monkeypatch, relative):
+    from harness.web_fetch import lexmount_collection as collector
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
+    (tmp_path/'experiments').mkdir()
+    profile, _ = _collection_profile(tmp_path/'selection')
+    binary = tmp_path/'binary'; binary.write_bytes(b'never executed')
+    run = tmp_path/'experiments'/'frozen-input-control'
+    collector.api_collection_main(['moli-init','--run',str(run),'--profile',str(profile),
+        '--binary',str(binary),'--binary-sha256',hashlib.sha256(binary.read_bytes()).hexdigest()])
+    (run/relative).write_bytes(b'changed')
+    with pytest.raises(ValueError, match='Frozen collection inputs changed'):
+        collector.api_collection_main(['moli-reserve','--run',str(run),'--url','https://preflight.test/'])
+    assert not (run/'cases.jsonl').exists()
+
+
+def test_dispatch_tool_uses_the_same_explicit_frozen_input_profile(tmp_path, monkeypatch, capsys):
+    from harness.web_fetch import lexmount_collection as collector
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
+    monkeypatch.setattr(collector, '_RUN_BINDING', tmp_path/'binding.json')
+    monkeypatch.setattr(collector, 'repository_env', lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a,**kw:pytest.fail('Tool setup invoked a product'))
+    (tmp_path/'experiments').mkdir()
+    profile, _ = _collection_profile(tmp_path/'selected')
+    run = tmp_path/'experiments'/'independent-dispatch'
+    binary = tmp_path/'binary'; binary.write_bytes(b'never executed')
+    collector.subagent_tool_main(['setup-tool','--run',str(run),'--webfetch-cli',str(binary),
+                                  '--profile',str(profile)])
+    capsys.readouterr()
+    shutil.rmtree(profile.parent)
+    collector.subagent_tool_main(['bind-tool','--run',str(run)])
+    capsys.readouterr()
+    receipt = tmp_path/'preflight.json'
+    receipt.write_text(json.dumps(dict(bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
+        active_agent_interruption_verified=True, completed_calls=2, wall_seconds=1, max_in_flight=2,
+        prompt_template='synthetic prompt', isolation='fresh subagent', results=[dict(
+            artificial_wait_control=False, source='subagent', tool_calls=1, cli_invocations=1,
+            terminal_usage={'total_tokens':42}) for _ in range(2)])), encoding='utf-8')
+    collector.subagent_tool_main(['admit-tool','--run',str(run),'--preflight',str(receipt)])
+    assert json.loads(capsys.readouterr().out)['planned_calls'] == 2
+    collector.subagent_tool_main(['reserve-tool','--run',str(run),'--case-id','case-0',
+                                  '--url','https://example.test/case-0'])
+    assert json.loads(capsys.readouterr().out)['scope'] == 'formal'
+    contract = json.loads((run/'contract.json').read_text(encoding='utf-8'))
+    assert contract['cases'] == 2 and contract['dataset'] == 'inputs/dataset.json'
+
+
 @pytest.mark.parametrize('damage', [None,'native_call','wrong_model','wrong_effort','earlier_model',
                                    'cleanup_failed','cleanup_missing'])
 def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch, damage):
@@ -1037,7 +1208,7 @@ def test_formal_sync_audits_all_calls_and_caller_contexts(tmp_path, monkeypatch,
     contract=dict(executable=str(binary),binary_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
         bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
         collection_sha256=hashlib.sha256(Path(collector.__file__).read_bytes()).hexdigest(),
-        dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=True,
+        dataset=str(dataset),dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),admitted=True,
         model='gpt-6-luna',reasoning_effort='medium',receipt_protocol='single_blocking_script_v1')
     (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     work=run/('a'*32);work.mkdir();(work/'answer.md').write_text('saved', encoding="utf-8")
@@ -1191,7 +1362,7 @@ def _saved_api_cohort(tmp_path, monkeypatch, variant):
     contract={'mode':'lexmount-api-receipt','model':'gpt-6-luna','reasoning_effort':'medium',
         'receipt_protocol':'single_blocking_script_v1','request':{'extract':{'url':'{url}'}},
         'bridge_sha256':hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
-        'dataset_sha256':hashlib.sha256(dataset.read_bytes()).hexdigest(),
+        'dataset':str(dataset),'dataset_sha256':hashlib.sha256(dataset.read_bytes()).hexdigest(),
         'native_projection_policy':native_projection_policy('lexmount')}
     (run/'contract.json').write_text(json.dumps(contract), encoding="utf-8")
     (run/'scoring-contract.json').write_text(json.dumps({'scoring_source_sha256':SCORING_SOURCE_SHA256}), encoding="utf-8")
