@@ -1989,6 +1989,17 @@ execution plan before reserving formal cases. The profile freezes concurrency,
 resources, caller, capture deadline (at most 300 seconds) and wall-time budget.
 An exclusive resource or serial run requires its reason under the shared execution
 contract. An optional `--wall-time-budget-seconds` must agree with the frozen value.
+
+For a historical `setup-tool` contract that records only the dataset hash, use
+`bind-tool --run RUN --profile PROFILE` once with the same dataset hash. The new
+frozen selection and operational contract live under `RUN/input-binding/`;
+the original contract, preflight and execution plan remain unchanged. An already
+admitted run must retain its recorded execution policy and budget. Binding also
+preserves the capture deadline (300 seconds for the historical dispatch contract).
+Later commands
+reuse this binding without reading the original selection source, and still check
+the original contract, binary and bridge identities. No historical input path is
+guessed or silently substituted.
 The parent dispatches the returned prompts with `fork_turns="none"`; the collector
 does not create agents. Each assigned capture command executes exactly one
 `moli fetch --dump markdown --log-level debug URL`, preserving native readiness

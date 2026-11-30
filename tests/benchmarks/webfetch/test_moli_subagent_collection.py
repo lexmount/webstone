@@ -1099,7 +1099,7 @@ def _complete_synthetic_capture(root, row, contract, *, markdown):
 @pytest.mark.parametrize('product', ['api','cli','moli'])
 def test_public_collection_reproduces_from_independent_run_frozen_inputs(tmp_path, monkeypatch, capsys, count, workers, product):
     from harness.web_fetch import lexmount_collection as collector
-    home = tmp_path/'home'; (home/'experiments').mkdir(parents=True)
+    home = tmp_path/'home'
     monkeypatch.setenv('WEBSTONE_DATA_HOME', str(home))
     monkeypatch.setattr(collector,'repository_env',lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**kw:pytest.fail('Synthetic lifecycle invoked a product'))
@@ -1168,7 +1168,6 @@ def test_dispatch_tool_uses_the_same_explicit_frozen_input_profile(tmp_path, mon
     monkeypatch.setattr(collector, '_RUN_BINDING', tmp_path/'binding.json')
     monkeypatch.setattr(collector, 'repository_env', lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
     monkeypatch.setattr(subprocess, 'Popen', lambda *a,**kw:pytest.fail('Tool setup invoked a product'))
-    (tmp_path/'experiments').mkdir()
     profile, _ = _collection_profile(tmp_path/'selected')
     run = tmp_path/'experiments'/'independent-dispatch'
     binary = tmp_path/'binary'; binary.write_bytes(b'never executed')
@@ -1191,6 +1190,66 @@ def test_dispatch_tool_uses_the_same_explicit_frozen_input_profile(tmp_path, mon
     assert json.loads(capsys.readouterr().out)['scope'] == 'formal'
     contract = json.loads((run/'contract.json').read_text(encoding='utf-8'))
     assert contract['cases'] == 2 and contract['dataset'] == 'inputs/dataset.json'
+
+
+@pytest.mark.parametrize('admitted', [False, True])
+@pytest.mark.parametrize('mismatch', [None, 'dataset', 'deadline'])
+def test_legacy_dispatch_contract_binds_inputs_without_rewriting_evidence(tmp_path, monkeypatch, capsys, admitted, mismatch):
+    from harness.web_fetch import lexmount_collection as collector
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
+    monkeypatch.setattr(collector, '_RUN_BINDING', tmp_path/'binding.json')
+    monkeypatch.setattr(subprocess, 'Popen', lambda *a,**kw:pytest.fail('Legacy input binding invoked a product'))
+    profile, _ = _collection_profile(tmp_path/'selection')
+    selected = json.loads(profile.read_text(encoding='utf-8'))
+    selected['timeout_seconds'] = 12.5 if mismatch == 'deadline' else 300
+    profile.write_text(json.dumps(selected), encoding='utf-8')
+    run = tmp_path/'experiments'/'legacy-dispatch'; run.mkdir(parents=True)
+    (run/'dispatch').mkdir()
+    binary = run/'private_artifacts/bin/webfetch-cli'; binary.parent.mkdir(parents=True)
+    binary.write_bytes(b'never executed')
+    # setup-tool at 3d77c3b2 recorded this contract shape, with no input path or policy fields.
+    original = dict(mode='lexmount-dispatch', executable=str(binary), endpoint=collector._ENDPOINT,
+        cleanup_runtime=cleanup_runtime(), cli_sha256=hashlib.sha256(binary.read_bytes()).hexdigest(),
+        bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
+        dataset_sha256='f'*64 if mismatch == 'dataset' else selected['dataset_sha256'],
+        dataset_revision='synthetic-historical-revision', content_scope='full', score_scope='full',
+        retries=0, formal_collection_admitted=admitted, prompt=collector.LEXMOUNT_CLI_PROMPT,
+        prompt_sha256=hashlib.sha256(collector.LEXMOUNT_CLI_PROMPT.encode()).hexdigest())
+    (run/'contract.json').write_text(json.dumps(original), encoding='utf-8')
+    plan = dict(execution_policy=selected['execution_policy'], wall_time_budget_seconds=900)
+    (run/'execution-plan.json').write_text(json.dumps(plan), encoding='utf-8')
+    (run/'preflight.json').write_text(json.dumps({'historical_preflight':True}), encoding='utf-8')
+    before = {name:(run/name).read_bytes() for name in ('contract.json','execution-plan.json','preflight.json')}
+    with pytest.raises(ValueError, match='bind-tool --profile'):
+        collector.subagent_tool_main(['bind-tool','--run',str(run)])
+    arguments = ['bind-tool','--run',str(run),'--profile',str(profile)]
+    if mismatch:
+        with pytest.raises(ValueError, match='original contract hash' if mismatch == 'dataset' else 'capture deadline'):
+            collector.subagent_tool_main(arguments)
+        assert not (run/'input-binding').exists()
+    else:
+        collector.subagent_tool_main(arguments)
+        capsys.readouterr()
+        shutil.rmtree(profile.parent)
+        collector.subagent_tool_main(['bind-tool','--run',str(run)])
+        capsys.readouterr()
+        if not admitted:
+            receipt = tmp_path/'new-preflight.json'
+            receipt.write_text(json.dumps(dict(bridge_sha256=hashlib.sha256(BRIDGE.read_bytes()).hexdigest(),
+                active_agent_interruption_verified=True, completed_calls=2, wall_seconds=1, max_in_flight=2,
+                prompt_template='synthetic prompt', isolation='fresh subagent', results=[dict(
+                    artificial_wait_control=False, source='subagent', tool_calls=1, cli_invocations=1,
+                    terminal_usage={'total_tokens':42}) for _ in range(2)])), encoding='utf-8')
+            collector.subagent_tool_main(['admit-tool','--run',str(run),'--preflight',str(receipt)])
+            capsys.readouterr()
+        collector.subagent_tool_main(['reserve-tool','--run',str(run),'--case-id','case-0',
+                                      '--url','https://example.test/case-0'])
+        assert json.loads(capsys.readouterr().out)['scope'] == 'formal'
+        bound = json.loads((run/'input-binding/contract.json').read_text(encoding='utf-8'))
+        assert bound['dataset'] == 'input-binding/inputs/dataset.json' and bound['timeout_seconds'] == 300
+        assert bound['max_in_flight'] == 2
+    for name, raw in before.items():
+        assert (run/name).read_bytes() == raw
 
 
 @pytest.mark.parametrize('damage', [None,'native_call','wrong_model','wrong_effort','earlier_model',

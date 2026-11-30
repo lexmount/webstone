@@ -30,6 +30,7 @@ from harness.web_fetch.providers.codex import (
 from lexbench_webfetch.scoring import load_list_reference
 
 _ENDPOINT = "https://api.lexmount.com"
+_CAPTURE_TIMEOUT_SECONDS = 300
 _METHOD = "codex-lexmount-official-cli"
 _RUN_BINDING = ROOT / "runs/.lexmount-active-run.json"
 
@@ -234,12 +235,41 @@ def subagent_tool_main(argv):
         print(json.dumps({"run": str(root), "command": shutil.which("node"),
                           "args": [str(_BRIDGE), "--bound-dispatch", str(ROOT / ".env")]}))
         return
-    contract = read_json(root / "contract.json")
-    dataset = _run_dataset(root, contract)
+    contract_file = root / 'contract.json'
+    contract = read_json(contract_file)
     if (contract["mode"] != "lexmount-dispatch"
             or contract["bridge_sha256"] != file_sha256(_BRIDGE)
             or contract["cli_sha256"] != file_sha256(Path(contract["executable"]))):
         raise ValueError("The frozen tool identity changed")
+    if 'dataset' not in contract:
+        binding_root = root / 'input-binding'
+        if args.profile is not None:
+            if args.operation != 'bind-tool':
+                parser.error('Bind legacy inputs with bind-tool --profile first')
+            profile = read_json(args.profile)
+            if profile.get('timeout_seconds', _CAPTURE_TIMEOUT_SECONDS) != contract.get('timeout_seconds', _CAPTURE_TIMEOUT_SECONDS):
+                raise ValueError('Legacy input binding must preserve the capture deadline')
+            if contract['formal_collection_admitted']:
+                plan = read_json(root / 'execution-plan.json')
+                if (profile.get('execution_policy') != plan['execution_policy']
+                        or profile.get('wall_time_budget_seconds', 14400) != plan['wall_time_budget_seconds']):
+                    raise ValueError('Legacy input binding must preserve the admitted execution policy and budget')
+            inputs = _freeze_inputs(binding_root, args.profile,
+                                    expected_dataset_sha256=contract['dataset_sha256'])
+            contract = {**contract, **inputs,
+                'dataset': 'input-binding/' + inputs['dataset'],
+                'profile': 'input-binding/' + inputs['profile'],
+                'original_contract_sha256': file_sha256(contract_file)}
+            atomic_write(binding_root / 'contract.json', json_bytes(contract))
+        elif not (binding_root / 'contract.json').is_file():
+            raise ValueError('Legacy dispatch inputs require bind-tool --profile with the original dataset hash')
+        else:
+            contract = read_json(binding_root / 'contract.json')
+        contract_file = binding_root / 'contract.json'
+    elif args.profile is not None:
+        parser.error('--profile selects inputs only during setup-tool')
+    dataset = _run_dataset(root, contract)
+    metadata_root = contract_file.parent
     if args.operation == "admit-tool":
         if args.preflight is None or contract["formal_collection_admitted"]:
             parser.error("A new run and --preflight receipt are required")
@@ -252,7 +282,7 @@ def subagent_tool_main(argv):
             and r["terminal_usage"] is not None for r in normal
         ):
             raise ValueError("Fresh-subagent preflight did not pass")
-        atomic_write(root / "preflight.json", json_bytes(receipt))
+        atomic_write(metadata_root / "preflight.json", json_bytes(receipt))
         plan = {
             "execution_policy": contract['execution_policy'],
             "planned_calls": contract['cases'], "setup_seconds": 0,
@@ -261,16 +291,16 @@ def subagent_tool_main(argv):
                           ("completed_calls", "wall_seconds", "max_in_flight")},
         }
         plan["preflight"].update(evidence_path="preflight.json",
-                                 evidence_sha256=file_sha256(root / "preflight.json"))
-        assessment = assess_execution(plan, evidence_root=root)
-        atomic_write(root / "execution-plan.json", json_bytes(plan))
+                                 evidence_sha256=file_sha256(metadata_root / "preflight.json"))
+        assessment = assess_execution(plan, evidence_root=metadata_root)
+        atomic_write(metadata_root / "execution-plan.json", json_bytes(plan))
         contract.update(formal_collection_admitted=True, execution_assessment=assessment,
-                        plan_sha256=file_sha256(root / 'execution-plan.json'),
+                        plan_sha256=file_sha256(metadata_root / 'execution-plan.json'),
                         collection_sha256=file_sha256(Path(__file__)),
                         prompt=receipt["prompt_template"],
                         prompt_sha256=hashlib.sha256(receipt["prompt_template"].encode()).hexdigest(),
                         isolation=receipt["isolation"])
-        atomic_write(root / "contract.json", json_bytes(contract))
+        atomic_write(contract_file, json_bytes(contract))
         print(json.dumps(assessment))
         return
     if args.operation == "bind-tool":
@@ -344,7 +374,7 @@ def _inputs(dataset):
     return selected
 
 
-def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None):
+def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None, expected_dataset_sha256=None):
     """Freeze an explicitly selected dataset and references through shared owners."""
     from harness.safety import reject_evidence_symlinks
     from harness.web_fetch.artifacts import materialize_task_references
@@ -355,6 +385,8 @@ def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None):
     profile = read_json(profile_path)
     if profile.get('schema') != 'webfetch_subagent_collection/1':
         raise ValueError('Expected a webfetch_subagent_collection/1 profile')
+    if expected_dataset_sha256 is not None and profile['dataset_sha256'] != expected_dataset_sha256:
+        raise ValueError('Legacy dataset binding differs from the original contract hash')
     if profile.get('content_scope', 'full') != 'full' or profile.get('score_scope', 'full') != 'full':
         raise ValueError('Receipt-only collection requires full content and scoring scopes')
     dataset = profile_path.parent / profile['dataset']
@@ -366,17 +398,18 @@ def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None):
     policy = ExecutionPolicy.from_dict(profile['execution_policy'])
     if policy.max_in_flight > min(len(selected), *policy.resources.values()):
         raise ValueError('Single-method concurrency exceeds its task or resource capacity')
-    timeout = profile.get('timeout_seconds', 300)
+    timeout = profile.get('timeout_seconds', _CAPTURE_TIMEOUT_SECONDS)
     budget = profile.get('wall_time_budget_seconds', 14400)
     if wall_time_budget_seconds is not None and wall_time_budget_seconds != budget:
         raise ValueError('The execution budget must match the frozen profile')
-    if (type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= 300
+    if (type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= _CAPTURE_TIMEOUT_SECONDS
             or type(budget) not in (int, float) or not math.isfinite(budget) or budget <= 0):
         raise ValueError('Declare a positive budget and a capture deadline of at most 300 seconds')
     caller = {key: profile.get(key, default) for key, default in
               (('model', 'gpt-6-luna'), ('reasoning_effort', 'medium'))}
     if any(not isinstance(value, str) or not value.strip() for value in caller.values()):
         raise ValueError('Declare the caller model and reasoning effort')
+    root.parent.mkdir(parents=True, exist_ok=True)
     root.mkdir(exist_ok=False)
     inputs = root / 'inputs'
     inputs.mkdir()
@@ -388,7 +421,7 @@ def _freeze_inputs(root, profile_path, *, wall_time_budget_seconds=None):
     frozen_profile = {**profile, **caller, 'dataset': 'inputs/dataset.json',
         'timeout_seconds': timeout, 'wall_time_budget_seconds': budget}
     atomic_write(root / 'profile.json', json_bytes(frozen_profile))
-    return dict(dataset='inputs/dataset.json', dataset_sha256=profile['dataset_sha256'],
+    return dict(dataset='inputs/dataset.json', profile='profile.json', dataset_sha256=profile['dataset_sha256'],
         frozen_inputs=frozen_input_bindings(inputs), profile_sha256=file_sha256(root / 'profile.json'),
         cases=len(selected), execution_policy=profile['execution_policy'],
         max_in_flight=policy.max_in_flight, preflight_calls=policy.max_in_flight,
@@ -399,9 +432,12 @@ def _run_dataset(root, contract):
     """Read only the run's explicit input binding; never reconstruct a historical path."""
     from lexbench_webfetch.paths import contained_path
     from harness.web_fetch.storage import frozen_input_bindings
+    if (contract.get('original_contract_sha256') is not None
+            and file_sha256(root / 'contract.json') != contract['original_contract_sha256']):
+        raise ValueError('Original legacy collection contract changed')
     if contract.get('frozen_inputs') is not None:
         dataset = contained_path(root, contract['dataset'], reject_symlinks=True)
-        if (file_sha256(contained_path(root, 'profile.json', reject_symlinks=True)) != contract['profile_sha256']
+        if (file_sha256(contained_path(root, contract.get('profile', 'profile.json'), reject_symlinks=True)) != contract['profile_sha256']
                 or frozen_input_bindings(dataset.parent) != contract['frozen_inputs']):
             raise ValueError('Frozen collection inputs changed')
     else:
