@@ -625,6 +625,12 @@ def reference_support(reference, raw, *, source_url=None, encoding=None, documen
     from harness.web_extract.swde import canonical_text, record_value_key
 
     validate_value_counts(reference)
+    media_type = reference.get("source_media_type", "text/html")
+    if media_type != "text/html":
+        from harness.document_text import document_view
+
+        raw, _ = document_view(raw, media_type, encoding=encoding or "utf-8")
+        encoding = "utf-8"
 
     def text_key(value):
         return canonical_text(value)

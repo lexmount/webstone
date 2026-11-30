@@ -193,14 +193,62 @@ def document_view(raw: bytes, media_type: str, *, encoding="utf-8") -> tuple[byt
                     column += span
                 active = continued
 
+        def content_reference(node, parent):
+            kind = node.tag.removeprefix(f"{{{namespace}}}")
+            if kind in {"headerReference", "footerReference"}:
+                ET.SubElement(parent, "span", {
+                    "data-reference-kind": kind.removesuffix("Reference"),
+                    "data-part-target": node.get("data-part-target"),
+                    "data-placement": node.get(f"{{{namespace}}}type", "default"),
+                })
+                return True
+            return False
+
         def project(node, parent):
+            if content_reference(node, parent):
+                return
             if node.tag == f"{{{namespace}}}tbl":
                 table_view(node, parent)
                 return
             if node.tag == f"{{{namespace}}}p":
-                ET.SubElement(parent, "p").text = "".join(_text_nodes(node))
+                paragraph = ET.SubElement(parent, "p")
+
+                def append_text(text):
+                    if len(paragraph):
+                        last = paragraph[-1]
+                        last.tail = (last.tail or "") + text
+                    else:
+                        paragraph.text = (paragraph.text or "") + text
+
+                def inline(element):
+                    if content_reference(element, paragraph):
+                        return
+                    name = element.tag.removeprefix(f"{{{namespace}}}")
+                    if name in {"footnoteReference", "endnoteReference"}:
+                        kind = name.removesuffix("Reference")
+                        identifier = element.get(f"{{{namespace}}}id")
+                        ET.SubElement(paragraph, "a", {
+                            "data-note-kind": kind, "href": f"#{kind}-{identifier}",
+                            "data-note-id": identifier,
+                        })
+                    elif len(element):
+                        for child in element:
+                            inline(child)
+                    else:
+                        append_text("".join(_text_nodes(element)))
+
+                inline(node)
+                append_text("\n")
                 return
-            target = ET.SubElement(parent, tags[node.tag]) if node.tag in tags else parent
+            kind = node.tag.removeprefix(f"{{{namespace}}}")
+            if kind in {"footnote", "endnote"}:
+                identifier = node.get(f"{{{namespace}}}id")
+                target = ET.SubElement(parent, "section", {
+                    "id": f"{kind}-{identifier}", "data-note-kind": kind,
+                    "data-note-id": identifier,
+                })
+            else:
+                target = ET.SubElement(parent, tags[node.tag]) if node.tag in tags else parent
             for child in node:
                 project(child, target)
 
@@ -266,6 +314,8 @@ def _docx_parts(archive):
                                  else posixpath.join("word", target))
         if not name.startswith("word/"):
             raise ValueError("DOCX content relationship is outside the document package")
+        if kind in {"header", "footer"}:
+            reference.set("data-part-target", name)
         if name not in parts:
             parts[name] = _docx_root(archive, name)
         if kind in {"footnote", "endnote"}:
