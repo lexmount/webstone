@@ -584,7 +584,18 @@ def access_interstitial(raw):
         and tree.xpath("//*[@id='requestId']")
         and "您的访问被阻止了" in source_text(tree)
     )
-    return bool((challenge_title and markers) or login or anubis or slider or request_block)
+    cerberus = tree.xpath(
+        "//script[@id='challenge-script' and @x-challenge "
+        "and contains(@src, '/.cerberus/')]"
+    )
+    wechat = tree.xpath("//a[@id='js_verify']") and tree.xpath(
+        "//script[not(@src) and contains(., 'PAGE_MID') "
+        "and contains(., 'mmbizwap:secitptpage/verify.html')]"
+    )
+    return bool(
+        (challenge_title and markers) or login or anubis or slider or request_block
+        or cerberus or wechat
+    )
 
 
 def reference_support(reference, raw, *, source_url=None, encoding=None, document_base=None):

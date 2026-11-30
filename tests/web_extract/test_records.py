@@ -1588,7 +1588,9 @@ def test_current_redirect_or_base_cannot_rebase_frozen_url_answers(current_base)
 @pytest.mark.parametrize("policy", [True, False])
 @pytest.mark.parametrize("challenge", [True, False])
 @pytest.mark.parametrize("positive_reference", [True, False])
-@pytest.mark.parametrize("gate_kind", ["cloudflare", "anubis", "request-block", "slider"])
+@pytest.mark.parametrize(
+    "gate_kind", ["cloudflare", "anubis", "request-block", "slider", "cerberus", "wechat"]
+)
 def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
     tmp_path, monkeypatch, policy, challenge, positive_reference, gate_kind
 ):
@@ -1614,7 +1616,27 @@ def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
         if challenge
         else b"<title>Profile</title><h1>Grace</h1><p>CAPTCHA explained</p>"
     )
-    if gate_kind == 'anubis':
+    if gate_kind == 'cerberus':
+        body = (
+            '<title>Cerberus Challenge</title><h1>Making sure you are not a bot!</h1>'
+            '<script id="challenge-script" x-challenge="synthetic" type="module" '
+            'src="/.cerberus/static/assets/main-example.js"></script>'
+            if challenge else
+            '<article><h1>Grace</h1><p>Cerberus Challenge configuration: '
+            '&lt;script id="challenge-script" x-challenge="example" '
+            'src="/.cerberus/static/assets/main-example.js"&gt; is example code.</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'wechat':
+        body = (
+            '<h1>环境异常</h1><p>当前环境异常，完成验证后即可继续访问。</p>'
+            '<a id="js_verify">去验证</a>'
+            '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+            if challenge else
+            '<article><h1>Grace</h1><p>环境异常 verification-page configuration: '
+            '&lt;a id="js_verify"&gt; is example code. '
+            'PAGE_MID="mmbizwap:secitptpage/verify.html".</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'anubis':
         body = (
             '<html><head><title>正在确认你是不是机器人！</title>'
             '<script id="anubis_version" type="application/json">"test"</script>'

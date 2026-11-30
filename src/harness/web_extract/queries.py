@@ -485,6 +485,10 @@ def _qualify_content(page, raw, rendered, encoding):
     from lxml import html
 
     source = page["source"]
+    if source.get("media_type", "text/html") == "text/html" and records.access_interstitial(
+        rendered
+    ):
+        raise ValueError("Source is an access gate or verification page")
     if source.get("media_type", "text/html") != "text/html":
         from harness.document_text import document_view
         from harness.record_io import bytes_sha256
@@ -786,6 +790,7 @@ def qualify_live(home, case_ids, *, timeout=30):
                 or observed.get("url") != case["url"]
                 or not observed.get("completion", {}).get("satisfied")
                 or not observed.get("outer_html")
+                or records.access_interstitial(observed.get("outer_html", ""))
             ):
                 unavailable.add(pid)
 

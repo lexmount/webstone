@@ -13,6 +13,54 @@ from harness.web_extract.cli import main
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_registered_source_gates_cannot_qualify_even_matching_facts(tmp_path, unit):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    controls = pipeline.read_json(registry)["web_extract"]["source-access-interstitial"]
+    for control in controls:
+        folder = tmp_path / control["id"]
+        folder.mkdir()
+        source = catalog(folder)
+        data = pipeline.read_json(source)
+        data["pages"] = data["pages"][:1]
+        original = (folder / "article.html").read_bytes()
+        if control["kind"] == "cerberus":
+            marker = (
+                '<title>Cerberus Challenge</title>'
+                '<script id="challenge-script" x-challenge="synthetic" type="module" '
+                'src="/.cerberus/static/assets/main-example.js"></script>'
+            )
+        else:
+            marker = (
+                '<h1>环境异常</h1><a id="js_verify">去验证</a>'
+                '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+            )
+        if control["expected"]:
+            import html
+
+            marker = "<aside>Verification technology explained:<pre>" + html.escape(marker) + (
+                "</pre></aside>"
+            )
+        raw = original.replace(b"<main", marker.encode() + b"<main", 1)
+        (folder / "article.html").write_bytes(raw)
+        data["pages"][0]["source"]["sha256"] = pipeline.digest(raw)
+        pipeline.save_json(source, data)
+        home = folder / "home"
+        if control["expected"]:
+            queries.prepare(home, source, unit=unit)
+            truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+            assert queries.score(truth, {cid: case["values"] for cid, case in truth.items()})[
+                "query_accuracy"
+            ]["rate"] == 1
+        else:
+            with pytest.raises(ValueError, match="access.*gate|verification page"):
+                queries.prepare(home, source, unit=unit)
+
+
 def schema(properties):
     return {
         "type": "object",
@@ -1843,6 +1891,55 @@ def navigation_catalog(tmp_path):
     }
     pipeline.save_json(source, value)
     return source, value, receipt
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("kind", ["cerberus", "wechat"])
+def test_rendered_gate_is_access_failure_even_when_old_answer_facts_remain(
+    tmp_path, monkeypatch, unit, fallback, kind
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    if fallback:
+        value["live_reference_policy"] = {"maximum_observation_age_seconds": 60}
+        value["pages"][0]["source"]["observed_at"] = receipt["checked_at"] = (
+            datetime.now(UTC).isoformat()
+        )
+        pipeline.save_json(tmp_path / "navigation.json", receipt)
+        value["pages"][0]["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+            (tmp_path / "navigation.json").read_bytes()
+        )
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    observed = copy.deepcopy(receipt)
+    marker = (
+        '<script id="challenge-script" x-challenge="synthetic" '
+        'src="/.cerberus/static/assets/main-example.js"></script>'
+        if kind == "cerberus" else
+        '<a id="js_verify">Verify</a>'
+        '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+    )
+    observed["outer_html"] = marker + observed["outer_html"]
+    monkeypatch.setattr(queries, "_observe_live", lambda *a, **kw: {"catalog": observed})
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail("A paired gate observation must not trigger another source request")
+
+    monkeypatch.setattr(http_client, "request", unrelated_http)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    if fallback:
+        rows = queries.qualify_live(home, list(truth))
+        assert all(row["source_state"] == "access_unavailable" for row in rows)
+        assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))
 
 
 @pytest.mark.parametrize('mutation', [

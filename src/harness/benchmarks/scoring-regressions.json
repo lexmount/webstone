@@ -92055,6 +92055,32 @@
         "expected": false,
         "root_cause": "Unchanged numeric cells cannot keep the same field reference after the visible column roles are exchanged. Bind the header context as well as the cell values."
       }
+    ],
+    "source-access-interstitial": [
+      {
+        "id": "query-source-cerberus-article-accepted",
+        "kind": "cerberus",
+        "expected": true,
+        "root_cause": "Discussion and escaped examples of gate technology are normal source content; require affirmative active challenge markup."
+      },
+      {
+        "id": "query-source-cerberus-gate-rejected",
+        "kind": "cerberus",
+        "expected": false,
+        "root_cause": "HTTP200 Cerberus challenge pages were not recognized, and query preparation could accept a gate containing matching reference facts."
+      },
+      {
+        "id": "query-source-wechat-article-accepted",
+        "kind": "wechat",
+        "expected": true,
+        "root_cause": "An article quoting WeChat verification markup must remain eligible when the verification control and active page script are absent."
+      },
+      {
+        "id": "query-source-wechat-gate-rejected",
+        "kind": "wechat",
+        "expected": false,
+        "root_cause": "WeChat environment verification returned HTTP200 with no article; recognize its active verification control and page identity instead of treating access failure as reference drift."
+      }
     ]
   }
 }
