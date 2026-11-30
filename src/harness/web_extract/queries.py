@@ -257,6 +257,36 @@ def _navigation_response(url, receipt, *, raw=None, rendered=None):
 
     try:
         initial = receipt["initial_document"]
+        frame_selector = receipt.get("capture_policy", {}).get("frame_selector")
+        frame_source = receipt.get("frame_source")
+        if frame_selector is not None:
+            from urllib.parse import urldefrag, urljoin
+
+            from lxml import html
+
+            parent = frame_source["parent"]
+            if parent.get("capture_policy", {}).get("frame_selector") is not None:
+                raise ValueError("Frame source must belong directly to the main document")
+            parent_response = _navigation_response(url, parent)
+            parent_tree = html.fromstring(parent["outer_html"])
+            frames = parent_tree.cssselect(frame_selector)
+            base_url = parent.get("final_url", parent_response.url)
+            bases = parent_tree.xpath('//base[@href]/@href')
+            if bases:
+                base_url = urljoin(base_url, bases[0])
+            if (
+                frame_source["selector"] != frame_selector
+                or len(frames) != 1 or frames[0].tag != "iframe"
+                or initial.get("parent_frame_id") != parent["initial_document"]["frame_id"]
+                or initial["frame_id"] == parent["initial_document"]["frame_id"]
+                or urlsplit(initial["url"])[:2] != urlsplit(parent_response.url)[:2]
+                or not frames[0].get("src")
+                or urldefrag(urljoin(base_url, frames[0].get("src")))[0]
+                != urldefrag(initial.get("request_url", initial["url"]))[0]
+            ):
+                raise ValueError("Child source does not belong to the declared parent frame")
+        elif frame_source is not None or "parent_frame_id" in initial:
+            raise ValueError("Child source requires an explicit frame selector")
         body = base64.b64decode(initial["body_base64"], validate=True)
         observed = receipt["outer_html"].encode("utf-8")
         if (
@@ -318,7 +348,13 @@ def qualify_page(page, base):
         observed = json.loads(receipt)
         if observed.get("checked_at") != source["observed_at"]:
             raise ValueError("Bound navigation observation time changed")
+        if observed.get("capture_policy", {}).get("frame_selector") != page.get(
+            "live_observation", {}
+        ).get("frame_selector"):
+            raise ValueError("Bound navigation frame selection changed")
         _navigation_response(page["url"], observed, raw=raw, rendered=rendered)
+    elif page.get("live_observation", {}).get("frame_selector") is not None:
+        raise ValueError("Frame sources require parent and child navigation evidence")
     encoding = (
         records.source_encoding(raw, source.get("encoding"))
         if source.get("media_type", "text/html") == "text/html"
@@ -568,12 +604,17 @@ def _live_observation(page):
     rule = page.get("live_observation")
     if (
         not isinstance(rule, dict)
-        or not {"selector", "minimum"} <= set(rule) <= {"selector", "minimum", "headless"}
+        or not {"selector", "minimum"} <= set(rule) <= {
+            "selector", "minimum", "headless", "frame_selector"
+        }
         or not isinstance(rule["selector"], str)
         or not rule["selector"].strip()
         or type(rule["minimum"]) is not int
         or rule["minimum"] < 1
         or type(rule.get("headless", True)) is not bool
+        or "frame_selector" in rule and (
+            not isinstance(rule["frame_selector"], str) or not rule["frame_selector"].strip()
+        )
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
     return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,

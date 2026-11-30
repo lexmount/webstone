@@ -247,6 +247,18 @@ records both hashes. Install the `headless-eval` extra for these source checks;
 A changed answer stops collection. An incomplete capture requires the explicit
 historical-reference policy below to proceed.
 
+For content inside a visible, direct same-origin iframe, add `frame_selector` to
+`live_observation`, for example
+`{"frame_selector": "#catalog", "selector": ".product", "minimum": 10}`.
+The completion selector and evidence locators then address the child document.
+The shared observer retains both documents, binds the child's frame and loader
+to its parent, and verifies that its initial request matches the selected iframe
+destination. The catalog and participant request keep the original parent URL.
+Nested, cross-origin, hidden or ambiguous frames fail qualification. A child
+document alone cannot serve as a snapshot of this frame task. Frame embedding
+does not by itself prove JavaScript dependence; that claim still requires the
+separate initial-response check.
+
 An optional `live_reference_policy` with `maximum_observation_age_seconds`
 (at most 86,400) permits a previously verified, hash-bound observation to support
 a temporarily inaccessible source within that declared window. Its receipt

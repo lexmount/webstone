@@ -1973,3 +1973,99 @@ def test_navigation_access_failure_uses_only_a_valid_explicit_captured_policy(
     else:
         with pytest.raises(records.LiveSourceAccessError):
             queries.qualify_live(home, list(truth))
+
+
+def frame_navigation_catalog(tmp_path):
+    import base64
+    import copy
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    parent = copy.deepcopy(receipt)
+    shell = ('<html><body>Parent shell<iframe id="frame" src="/child"></iframe>'
+             '<iframe id="other" src="/other"></iframe></body></html>')
+    parent['outer_html'] = shell
+    parent['initial_document'].update(
+        body_base64=base64.b64encode(shell.encode()).decode(), bytes=len(shell.encode()),
+        sha256=pipeline.digest(shell.encode()), rendered_sha256=pipeline.digest(shell.encode()),
+        frame_id='parent-frame', rendered_frame_id='parent-frame',
+    )
+    receipt['capture_policy']['frame_selector'] = '#frame'
+    receipt['frame_source'] = {'selector': '#frame', 'parent': parent}
+    receipt['initial_document'].update(
+        url='https://source.example/child', parent_frame_id='parent-frame'
+    )
+    page['live_observation']['frame_selector'] = '#frame'
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_frame_query_keeps_parent_url_and_reuses_child_source(tmp_path, monkeypatch, unit):
+    source, value, receipt = frame_navigation_catalog(tmp_path)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert compiled[0]['input']['url'] == value['pages'][0]['url']
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['frame_selector'] == '#frame'
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
+    from harness import http_client
+
+    monkeypatch.setattr(
+        http_client, 'request', lambda *a, **k: pytest.fail('Unpaired HTTP request')
+    )
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    rows = queries.qualify_live(home, list(truth))
+    assert all(r['observed_html_sha256'] == receipt['initial_document']['sha256'] for r in rows)
+    gold = {cid: case['values'] for cid, case in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+
+
+@pytest.mark.parametrize('mutation', [
+    'missing-parent', 'wrong-parent', 'changed-parent-bytes', 'wrong-selector', 'foreign-child',
+    'undeclared-frame', 'missing-navigation', 'sibling-frame',
+])
+def test_frame_sources_reject_detached_or_mismatched_documents(tmp_path, mutation):
+    source, value, receipt = frame_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    if mutation == 'missing-parent':
+        del receipt['frame_source']
+    elif mutation == 'wrong-parent':
+        receipt['initial_document']['parent_frame_id'] = 'unrelated-frame'
+    elif mutation == 'changed-parent-bytes':
+        receipt['frame_source']['parent']['outer_html'] = '<html>No frame here</html>'
+    elif mutation == 'wrong-selector':
+        receipt['frame_source']['selector'] = '#other'
+    elif mutation == 'foreign-child':
+        receipt['initial_document']['url'] = 'https://unrelated.example/child'
+    elif mutation == 'sibling-frame':
+        receipt['frame_source']['selector'] = '#other'
+        receipt['capture_policy']['frame_selector'] = '#other'
+        page['live_observation']['frame_selector'] = '#other'
+    elif mutation == 'undeclared-frame':
+        del page['live_observation']['frame_selector']
+    else:
+        del page['source']['navigation_capture']
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    if 'navigation_capture' in page['source']:
+        page['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='navigation|Frame'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_frame_source_cannot_be_hosted_as_an_unrelated_flat_snapshot(tmp_path):
+    source, value, _ = frame_navigation_catalog(tmp_path)
+    value['input_mode'] = 'snapshot'
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='Snapshot'):
+        queries.prepare(tmp_path / 'home', source)

@@ -244,6 +244,14 @@ def rendered_page():
                                     b'<script>history.replaceState(null,"","/history-state");', 1)
             elif self.path == '/client-navigation':
                 body = b'<html><script>location.replace("/")</script></html>'
+            elif self.path in {'/frame-host', '/duplicate-frame-host', '/hidden-frame-host'}:
+                body = (b'<html><body>Parent shell'
+                        b'<iframe id="target" src="/"></iframe>'
+                        b'<iframe id="other" src="/latin1"></iframe></body></html>')
+                if self.path == '/duplicate-frame-host':
+                    body = body.replace(b'src="/latin1"', b'src="/"')
+                elif self.path == '/hidden-frame-host':
+                    body = body.replace(b'id="target"', b'id="target" style="display:none"')
             elif self.path == '/delayed-client-navigation':
                 body = (b'<html><body><main>Initial document</main><script>'
                         b'setTimeout(()=>location.replace("/streaming-final"),500)'
@@ -311,6 +319,52 @@ def test_live_ambiguous_content_scope_is_rejected_instead_of_truncated(rendered_
     task["url"] = rendered_page
     with pytest.raises(ValueError, match="exactly one element"):
         capture.capture(task, 10000, os.environ["WEBSTONE_TEST_BROWSER_BINARY"])
+
+
+@pytest.mark.skipif(
+    not os.getenv("WEBSTONE_TEST_BROWSER_BINARY"), reason="explicit Chromium required"
+)
+def test_selected_frame_retains_child_source_and_parent_navigation(rendered_page):
+    import base64
+
+    case = case_with({"frame_selector": "#target", "selector": ".quote", "minimum": 10,
+                      "content_selector": "html", "retain_initial_document": True,
+                      "text_mode": "dom"})
+    case['url'] = rendered_page + 'frame-host'
+    row = capture.capture(case, 15000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied']
+    assert row['url'] == case['url']
+    assert 'Parent shell' not in row['outer_html']
+    assert 'Card 9' in row['outer_html']
+    assert 'Card 9' not in base64.b64decode(row['initial_document']['body_base64']).decode()
+    parent = row['frame_source']['parent']
+    assert 'Parent shell' in parent['outer_html']
+    assert row['initial_document']['parent_frame_id'] == parent['initial_document']['frame_id']
+    assert row['initial_document']['frame_id'] != parent['initial_document']['frame_id']
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('rule', [
+    {'frame_selector': []}, {'frame_selector': True}, {'frame_selector': ''},
+    {'frame_selector': '#frame'},
+])
+def test_invalid_frame_selection_rejected_before_capture(scope, rule):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with(rule), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('path,reason', [
+    ('duplicate-frame-host', 'unambiguous'), ('hidden-frame-host', 'visible iframe'),
+])
+def test_ambiguous_or_hidden_child_document_is_not_primary_evidence(rendered_page, path, reason):
+    case = case_with({'frame_selector': '#target', 'selector': '.quote', 'minimum': 10,
+                      'content_selector': 'html', 'retain_initial_document': True})
+    case['url'] = rendered_page + path
+    with pytest.raises(ValueError, match=reason):
+        capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
 
 
 def test_stuck_capture_worker_is_bounded_and_remains_an_unqualified_observation(monkeypatch):
