@@ -194,8 +194,13 @@ one browser navigation. Set
 case passed to `webfetch headless-observations`. The observation includes
 `initial_document`: the response URL, status, content type, base64 body, byte
 count, body hash and rendered HTML hash. Response bodies are limited to eight MiB.
-`same_document_url` is false when the captured response and rendered document
-have different URLs, excluding fragments; such a pair cannot qualify a query.
+The browser records the active main frame and document loader identities before
+and after the DOM snapshot, and retains that loader's network response. History
+URL updates remain valid. After a client redirect or reload, the capture uses the
+new active document's response; a response from the previous document cannot
+qualify it. `same_document_url` separately records whether the response URL still
+matches the document's current URL. CDP text responses are retained as UTF-8;
+`encoding` distinguishes them from binary response bodies.
 
 Save that observation JSON and bind its path and hash through
 `source.navigation_capture: {"input": "captures/page.json", "sha256": "..."}`.

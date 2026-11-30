@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from urllib.parse import urldefrag, urlsplit
+from urllib.parse import urlsplit
 
 from harness.record_io import json_dumps
 from harness.web_extract import query_contract, records
@@ -265,8 +265,12 @@ def _navigation_response(url, receipt, *, raw=None, rendered=None):
             or receipt.get("completion", {}).get("satisfied") is not True
             or receipt.get("url") != url
             or receipt.get("capture_policy", {}).get("retain_initial_document") is not True
-            or initial.get("same_document_url") is not True
-            or urldefrag(initial["url"])[0] != urldefrag(receipt["final_url"])[0]
+            or initial.get("same_navigation") is not True
+            or not all(isinstance(initial.get(key), str) and initial[key]
+                       for key in ("request_id", "frame_id", "loader_id"))
+            or initial["frame_id"] != initial.get("rendered_frame_id")
+            or initial["loader_id"] != initial.get("rendered_loader_id")
+            or initial.get("encoding") not in {"utf-8", "binary"}
             or initial.get("status") != 200
             or initial.get("bytes") != len(body)
             or len(body) > 8 * 1024 * 1024
@@ -276,8 +280,10 @@ def _navigation_response(url, receipt, *, raw=None, rendered=None):
             or rendered is not None and observed != rendered
         ):
             raise ValueError("Source evidence does not belong to one navigation")
-        return HttpResponse(200, initial["url"],
-                            {"content-type": initial.get("content_type", "")}, body)
+        content_type = initial.get("content_type", "")
+        if initial["encoding"] == "utf-8":
+            content_type = content_type.split(";")[0] + "; charset=utf-8"
+        return HttpResponse(200, initial["url"], {"content-type": content_type}, body)
     except (KeyError, TypeError, ValueError, AttributeError) as error:
         raise ValueError("Invalid same-navigation source evidence") from error
 

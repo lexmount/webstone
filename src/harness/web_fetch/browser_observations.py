@@ -350,6 +350,20 @@ def capture(
         else:
             browser = playwright.chromium.launch(**launch)
             page = browser.new_page()
+        documents = {}
+        cdp = None
+        if policy.retain_initial_document:
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Network.enable", {
+                "maxTotalBufferSize": 64 * 1024 * 1024,
+                "maxResourceBufferSize": 9 * 1024 * 1024,
+            })
+
+            def remember_document(event):
+                if event.get("type") == "Document":
+                    documents[(event["frameId"], event["loaderId"])] = event
+
+            cdp.on("Network.responseReceived", remember_document)
         try:
             browser_version = browser.version if browser is not None else None
             response = page.goto(
@@ -391,23 +405,59 @@ def capture(
                 document_language = page.locator("html").get_attribute(
                     "lang", timeout=remaining_ms(begin, timeout_ms)
                 )
-                outer_html = content_locator.evaluate("(element) => element.outerHTML")
                 if policy.retain_initial_document:
-                    if response is None:
-                        raise ValueError("Initial document capture requires a navigation response")
-                    body = response.body()
+                    before = cdp.send("Page.getFrameTree")["frameTree"]["frame"]
+                    snapshot = content_locator.evaluate("""element => ({
+                      html: element.outerHTML, url: document.URL, title: document.title,
+                      language: document.documentElement.lang
+                    })""")
+                    after = cdp.send("Page.getFrameTree")["frameTree"]["frame"]
+                    identity = (before["id"], before["loaderId"])
+                    if identity != (after["id"], after["loaderId"]):
+                        raise ValueError("Main document changed during source capture")
+                    event = documents.get(identity)
+                    if event is None:
+                        raise ValueError("Active document has no retained network response")
+                    active_response = event["response"]
+                    retained = cdp.send("Network.getResponseBody", {
+                        "requestId": event["requestId"],
+                    })
+                    body = (base64.b64decode(retained["body"], validate=True)
+                            if retained["base64Encoded"] else retained["body"].encode("utf-8"))
                     if len(body) > 8 * 1024 * 1024:
                         raise ValueError("Initial document exceeds the eight MiB capture limit")
+                    outer_html = snapshot["html"]
+                    final_url, title = snapshot["url"], snapshot["title"]
+                    document_language = snapshot["language"]
+                    primary_response_server_addr = {
+                        key: active_response[source]
+                        for key, source in (("ip_address", "remoteIPAddress"),
+                                            ("port", "remotePort"))
+                        if source in active_response
+                    } or None
+                    headers = {key.lower(): value
+                               for key, value in active_response["headers"].items()}
                     initial_document = {
-                        "url": response.url,
-                        "status": response.status,
-                        "content_type": response.headers.get("content-type", ""),
+                        "url": active_response["url"],
+                        "status": active_response["status"],
+                        "content_type": headers.get("content-type", ""),
+                        "encoding": "binary" if retained["base64Encoded"] else "utf-8",
                         "body_base64": base64.b64encode(body).decode("ascii"),
                         "bytes": len(body),
                         "sha256": hashlib.sha256(body).hexdigest(),
                         "rendered_sha256": hashlib.sha256(outer_html.encode()).hexdigest(),
-                        "same_document_url": urldefrag(response.url)[0] == urldefrag(final_url)[0],
+                        "same_document_url": (
+                            urldefrag(active_response["url"])[0] == urldefrag(final_url)[0]
+                        ),
+                        "request_id": event["requestId"],
+                        "frame_id": before["id"],
+                        "loader_id": before["loaderId"],
+                        "rendered_frame_id": after["id"],
+                        "rendered_loader_id": after["loaderId"],
+                        "same_navigation": True,
                     }
+                else:
+                    outer_html = content_locator.evaluate("(element) => element.outerHTML")
                 count = page.locator(policy.selector).count()
                 if policy.text_mode == "dom":
                     content = (

@@ -1812,7 +1812,10 @@ def navigation_catalog(tmp_path):
         initial_document=dict(url=page['url'], status=200, content_type='text/html',
                               body_base64=base64.b64encode(raw).decode(), bytes=len(raw),
                               sha256=pipeline.digest(raw), rendered_sha256=pipeline.digest(
-                                  rendered.encode()), same_document_url=True),
+                                  rendered.encode()), same_document_url=True,
+                              same_navigation=True, encoding='utf-8', request_id='request-1',
+                              frame_id='frame-1', loader_id='loader-1',
+                              rendered_frame_id='frame-1', rendered_loader_id='loader-1'),
     )
     pipeline.save_json(tmp_path / 'navigation.json', receipt)
     page['source']['navigation_capture'] = {
@@ -1823,7 +1826,9 @@ def navigation_catalog(tmp_path):
     return source, value, receipt
 
 
-@pytest.mark.parametrize('mutation', ['raw', 'rendered', 'url', 'missing', 'flag'])
+@pytest.mark.parametrize('mutation', [
+    'raw', 'rendered', 'url', 'missing', 'flag', 'loader', 'frame', 'encoding',
+])
 def test_navigation_claim_rejects_unpaired_sources_even_when_answer_facts_match(tmp_path, mutation):
     source, value, receipt = navigation_catalog(tmp_path)
     if mutation == 'raw':
@@ -1838,7 +1843,11 @@ def test_navigation_claim_rejects_unpaired_sources_even_when_answer_facts_match(
         if mutation == 'url':
             receipt['url'] = 'https://other.example/page'
         elif mutation == 'flag':
-            receipt['initial_document']['same_document_url'] = False
+            receipt['initial_document']['same_navigation'] = False
+        elif mutation in {'loader', 'frame'}:
+            receipt['initial_document']['rendered_' + mutation + '_id'] = 'another-document'
+        elif mutation == 'encoding':
+            receipt['initial_document']['encoding'] = 'guess'
         else:
             del receipt['initial_document']
         pipeline.save_json(tmp_path / 'navigation.json', receipt)
@@ -1847,6 +1856,13 @@ def test_navigation_claim_rejects_unpaired_sources_even_when_answer_facts_match(
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='navigation'):
         queries.prepare(tmp_path / 'home', source)
+
+
+def test_navigation_replay_uses_retained_encoding_instead_of_original_http_charset(tmp_path):
+    source, value, receipt = navigation_catalog(tmp_path)
+    receipt['initial_document']['content_type'] = 'text/html; charset=iso-8859-1'
+    response = queries._navigation_response(value['pages'][0]['url'], receipt)
+    assert response.headers['content-type'] == 'text/html; charset=utf-8'
 
 
 @pytest.mark.parametrize('unit', ['query', 'page'])

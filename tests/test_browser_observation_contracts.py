@@ -217,11 +217,23 @@ def rendered_page():
             <script>setTimeout(()=>{for(let i=0;i<10;i++){
             const p=document.createElement('p');p.className='quote';p.textContent='Card '+i;
             document.querySelector('main').append(p)}},100)</script></body></html>"""
-            if self.path == '/oversized':
+            content_type = 'text/html'
+            if self.path == '/latin1':
+                body = body.replace(b'Navigation only', b'Caf\xe9')
+                content_type = 'text/html; charset=iso-8859-1'
+            elif self.path == '/reload':
+                body = body.replace(b'<script>', b'<script>if(!sessionStorage.reloaded){'
+                    b'sessionStorage.reloaded="yes";location.reload()};', 1)
+            elif self.path == '/oversized':
                 body = (b'<html><body><main>Visible</main><!--'
                         + b'x' * (8 * 1024 * 1024) + b'--></body></html>')
+            elif self.path == '/history-state/':
+                body = body.replace(b'<script>',
+                                    b'<script>history.replaceState(null,"","/history-state");', 1)
+            elif self.path == '/client-navigation':
+                body = b'<html><script>location.replace("/")</script></html>'
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", content_type)
             self.end_headers()
             self.wfile.write(body)
 
@@ -784,6 +796,9 @@ def test_initial_document_is_the_navigation_response_before_javascript(rendered_
     assert initial['url'] == rendered_page and initial['status'] == 200
     assert initial['content_type'] == 'text/html'
     assert initial['same_document_url'] is True
+    assert initial['same_navigation'] is True
+    assert initial['loader_id'] == initial['rendered_loader_id']
+    assert initial['frame_id'] == initial['rendered_frame_id']
     assert initial['rendered_sha256'] == hashlib.sha256(row['outer_html'].encode()).hexdigest()
     assert b'setTimeout' in raw and b'Card 9' not in raw
     assert 'Card 9' in row['content_text'] and 'Card 9' in row['outer_html']
@@ -798,3 +813,50 @@ def test_initial_response_limit_applies_even_when_the_selected_dom_is_small(rend
     case['url'] = rendered_page + 'oversized'
     with pytest.raises(ValueError, match='eight MiB'):
         capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('route', ['history-state/', 'client-navigation', 'reload'])
+def test_navigation_identity_follows_the_active_document_after_history_or_redirect(
+    rendered_page, route
+):
+    import base64
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='main',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + route
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    initial = row['initial_document']
+    assert initial['same_navigation'] is True
+    assert initial['loader_id'] == initial['rendered_loader_id']
+    assert initial['frame_id'] == initial['rendered_frame_id']
+    raw = base64.b64decode(initial['body_base64'], validate=True)
+    assert b'setTimeout' in raw and b'Card 9' not in raw
+    assert 'Card 9' in row['outer_html']
+    if route == 'history-state/':
+        assert initial['same_document_url'] is False
+        assert initial['url'] == case['url']
+        assert row['final_url'] == case['url'].rstrip('/')
+    else:
+        assert initial['same_document_url'] is True
+        expected = case['url'] if route == 'reload' else rendered_page
+        assert initial['url'] == row['final_url'] == expected
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_retained_text_response_declares_its_actual_utf8_encoding(rendered_page):
+    import base64
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='html',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + 'latin1'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    initial = row['initial_document']
+    assert initial['content_type'] == 'text/html; charset=iso-8859-1'
+    assert initial['encoding'] == 'utf-8'
+    assert 'Café' in base64.b64decode(initial['body_base64']).decode('utf-8')
+    assert 'Café' in row['outer_html']
