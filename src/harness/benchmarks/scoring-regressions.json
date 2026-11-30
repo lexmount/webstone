@@ -88168,9 +88168,16 @@
         "case": {
           "id": "corrected-answer",
           "reference_answer": "Bronchitis",
-          "reference_urls": ["https://archive.test/biography"]
+          "reference_urls": [
+            "https://archive.test/biography"
+          ]
         },
-        "results": [{"url": "https://archive.test/biography", "snippet": "The sculptor died of bronchitis."}],
+        "results": [
+          {
+            "url": "https://archive.test/biography",
+            "snippet": "The sculptor died of bronchitis."
+          }
+        ],
         "expected": true
       },
       {
@@ -88178,9 +88185,16 @@
         "case": {
           "id": "corrected-answer",
           "reference_answer": "Bronchitis",
-          "reference_urls": ["https://archive.test/biography"]
+          "reference_urls": [
+            "https://archive.test/biography"
+          ]
         },
-        "results": [{"url": "https://archive.test/biography", "snippet": "An incorrect entry gives pneumonia."}],
+        "results": [
+          {
+            "url": "https://archive.test/biography",
+            "snippet": "An incorrect entry gives pneumonia."
+          }
+        ],
         "expected": false
       },
       {
@@ -88188,9 +88202,16 @@
         "case": {
           "id": "corrected-document",
           "reference_answer": "Bronchitis",
-          "reference_urls": ["https://archive.test/biography"]
+          "reference_urls": [
+            "https://archive.test/biography"
+          ]
         },
-        "results": [{"url": "https://archive.test/biography", "snippet": "The sculptor died of bronchitis."}],
+        "results": [
+          {
+            "url": "https://archive.test/biography",
+            "snippet": "The sculptor died of bronchitis."
+          }
+        ],
         "expected": true
       },
       {
@@ -88198,9 +88219,16 @@
         "case": {
           "id": "corrected-document",
           "reference_answer": "Bronchitis",
-          "reference_urls": ["https://archive.test/biography"]
+          "reference_urls": [
+            "https://archive.test/biography"
+          ]
         },
-        "results": [{"url": "https://archive.test/wrong-entry", "snippet": "An entry about another artist."}],
+        "results": [
+          {
+            "url": "https://archive.test/wrong-entry",
+            "snippet": "An entry about another artist."
+          }
+        ],
         "expected": false
       }
     ],
@@ -91800,6 +91828,79 @@
           ]
         },
         "expected": false
+      },
+      {
+        "id": "complete-list-preserves-source-repeat",
+        "root_cause": "A source collection can contain repeated records. Preserve their multiplicity; returning each distinct value once omits a source item.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Alpha",
+              "Beta",
+              "Alpha"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Alpha",
+            "Beta",
+            "Alpha"
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "complete-list-rejects-deduplicating-source-repeat",
+        "root_cause": "A source collection can contain repeated records. Preserve their multiplicity; returning each distinct value once omits a source item.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Alpha",
+              "Beta",
+              "Alpha"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Alpha",
+            "Beta"
+          ]
+        },
+        "expected": false
       }
     ],
     "document-root-source": [
@@ -91851,6 +91952,94 @@
         "mutation": "record_order",
         "expected": false,
         "root_cause": "Canonical attribute order must preserve the order and association of distinct source records."
+      }
+    ],
+    "numeric-field-association": [
+      {
+        "id": "numeric-fields-keep-column-roles",
+        "root_cause": "A star rating and a software-proficiency percentage are different fields even when both numbers fit either field domain. Preserve the source column role instead of comparing a bag of numbers.",
+        "query": {
+          "id": "rating-and-proficiency",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "software_proficiency_percent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "rating",
+              "software_proficiency_percent"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rating": 4,
+            "software_proficiency_percent": 3
+          }
+        },
+        "prediction": {
+          "rating": 4,
+          "software_proficiency_percent": 3
+        },
+        "expected": true
+      },
+      {
+        "id": "numeric-fields-reject-swapped-column-values",
+        "root_cause": "A star rating and a software-proficiency percentage are different fields even when both numbers fit either field domain. Preserve the source column role instead of comparing a bag of numbers.",
+        "query": {
+          "id": "rating-and-proficiency",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rating": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 5
+              },
+              "software_proficiency_percent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "rating",
+              "software_proficiency_percent"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rating": 4,
+            "software_proficiency_percent": 3
+          }
+        },
+        "prediction": {
+          "rating": 3,
+          "software_proficiency_percent": 4
+        },
+        "expected": false
+      }
+    ],
+    "column-header-context": [
+      {
+        "id": "column-context-allows-neutral-header-markup",
+        "mutation": "neutral_attributes",
+        "expected": true,
+        "root_cause": "Column labels establish the roles of numeric cells. Equivalent wrapper attributes must preserve the bound header text."
+      },
+      {
+        "id": "column-context-rejects-swapped-header-labels",
+        "mutation": "swap_labels",
+        "expected": false,
+        "root_cause": "Unchanged numeric cells cannot keep the same field reference after the visible column roles are exchanged. Bind the header context as well as the cell values."
       }
     ]
   }

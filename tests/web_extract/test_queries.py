@@ -2491,22 +2491,78 @@ def test_source_population_pointer_uses_json_pointer_escaping(tmp_path, key):
 
 
 @pytest.mark.parametrize('unit', ['query', 'page'])
-def test_registered_complete_list_controls_use_the_public_query_scorer(unit):
+@pytest.mark.parametrize('group', ['complete-primitive-array', 'numeric-field-association'])
+def test_registered_answer_controls_use_the_public_query_scorer(unit, group):
     from pathlib import Path
 
     registry = Path(__file__).resolve().parents[2] / (
         'src/harness/benchmarks/scoring-regressions.json')
-    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][
-        'complete-primitive-array']
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][group]
     assert {c['expected'] for c in controls} == {True, False}
     for control in controls:
         query = control['query']
         truth = {'case': {'task': {'unit': unit, 'page_id': 'collection', 'queries': [query]}}}
         prediction = control['prediction']
+        assert query_contract.validate_query(query, prediction)['schema_valid'], control['id']
         if unit == 'page':
             prediction = {query['id']: prediction}
         result = queries.score(truth, {'case': prediction})
         assert bool(result['query_accuracy']['accepted']) == control['expected'], control['id']
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('mutation', ['neutral_attributes', 'swap_labels'])
+def test_registered_column_context_controls_use_live_qualification(tmp_path, monkeypatch, unit,
+                                                                 mutation):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract']
+    control = next(c for c in controls['column-header-context'] if c['mutation'] == mutation)
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][1]
+    value.update(input_mode='live', pages=[page])
+    page['live_observation'] = {'selector': '#products table', 'minimum': 1}
+    page['regions'][0]['selector'] = "//section[@id='products']"
+    rendered = ('<html><section id="products"><table><thead><tr>'
+                '<th>Rating</th><th>Software Proficiency</th></tr></thead><tbody>'
+                '<tr><td>4</td><td>3</td></tr></tbody></table></section></html>')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding='utf-8')
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    query = copy.deepcopy(controls['numeric-field-association'][0]['query'])
+    query.update(query='Extract the Rating and Software Proficiency values from the data row.',
+                 selection={'region_id': page['regions'][0]['id'],
+                            'rationale': 'The table headers identify the two numeric field roles.'},
+                 evidence={'leaves': [
+                     {'pointer': '/rating', 'selector': './/tbody/tr/td[1]', 'raw_value': '4'},
+                     {'pointer': '/software_proficiency_percent',
+                      'selector': './/tbody/tr/td[2]', 'raw_value': '3'}],
+                     'scope_checks': [{'selector': './/thead', 'text_sha256': pipeline.digest(
+                         b'Rating Software Proficiency')}],
+                     'negative_answers': [{'rating': 3, 'software_proficiency_percent': 4}]})
+    page['queries'] = [query]
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    current = (rendered.replace('<thead>', '<thead class="new-wrapper">')
+               if mutation == 'neutral_attributes' else rendered.replace(
+                   '<th>Rating</th><th>Software Proficiency</th>',
+                   '<th>Software Proficiency</th><th>Rating</th>'))
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **kw: {
+        page['id']: {'status': 'success', 'independent': True, 'url': page['url'],
+                     'completion': {'satisfied': True}, 'outer_html': current}})
+    monkeypatch.setattr('harness.http_client.request', lambda url, **kw: SimpleNamespace(
+        status=200, body=(tmp_path / 'static.html').read_bytes(), url=url,
+        headers={'content-type': 'text/html; charset=utf-8'}))
+    case_ids = list(pipeline.read_json(home / 'dataset/dataset/ground-truth.json'))
+    if control['expected']:
+        assert len(queries.qualify_live(home, case_ids)) == len(case_ids)
+    else:
+        with pytest.raises(ValueError, match='Live reference no longer supported'):
+            queries.qualify_live(home, case_ids)
 
 
 def body_fragment_catalog(tmp_path, form):
