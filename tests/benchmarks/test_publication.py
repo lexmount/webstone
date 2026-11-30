@@ -132,7 +132,8 @@ def test_dataset_records_can_name_their_annotation_collection(tmp_path, records_
             release.build(tmp_path/'out')
     else:
         release.build(tmp_path/'out')
-        rows = [json.loads(x) for x in (tmp_path/'out/data/sample.jsonl').read_text().splitlines()]
+        rows = [json.loads(x) for x in (tmp_path/'out/data/sample.jsonl').read_text(
+            encoding='utf-8').splitlines()]
         assert [json.loads(row['task']) for row in rows] == cases
 
 
