@@ -9,11 +9,139 @@ from types import SimpleNamespace
 import pytest
 
 from harness.document_text import document_view
-from harness.web_extract import pipeline, queries
+from harness.web_extract import pipeline, queries, records
 from harness.web_extract.cli import main
 
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+
+
+@pytest.mark.parametrize("kind", ["header", "footer"])
+def test_docx_section_content_relationships_preserve_targets(kind):
+    from lxml import html
+
+    def view(targets):
+        ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as archive:
+            body = "".join(f'<w:p><w:pPr><w:sectPr><w:{kind}Reference '
+                           f'w:type="default" r:id="r{i}"/></w:sectPr></w:pPr>'
+                           f'<w:r><w:t>Section {i}</w:t></w:r></w:p>' for i in (1, 2))
+            archive.writestr("word/document.xml", f'<w:document xmlns:w="{ns}" '
+                            f'xmlns:r="{rel}"><w:body>{body}</w:body></w:document>')
+            relations = "".join(f'<Relationship Id="r{i}" Target="{target}.xml" '
+                                f'Type="{rel}/{kind}"/>'
+                                for i, target in enumerate(targets, 1))
+            archive.writestr("word/_rels/document.xml.rels", '<Relationships '
+                            'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                            + relations + '</Relationships>')
+            for target in ("North", "South"):
+                tag = "hdr" if kind == "header" else "ftr"
+                archive.writestr(f"word/{target}.xml", f'<w:{tag} xmlns:w="{ns}">'
+                                f'<w:p><w:r><w:t>{target}</w:t></w:r></w:p></w:{tag}>')
+        return document_view(output.getvalue(), DOCX)[0]
+
+    original, swapped = view(("North", "South")), view(("South", "North"))
+    assert original != swapped
+    tree = html.fromstring(original)
+    assert tree.xpath('//section[@data-part="word/document.xml"]//@data-part-target') == [
+        "word/North.xml", "word/South.xml"]
+
+
+@pytest.mark.parametrize("kind", ["footnote", "endnote"])
+def test_docx_note_targets_preserve_statement_associations(kind):
+    from lxml import html
+
+    def document(ids):
+        output = io.BytesIO()
+        ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        body = "".join(
+            f'<w:p><w:r><w:t>{statement}</w:t><w:{kind}Reference w:id="{target}"/>'
+            '</w:r></w:p>' for statement, target in zip(("First", "Second"), ids, strict=True)
+        )
+        notes = "".join(
+            f'<w:{kind} w:id="{target}"><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:{kind}>'
+            for target, text in (("1", "North"), ("2", "South"))
+        )
+        with zipfile.ZipFile(output, "w") as archive:
+            archive.writestr("word/document.xml",
+                            f'<w:document xmlns:w="{ns}"><w:body>{body}</w:body></w:document>')
+            archive.writestr(f"word/{kind}s.xml", f'<w:{kind}s xmlns:w="{ns}">{notes}</w:{kind}s>')
+            archive.writestr("word/_rels/document.xml.rels",
+                            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                            f'<Relationship Id="notes" Target="{kind}s.xml" '
+                            f'Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}s"/>'
+                            '</Relationships>')
+        return document_view(output.getvalue(), DOCX)[0]
+
+    original, swapped = document(("1", "2")), document(("2", "1"))
+    assert original != swapped
+    tree = html.fromstring(original)
+    links = tree.xpath('//section[@data-part="word/document.xml"]/p/a')
+    assert [link.get("href") for link in links] == [f"#{kind}-1", f"#{kind}-2"]
+    assert [link.getparent().text_content().strip() for link in links] == ["First", "Second"]
+    assert [tree.get_element_by_id(link.get("href")[1:]).text_content().strip()
+            for link in links] == ["North", "South"]
+
+
+@pytest.mark.parametrize("kind,html_impostor", [
+    (kind, impostor) for kind in ("pdf", "docx", "txt") for impostor in (False, True)
+    if kind != "txt" or not impostor
+])
+@pytest.mark.parametrize("captured", [False, True])
+def test_records_native_default_source_check_decodes_original_documents(
+    tmp_path, monkeypatch, kind, captured, html_impostor
+):
+    raw, media_type = source_document(kind)
+    if kind == "pdf":
+        from pypdf import PdfReader, PdfWriter
+
+        writer = PdfWriter()
+        writer.append(PdfReader(io.BytesIO(raw)))
+        for page in writer.pages:
+            page.compress_content_streams()
+        output = io.BytesIO()
+        writer.write(output)
+        raw = output.getvalue()
+    invalid = b"<html><p>Harbor Lab completed 40 trials.</p></html>"
+    source_raw = invalid if captured and html_impostor else raw
+    source = tmp_path / ("source." + kind)
+    source.write_bytes(source_raw)
+    values = {"name": ["Harbor Lab"]}
+    digest = pipeline.digest(source_raw)
+    case = dict(id="native", url="https://source.example/study." + kind,
+                domain="research", site="source", input=str(source), input_sha256=digest,
+                source_media_type=media_type, values=values,
+                schema={"type": "object", "properties": {
+                    "name": {"type": "array", "items": {"type": "string"}}}},
+                qualification={"input_sha256": digest,
+                               "reference_sha256": pipeline.digest(
+                                   pipeline.json_dumps(values, sort_keys=True).encode()),
+                               "source_url": "https://source.example/study." + kind,
+                               "observed_at": datetime.now(UTC).isoformat()})
+    definition = dict(schema="source-qualified-extraction-cohort/1", id="native",
+                      name="Native records",
+                      repository="example/native", input_mode="live", cases=[case],
+                      source_versions={"synthetic": "1" * 40},
+                      selection={"purpose": "Native controls"},
+                      source_license="Synthetic fixture only")
+    if captured:
+        definition["live_reference_policy"] = {"maximum_observation_age_seconds": 3600}
+    path = tmp_path / "cohort.json"
+    pipeline.save_json(path, definition)
+    home = tmp_path / "home"
+    records.prepare(home, path)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr("harness.http_client.request", lambda url, **kw: SimpleNamespace(
+        status=403 if captured else 200, url=url,
+        body=invalid if html_impostor else raw,
+        headers={"content-type": "text/html" if html_impostor else media_type}))
+    if html_impostor:
+        with pytest.raises(ValueError):
+            records.qualify_live(home, ["native"])
+    else:
+        assert records.qualify_live(home, ["native"])[0]["reference_values_verified"] == 1
 
 
 def source_document(kind, *, pdf_lines=None):
