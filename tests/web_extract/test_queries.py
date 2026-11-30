@@ -71,6 +71,130 @@ def schema(properties):
     }
 
 
+def source_representation_controls():
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    return json.loads(registry.read_text(encoding='utf-8'))[
+        'web_extract']['source-json-representation']
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('control', source_representation_controls(), ids=lambda c: c['id'])
+def test_json_source_representation_binds_document_identity_and_body(tmp_path, unit, control):
+    mutation = control['mutation']
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = {'documents': [{'canonical': page['url'], 'html': raw.decode('utf-8')}],
+                'metadata': {'capture': 'first'}}
+    binding = {'input': 'authority.json', 'sha256': '',
+               'identity_path': ['documents', 0, 'canonical'],
+               'body_path': ['documents', 0, 'html']}
+    original = json.dumps(response).encode('utf-8')
+    if mutation == 'metadata_only':
+        response['metadata']['capture'] = 'second'
+    elif mutation == 'wrong_url':
+        response['documents'][0]['canonical'] = 'https://source.example/another'
+    elif mutation == 'wrong_body':
+        response['documents'][0]['html'] += '<!-- old facts still present -->'
+    elif mutation == 'missing_body':
+        del response['documents'][0]['html']
+    elif mutation == 'invalid_path':
+        binding['body_path'] = ['documents', False, 'html']
+    encoded = json.dumps(response).encode('utf-8')
+    if mutation == 'duplicate_identity':
+        encoded = encoded.replace(b'"canonical":', b'"canonical": "ambiguous", "canonical":', 1)
+    binding['sha256'] = pipeline.digest(original if mutation == 'stale_response_hash' else encoded)
+    if mutation == 'stale_response_hash':
+        encoded += b'\n'
+    (tmp_path / 'authority.json').write_bytes(encoded)
+    page['source']['representation'] = binding
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    if not control['expected']:
+        with pytest.raises(ValueError, match='representation'):
+            queries.prepare(home, source, unit=unit)
+        return
+    queries.prepare(home, source, unit=unit)
+    provenance = pipeline.read_json(home / 'dataset/provenance.json')
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    assert queries.score(truth, {cid: row['values'] for cid, row in truth.items()})[
+        'query_accuracy']['rate'] == 1
+    relocated = tmp_path / 'relocated'
+    home.rename(relocated)
+    for cid, receipt in provenance.items():
+        qualified = copy.deepcopy(page)
+        qualified['source'] = receipt['qualification']['source']
+        frozen = qualified['source']['representation']
+        assert frozen['input'] == f'references/{cid}/representation.json'
+        assert (relocated / 'dataset' / frozen['input']).read_bytes() == encoded
+        queries.qualify_page(qualified, relocated / 'dataset')
+
+
+def test_json_source_representation_receipt_is_not_served_as_input(tmp_path, monkeypatch):
+    import http.server
+    import threading
+
+    from harness.http_client import request
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = json.dumps({'url': page['url'], 'html': raw.decode('utf-8')}).encode()
+    (tmp_path / 'authority.json').write_bytes(response)
+    page['source']['representation'] = {
+        'input': 'authority.json', 'sha256': pipeline.digest(response),
+        'identity_path': ['url'], 'body_path': ['html'],
+    }
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit='page')
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(('127.0.0.1', 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, 'ThreadingHTTPServer', start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    try:
+        origin = f'http://127.0.0.1:{server.server_port}'
+        assert request(origin + '/article.html').body == raw
+        assert request(origin + '/references/article/representation.json').status == 404
+        assert request(origin + '/dataset/ground-truth.json').status == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize('field,value', [
+    ('input', None), ('sha256', 1), ('identity_path', 'url'), ('body_path', []),
+])
+def test_json_source_representation_rejects_malformed_bindings(tmp_path, field, value):
+    source = catalog(tmp_path)
+    definition = pipeline.read_json(source)
+    page = definition['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = json.dumps({'url': page['url'], 'html': raw.decode('utf-8')}).encode()
+    (tmp_path / 'authority.json').write_bytes(response)
+    binding = {'input': 'authority.json', 'sha256': pipeline.digest(response),
+               'identity_path': ['url'], 'body_path': ['html']}
+    binding[field] = value
+    page['source']['representation'] = binding
+    pipeline.save_json(source, definition)
+    with pytest.raises(ValueError, match='representation'):
+        queries.prepare(tmp_path / 'invalid', source)
+
+
 def catalog(root):
     article = b"""<html><nav>Site navigation: header-only</nav><main id="story">
     <h1>Harbor Research</h1><p id="org">Harbor Lab</p><p id="trials">40</p>

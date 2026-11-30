@@ -92385,6 +92385,56 @@
         "expected": false,
         "root_cause": "Two real source strings with valid JSON types still fail when assigned to the wrong fields. Derive source values before comparing a proposed reference."
       }
+    ],
+    "source-json-representation": [
+      {
+        "id": "source-json-representation-unchanged",
+        "mutation": "unchanged",
+        "expected": true,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-metadata-only",
+        "mutation": "metadata_only",
+        "expected": true,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-wrong-url",
+        "mutation": "wrong_url",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-wrong-body",
+        "mutation": "wrong_body",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-missing-body",
+        "mutation": "missing_body",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-stale-response-hash",
+        "mutation": "stale_response_hash",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-invalid-path",
+        "mutation": "invalid_path",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      },
+      {
+        "id": "source-json-representation-duplicate-identity",
+        "mutation": "duplicate_identity",
+        "expected": false,
+        "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
+      }
     ]
   }
 }

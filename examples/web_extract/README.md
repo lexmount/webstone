@@ -163,6 +163,17 @@ Arrays of objects bind each answer record to one source record using
 relative `selector`. Field evidence is checked inside that record, so a value in
 another row cannot qualify a wrongly associated reference answer.
 
+When HTML comes from a JSON response, `source.representation` binds that response's
+`input` and `sha256`, plus `identity_path` and `body_path`. Each path is a nonempty
+list of object keys or array indices, such as `["documents", 0, "url"]`.
+Qualification requires the selected identity to equal the original page URL and
+the selected body's UTF-8 bytes to equal the frozen HTML. Preparation copies the
+response into private reference files, so relocated inputs retain this check.
+The fixture server exposes the HTML without exposing the reference response.
+Record the authority URL and capture method separately. An excerpt supports only
+questions whose requested facts are fully present; original live-URL access and
+full-document coverage remain separate qualification decisions.
+
 For a complete list or table, bind its source collection with
 `evidence.scope_checks`. Each check contains a relative XPath `selector` and
 `text_sha256`, an exact node `count`, or both. An optional `target_index` selects

@@ -360,6 +360,29 @@ def qualify_page(page, base):
     raw = records._source_bytes(base, source["input"])
     if digest(raw) != source["sha256"]:
         raise ValueError("Original page hash changed")
+    if "representation" in source:
+        from harness.web_fetch.native_projection import native_field_value
+
+        binding = source["representation"]
+        if not isinstance(binding, dict) or set(binding) != {
+            "input", "sha256", "identity_path", "body_path"
+        } or not isinstance(binding["input"], str) or not binding["input"] or (
+            not isinstance(binding["sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", binding["sha256"])
+        ):
+            raise ValueError("Invalid source representation binding")
+        response = records._source_bytes(base, binding["input"])
+        if digest(response) != binding["sha256"]:
+            raise ValueError("Source representation response changed")
+        try:
+            envelope = query_contract.strict_json(response.decode("utf-8"))
+            identity = native_field_value(envelope, binding["identity_path"])
+            body = native_field_value(envelope, binding["body_path"])
+            projected = body.encode("utf-8") if isinstance(body, str) else None
+        except (ValueError, UnicodeError) as error:
+            raise ValueError("Invalid source representation projection") from error
+        if identity != page["url"] or projected != raw:
+            raise ValueError("Source representation URL or body differs from the page")
     if page.get("snapshot_execution"):
         from harness.web_extract.snapshots import validate_execution
 
@@ -1026,6 +1049,12 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             reference_files.append({"path": path, "input": binding["input"],
                                     "sha256": binding["sha256"]})
             source_receipt["navigation_capture"] = {"input": path, "sha256": binding["sha256"]}
+        if "representation" in page["source"]:
+            binding = page["source"]["representation"]
+            path = "references/" + compiled_case["id"] + "/representation.json"
+            reference_files.append({"path": path, "input": binding["input"],
+                                    "sha256": binding["sha256"]})
+            source_receipt["representation"] = {**binding, "input": path}
         media_type = page["source"].get("media_type", "text/html")
         from harness.web_extract.dataset import case_input_relative
 
