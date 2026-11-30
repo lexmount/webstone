@@ -10,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -95,6 +96,17 @@ def _arrays(value, pointer=""):
 
 def _text(nodes):
     return " ".join(records.source_text(n) if hasattr(n, "itertext") else str(n) for n in nodes)
+
+
+def source_scope_text(nodes):
+    """Normalize a selected DOM scope while preserving source-record order."""
+    ordered = []
+    for owner, group in groupby(
+        nodes, key=lambda n: n.getparent() if getattr(n, "is_attribute", False) else None
+    ):
+        values = list(group)
+        ordered.extend(sorted(values, key=lambda n: n.attrname) if owner is not None else values)
+    return " ".join(_text(ordered).split())
 
 
 def _scoped_nodes(target, selector):
@@ -481,9 +493,7 @@ def _qualify_content(page, raw, rendered, encoding):
             raw, source["media_type"], encoding=encoding or source.get("encoding", "utf-8")
         )
         view = source.get("view", {})
-        if extractor != view.get("extractor") or (
-            "sha256" in view and bytes_sha256(raw) != view["sha256"]
-        ):
+        if extractor != view.get("extractor") or bytes_sha256(raw) != view.get("sha256"):
             raise ValueError("Source document view differs from its qualified extractor or hash")
         rendered, encoding = raw, "utf-8"
     static = html.document_fromstring(raw, parser=html.HTMLParser(encoding=encoding))
@@ -565,7 +575,7 @@ def _qualify_content(page, raw, rendered, encoding):
                 answer_arrays[check["array_pointer"]]
             ):
                 raise ValueError("Source scope array length differs from its reference")
-            text = " ".join(_text(selected).split())
+            text = source_scope_text(selected)
             if "text_sha256" in check and (
                 not selected or not text
                 or hashlib.sha256(text.encode()).hexdigest() != check["text_sha256"]
@@ -965,7 +975,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     **({"source_contract": {
                         "media_type": media_type,
                         "encoding": encoding,
-                        "view": {"extractor": page["source"]["view"]["extractor"]},
+                        "view": copy.deepcopy(page["source"]["view"]),
                     }} if media_type != "text/html" else {}),
                     **(
                         {"live_observation": page["live_observation"]}

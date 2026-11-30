@@ -91815,6 +91815,43 @@
         "expected": false,
         "root_cause": "A parser-created fragment wrapper must not hide source facts behind a different path."
       }
+    ],
+    "native-document-view-version": [
+      {
+        "id": "native-view-rejects-source-additions",
+        "mutation": "append_content",
+        "formats": [
+          "pdf",
+          "docx",
+          "txt"
+        ],
+        "expected": false,
+        "root_cause": "Prepared live native contracts omitted the decoded-view digest, allowing new source content when old answer tokens remained."
+      },
+      {
+        "id": "native-view-accepts-metadata-only-changes",
+        "mutation": "metadata_only",
+        "formats": [
+          "pdf",
+          "docx"
+        ],
+        "expected": true,
+        "root_cause": "Document identity follows the frozen decoded view; container metadata changes with identical decoded content do not invalidate it."
+      }
+    ],
+    "attribute-scope-order": [
+      {
+        "id": "attribute-scope-allows-attribute-reordering",
+        "mutation": "attribute_order",
+        "expected": true,
+        "root_cause": "Attribute spelling order is not source-record order; equivalent metadata must keep the same version signature."
+      },
+      {
+        "id": "attribute-scope-rejects-record-reordering",
+        "mutation": "record_order",
+        "expected": false,
+        "root_cause": "Canonical attribute order must preserve the order and association of distinct source records."
+      }
     ]
   }
 }

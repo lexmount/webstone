@@ -2549,3 +2549,35 @@ def test_dynamic_body_fragment_roundtrip_keeps_schema_and_population_checks(tmp_
     pipeline.save_json(source, incomplete)
     with pytest.raises(ValueError, match='array length'):
         queries.prepare(tmp_path / 'incomplete', source, unit=unit)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_attribute_scope_ignores_attribute_spelling_order_without_ignoring_record_order(
+    tmp_path, unit
+):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = {c['mutation']: c for c in pipeline.read_json(registry)['web_extract'][
+        'attribute-scope-order']}
+    assert controls['attribute_order']['expected'] and not controls['record_order']['expected']
+    source, value, raw = media_source_catalog(tmp_path)
+    reordered = raw.replace('src="one.mp4" type="video/mp4"',
+                            'type="video/mp4" src="one.mp4"').replace(
+        'src="one.webm" type="video/webm"', 'type="video/webm" src="one.webm"')
+    assert raw != reordered
+    (tmp_path / 'media.html').write_text(reordered, encoding='utf-8')
+    value['pages'][0]['source']['sha256'] = pipeline.digest(reordered.encode())
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'reordered-attributes', source, unit=unit)
+    # The same fields attached to differently ordered source records remain a change.
+    first = 'type="video/mp4" src="one.mp4"'
+    second = 'type="video/webm" src="one.webm"'
+    swapped = reordered.replace(first, 'temporary-fields').replace(second, first).replace(
+        'temporary-fields', second)
+    (tmp_path / 'media.html').write_text(swapped, encoding='utf-8')
+    value['pages'][0]['source']['sha256'] = pipeline.digest(swapped.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'changed-records', source, unit=unit)

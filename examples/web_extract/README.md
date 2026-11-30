@@ -171,6 +171,10 @@ A named record can use the same checks to preserve its full context and reject
 duplicate matches or changed meaning when old value tokens remain present.
 For attribute-only collections, check the element count and hash the relevant
 attribute nodes. An extra empty `<source>` element otherwise changes no DOM text.
+Within each source element, attribute nodes are ordered by their expanded names
+before hashing; their spelling order in HTML does not matter. Source elements
+retain document order. Use the same normalization as
+`harness.web_extract.queries.source_scope_text` when generating attribute-scope hashes.
 When one source node represents each answer item, use `array_pointer` instead of
 a literal count to bind the selected population to that answer array's length.
 For example, `{"selector": ".//li", "array_pointer": "/variants"}` rejects a
@@ -189,6 +193,11 @@ Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `harness.document_text.document_view(raw, media_type, encoding="utf-8")` returns
 the reference view bytes and extractor identity. Save their SHA-256 and identity
 as `source.view.sha256` and `source.view.extractor`.
+Prepared live references retain both values. Live qualification rejects a changed
+decoded view even when all old answer facts remain. A metadata-only change that
+produces the identical view is accepted. Older prepared native cohorts missing
+the view digest must be prepared again before new live calls; saved answers and
+measurements keep their original bindings.
 
 Evidence selectors address this deterministic view's `//main[@id='document']`.
 PDF sections identify pages with `data-page` and extracted lines with `data-line`;
