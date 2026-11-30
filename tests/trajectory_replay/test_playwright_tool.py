@@ -1911,9 +1911,10 @@ def test_playwright_backend_executes_portable_and_snapshot_ref_calls(tmp_path: P
 
 
 @pytest.mark.parametrize("native_fallback", [False, True])
+@pytest.mark.parametrize("request_method", ["POST", "OPTIONS"])
 @pytest.mark.parametrize("body", [None, b"", b"name=Ada"])
 def test_request_bridge_never_forwards_an_unobserved_native_body(
-    monkeypatch, native_fallback, body
+    monkeypatch, native_fallback, body, request_method
 ):
     from harness.trajectory_replay.playwright_tool import PlaywrightReplayTool
 
@@ -1931,7 +1932,7 @@ def test_request_bridge_never_forwards_an_unobserved_native_body(
         def route(self, predicate, handler):
             self.handler = handler
     class Request:
-        method = "POST"
+        method = request_method
         url = "http://private.test/save"
         post_data_buffer = body
         def all_headers(self):
@@ -1948,10 +1949,10 @@ def test_request_bridge_never_forwards_an_unobserved_native_body(
     tool.request_bridge_stats = {"requests": 0, "failures": 0}
     tool._request_bridge_native_fallback = native_fallback
     tool._install_request_bridge({"http://private.test"})
-    if body is None and native_fallback:
+    if body is None and request_method == "POST" and native_fallback:
         tool._context.handler(Route())
         assert events == [("continue",)]
-    elif body is None:
+    elif body is None and request_method == "POST":
         with pytest.raises(RuntimeError, match="native request body is unavailable"):
             tool._context.handler(Route())
         assert events == [("abort", "failed")]
