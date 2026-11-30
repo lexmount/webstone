@@ -270,6 +270,9 @@ def _docx_root(archive, name):
         raise ValueError("DOCX AlternateContent requires an explicit rendering representation")
     if next(root.iter(namespace + "altChunk"), None) is not None:
         raise ValueError("DOCX altChunk requires an explicit embedded-content representation")
+    for name in ("txbxContent", "sym"):
+        if next(root.iter(namespace + name), None) is not None:
+            raise ValueError("DOCX " + name + " requires an explicit rendering representation")
     revisions = {"ins", "del", "delText", "delInstrText", "cellIns", "cellDel", "cellMerge"}
     for node in root.iter():
         if node.tag.startswith(namespace):

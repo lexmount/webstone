@@ -16,6 +16,32 @@ pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+@pytest.mark.parametrize("content", [
+    '<w:pict><v:shape><v:textbox><w:txbxContent>'
+    '<w:p><w:r><w:t>North</w:t></w:r></w:p>'
+    '<w:p><w:r><w:t>South</w:t></w:r></w:p>'
+    '<w:tbl><w:tr><w:tc><w:p><w:r><w:t>Books</w:t></w:r></w:p></w:tc>'
+    '<w:tc><w:p><w:r><w:t>3</w:t></w:r></w:p></w:tc></w:tr></w:tbl>'
+    '</w:txbxContent></v:textbox></v:shape></w:pict>',
+    '<w:sym w:font="Wingdings" w:char="F0FE"/>',
+    '<w:sym w:font="Symbol" w:char="F061"/>',
+])
+def test_docx_unrepresented_textboxes_and_font_symbols_fail_both_extraction_paths(content):
+    from harness.document_text import extract_document_text
+
+    ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("word/document.xml", f'<w:document xmlns:w="{ns}" '
+                        'xmlns:v="urn:schemas-microsoft-com:vml"><w:body><w:p><w:r>'
+                        + content + '</w:r></w:p></w:body></w:document>')
+    raw = output.getvalue()
+    with pytest.raises(ValueError, match="txbxContent|sym"):
+        document_view(raw, DOCX)
+    with pytest.raises(ValueError, match="txbxContent|sym"):
+        extract_document_text(raw)
+
+
 @pytest.mark.parametrize("kind", ["header", "footer"])
 def test_docx_section_content_relationships_preserve_targets(kind):
     from lxml import html
