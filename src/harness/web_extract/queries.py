@@ -897,6 +897,8 @@ def qualify_live(home, case_ids, *, timeout=30):
             "queries": task["queries"],
             "regions": task["regions"],
             "required_characteristics": task["required_characteristics"],
+            **({"live_observation": task["live_observation"]}
+               if "live_observation" in task else {}),
         }
 
     # A successful rendered observation demonstrating drift takes precedence over

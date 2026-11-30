@@ -320,26 +320,30 @@ def chromium_host_rule(host: str, resolved_ip: str) -> str:
     return f"MAP {host} {destination}"
 
 
-def retained_document(cdp, documents, content_locator, *, frame_url=None, parent=None):
+def selected_document_frame(tree, *, frame_url=None, parent=None):
+    root = tree["frame"]
+    if parent is None:
+        return root
+    if (root["id"], root["loaderId"]) != (parent["frame_id"], parent["loader_id"]):
+        raise ValueError("Parent document changed during frame capture")
+    matches = [item["frame"] for item in tree.get("childFrames", [])
+               if item["frame"]["url"] == frame_url]
+    if len(matches) != 1:
+        raise ValueError("Selected child document must have an unambiguous frame identity")
+    return matches[0]
+
+
+def retained_document(cdp, documents, content_locator, *, timeout_ms, frame_url=None, parent=None):
     """Pair a selected document with its own active frame and loader response."""
     def selected_frame(tree):
-        root = tree["frame"]
-        if parent is None:
-            return root
-        if (root["id"], root["loaderId"]) != (parent["frame_id"], parent["loader_id"]):
-            raise ValueError("Parent document changed during frame capture")
-        matches = [item["frame"] for item in tree.get("childFrames", [])
-                   if item["frame"]["url"] == frame_url]
-        if len(matches) != 1:
-            raise ValueError("Selected child document must have an unambiguous frame identity")
-        return matches[0]
+        return selected_document_frame(tree, frame_url=frame_url, parent=parent)
 
     before = selected_frame(cdp.send("Page.getFrameTree")["frameTree"])
     snapshot = content_locator.evaluate("""element => ({
       html: element.outerHTML, url: document.URL, title: document.title,
       language: document.documentElement.lang,
       readyState: document.readyState, bodyPresent: !!document.body
-    })""")
+    })""", timeout=timeout_ms)
     after = selected_frame(cdp.send("Page.getFrameTree")["frameTree"])
     identity = (before["id"], before["loaderId"])
     if identity != (after["id"], after["loaderId"]):
@@ -488,10 +492,12 @@ def capture(
                 selected.wait_for(state="attached", timeout=remaining_ms(begin, timeout_ms))
                 if selected.count() != 1 or not selected.evaluate(
                     "e => e.tagName === 'IFRAME' && e.checkVisibility({"
-                    "opacityProperty: true, visibilityProperty: true})"
+                    "opacityProperty: true, visibilityProperty: true})",
+                    timeout=remaining_ms(begin, timeout_ms),
                 ):
                     raise ValueError("Frame selector must select exactly one visible iframe")
-                scope = selected.element_handle().content_frame()
+                handle = selected.element_handle(timeout=remaining_ms(begin, timeout_ms))
+                scope = handle.content_frame()
                 if scope is None:
                     raise ValueError("Selected iframe has no content document")
                 scope.wait_for_function(
@@ -504,7 +510,8 @@ def capture(
                 if urlsplit(scope.url)[:2] != urlsplit(page.url)[:2]:
                     raise ValueError("Retained child documents currently require the same origin")
                 parent_initial, parent_snapshot, _ = retained_document(
-                    cdp, documents, page.locator("html")
+                    cdp, documents, page.locator("html"),
+                    timeout_ms=remaining_ms(begin, timeout_ms),
                 )
                 parent_document = {
                     "url": case["url"], "final_url": parent_snapshot["url"],
@@ -546,6 +553,7 @@ def capture(
                 if policy.retain_initial_document:
                     initial_document, snapshot, active_response = retained_document(
                         cdp, documents, content_locator,
+                        timeout_ms=remaining_ms(begin, timeout_ms),
                         frame_url=scope.url if parent_document else None,
                         parent=parent_document["initial_document"] if parent_document else None,
                     )
@@ -611,6 +619,16 @@ def capture(
                             frames.append(
                                 {"url": frame.url, "status": "failure", "error": str(error)[:1000]}
                             )
+                if policy.retain_initial_document:
+                    active = selected_document_frame(
+                        cdp.send("Page.getFrameTree")["frameTree"],
+                        frame_url=scope.url if parent_document else None,
+                        parent=parent_document["initial_document"] if parent_document else None,
+                    )
+                    if (active["id"], active["loaderId"]) != (
+                        initial_document["frame_id"], initial_document["loader_id"]
+                    ):
+                        raise ValueError("Selected document changed after source capture")
         finally:
             if context is not None:
                 context.close()

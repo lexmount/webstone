@@ -2452,7 +2452,7 @@ def test_local_snapshot_server_executes_declared_inputs_and_blocks_remote_fetch_
         server.server_close()
 
 
-@pytest.mark.parametrize("policy", ["valid", "missing", "static", "unrestricted"])
+@pytest.mark.parametrize("policy", ["valid", "valid-assets", "missing", "static", "unrestricted"])
 def test_executable_remote_input_requires_its_served_execution_policy(
     tmp_path, monkeypatch, policy
 ):
@@ -2466,6 +2466,7 @@ def test_executable_remote_input_requires_its_served_execution_policy(
     cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
     headers = {} if policy == "missing" else {"content-security-policy": {
         "valid": snapshots.content_security_policy("javascript"),
+        "valid-assets": snapshots.content_security_policy("javascript", assets=True),
         "static": snapshots.content_security_policy(),
         "unrestricted": "default-src *; script-src 'unsafe-inline' 'unsafe-eval' *",
     }[policy]}
@@ -2473,9 +2474,55 @@ def test_executable_remote_input_requires_its_served_execution_policy(
         status=200, url=url, headers=headers,
         body=(home / "dataset/html" / (cid + ".html")).read_bytes(),
     ))
-    if policy == "valid":
+    if policy in {"valid", "valid-assets"}:
         receipt = pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
         assert receipt["snapshot_execution"] == "javascript"
+    else:
+        with pytest.raises(ValueError, match="execution policy"):
+            pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+
+
+def test_remote_executable_input_rejects_a_missing_manifest_execution_entry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    manifest = pipeline.read_json(home / "dataset/manifest.json")
+    del manifest["snapshot_execution"]
+    pipeline.save_json(home / "dataset/manifest.json", manifest)
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url,
+        headers={"content-security-policy": snapshots.content_security_policy()},
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes()))
+    with pytest.raises(ValueError, match="Snapshot execution differs"):
+        pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("assets_allowed", [False, True])
+def test_remote_bundled_application_requires_its_asset_execution_policy(
+    tmp_path, monkeypatch, unit, assets_allowed
+):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = bundled_executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url,
+        headers={"content-security-policy": snapshots.content_security_policy(
+            "javascript", assets=assets_allowed)},
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes()))
+    if assets_allowed:
+        assert pipeline.qualify_fixture(home, "https://frozen.example/version", cid)[
+            "snapshot_execution"] == "javascript"
     else:
         with pytest.raises(ValueError, match="execution policy"):
             pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
@@ -2731,6 +2778,48 @@ def frame_navigation_catalog(tmp_path):
         (tmp_path / 'navigation.json').read_bytes())
     pipeline.save_json(source, value)
     return source, value, receipt
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("policy", ["frame", "locale", "both"])
+@pytest.mark.parametrize("fresh", [False, True])
+def test_navigation_fallback_preserves_frame_and_locale_source_policy(
+    tmp_path, monkeypatch, unit, policy, fresh
+):
+    from datetime import UTC, datetime
+
+    from harness.web_extract import records
+
+    source, value, receipt = (
+        frame_navigation_catalog(tmp_path) if policy != "locale" else navigation_catalog(tmp_path)
+    )
+    page = value["pages"][0]
+    if policy != "frame":
+        page["live_observation"]["locale"] = "en-US"
+        receipt["capture_policy"]["locale"] = "en-US"
+    value["live_reference_policy"] = {"maximum_observation_age_seconds": 3600}
+    page["source"]["observed_at"] = (
+        datetime.now(UTC).isoformat() if fresh else "2000-01-01T00:00:00Z")
+    receipt["checked_at"] = page["source"]["observed_at"]
+    if "frame_source" in receipt:
+        receipt["frame_source"]["parent"]["checked_at"] = receipt["checked_at"]
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    monkeypatch.setattr(queries, "_observe_live", lambda cases, **kw: {
+        case["id"]: {"status": "failure"} for case in cases})
+    monkeypatch.setattr("harness.http_client.request", lambda *a, **kw: pytest.fail(
+        "An unavailable browser source must use the retained policy-bound observation"))
+    if fresh:
+        rows = queries.qualify_live(home, list(truth))
+        assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))
 
 
 @pytest.mark.parametrize('unit', ['query', 'page'])

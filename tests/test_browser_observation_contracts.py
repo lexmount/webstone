@@ -352,6 +352,50 @@ def test_selected_frame_retains_child_source_and_parent_navigation(rendered_page
     assert row['initial_document']['frame_id'] != parent['initial_document']['frame_id']
 
 
+@pytest.mark.parametrize("child", [False, True])
+def test_disappearing_retained_selector_keeps_the_remaining_capture_budget(child):
+    parent = {"frame_id": "parent", "loader_id": "parent-loader"} if child else None
+    frame = {"id": "selected", "loaderId": "selected-loader", "url": "https://example.com"}
+    tree = ({"frame": {"id": "parent", "loaderId": "parent-loader"},
+             "childFrames": [{"frame": frame}]} if child else {"frame": frame})
+
+    class DisappearedSelector:
+        def evaluate(self, script, *, timeout=None):
+            assert timeout == 7, "Missing remaining deadline would wait the Playwright default"
+            raise TimeoutError("Selector disappeared within the remaining capture budget")
+
+    cdp = SimpleNamespace(send=lambda method: {"frameTree": tree})
+    with pytest.raises(TimeoutError, match="remaining capture budget"):
+        capture.retained_document(cdp, {}, DisappearedSelector(), timeout_ms=7,
+                                  frame_url=frame["url"] if child else None, parent=parent)
+
+
+@pytest.mark.skipif(
+    not os.getenv("WEBSTONE_TEST_BROWSER_BINARY"), reason="explicit Chromium required"
+)
+@pytest.mark.parametrize("child", [False, True])
+def test_navigation_after_html_capture_cannot_supply_text_from_another_document(
+    rendered_page, monkeypatch, child
+):
+    original = capture.retained_document
+
+    def navigate_after_snapshot(cdp, documents, locator, **kwargs):
+        result = original(cdp, documents, locator, **kwargs)
+        if not child or kwargs.get("parent") is not None:
+            locator.element_handle().owner_frame().goto(rendered_page + "locale-date")
+        return result
+
+    monkeypatch.setattr(capture, "retained_document", navigate_after_snapshot)
+    policy = {"selector": "body", "content_selector": "html", "text_mode": "dom",
+              "retain_initial_document": True}
+    if child:
+        policy["frame_selector"] = "#target"
+    case = case_with(policy)
+    case["url"] = rendered_page + ("frame-host" if child else "")
+    with pytest.raises(ValueError, match="document changed"):
+        capture.capture(case, 10000, os.environ["WEBSTONE_TEST_BROWSER_BINARY"])
+
+
 @pytest.mark.parametrize('scope', ['reference', 'visible_page'])
 @pytest.mark.parametrize('rule', [
     {'frame_selector': []}, {'frame_selector': True}, {'frame_selector': ''},

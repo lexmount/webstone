@@ -170,6 +170,12 @@ def fixture_url(base, case_id, suffix=""):
 def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):
     url = fixture_url(base, case_id, suffix)
     frozen = (home / "dataset/html" / (case_id + ".html")).read_bytes()
+    execution, has_assets = None, False
+    if (home / "dataset/manifest.json").is_file():
+        from harness.web_extract.snapshots import execution_inventory, resource_inventory
+
+        execution = execution_inventory(home).get(case_id)
+        has_assets = bool(resource_inventory(home))
 
     @total_deadline
     def fetch(*, timeout):
@@ -196,21 +202,15 @@ def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):
         raise ValueError("Remote fixture differs from frozen HTML: " + case_id)
     if response.url != url:
         raise ValueError("Use the canonical frozen fixture URL without redirects")
-    execution = None
-    if (home / "dataset/manifest.json").is_file():
-        execution = read_json(home / "dataset/manifest.json").get(
-            "snapshot_execution", {}
-        ).get(case_id)
     policy = None
     if execution is not None:
-        from harness.web_extract.snapshots import content_security_policy, execution_inventory
+        from harness.web_extract.snapshots import content_security_policy
 
-        if execution_inventory(home).get(case_id) != execution:
-            raise ValueError("Remote input execution policy differs from the prepared task")
         policy = response.headers.get("content-security-policy")
-        if policy not in {
-            content_security_policy(execution), content_security_policy(execution, assets=True)
-        }:
+        allowed = {content_security_policy(execution, assets=True)}
+        if not has_assets:
+            allowed.add(content_security_policy(execution))
+        if policy not in allowed:
             raise ValueError(
                 "Remote input execution policy is missing or differs from the snapshot"
             )
