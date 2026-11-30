@@ -114,6 +114,28 @@ def websearch(tmp_path_factory):
     return root, revision, DatasetRelease.from_git(root, "websearch", revision)
 
 
+@pytest.mark.parametrize('records_key', ['pages', '', None, 'missing'])
+def test_dataset_records_can_name_their_annotation_collection(tmp_path, records_key):
+    from dataclasses import replace
+
+    root, revision, cases = checkout(tmp_path, 'websearch')
+    release = DatasetRelease.from_git(root, 'websearch', revision)
+    files = dict(release.files)
+    files['definitions/tasks.json'] = json.dumps({'pages': cases}).encode()
+    registry = json.loads(files['definitions/registry.json'])
+    registry['datasets']['sample'].update(
+        records_key=records_key, sha256=hashlib.sha256(files['definitions/tasks.json']).hexdigest())
+    files['definitions/registry.json'] = json.dumps(registry).encode()
+    release = replace(release, files=files)
+    if records_key != 'pages':
+        with pytest.raises(ValueError, match='records key'):
+            release.build(tmp_path/'out')
+    else:
+        release.build(tmp_path/'out')
+        rows = [json.loads(x) for x in (tmp_path/'out/data/sample.jsonl').read_text().splitlines()]
+        assert [json.loads(row['task']) for row in rows] == cases
+
+
 @pytest.mark.parametrize("track", ["webfetch", "websearch"])
 def test_release_preserves_tasks_not_working_tree_or_private_files(tmp_path, track):
     root, revision, cases = checkout(tmp_path, track)
@@ -646,12 +668,83 @@ def test_repair_proposal_rejects_main_advance_before_upload(tmp_path, monkeypatc
                                     api=object(), parent_revision='a'*40)
 
 
-def test_publication_cli_exposes_guarded_existing_pr_updates(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize('existing_pr', [False, True])
+@pytest.mark.parametrize('defect', [None, 'changed-parent', 'versioned', 'closed-pr'])
+def test_unreleased_definitions_are_proposed_only_through_guarded_prs(
+        tmp_path, existing_pr, defect):
+    from types import SimpleNamespace
+
+    from harness.benchmarks import publication
+
+    writes = []
+    def build(output):
+        output.mkdir()
+        (output / 'definitions.json').write_text('{}', encoding='utf-8')
+        return {'edition': None}
+    release = SimpleNamespace(dataset_version='1.0.0' if defect == 'versioned' else None,
+                              track='websearch', build=build)
+    class Api:
+        def repo_info(self, *args, **kwargs):
+            assert kwargs.get('revision') == ('refs/pr/7' if existing_pr else None)
+            return SimpleNamespace(sha=('b' if defect == 'changed-parent' else 'a')*40,
+                                   siblings=[])
+        def get_discussion_details(self, repository, number, *, repo_type):
+            assert number == 7 and repo_type == 'dataset'
+            return SimpleNamespace(is_pull_request=True,
+                                   status='closed' if defect == 'closed-pr' else 'open',
+                                   url='https://huggingface.co/datasets/Lexmount/Test/discussions/7')
+        def upload_folder(self, **kwargs):
+            assert kwargs['create_pr'] is not existing_pr
+            assert kwargs.get('revision') == ('refs/pr/7' if existing_pr else None)
+            assert kwargs['parent_commit'] == 'a'*40
+            writes.append(kwargs)
+            return SimpleNamespace(oid='c'*40, pr_url=None if existing_pr else
+                                   'https://huggingface.co/datasets/Lexmount/Test/discussions/7')
+    arguments = dict(api=Api(), parent_revision='a'*40,
+                     pull_request=7 if existing_pr else None, unreleased=True)
+    fails = defect in {'versioned', 'changed-parent'} or existing_pr and defect == 'closed-pr'
+    if fails:
+        with pytest.raises(ValueError):
+            publication.propose_release(release, tmp_path/'out', 'Lexmount/Test', **arguments)
+        assert not writes
+    else:
+        result, receipt = publication.propose_release(
+            release, tmp_path/'out', 'Lexmount/Test', **arguments)
+        assert result['edition'] is None
+        assert receipt['state'] == 'unreleased_review_pending'
+        assert receipt['pr_revision'] == 'c'*40
+        assert len(writes) == 1
+
+
+def test_unversioned_proposal_requires_explicit_unreleased_mode(tmp_path):
+    from types import SimpleNamespace
+
+    from harness.benchmarks import publication
+
+    with pytest.raises(ValueError, match='explicit dataset version'):
+        publication.propose_release(SimpleNamespace(dataset_version=None), tmp_path,
+                                    'Lexmount/Test', api=object())
+
+
+def test_unreleased_mode_rejects_a_version_hidden_in_the_edition(tmp_path):
+    from types import SimpleNamespace
+
+    from harness.benchmarks import publication
+
+    with pytest.raises(ValueError, match='must not assign'):
+        publication.propose_release(
+            SimpleNamespace(dataset_version=None, edition={'version': '1.0.0'}),
+            tmp_path, 'Lexmount/Test', api=object(), unreleased=True)
+
+
+@pytest.mark.parametrize('unreleased', [False, True])
+def test_publication_cli_exposes_guarded_existing_pr_updates(
+        tmp_path, monkeypatch, capsys, unreleased):
     import sys
     from types import SimpleNamespace
     from harness.benchmarks import publication
 
-    release = SimpleNamespace(dataset_version='2.0.0')
+    release = SimpleNamespace(dataset_version=None if unreleased else '2.0.0')
     monkeypatch.setattr(publication.DatasetRelease, 'from_git', lambda *args: release)
     calls = []
     def propose(*args, **kwargs):
@@ -660,9 +753,11 @@ def test_publication_cli_exposes_guarded_existing_pr_updates(tmp_path, monkeypat
     monkeypatch.setattr(publication, 'propose_release', propose)
     monkeypatch.setattr(sys, 'argv', ['publication', '--checkout', str(tmp_path),
         '--track', 'simpleqa-verified', '--revision', 'a'*40, '--output', str(tmp_path/'out'),
-        '--create-pr', 'Lexmount/Test', '--parent-revision', 'b'*40, '--pull-request', '5'])
+        '--create-pr', 'Lexmount/Test', '--parent-revision', 'b'*40, '--pull-request', '5',
+        *(['--unreleased'] if unreleased else [])])
     publication.main()
-    assert calls == [dict(parent_revision='b'*40, pull_request=5)]
+    assert calls == [dict(parent_revision='b'*40, pull_request=5,
+                          **({'unreleased': True} if unreleased else {}))]
     assert json.loads(capsys.readouterr().out.splitlines()[-1])['state'] == 'review_pending'
 
 

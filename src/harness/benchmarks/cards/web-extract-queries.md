@@ -1,0 +1,49 @@
+# Web Extract query annotations
+
+Each page annotation contains its original URL and independent extraction
+questions with JSON Schemas. Reference answers and source evidence are separate
+from the request input. The same annotation supports one request per query or
+one combined request for all questions on a page.
+
+## Populations
+
+{{dataset_summary}}
+
+Counts in this table are page annotation records. Each record's `queries` list
+defines its question population. Live and frozen-input selections have different
+acquisition contracts; a frozen mirror of a live page is an alternate input,
+not an additional independent page. The source inventory retains original tasks
+without qualified questions and their failure dispositions.
+
+This proposal is unreleased. It has no selected edition or release tag. Pin its
+full pull-request commit when inspecting annotations; merging a proposal and
+selecting a benchmark edition are separate maintainer decisions.
+
+## Inputs and source access
+
+Article questions concern body facts. Product questions concern the displayed
+offer and specifications. JavaScript tasks require substantive content missing
+from the initial response. Arrays declare their scope, filters and order, and
+preserve repeated records where the source repeats them.
+
+The annotation license covers Webstone's questions and acceptance contracts.
+Original website content remains subject to its source terms. Full page captures,
+application resources and private acquisition evidence are external reference
+inputs. Their relative filenames and exact hashes are retained for authorized
+local reproduction; this repository does not grant redistribution rights to them.
+See the proposal's input inventory and usage instructions for the available
+request modes and required external files. A failed or unavailable live URL
+does not become a successful retrieval because a frozen capture exists.
+
+## Acceptance
+
+Answers must be valid JSON and satisfy the supplied schema before content
+comparison. Types, record associations, order, duplicates and explicit string
+copying rules are checked programmatically. References and negative controls are
+authored from source evidence before participant execution. Participant failures
+do not change the accepted answers. No model judge is required for these contracts.
+
+Keep the selected annotation hashes, acquisition mode and source version with
+every run. Report query accuracy and page-level all-correct separately, with the
+complete selected denominator. Provider calls, measured results and internal
+authoring records are outside this definition repository.
