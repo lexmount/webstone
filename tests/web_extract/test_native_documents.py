@@ -717,8 +717,11 @@ def test_live_native_view_accepts_metadata_changes_with_identical_decoded_conten
 
 
 @pytest.mark.parametrize('unit', ['query', 'page'])
-def test_native_live_qualification_rejects_an_unbound_legacy_view(tmp_path, monkeypatch, unit):
-    source, raw, media_type = catalog(tmp_path, 'txt')
+@pytest.mark.parametrize('kind', ['pdf', 'docx', 'txt'])
+def test_native_live_qualification_rejects_an_unbound_legacy_view(
+    tmp_path, monkeypatch, unit, kind
+):
+    source, _, _ = catalog(tmp_path, kind)
     home = tmp_path / 'home'
     queries.prepare(home, source, unit=unit)
     path = home / 'dataset/dataset/ground-truth.json'
@@ -726,7 +729,7 @@ def test_native_live_qualification_rejects_an_unbound_legacy_view(tmp_path, monk
     for reference in truth.values():
         del reference['task']['source_contract']['view']['sha256']
     pipeline.save_json(path, truth)
-    monkeypatch.setattr('harness.http_client.request', lambda url, **kw: SimpleNamespace(
-        status=200, url=url, body=raw, headers={'content-type': media_type}))
-    with pytest.raises(ValueError, match='document view'):
+    monkeypatch.setattr('harness.http_client.request', lambda *a, **kw: pytest.fail(
+        'An unbound reference reached source acquisition'))
+    with pytest.raises(ValueError, match='document view.*prepare'):
         queries.qualify_live(home, list(truth))

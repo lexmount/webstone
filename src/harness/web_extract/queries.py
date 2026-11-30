@@ -746,6 +746,11 @@ def qualify_live(home, case_ids, *, timeout=30):
 
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     selected = {cid: truth[cid] for cid in case_ids}
+    for reference in selected.values():
+        if reference.get("source_media_type", "text/html") != "text/html" and not reference[
+            "task"
+        ].get("source_contract", {}).get("view", {}).get("sha256"):
+            raise ValueError("Native document view is unbound; prepare the cohort again")
     provenance = read_json(home / "dataset/provenance.json")
     dynamic = {}
     for reference in selected.values():
