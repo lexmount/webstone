@@ -252,7 +252,7 @@ def _execute_replay_call(
                     "element.dispatchEvent(new Event('input', {bubbles: true})); "
                     "element.dispatchEvent(new Event('change', {bubbles: true})); "
                     "return {before, after: element.value, selectedText: "
-                    "element.selectedOptions[0]?.textContent ?? null}; }",
+                    "element.selectedOptions?.[0]?.textContent ?? null}; }",
                     value,
                 )
                 if diagnostics is not None:

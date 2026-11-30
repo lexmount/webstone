@@ -297,6 +297,8 @@ def test_request_bridge_preserves_redirect_and_browser_generated_get(
             return {}
 
     first_request = Request("POST", "http://private.example.test/start")
+    first_request.post_data = ""
+    first_request.post_data_buffer = b""
     second_request = Request("GET", "http://private.example.test/target")
 
     class BridgeResponse:
@@ -318,6 +320,7 @@ def test_request_bridge_preserves_redirect_and_browser_generated_get(
 
         def request(self, **kwargs):
             assert kwargs["allow_redirects"] is False
+            assert kwargs["data"] == (b"" if kwargs["method"] == "POST" else None)
             request = first_request if kwargs["url"].endswith("/start") else second_request
             return BridgeResponse(request)
 
@@ -332,6 +335,7 @@ def test_request_bridge_preserves_redirect_and_browser_generated_get(
     tool._context = context
     tool._page = page
     tool.request_bridge_stats = {"requests": 0, "failures": 0}
+    tool._request_bridge_native_fallback = False
     tool._install_request_bridge({"http://private.example.test"})
     recorder = CdpHarRecorder(capture_transport="playwright")
     recorder.start(context)
