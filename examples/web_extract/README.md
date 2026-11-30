@@ -105,8 +105,9 @@ Choose the question from the page's primary content and source characteristics.
 Article tasks extract facts or records from the article body. Product tasks ask
 for relevant attributes such as price, currency, variants or stock, when actually
 present. Table/feed tasks preserve record relationships. A dynamic task targets
-the asynchronously materialized records, rather than a static heading or loading
-indicator. An inline script containing all answers is an **embedded-state**
+substantive primary content that requires JavaScript, including client-rendered
+documentation, API examples and records. Headings and loading indicators alone
+do not qualify. An inline script containing all answers is an **embedded-state**
 source, not sufficient evidence of JavaScript-required acquisition.
 
 Inventory an existing locked population without dropping difficult pages:
