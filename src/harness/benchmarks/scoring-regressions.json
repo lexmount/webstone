@@ -91602,5 +91602,205 @@
         "error": true
       }
     ]
+  },
+  "web_extract": {
+    "complete-primitive-array": [
+      {
+        "id": "complete-list-all-nine",
+        "root_cause": "Individually grounded values can still form an incomplete reference. A complete-list task requires every source item exactly once in source order.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Variant 1",
+              "Variant 2",
+              "Variant 3",
+              "Variant 4",
+              "Variant 5",
+              "Variant 6",
+              "Variant 7",
+              "Variant 8",
+              "Variant 9"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Variant 1",
+            "Variant 2",
+            "Variant 3",
+            "Variant 4",
+            "Variant 5",
+            "Variant 6",
+            "Variant 7",
+            "Variant 8",
+            "Variant 9"
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "complete-list-missing-final-item",
+        "root_cause": "Individually grounded values can still form an incomplete reference. A complete-list task requires every source item exactly once in source order.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Variant 1",
+              "Variant 2",
+              "Variant 3",
+              "Variant 4",
+              "Variant 5",
+              "Variant 6",
+              "Variant 7",
+              "Variant 8",
+              "Variant 9"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Variant 1",
+            "Variant 2",
+            "Variant 3",
+            "Variant 4",
+            "Variant 5",
+            "Variant 6",
+            "Variant 7",
+            "Variant 8"
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "complete-list-extra-duplicate",
+        "root_cause": "Individually grounded values can still form an incomplete reference. A complete-list task requires every source item exactly once in source order.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Variant 1",
+              "Variant 2",
+              "Variant 3",
+              "Variant 4",
+              "Variant 5",
+              "Variant 6",
+              "Variant 7",
+              "Variant 8",
+              "Variant 9"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Variant 1",
+            "Variant 2",
+            "Variant 3",
+            "Variant 4",
+            "Variant 5",
+            "Variant 6",
+            "Variant 7",
+            "Variant 8",
+            "Variant 9",
+            "Variant 9"
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "complete-list-wrong-order",
+        "root_cause": "Individually grounded values can still form an incomplete reference. A complete-list task requires every source item exactly once in source order.",
+        "query": {
+          "id": "complete-labels",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "labels"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "labels": [
+              "Variant 1",
+              "Variant 2",
+              "Variant 3",
+              "Variant 4",
+              "Variant 5",
+              "Variant 6",
+              "Variant 7",
+              "Variant 8",
+              "Variant 9"
+            ]
+          }
+        },
+        "prediction": {
+          "labels": [
+            "Variant 9",
+            "Variant 8",
+            "Variant 7",
+            "Variant 6",
+            "Variant 5",
+            "Variant 4",
+            "Variant 3",
+            "Variant 2",
+            "Variant 1"
+          ]
+        },
+        "expected": false
+      }
+    ]
   }
 }

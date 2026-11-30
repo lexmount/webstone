@@ -83,6 +83,16 @@ def _record_paths(value, pointer=""):
             yield from _record_paths(child, path)
 
 
+def _arrays(value, pointer=""):
+    if isinstance(value, list):
+        yield pointer, value
+        for index, child in enumerate(value):
+            yield from _arrays(child, pointer + "/" + str(index))
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _arrays(child, pointer + "/" + key.replace("~", "~0").replace("/", "~1"))
+
+
 def _text(nodes):
     return " ".join(records.source_text(n) if hasattr(n, "itertext") else str(n) for n in nodes)
 
@@ -515,15 +525,16 @@ def _qualify_content(page, raw, rendered, encoding):
                 )
         evidence = query["evidence"]
         scope_checks = evidence.get("scope_checks", [])
+        answer_arrays = dict(_arrays(query["answer"]))
         if not isinstance(scope_checks, list):
             raise ValueError("Source scope checks must be a list")
         for check in scope_checks:
             if (
                 not isinstance(check, dict)
                 or "selector" not in check
-                or not {"text_sha256", "count"} & set(check)
+                or not {"text_sha256", "count", "array_pointer"} & set(check)
                 or not set(check) <= {
-                    "target_index", "selector", "text_sha256", "count"
+                    "target_index", "selector", "text_sha256", "count", "array_pointer"
                 }
                 or "target_index" in check and (
                     type(check["target_index"]) is not int
@@ -537,6 +548,10 @@ def _qualify_content(page, raw, rendered, encoding):
                 or "count" in check and (
                     type(check["count"]) is not int or check["count"] < 0
                 )
+                or "array_pointer" in check and (
+                    not isinstance(check["array_pointer"], str)
+                    or check["array_pointer"] not in answer_arrays
+                )
             ):
                 raise ValueError("Invalid source scope check")
             scope_targets = (
@@ -546,6 +561,10 @@ def _qualify_content(page, raw, rendered, encoding):
                         for node in _source_nodes(target, check["selector"])]
             if "count" in check and len(selected) != check["count"]:
                 raise ValueError("Source scope node count changed; refresh its reference")
+            if "array_pointer" in check and len(selected) != len(
+                answer_arrays[check["array_pointer"]]
+            ):
+                raise ValueError("Source scope array length differs from its reference")
             text = " ".join(_text(selected).split())
             if "text_sha256" in check and (
                 not selected or not text

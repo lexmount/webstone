@@ -2372,3 +2372,93 @@ def test_filtered_collection_scope_covers_future_matches_not_only_existing_recor
             queries.prepare(tmp_path / 'home', source, unit=unit)
     else:
         queries.prepare(tmp_path / 'home', source, unit=unit)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('population', [3, 9])
+def test_source_population_rejects_incomplete_gold_even_with_complete_scope_hash(
+    tmp_path, unit, population
+):
+    from lxml import html
+
+    source, value, raw = media_source_catalog(tmp_path)
+    extra = ''.join(f'<source src="extra-{i}.ogv" type="video/ogg">'
+                    for i in range(population - 2))
+    raw = raw.replace('</video>', extra + '</video>')
+    (tmp_path / 'media.html').write_text(raw, encoding='utf-8')
+    page = value['pages'][0]
+    page['source']['sha256'] = pipeline.digest(raw.encode())
+    query = page['queries'][0]
+    root = html.fromstring(raw).xpath('//video')[0]
+    check = query['evidence']['scope_checks'][0]
+    check['text_sha256'] = pipeline.digest(
+        ' '.join(queries._text(root.xpath(check['selector'])).split()).encode())
+    query['evidence']['scope_checks'] = [check]
+    # A complete source hash and all old facts still permit an incomplete reference.
+    queries.qualify_page(page, tmp_path)
+    query['evidence']['scope_checks'].append(
+        {'selector': './/source', 'array_pointer': '/sources'})
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='array length'):
+        queries.prepare(tmp_path / 'incomplete', source, unit=unit)
+    for i in range(population - 2):
+        index = i + 2
+        pair = {'src': f'extra-{i}.ogv', 'media_type': 'video/ogg'}
+        query['answer']['sources'].append(pair)
+        query['evidence']['record_regions'][f'/sources/{index}'] = {
+            'target_index': 0, 'selector': f'(.//source)[{index+1}]'}
+        for key, attr in [('src', 'src'), ('media_type', 'type')]:
+            query['evidence']['leaves'].append({
+                'pointer': f'/sources/{index}/{key}', 'selector': './@'+attr,
+                'raw_value': pair[key]})
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'complete', source, unit=unit)
+
+
+@pytest.mark.parametrize('pointer', [None, True, '/missing', '/sources/0', '/sources/0/src'])
+def test_source_population_pointer_must_identify_an_answer_array(tmp_path, pointer):
+    source, value, _ = media_source_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'].append(
+        {'selector': './/source', 'array_pointer': pointer})
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'invalid', source)
+
+
+@pytest.mark.parametrize('key', ['formats/~', ''])
+def test_source_population_pointer_uses_json_pointer_escaping(tmp_path, key):
+    source, value, _ = media_source_catalog(tmp_path)
+    query = value['pages'][0]['queries'][0]
+    escaped = key.replace('~', '~0').replace('/', '~1')
+    query['answer'] = {key: query['answer']['sources']}
+    query['schema'] = schema({key: query['schema']['properties']['sources']})
+    query['query'] = f'Extract all source pairs under the JSON property {key!r}.'
+    evidence = query['evidence']
+    evidence['negative_answers'] = [{key: []}]
+    for leaf in evidence['leaves']:
+        leaf['pointer'] = leaf['pointer'].replace('/sources', '/'+escaped, 1)
+    evidence['record_regions'] = {
+        pointer.replace('/sources', '/'+escaped, 1): binding
+        for pointer, binding in evidence['record_regions'].items()}
+    evidence['scope_checks'].append({'selector': './/source', 'array_pointer': '/'+escaped})
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'escaped', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_registered_complete_list_controls_use_the_public_query_scorer(unit):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][
+        'complete-primitive-array']
+    assert {c['expected'] for c in controls} == {True, False}
+    for control in controls:
+        query = control['query']
+        truth = {'case': {'task': {'unit': unit, 'page_id': 'collection', 'queries': [query]}}}
+        prediction = control['prediction']
+        if unit == 'page':
+            prediction = {query['id']: prediction}
+        result = queries.score(truth, {'case': prediction})
+        assert bool(result['query_accuracy']['accepted']) == control['expected'], control['id']

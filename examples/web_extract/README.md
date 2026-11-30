@@ -171,6 +171,12 @@ A named record can use the same checks to preserve its full context and reject
 duplicate matches or changed meaning when old value tokens remain present.
 For attribute-only collections, check the element count and hash the relevant
 attribute nodes. An extra empty `<source>` element otherwise changes no DOM text.
+When one source node represents each answer item, use `array_pointer` instead of
+a literal count to bind the selected population to that answer array's length.
+For example, `{"selector": ".//li", "array_pointer": "/variants"}` rejects a
+reference that omits a list item even when every included value has evidence.
+The pointer uses JSON Pointer escaping. Keep the text or attribute hash as well
+when source order and record content must remain unchanged.
 
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,
