@@ -217,6 +217,18 @@ fetched original bytes. Prepared documents keep their real extensions under
 `inputs/`. Collection sends the original URL, query and schema through the
 method's native URL route. HTML snapshot hosting remains a separate input mode.
 
+PNG, WebM and MP4 sources support file and stream metadata through `ffprobe`,
+which must be available on `PATH` during source qualification. Their reference
+view records dimensions, codec names, video frame-rate fractions and available
+audio channel/sample-rate fields. Container duration is recorded in seconds when
+the file provides it. Stream sections carry `data-stream` identities; their
+`data-field` elements keep video and audio attributes associated with the right
+stream. Missing metadata stays absent. These tasks measure file specifications;
+visual descriptions, speech and events within a video need separate annotations.
+The view identity binds the decoder binary hash and the view implementation.
+Decoding uses a local copy of the original bytes, disables network protocols and
+has a 15-second deadline. Prepared inputs retain their native file extensions.
+
 Numbers keep their precision through catalog loading, schema delivery, saved
 references and offline scoring. Numeric strings remain strings.
 JavaScript-required answer data must be absent before rendering and supported by
@@ -263,9 +275,9 @@ after collection, within its frozen freshness policy. Changed answers need a new
 reference revision and execution scope. A snapshot binds the served bytes and
 assets, alongside its original URL and observation evidence. Both units compile
 from the same frozen questions, schemas and answers; each unit needs its own plan
-and physical calls. Direct PDF, image and video URLs stay in the source inventory
-until a native media input and qualification contract supports them; an HTML
-replacement does not preserve their original task.
+and physical calls. Formats without a native qualification contract stay in the
+source inventory. Native document and media tasks retain their original file
+URLs and bytes throughout preparation and collection.
 
 Live preparation retains the same scoped evidence and typed reference checks as
 snapshot preparation. Collection uses the existing live-source checker with the

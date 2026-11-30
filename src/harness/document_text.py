@@ -1,11 +1,15 @@
-"""Deterministic text and reference views for original document bytes."""
+"""Deterministic reference views for original document and media bytes."""
 
 from __future__ import annotations
 
 import hashlib
 import io
+import json
 import posixpath
 import re
+import shutil
+import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
@@ -14,21 +18,86 @@ DOCUMENT_EXTENSIONS = {
     "application/pdf": ".pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
     "text/plain": ".txt",
+    "image/png": ".png",
+    "video/webm": ".webm",
+    "video/mp4": ".mp4",
 }
+
+_MEDIA_FORMATS = {"image/png": "png", "video/webm": "webm", "video/mp4": "mp4"}
+
+
+def _media_metadata(raw, media_type, main):
+    """Project local native-file metadata; never fetch media through ffprobe."""
+    magic = {
+        "image/png": raw.startswith(b"\x89PNG\r\n\x1a\n"),
+        "video/webm": raw.startswith(b"\x1aE\xdf\xa3"),
+        "video/mp4": raw[4:8] == b"ftyp",
+    }
+    if not magic[media_type]:
+        raise ValueError("Native media bytes differ from their declared media type")
+    executable = shutil.which("ffprobe")
+    if executable is None:
+        raise ValueError("Native image/video metadata qualification requires ffprobe")
+    binary_sha256 = hashlib.sha256(Path(executable).read_bytes()).hexdigest()
+    with tempfile.TemporaryDirectory(prefix="webstone-media-") as directory:
+        source = Path(directory) / ("source" + DOCUMENT_EXTENSIONS[media_type])
+        source.write_bytes(raw)
+        try:
+            result = subprocess.run(
+                [executable, "-v", "error", "-protocol_whitelist", "file,pipe",
+                 "-show_entries",
+                 "format=format_name,duration:stream=index,codec_name,codec_type,"
+                 "width,height,pix_fmt,r_frame_rate,sample_rate,channels",
+                 "-of", "json", str(source)],
+                capture_output=True, timeout=15, check=True,
+            )
+            if result.stderr.strip():
+                raise ValueError("Media decoder reported invalid input")
+            metadata = json.loads(result.stdout)
+        except (OSError, subprocess.SubprocessError, ValueError) as error:
+            raise ValueError("Native media metadata decoding failed") from error
+    if hashlib.sha256(Path(executable).read_bytes()).hexdigest() != binary_sha256:
+        raise ValueError("Native media decoder changed during qualification")
+    container = _MEDIA_FORMATS[media_type]
+    actual_formats = metadata.get("format", {}).get("format_name", "").split(",")
+    if ("png_pipe" if container == "png" else container) not in actual_formats:
+        raise ValueError("Decoded native media format differs from its declared type")
+    streams = metadata.get("streams", [])
+    if not streams or not any(s.get("codec_type") == "video" for s in streams):
+        raise ValueError("Native media has no image or video stream")
+    ET.SubElement(main, "p", {"data-field": "format_name"}).text = ",".join(actual_formats)
+    duration = metadata.get("format", {}).get("duration")
+    if duration is not None:
+        ET.SubElement(main, "p", {"data-field": "duration_seconds"}).text = str(duration)
+    indexes = set()
+    for stream in streams:
+        index = stream.get("index")
+        if type(index) is not int or index < 0 or index in indexes:
+            raise ValueError("Native media stream identities are invalid")
+        indexes.add(index)
+        section = ET.SubElement(main, "section", {"data-stream": str(index)})
+        for field in ("index", "codec_type", "codec_name", "width", "height", "pix_fmt",
+                      "r_frame_rate", "sample_rate", "channels"):
+            if field in stream:
+                ET.SubElement(section, "p", {"data-field": field}).text = str(stream[field])
+    return "ffprobe/" + binary_sha256
 
 
 def document_view(raw: bytes, media_type: str, *, encoding="utf-8") -> tuple[bytes, str]:
     """Return a deterministic reference view; the original bytes remain the input.
 
     PDF pages and DOCX parts retain boundaries. DOCX tables retain their actual
-    row/cell structure. This view is never sent in place of a native document.
+    row/cell structure. Image/video views contain file and stream metadata.
+    This view is never sent in place of the original input.
     """
     if media_type not in DOCUMENT_EXTENSIONS:
         raise ValueError("Unsupported source document media type: " + media_type)
     root = ET.Element("html")
     ET.SubElement(ET.SubElement(root, "head"), "meta", charset="utf-8")
     main = ET.SubElement(root, "main", id="document")
-    if media_type == "application/pdf":
+    if media_type in _MEDIA_FORMATS:
+        extractor = _media_metadata(raw, media_type, main)
+    elif media_type == "application/pdf":
         if not raw.startswith(b"%PDF"):
             raise ValueError("Declared PDF input does not contain a PDF")
         from pypdf import PdfReader, __version__
