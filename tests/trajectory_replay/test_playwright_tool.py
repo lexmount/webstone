@@ -270,8 +270,9 @@ def test_obscura_viewport_verification_does_not_open_a_second_page(monkeypatch) 
     assert viewport["observations"][0]["device_scale_factor"] == 1
 
 
-def test_kitesurf_reuses_authenticated_default_target_without_second_cdp_attach(
-    monkeypatch,
+@pytest.mark.parametrize("connection_headers", [None, {}, {"Authorization": "Bearer secret"}])
+def test_kitesurf_reuses_default_target_with_optional_authentication(
+    monkeypatch, connection_headers,
 ) -> None:
     from harness.trajectory_replay.playwright_tool import PlaywrightReplayTool
 
@@ -390,7 +391,7 @@ def test_kitesurf_reuses_authenticated_default_target_without_second_cdp_attach(
     tool = PlaywrightReplayTool(
         "wss://provider.example/cdp",
         engine="kitesurf",
-        headers={"Authorization": "Bearer secret"},
+        headers=connection_headers,
         request_bridge_origins={"http://private.test"},
     )
     assert tool.har_capture_transport == "playwright"
@@ -461,7 +462,7 @@ def test_kitesurf_reuses_authenticated_default_target_without_second_cdp_attach(
         (
             "connect",
             "wss://provider.example/cdp",
-            {"timeout": 90_000, "headers": {"Authorization": "Bearer secret"}},
+            {"timeout": 90_000, **({"headers": connection_headers} if connection_headers else {})},
         ),
         ("browser_cdp", "Browser.getVersion"),
         ("browser_cdp", "detach"),

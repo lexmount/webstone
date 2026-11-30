@@ -419,7 +419,7 @@ class PlaywrightReplayTool:
         self._request_bridge_har_body_bytes = 0
         try:
             connect_options: dict[str, Any] = {"timeout": 90_000}
-            if headers is not None:
+            if headers:
                 connect_options["headers"] = dict(headers)
             self._browser = self._playwright.chromium.connect_over_cdp(
                 endpoint, **connect_options
