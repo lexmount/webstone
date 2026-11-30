@@ -77,7 +77,7 @@ def test_completed_moli_collection_scores_saved_bytes_only(tmp_path, monkeypatch
         session_id='synthetic-session', session_started_at='2026-11-25T00:00:00Z',
         ended_at='2026-11-25T00:00:01Z')
     (work / 'terminal.json').write_text(json.dumps(terminal), encoding="utf-8")
-    events = [{'event': 'client_started'},
+    events = [{'event':'tool_called'}, {'event': 'client_started'},
               {'event': 'group_cleanup_finished', 'complete': True},
               {'event': 'receipt_sent', 'timestamp': '2026-11-25T00:00:00.8Z'}]
     if damage == 'changed_answer':
@@ -311,7 +311,7 @@ print(json.dumps({'complete':True}))
 
 
 @pytest.mark.parametrize('product', ['moli', 'lexmount'])
-@pytest.mark.parametrize('phase', ['setup', 'close'])
+@pytest.mark.parametrize('phase', ['setup', 'close', 'sanitize', 'finalize'])
 def test_absolute_deadline_survives_setup_delay_and_late_timer(tmp_path, product, phase):
     node = shutil.which('node')
     if not node:
@@ -327,9 +327,16 @@ process.stdout.write('retained body');
 const fs=require('node:fs'),append=fs.appendFileSync,now=Date.now,timer=setTimeout;
 fs.appendFileSync=(file,data,...args)=>{
  const result=append(file,data,...args);
- const event=phase==='setup'?'ownership_assigned':'client_started';
- if(String(data).includes('"event":"'+event+'"'))Date.now=()=>now()+60000;
+ const event={setup:'ownership_assigned',close:'client_started'}[phase];
+ if(event&&String(data).includes('"event":"'+event+'"'))Date.now=()=>now()+60000;
  return result;
+};
+const open=fs.promises.open;
+fs.promises.open=async(file,...args)=>{
+ const handle=await open(file,...args);
+ if((phase==='sanitize'&&String(file).endsWith('.raw'))||
+    (phase==='finalize'&&String(file).endsWith('answer.md.partial')))Date.now=()=>now()+60000;
+ return handle;
 };
 global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
 ''', encoding='utf-8')
@@ -348,10 +355,14 @@ global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
         command += [str(env), '--invoke-url', url]
     result = subprocess.run(command, capture_output=True, check=True, timeout=5)
     assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
-    assert (tmp_path/'invoked').exists() is (phase == 'close')
-    if phase == 'close':
+    assert (tmp_path/'invoked').exists() is (phase != 'setup')
+    if phase != 'setup':
         status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
-        assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+        assert status['deadline_exceeded']
+        if phase == 'close':
+            assert status['code'] is None and status['error'] == 'DeadlineExceeded'
+        else:
+            assert status['code'] == 0 and (tmp_path/'answer.md').read_bytes() == b'retained body'
     else:
         events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
         assert any(row['event'] == 'tool_error' and row.get('code') == 'DeadlineExceeded' for row in events)
@@ -392,7 +403,7 @@ def test_receipt_protocol_rejects_unnecessary_agent_work(damage):
     assert bool(receipt_protocol_issues(terminal,script)) == (damage not in (None,'empty_transport_blocks'))
 
 
-@pytest.mark.parametrize('fault', [None, 'expired', 'status', 'all', 'journal'])
+@pytest.mark.parametrize('fault', [None, 'expired', 'status', 'all', 'journal', 'late_journal'])
 def test_blocking_api_capture_preserves_complete_response(tmp_path, fault):
     import select
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -446,7 +457,9 @@ fs.writeFileSync=(file,...args)=>{
 };
 fs.appendFileSync=(file,data,...args)=>{
  if((fault==='all'&&diskFailed)||(fault==='journal'&&String(data).includes('"event":"receipt_sent"')))throw full();
- return append(file,data,...args);
+ const result=append(file,data,...args);
+ if(fault==='late_journal'&&String(data).includes('"event":"receipt_sent"'))Date.now=()=>now()+60000;
+ return result;
 };
 global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
 global.fetch=async(...args)=>{
@@ -495,6 +508,9 @@ global.fetch=async(...args)=>{
                 assert status['bytes'] == len(payload) and status['sha256'] == hashlib.sha256(payload).hexdigest()
             if fault == 'all':
                 assert not (work/'error.json').exists()
+            elif fault == 'late_journal':
+                error = json.loads((work/'error.json').read_text(encoding='utf-8'))
+                assert error['code'] == 'TimeoutError' and error['persistence_failed'] is False
             elif fault:
                 assert json.loads((work/'error.json').read_text(encoding='utf-8'))['code'] == 'ENOSPC'
         assert requests == [{'extract':{'url':url,'options':{'engine_preference':'auto'}}}]
@@ -1063,7 +1079,7 @@ def test_initialization_freezes_scoring_and_single_script_before_calls(tmp_path,
     assert not (run/assigned['slot']/'called').exists()
 
 
-def _complete_synthetic_capture(root, row, contract, *, markdown, receipt_status='saved'):
+def _complete_synthetic_capture(root, row, contract, *, markdown, receipt_status='saved', duration=1):
     """Supply explicit synthetic telemetry; never execute the reserved product command."""
     from datetime import datetime, timezone
     from harness.web_fetch.lexmount_collection import _trace_terminal
@@ -1075,10 +1091,10 @@ def _complete_synthetic_capture(root, row, contract, *, markdown, receipt_status
     if markdown:
         (work/'debug.log').write_bytes(b'')
     status = {'code':0,'cleanup_complete':True} if markdown else {'status':200}
-    status.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(), elapsed_ms=100)
+    status.update(bytes=len(raw), sha256=hashlib.sha256(raw).hexdigest(), elapsed_ms=round((duration-.9)*1000))
     (work/'status.json').write_text(json.dumps(status), encoding='utf-8')
     start = datetime.fromtimestamp(row['reserved_at'], timezone.utc).isoformat()
-    end = datetime.fromtimestamp(row['reserved_at']+1, timezone.utc).isoformat()
+    end = datetime.fromtimestamp(row['reserved_at']+duration, timezone.utc).isoformat()
     events = [{'event':name,'timestamp':end} for name in
               ('tool_called', 'client_started' if markdown else 'api_started', 'receipt_sent')]
     if markdown:
@@ -1189,6 +1205,52 @@ def test_run_quarantine_stops_persistence_failures_and_keeps_product_failures(tm
         assert (work/name).read_bytes() == raw
 
 
+@pytest.mark.parametrize('product', ['api','cli','moli'])
+@pytest.mark.parametrize('state', ['finalization','missing_receipt','timeout'])
+def test_scoring_rejects_capture_persistence_failures_but_records_timeouts(tmp_path, monkeypatch, capsys, product, state):
+    collector, run, contract = _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product)
+    rows = []
+    for index in range(3):
+        collector.api_collection_main([product+'-reserve','--run',str(run)])
+        capsys.readouterr()
+        row = json.loads((run/'cases.jsonl').read_text(encoding='utf-8').splitlines()[-1])
+        rows.append(row)
+        last = index == 2
+        _complete_synthetic_capture(run, row, contract, markdown=product!='api',
+            receipt_status='failed' if last else 'saved',
+            duration=contract['timeout_seconds']+1 if last and state=='timeout' else 1)
+    work = run/rows[-1]['slot']
+    events = [json.loads(line) for line in (work/'events.jsonl').read_text(encoding='utf-8').splitlines()]
+    if state == 'missing_receipt':
+        events.pop()
+    elif state == 'finalization':
+        if product == 'api':
+            (work/'error.json').write_text(json.dumps({'code':'EIO','persistence_failed':True}), encoding='utf-8')
+        else:
+            events.insert(-1, dict(event='tool_error',code='EIO'))
+    elif product == 'api':
+        (work/'error.json').write_text(json.dumps({'code':'TimeoutError','persistence_failed':False}), encoding='utf-8')
+    else:
+        status = json.loads((work/'status.json').read_text(encoding='utf-8'))
+        status['deadline_exceeded'] = True
+        (work/'status.json').write_text(json.dumps(status), encoding='utf-8')
+        events.insert(-1, dict(event='capture_deadline_exceeded',timestamp=events[-1]['timestamp']))
+    (work/'events.jsonl').write_text(''.join(json.dumps(event)+'\n' for event in events), encoding='utf-8')
+    before = {path.relative_to(work):path.read_bytes() for path in work.rglob('*') if path.is_file()}
+    assert not (run/'acquisition-quarantine.json').exists()
+    if state == 'timeout':
+        collector.api_collection_main([product+'-score','--run',str(run)])
+        assert json.loads(capsys.readouterr().out)['passed'] == 2
+        records = [json.loads(line) for line in (run/'scored/results.jsonl').read_text(encoding='utf-8').splitlines()]
+        assert not records[-1]['ok'] and records[-1]['provider_metadata']['capture_receipt_status'] == 'failed'
+    else:
+        with pytest.raises(ValueError, match='scoring export refused'):
+            collector.api_collection_main([product+'-score','--run',str(run)])
+        assert not (run/'scored').exists() and (run/'acquisition-quarantine.json').exists()
+    for name, raw in before.items():
+        assert (work/name).read_bytes() == raw
+
+
 @pytest.mark.parametrize('count,workers', [(2,2),(3,1)])
 @pytest.mark.parametrize('product', ['api','cli','moli'])
 def test_public_collection_reproduces_from_independent_run_frozen_inputs(tmp_path, monkeypatch, capsys, count, workers, product):
@@ -1284,6 +1346,85 @@ def test_dispatch_tool_uses_the_same_explicit_frozen_input_profile(tmp_path, mon
     assert json.loads(capsys.readouterr().out)['scope'] == 'formal'
     contract = json.loads((run/'contract.json').read_text(encoding='utf-8'))
     assert contract['cases'] == 2 and contract['dataset'] == 'inputs/dataset.json'
+
+
+@pytest.mark.parametrize('fault', [None, 'fsync', 'rename', 'close'])
+def test_public_dispatch_persists_receipts_and_quarantines_disk_failures(tmp_path, monkeypatch, capsys, fault):
+    import select
+    from harness.web_fetch import lexmount_collection as collector
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    monkeypatch.setenv('WEBSTONE_DATA_HOME', str(tmp_path))
+    monkeypatch.setattr(collector, '_RUN_BINDING', tmp_path/'binding.json')
+    monkeypatch.setattr(collector, 'repository_env', lambda:{'LEXMOUNT_API_KEY':'synthetic','LEXMOUNT_PROJECT_ID':'synthetic'})
+    profile, _ = _collection_profile(tmp_path/'selected')
+    run = tmp_path/'experiments'/'synthetic-dispatch'
+    binary = tmp_path/'synthetic-product'
+    binary.write_text(f'#!{node}\n'+r'''
+const fs=require('node:fs');
+fs.appendFileSync(__dirname+'/invocations','called\n');
+process.stdout.write('# saved text');
+process.stderr.write('Authorization: Bearer synthetic-secret\n');
+''', encoding='utf-8')
+    binary.chmod(0o700)
+    collector.subagent_tool_main(['setup-tool','--run',str(run),'--webfetch-cli',str(binary),
+                                  '--profile',str(profile)])
+    collector.subagent_tool_main(['bind-tool','--run',str(run)])
+    capsys.readouterr()
+    rows = []
+    for index in (1, 2):
+        collector.subagent_tool_main(['reserve-tool','--run',str(run),'--case-id',f'preflight-{index}',
+                                      '--url',f'https://preflight.test/{index}'])
+        rows.append(json.loads(capsys.readouterr().out))
+    env = tmp_path/'synthetic.env'
+    env.write_text('LEXMOUNT_API_KEY=synthetic\nLEXMOUNT_PROJECT_ID=synthetic\n', encoding='utf-8')
+    preload = tmp_path/'disk-fault.cjs'
+    preload.write_text('const fault='+json.dumps(fault)+';\n'+r'''
+const fs=require('node:fs'),open=fs.openSync,sync=fs.fsync,rename=fs.renameSync,close=fs.closeSync;
+let answerFd,failed=false;
+const failure=()=>Object.assign(Error('Synthetic persistence failure'),{code:'EIO'});
+fs.openSync=(file,...args)=>{
+ const fd=open(file,...args);if(String(file).endsWith('/answer.md.partial'))answerFd=fd;return fd;
+};
+fs.fsync=(fd,callback)=>{
+ if(fault==='fsync'&&fd===answerFd&&!failed){failed=true;return callback(failure());}
+ return sync(fd,callback);
+};
+fs.renameSync=(from,...args)=>{
+ if(fault==='rename'&&String(from).endsWith('/answer.md.partial')&&!failed){failed=true;throw failure();}
+ return rename(from,...args);
+};
+fs.closeSync=fd=>{
+ const value=close(fd);
+ if(fault==='close'&&fd===answerFd&&!failed){failed=true;throw failure();}
+ return value;
+};
+''', encoding='utf-8')
+    transport = subprocess.Popen([node,'--require',str(preload),str(BRIDGE),str(run),str(env)],
+        stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+    try:
+        for index, row in enumerate(rows, 1):
+            request = dict(jsonrpc='2.0',id=index,method='tools/call',
+                params=dict(name='lexmount_fetch',arguments=dict(url=f'https://preflight.test/{index}')))
+            transport.stdin.write((json.dumps(request)+'\n').encode()); transport.stdin.flush()
+            assert select.select([transport.stdout],[],[],8)[0], 'Missing dispatch receipt'
+            reply = json.loads(transport.stdout.readline())
+            if fault and index == 2:
+                assert reply['error']['code'] == -32000
+            else:
+                receipt = json.loads(reply['result']['content'][0]['text'])
+                assert receipt['status'] == ('failed' if fault else 'saved')
+                if not fault:
+                    assert (run/row['answer_path']).read_text(encoding='utf-8') == '# saved text'
+                    diagnostic = run/'private_artifacts'/row['slot']/'cli.stderr.log'
+                    assert 'synthetic-secret' not in diagnostic.read_text(encoding='utf-8')
+        remaining, stderr = transport.communicate(timeout=8)
+        assert transport.returncode == 0 and not remaining and not stderr
+        assert (run/'private_artifacts/bin/invocations').read_text(encoding='utf-8') == 'called\n'*(1 if fault else 2)
+    finally:
+        if transport.poll() is None:
+            transport.kill(); transport.communicate(timeout=5)
 
 
 @pytest.mark.parametrize('admitted', [False, True])

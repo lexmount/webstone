@@ -45,14 +45,7 @@ def receipt_caller_script(command):
             'yield_time_ms:30000,max_output_tokens:100}); }\ntext(r.output);')
 
 
-def receipt_protocol_issues(terminal, caller_script, *, model=None, effort=None):
-    """Validate the complete caller trace, rather than a filtered tool count."""
-    issues = []
-    calls = terminal.get('calls', [])
-    if (len(calls) != 1 or (calls[0].get('name') or '').split('.')[-1] != 'exec'
-            or not isinstance(calls[0].get('input'), str)
-            or calls[0]['input'].strip() != caller_script.strip()):
-        issues.append('expected_one_frozen_capture_script')
+def _receipt_value(terminal):
     outputs = terminal.get('tool_outputs', [])
     value = outputs[0] if len(outputs) == 1 else None
     if isinstance(value, list):
@@ -82,6 +75,18 @@ def receipt_protocol_issues(terminal, caller_script, *, model=None, effort=None)
                 break
     except (ValueError, TypeError, AttributeError):
         value = None
+    return value
+
+
+def receipt_protocol_issues(terminal, caller_script, *, model=None, effort=None):
+    """Validate the complete caller trace, rather than a filtered tool count."""
+    issues = []
+    calls = terminal.get('calls', [])
+    if (len(calls) != 1 or (calls[0].get('name') or '').split('.')[-1] != 'exec'
+            or not isinstance(calls[0].get('input'), str)
+            or calls[0]['input'].strip() != caller_script.strip()):
+        issues.append('expected_one_frozen_capture_script')
+    value = _receipt_value(terminal)
     if not (isinstance(value, dict) and set(value) == {'status', 'path'}
             and value['status'] in ('saved', 'failed') and isinstance(value['path'], str) and value['path']):
         issues.append('expected_only_final_status_and_path')
@@ -346,7 +351,6 @@ def subagent_tool_main(argv):
         (root / slot).mkdir()
         private = root / "private_artifacts" / slot
         (private / "work").mkdir(parents=True)
-        (private / "cli.stderr.log").touch()
         events = root / "private_artifacts/live-logs" / slot / "events.jsonl"
         events.parent.mkdir(parents=True)
         capture_event(events, "reserved")
@@ -508,6 +512,21 @@ def _capture_persistence_issue(work, contract):
             return 'missing_capture_completion_status'
     except (OSError, ValueError, KeyError, TypeError):
         return 'unreadable_capture_completion_evidence'
+    if terminal and contract.get('receipt_protocol'):
+        try:
+            receipt = _receipt_value(read_json(work / 'terminal.json'))
+            if not isinstance(receipt, dict) or receipt.get('status') not in ('saved', 'failed'):
+                return 'unreadable_terminal_receipt'
+            if receipt['status'] == 'failed' and status_path.is_file():
+                if api:
+                    error = read_json(work / 'error.json')
+                    if error.get('persistence_failed') is not False:
+                        return 'unexplained_capture_receipt_failure'
+                elif status['code'] == 0 and not (status.get('deadline_exceeded') or any(
+                        event.get('event') == 'capture_deadline_exceeded' for event in events)):
+                    return 'unexplained_capture_receipt_failure'
+        except (OSError, ValueError, TypeError, AttributeError):
+            return 'unreadable_terminal_receipt_evidence'
     return None
 
 
@@ -874,6 +893,8 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
                     model=contract['model'], effort=contract['reasoning_effort']):
                 raise ValueError('Receipt-only caller protocol violation: ' + case.id)
         verified.append((case, row, work, status, terminal, events))
+    if _acquisition_quarantine(root, formal, {**contract, 'mode':mode}):
+        raise ValueError('Capture persistence failure quarantines this cohort; scoring export refused')
     output.mkdir(exist_ok=False)
     shutil.copy2(dataset, output / 'dataset.json')
     materialize_task_references(output, {name: input_tree(dataset, name)
@@ -885,6 +906,8 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
     def timestamp(value):
         return datetime.fromisoformat(value.replace('Z', '+00:00')).timestamp()
     for case, row, work, status, terminal, events in verified:
+        receipt = _receipt_value(terminal) if contract.get('receipt_protocol') else None
+        received = receipt is None or receipt['status'] == 'saved'
         artifact = Path('artifacts') / provider / case.id / ('answer.txt' if api else 'answer.md')
         start = terminal['session_started_at']
         elapsed = (timestamp(terminal['ended_at']) - timestamp(start)) * 1000
@@ -895,6 +918,8 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
             native_route_receipt={'transport_state': 'started',
                 'interface': 'native-api' if api else 'local-moli-cli' if local else 'official-cli'},
             native_parameters=contract['request'])
+        if receipt is not None:
+            metadata['capture_receipt_status'] = receipt['status']
         fields = {'title': None, 'final_url': None}
         hashes = {}
         if api:
@@ -929,7 +954,7 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
                         metadata.update(raw_response_path=target.as_posix(), raw_response_bytes=len(raw))
             (output / artifact).parent.mkdir(parents=True, exist_ok=True)
             (output / artifact).write_bytes(content.encode('utf-8'))
-            ok = parsed and status is not None and 200 <= parsed_status < 300 and bool(payload.get('result'))
+            ok = received and parsed and status is not None and 200 <= parsed_status < 300 and bool(payload.get('result'))
             error_type = None if ok else 'api_error' if status else 'api_transport_error'
             error_message = None if ok else 'See the retained same-call API evidence.'
             if status:
@@ -945,7 +970,8 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
             native_status, timed_out = native_fetch_diagnostics(diagnostic, case.url)
             raw = (output / artifact).read_bytes()
             parsed_status = native_status or _markdown_http_error_status(raw.decode('utf-8', 'replace'))
-            ok = status['code'] == 0 and bool(raw.strip()) and not (parsed_status and parsed_status >= 400)
+            exceeded = status.get('deadline_exceeded') or any(event['event'] == 'capture_deadline_exceeded' for event in events)
+            ok = received and not exceeded and status['code'] == 0 and bool(raw.strip()) and not (parsed_status and parsed_status >= 400)
             fields['final_url'] = main_document_url_from_fetch_log(diagnostic, case.url)
             metadata.update(cli_invocations=1, native_readiness_timed_out=timed_out,
                 binary_sha256=contract['binary_sha256'], diagnostic_log_path=debug.as_posix(),
@@ -953,6 +979,9 @@ def _score_collection(root, dataset, rows, contract, *, jobs, output):
             metadata['moli_cli_ms' if local else 'lexmount_cli_ms'] = status['elapsed_ms']
             error_type = None if ok else _moli_native_error_type(diagnostic) if local else 'cli_error'
             error_message = None if ok else 'See the retained same-call CLI diagnostic log.'
+        if not received and status is not None and (200 <= status['status'] < 300 if api else status['code'] == 0):
+            error_type = 'capture_failed'
+            error_message = 'The capture returned a failed terminal receipt; see the retained evidence.'
         hashes[artifact.as_posix()] = file_sha256(output / artifact)
         origin = row.get('inherited_source', {})
         metadata['inherited_capture'] = bool(origin)

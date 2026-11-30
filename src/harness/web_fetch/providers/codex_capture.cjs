@@ -17,10 +17,11 @@ async function* fileChunks(file) {
     } finally { await descriptor.close(); }
 }
 
-async function summarizeFile(file) {
+async function summarizeFile(file, observe = () => {}) {
     const hash = createHash('sha256');
     let bytes = 0, prefix = Buffer.alloc(0);
     for await (const chunk of fileChunks(file)) {
+        observe();
         if (stopping) throw new Error('Capture interrupted');
         hash.update(chunk);
         bytes += chunk.length;
@@ -218,6 +219,15 @@ async function extractWithCli(id, active = contract, work = folder) {
     let stdout, stderr, temporary;
     let owner, timer;
     let saved = false;
+    let deadlineExceeded = false;
+    const observeDeadline = () => {
+        deadlineExceeded ||= Date.now() >= contract.deadline;
+        return deadlineExceeded;
+    };
+    const persist = async action => {
+        try { return await action(); }
+        catch (error) { quarantined = true; throw error; }
+    };
     let finishInvocation, cancelWait;
     const finished = new Promise(resolve => { finishInvocation = resolve; });
     try {
@@ -304,24 +314,26 @@ async function extractWithCli(id, active = contract, work = folder) {
             throw new Error('Process group cleanup incomplete');
         }
         if (stopping || journalFailed) throw new Error('Transport was interrupted');
-        const output = await summarizeFile(temporary);
+        observeDeadline();
+        const output = await persist(() => summarizeFile(temporary, observeDeadline));
         if (stopping || journalFailed) throw new Error('Transport was interrupted');
         event('client_finished', { ...exit, elapsed_ms: performance.now() - started });
         if (exit.code === 0 || isMoli || standalone) {
-            await syncFile(stdout);
+            await persist(() => syncFile(stdout));
             if (stopping || journalFailed) throw new Error('Transport was interrupted');
-            fs.renameSync(temporary, contract.answer);
+            observeDeadline();
+            await persist(() => fs.renameSync(temporary, contract.answer));
             const engine = output.prefix.toString('utf8').match(/^- \*\*Engine:\*\* ([\w-]+)$/m);
             event('answer_saved', {
                 bytes: output.bytes,
                 sha256: output.sha256,
                 engine: engine && engine[1] !== '-' ? engine[1] : null,
             });
-            if (isMoli || standalone) fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
+            if (isMoli || standalone) await persist(() => fs.writeFileSync(path.join(folder, 'status.json'), JSON.stringify({
                 ...exit, bytes: output.bytes, elapsed_ms: performance.now() - started,
-                sha256: output.sha256,
-            }), { flag: 'wx', flush: true });
-            saved = exit.code === 0 && exit.cleanup_complete && !journalFailed;
+                sha256: output.sha256, deadline_exceeded:observeDeadline(),
+            }), { flag: 'wx', flush: true }));
+            saved = exit.code === 0 && exit.cleanup_complete && !journalFailed && !observeDeadline();
         }
     } catch (error) {
         saved = false;
@@ -341,7 +353,16 @@ async function extractWithCli(id, active = contract, work = folder) {
                     event('tool_error', {code:error.code ?? error.name});
                 }
             }
+            if (observeDeadline()) {
+                saved = false;
+                event('capture_deadline_exceeded', {deadline:contract.deadline});
+            }
             if (!event('receipt_sent', { status: saved ? 'saved' : 'failed' })) saved = false;
+            if (saved && observeDeadline()) {
+                saved = false;
+                event('capture_deadline_exceeded', {deadline:contract.deadline});
+                event('receipt_sent', {status:'failed'});
+            }
             receipt(id, saved, active);
         } finally {
             finishInvocation();
@@ -533,7 +554,9 @@ async function handle({ method, id, params }, active = contract, work = folder) 
             }), { flag: 'wx', flush: true }));
             persist(() => event('api_finished', { status: response.status, bytes,
                 elapsed_ms: performance.now() - started }));
+            assertActive();
             persist(() => event('receipt_sent', { status: 'saved' }));
+            assertActive();
             receipt(id, true, active);
         } catch (error) {
             controller.abort();
