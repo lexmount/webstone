@@ -1804,7 +1804,7 @@ def navigation_catalog(tmp_path):
     value['input_mode'] = 'live'
     page['live_observation'] = {'selector': '#products article', 'minimum': 1}
     raw = (tmp_path / 'static.html').read_bytes()
-    rendered = (tmp_path / 'rendered.html').read_text()
+    rendered = (tmp_path / 'rendered.html').read_text(encoding='utf-8')
     receipt = dict(
         case_id=page['id'], url=page['url'], final_url=page['url'], status='success',
         independent=True, checked_at=page['source']['observed_at'], outer_html=rendered,
