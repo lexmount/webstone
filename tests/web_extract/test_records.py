@@ -1588,8 +1588,9 @@ def test_current_redirect_or_base_cannot_rebase_frozen_url_answers(current_base)
 @pytest.mark.parametrize("policy", [True, False])
 @pytest.mark.parametrize("challenge", [True, False])
 @pytest.mark.parametrize("positive_reference", [True, False])
+@pytest.mark.parametrize("gate_kind", ["cloudflare", "anubis"])
 def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
-    tmp_path, monkeypatch, policy, challenge, positive_reference
+    tmp_path, monkeypatch, policy, challenge, positive_reference, gate_kind
 ):
     from datetime import datetime
 
@@ -1613,6 +1614,16 @@ def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
         if challenge
         else b"<title>Profile</title><h1>Grace</h1><p>CAPTCHA explained</p>"
     )
+    if gate_kind == 'anubis':
+        body = (
+            '<html><head><title>正在确认你是不是机器人！</title>'
+            '<script id="anubis_version" type="application/json">"test"</script>'
+            '<script type="module" src="/.within.website/x/cmd/anubis/static/js/main.mjs">'
+            '</script></head><body>Loading...</body></html>'
+            if challenge else
+            '<title>Profile</title><h1>Grace</h1><p>Anubis configuration explained: '
+            '&lt;script id="anubis_version"&gt; is example code.</p>'
+        ).encode('utf-8')
     monkeypatch.setattr(
         "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=body, url=url, headers={}),

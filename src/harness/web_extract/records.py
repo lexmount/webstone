@@ -568,7 +568,10 @@ def access_interstitial(raw):
     login = title in {"sign in", "log in", "login", "authentication required"} and tree.xpath(
         "//form//input[@type='password']"
     )
-    return bool((challenge_title and markers) or login)
+    anubis = tree.xpath("//script[@id='anubis_version']") and tree.xpath(
+        "//script[contains(@src, '/anubis/static/js/')]"
+    )
+    return bool((challenge_title and markers) or login or anubis)
 
 
 def reference_support(reference, raw, *, source_url=None, encoding=None, document_base=None):
