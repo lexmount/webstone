@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import base64
 import copy
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
+from itertools import groupby
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -81,8 +84,29 @@ def _record_paths(value, pointer=""):
             yield from _record_paths(child, path)
 
 
+def _arrays(value, pointer=""):
+    if isinstance(value, list):
+        yield pointer, value
+        for index, child in enumerate(value):
+            yield from _arrays(child, pointer + "/" + str(index))
+    elif isinstance(value, dict):
+        for key, child in value.items():
+            yield from _arrays(child, pointer + "/" + key.replace("~", "~0").replace("/", "~1"))
+
+
 def _text(nodes):
     return " ".join(records.source_text(n) if hasattr(n, "itertext") else str(n) for n in nodes)
+
+
+def source_scope_text(nodes):
+    """Normalize a selected DOM scope while preserving source-record order."""
+    ordered = []
+    for owner, group in groupby(
+        nodes, key=lambda n: n.getparent() if getattr(n, "is_attribute", False) else None
+    ):
+        values = list(group)
+        ordered.extend(sorted(values, key=lambda n: n.attrname) if owner is not None else values)
+    return " ".join(_text(ordered).split())
 
 
 def _scoped_nodes(target, selector):
@@ -249,11 +273,83 @@ def _distinct_occurrences(pools):
     return all(assign(index, set()) for index in order)
 
 
+def _navigation_response(url, receipt, *, raw=None, rendered=None):
+    """Validate one browser navigation's initial response and rendered evidence."""
+    from harness.http_client import HttpResponse
+    from harness.web_extract.pipeline import digest
+
+    try:
+        initial = receipt["initial_document"]
+        frame_selector = receipt.get("capture_policy", {}).get("frame_selector")
+        frame_source = receipt.get("frame_source")
+        if frame_selector is not None:
+            from urllib.parse import urldefrag, urljoin
+
+            from lxml import html
+
+            parent = frame_source["parent"]
+            if parent.get("capture_policy", {}).get("frame_selector") is not None:
+                raise ValueError("Frame source must belong directly to the main document")
+            parent_response = _navigation_response(url, parent)
+            parent_tree = html.fromstring(parent["outer_html"])
+            frames = parent_tree.cssselect(frame_selector)
+            base_url = parent.get("final_url", parent_response.url)
+            bases = parent_tree.xpath('//base[@href]/@href')
+            if bases:
+                base_url = urljoin(base_url, bases[0])
+            if (
+                frame_source["selector"] != frame_selector
+                or len(frames) != 1 or frames[0].tag != "iframe"
+                or initial.get("parent_frame_id") != parent["initial_document"]["frame_id"]
+                or initial["frame_id"] == parent["initial_document"]["frame_id"]
+                or urlsplit(initial["url"])[:2] != urlsplit(parent_response.url)[:2]
+                or not frames[0].get("src")
+                or urldefrag(urljoin(base_url, frames[0].get("src")))[0]
+                != urldefrag(initial.get("request_url", initial["url"]))[0]
+            ):
+                raise ValueError("Child source does not belong to the declared parent frame")
+        elif frame_source is not None or "parent_frame_id" in initial:
+            raise ValueError("Child source requires an explicit frame selector")
+        body = base64.b64decode(initial["body_base64"], validate=True)
+        observed = receipt["outer_html"].encode("utf-8")
+        if (
+            receipt.get("status") != "success"
+            or receipt.get("independent") is not True
+            or receipt.get("completion", {}).get("satisfied") is not True
+            or receipt.get("url") != url
+            or receipt.get("capture_policy", {}).get("retain_initial_document") is not True
+            or initial.get("same_navigation") is not True
+            or not all(isinstance(initial.get(key), str) and initial[key]
+                       for key in ("request_id", "frame_id", "loader_id"))
+            or initial["frame_id"] != initial.get("rendered_frame_id")
+            or initial["loader_id"] != initial.get("rendered_loader_id")
+            or initial.get("encoding") not in {"utf-8", "binary"}
+            or initial.get("status") != 200
+            or initial.get("bytes") != len(body)
+            or len(body) > 8 * 1024 * 1024
+            or initial.get("sha256") != digest(body)
+            or initial.get("rendered_sha256") != digest(observed)
+            or raw is not None and body != raw
+            or rendered is not None and observed != rendered
+        ):
+            raise ValueError("Source evidence does not belong to one navigation")
+        content_type = initial.get("content_type", "")
+        if initial["encoding"] == "utf-8":
+            content_type = content_type.split(";")[0] + "; charset=utf-8"
+        return HttpResponse(200, initial["url"], {"content-type": content_type}, body)
+    except (KeyError, TypeError, ValueError, AttributeError) as error:
+        raise ValueError("Invalid same-navigation source evidence") from error
+
+
 def qualify_page(page, base):
     """Verify primary-region evidence, including raw-vs-rendered dynamic controls."""
     from harness.web_extract.pipeline import digest
 
     source = page["source"]
+    if "input_url" in source and page.get("snapshot_execution") not in {
+        "javascript", "javascript-eval"
+    }:
+        raise ValueError("A separate input URL requires explicit snapshot execution")
     if source.get("annotation_status") != "verified":
         raise ValueError(
             "Complete source annotation verification before preparing a runnable cohort"
@@ -264,11 +360,96 @@ def qualify_page(page, base):
     raw = records._source_bytes(base, source["input"])
     if digest(raw) != source["sha256"]:
         raise ValueError("Original page hash changed")
+    if "representation" in source:
+        binding = source["representation"]
+        if not isinstance(binding, dict) or set(binding) != {
+            "input", "sha256", "identity_path", "body_path"
+        } or not isinstance(binding["input"], str) or not binding["input"] or (
+            not isinstance(binding["sha256"], str)
+            or not re.fullmatch(r"[0-9a-f]{64}", binding["sha256"])
+        ):
+            raise ValueError("Invalid source representation binding")
+        response = records._source_bytes(base, binding["input"])
+        if digest(response) != binding["sha256"]:
+            raise ValueError("Source representation response changed")
+        try:
+            envelope = query_contract.strict_json(response.decode("utf-8"))
+            selected = []
+            for path in (binding["identity_path"], binding["body_path"]):
+                if not isinstance(path, list) or not path:
+                    raise ValueError("Source representation requires a nonempty field path")
+                value = envelope
+                for key in path:
+                    if not (isinstance(value, dict) and isinstance(key, str) or
+                            isinstance(value, list) and type(key) is int and key >= 0):
+                        raise ValueError("Source representation path is not structural")
+                    value = value[key]
+                selected.append(value)
+            identity, body = selected
+            projected = body.encode("utf-8") if isinstance(body, str) else None
+        except (ValueError, UnicodeError, KeyError, IndexError) as error:
+            raise ValueError("Invalid source representation projection") from error
+        if identity != page["url"] or projected != raw:
+            raise ValueError("Source representation URL or body differs from the page")
+    if page.get("snapshot_execution"):
+        from harness.web_extract.snapshots import validate_execution
+
+        assets = page.get("assets", [])
+        if assets and not page.get("asset_scope"):
+            raise ValueError("Executable resources require an explicit shared asset scope")
+        blobs = {}
+        for asset in assets:
+            name = Path(asset["name"])
+            if (name.is_absolute() or not name.parts or ".." in name.parts
+                    or "\\" in asset["name"]):
+                raise ValueError("Unsafe executable resource name")
+            blob = records._source_bytes(base, asset["input"])
+            if digest(blob) != asset["sha256"]:
+                raise ValueError("Executable resource differs from the frozen input")
+            path = "assets/" + page["asset_scope"] + "/" + name.as_posix()
+            if path in blobs:
+                raise ValueError("Duplicate executable resource")
+            blobs[path] = blob
+        scripts = validate_execution(raw, page["snapshot_execution"], assets=blobs)
+        scripts |= {path for path in blobs if Path(path).suffix in {".js", ".mjs", ".json"}}
+        if scripts:
+            from lxml import html
+
+            static = html.fromstring(raw, parser=html.HTMLParser(encoding="utf-8"))
+            for path in sorted(scripts):
+                node = html.Element("script")
+                node.text = blobs[path].decode("utf-8-sig")
+                static.append(node)
+            if any(_embedded_answers(static, query) for query in page["queries"]):
+                raise ValueError("Target answers are already embedded in frozen script resources")
     rendered = raw
     if source.get("rendered_input"):
         rendered = records._source_bytes(base, source["rendered_input"])
         if digest(rendered) != source["rendered_sha256"]:
             raise ValueError("Rendered page hash changed")
+    if "navigation_capture" in source:
+        binding = source["navigation_capture"]
+        if not isinstance(binding, dict) or set(binding) != {"input", "sha256"}:
+            raise ValueError("Invalid navigation capture binding")
+        receipt = records._source_bytes(base, binding["input"])
+        if digest(receipt) != binding["sha256"]:
+            raise ValueError("Bound navigation capture changed")
+        observed = json.loads(receipt)
+        if observed.get("checked_at") != source["observed_at"]:
+            raise ValueError("Bound navigation observation time changed")
+        if observed.get("capture_policy", {}).get("frame_selector") != page.get(
+            "live_observation", {}
+        ).get("frame_selector"):
+            raise ValueError("Bound navigation frame selection changed")
+        if observed.get("capture_policy", {}).get("locale") != page.get(
+            "live_observation", {}
+        ).get("locale"):
+            raise ValueError("Bound navigation locale changed")
+        _navigation_response(
+            source.get("input_url", page["url"]), observed, raw=raw, rendered=rendered
+        )
+    elif page.get("live_observation", {}).get("frame_selector") is not None:
+        raise ValueError("Frame sources require parent and child navigation evidence")
     encoding = (
         records.source_encoding(raw, source.get("encoding"))
         if source.get("media_type", "text/html") == "text/html"
@@ -297,7 +478,17 @@ def _embedded_answers(static, query):
         selector = proofs.get(pointer, {}).get("selector", "")
         return {key, *re.findall(r"['\"]([\w-]+)['\"]", selector)}
 
+    def decode_state(value):
+        if isinstance(value, str) and value.lstrip().startswith(("{", "[")):
+            try:
+                return decoder.decode(value)
+            except ValueError:
+                pass
+        return value
+
     def supports(expected, actual, pointer):
+        if isinstance(expected, (dict, list)):
+            actual = decode_state(actual)
         if isinstance(expected, dict):
             return isinstance(actual, dict) and all(
                 any(
@@ -321,6 +512,7 @@ def _embedded_answers(static, query):
     objects, arrays = [], []
 
     def collect(value):
+        value = decode_state(value)
         if isinstance(value, dict):
             objects.append(value)
             for child in value.values():
@@ -330,6 +522,24 @@ def _embedded_answers(static, query):
             for child in value:
                 collect(child)
 
+    def decode_at(text, start):
+        # JSON errors count preceding newlines. Passing a whole minified bundle
+        # for every JavaScript brace makes rejected candidates quadratic.
+        remaining = len(text) - start
+        width = min(256, remaining)
+        while True:
+            fragment = text[start:start + width]
+            try:
+                value, end = decoder.raw_decode(fragment)
+                return value, start + end
+            except json.JSONDecodeError as error:
+                # A cutoff may split a string, escape, number or JSON literal.
+                # Expand those candidates without limiting valid payload size.
+                if (width == remaining or error.pos < width - 16
+                        and not error.msg.startswith("Unterminated string")):
+                    raise
+                width = min(remaining, width * 2)
+
     for script in static.xpath("//script"):
         text = script.text or ""
         consumed = 0
@@ -337,7 +547,7 @@ def _embedded_answers(static, query):
             if opening.start() < consumed:
                 continue
             try:
-                data, consumed = decoder.raw_decode(text, opening.start())
+                data, consumed = decode_at(text, opening.start())
             except ValueError:
                 continue
             collect(data)
@@ -362,6 +572,10 @@ def _qualify_content(page, raw, rendered, encoding):
     from lxml import html
 
     source = page["source"]
+    if source.get("media_type", "text/html") == "text/html" and records.access_interstitial(
+        rendered
+    ):
+        raise ValueError("Source is an access gate or verification page")
     if source.get("media_type", "text/html") != "text/html":
         from harness.document_text import document_view
         from harness.record_io import bytes_sha256
@@ -370,13 +584,11 @@ def _qualify_content(page, raw, rendered, encoding):
             raw, source["media_type"], encoding=encoding or source.get("encoding", "utf-8")
         )
         view = source.get("view", {})
-        if extractor != view.get("extractor") or (
-            "sha256" in view and bytes_sha256(raw) != view["sha256"]
-        ):
+        if extractor != view.get("extractor") or bytes_sha256(raw) != view.get("sha256"):
             raise ValueError("Source document view differs from its qualified extractor or hash")
         rendered, encoding = raw, "utf-8"
-    static = html.fromstring(raw, parser=html.HTMLParser(encoding=encoding))
-    tree = html.fromstring(
+    static = html.document_fromstring(raw, parser=html.HTMLParser(encoding=encoding))
+    tree = html.document_fromstring(
         rendered, parser=html.HTMLParser(encoding="utf-8" if rendered != raw else encoding)
     )
     regions = {region["id"]: region for region in page["regions"]}
@@ -393,7 +605,10 @@ def _qualify_content(page, raw, rendered, encoding):
                 original = {
                     **page,
                     "source": {},
-                    "queries": [query],
+                    "queries": [{**query, "evidence": {
+                        key: value for key, value in query["evidence"].items()
+                        if key != "scope_checks"
+                    }}],
                     "required_characteristics": [
                         tag for tag in page["required_characteristics"] if tag != "javascript"
                     ],
@@ -410,6 +625,53 @@ def _qualify_content(page, raw, rendered, encoding):
                     "and supported after rendering"
                 )
         evidence = query["evidence"]
+        scope_checks = evidence.get("scope_checks", [])
+        answer_arrays = dict(_arrays(query["answer"]))
+        if not isinstance(scope_checks, list):
+            raise ValueError("Source scope checks must be a list")
+        for check in scope_checks:
+            if (
+                not isinstance(check, dict)
+                or "selector" not in check
+                or not {"text_sha256", "count", "array_pointer"} & set(check)
+                or not set(check) <= {
+                    "target_index", "selector", "text_sha256", "count", "array_pointer"
+                }
+                or "target_index" in check and (
+                    type(check["target_index"]) is not int
+                    or not 0 <= check["target_index"] < len(targets)
+                )
+                or not isinstance(check["selector"], str) or not check["selector"].strip()
+                or "text_sha256" in check and (
+                    not isinstance(check["text_sha256"], str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", check["text_sha256"])
+                )
+                or "count" in check and (
+                    type(check["count"]) is not int or check["count"] < 0
+                )
+                or "array_pointer" in check and (
+                    not isinstance(check["array_pointer"], str)
+                    or check["array_pointer"] not in answer_arrays
+                )
+            ):
+                raise ValueError("Invalid source scope check")
+            scope_targets = (
+                [targets[check["target_index"]]] if "target_index" in check else targets
+            )
+            selected = [node for target in scope_targets
+                        for node in _source_nodes(target, check["selector"])]
+            if "count" in check and len(selected) != check["count"]:
+                raise ValueError("Source scope node count changed; refresh its reference")
+            if "array_pointer" in check and len(selected) != len(
+                answer_arrays[check["array_pointer"]]
+            ):
+                raise ValueError("Source scope array length differs from its reference")
+            text = source_scope_text(selected)
+            if "text_sha256" in check and (
+                not selected or not text
+                or hashlib.sha256(text.encode()).hexdigest() != check["text_sha256"]
+            ):
+                raise ValueError("Source scope text changed; refresh its reference before scoring")
         record_regions = evidence.get("record_regions", {})
         if set(record_regions) != set(_record_paths(query["answer"])):
             raise ValueError("Repeated object records need individual source-region bindings")
@@ -508,14 +770,25 @@ def _live_observation(page):
     rule = page.get("live_observation")
     if (
         not isinstance(rule, dict)
-        or set(rule) != {"selector", "minimum"}
+        or not {"selector", "minimum"} <= set(rule) <= {
+            "selector", "minimum", "headless", "frame_selector", "locale"
+        }
         or not isinstance(rule["selector"], str)
         or not rule["selector"].strip()
         or type(rule["minimum"]) is not int
         or rule["minimum"] < 1
+        or type(rule.get("headless", True)) is not bool
+        or "frame_selector" in rule and (
+            not isinstance(rule["frame_selector"], str) or not rule["frame_selector"].strip()
+        )
     ):
         raise ValueError("Rendered live sources require an explicit selector and minimum count")
-    return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True}
+    if "locale" in rule:
+        from harness.browser_context import capture_locale
+
+        capture_locale(rule["locale"])
+    return {**rule, "content_selector": "html", "text_mode": "dom", "retain_html": True,
+            **({"retain_initial_document": True} if page.get("same_navigation_source") else {})}
 
 
 def _observe_live(cases, *, timeout):
@@ -558,12 +831,27 @@ def _observe_live(cases, *, timeout):
         return read_json(output)
 
 
+def _navigation_statuses(observation):
+    documents = {"document": observation.get("initial_document")}
+    frame = observation.get("frame_source")
+    parent = frame.get("parent") if isinstance(frame, dict) else None
+    if isinstance(parent, dict):
+        documents["parent"] = parent.get("initial_document")
+    return {name: document["status"] for name, document in documents.items()
+            if isinstance(document, dict) and "status" in document}
+
+
 def qualify_live(home, case_ids, *, timeout=30):
     """Reuse live acquisition with the query adapter's scoped, typed source contract."""
     from harness.web_extract.pipeline import digest, read_json
 
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     selected = {cid: truth[cid] for cid in case_ids}
+    for reference in selected.values():
+        if reference.get("source_media_type", "text/html") != "text/html" and not reference[
+            "task"
+        ].get("source_contract", {}).get("view", {}).get("sha256"):
+            raise ValueError("Native document view is unbound; prepare the cohort again")
     provenance = read_json(home / "dataset/provenance.json")
     dynamic = {}
     for reference in selected.values():
@@ -575,27 +863,54 @@ def qualify_live(home, case_ids, *, timeout=30):
                 "source_verification": {"browser_observation": _live_observation(task)},
             }
     observations = {}
+    source_responses = {}
     unavailable = set()
     if dynamic:
         observations = _observe_live(list(dynamic.values()), timeout=timeout)
         for pid, case in dynamic.items():
             observed = observations.get(pid, {})
             if (
+                observed.get("status") == "success"
+                and observed.get("capture_policy", {}).get("frame_selector")
+                != case["source_verification"]["browser_observation"].get("frame_selector")
+            ):
+                raise ValueError("Live browser frame selection differs from the task scope")
+            if (
+                observed.get("status") == "success"
+                and observed.get("capture_policy", {}).get("locale")
+                != case["source_verification"]["browser_observation"].get("locale")
+            ):
+                raise ValueError("Live browser locale differs from the task scope")
+            if (
                 observed.get("status") != "success"
                 or not observed.get("independent")
                 or observed.get("url") != case["url"]
                 or not observed.get("completion", {}).get("satisfied")
                 or not observed.get("outer_html")
+                or records.access_interstitial(observed.get("outer_html", ""))
+                or any(status != 200 for status in _navigation_statuses(observed).values())
             ):
                 unavailable.add(pid)
+
+        for cid, reference in selected.items():
+            task = reference["task"]
+            if task.get("same_navigation_source"):
+                observed = observations.get(task["page_id"], {})
+                source_responses[cid] = (
+                    None if task["page_id"] in unavailable
+                    else _navigation_response(reference["url"], observed)
+                )
 
     def page_for(reference):
         task = reference["task"]
         return {
+            "url": reference["url"],
             "source": task.get("source_contract", {}),
             "queries": task["queries"],
             "regions": task["regions"],
             "required_characteristics": task["required_characteristics"],
+            **({"live_observation": task["live_observation"]}
+               if "live_observation" in task else {}),
         }
 
     # A successful rendered observation demonstrating drift takes precedence over
@@ -642,13 +957,31 @@ def qualify_live(home, case_ids, *, timeout=30):
             return [str(error)]
         return []
 
-    rows = records.qualify_live(
-        home,
-        case_ids,
-        timeout=timeout,
-        source_check=support,
-        captured_source_check=captured_support,
-    )
+    try:
+        rows = records.qualify_live(
+            home,
+            case_ids,
+            timeout=timeout,
+            source_check=support,
+            captured_source_check=captured_support,
+            source_responses=source_responses,
+        )
+    except records.LiveSourceAccessError as error:
+        reference = selected.get(error.case_id)
+        pid = reference['task']['page_id'] if reference else error.case_id
+        if pid not in unavailable or pid not in observations:
+            raise
+        detail = {
+            key: value for key, value in observations[pid].items()
+            if key not in {'outer_html', 'initial_document', 'frame_source', 'content_text'}
+        }
+        statuses = _navigation_statuses(observations[pid])
+        if statuses:
+            detail["navigation_http_status"] = statuses
+        raise records.LiveSourceAccessError(
+            error.case_id,
+            [*error.source_attempts, {'current_browser_observation': detail}],
+        ) from error
     for row in rows:
         pid = selected[row["case_id"]]["task"]["page_id"]
         if pid in dynamic:
@@ -691,11 +1024,13 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
     for page in by_page.values():
         if mode == "live" and page["source"].get("rendered_input"):
             _live_observation(page)
-        if mode == "snapshot" and page["source"].get("rendered_input"):
+        if (mode == "snapshot" and page["source"].get("rendered_input")
+                and not page.get("snapshot_execution")):
             # Snapshot hosting disables scripts and remote resources. Its served bytes
             # must independently support the answer, not only a private browser capture.
             served = copy.deepcopy(page)
             served["source"].pop("rendered_input")
+            served["source"].pop("navigation_capture", None)
             served["required_characteristics"] = [
                 tag for tag in served["required_characteristics"] if tag != "javascript"
             ]
@@ -717,7 +1052,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         )
         raw, encoding = sources[page["id"]]
         assets = [
-            {**asset, "path": "assets/" + compiled_case["id"] + "/" + asset["name"]}
+            {**asset, "path": "assets/" + page.get("asset_scope", compiled_case["id"])
+             + "/" + asset["name"]}
             for asset in page.get("assets", [])
         ]
         source_receipt = dict(page["source"])
@@ -732,6 +1068,18 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                 }
             )
             source_receipt["rendered_input"] = path
+        if page["source"].get("navigation_capture"):
+            binding = page["source"]["navigation_capture"]
+            path = "references/" + compiled_case["id"] + "/navigation.json"
+            reference_files.append({"path": path, "input": binding["input"],
+                                    "sha256": binding["sha256"]})
+            source_receipt["navigation_capture"] = {"input": path, "sha256": binding["sha256"]}
+        if "representation" in page["source"]:
+            binding = page["source"]["representation"]
+            path = "references/" + compiled_case["id"] + "/representation.json"
+            reference_files.append({"path": path, "input": binding["input"],
+                                    "sha256": binding["sha256"]})
+            source_receipt["representation"] = {**binding, "input": path}
         media_type = page["source"].get("media_type", "text/html")
         from harness.web_extract.dataset import case_input_relative
 
@@ -756,11 +1104,15 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     "queries": requested,
                     "regions": page["regions"],
                     "required_characteristics": page["required_characteristics"],
+                    **({"snapshot_execution": page["snapshot_execution"]}
+                       if page.get("snapshot_execution") else {}),
                     "needs_rendered_source": bool(page["source"].get("rendered_input")),
+                    **({"same_navigation_source": True}
+                       if page["source"].get("navigation_capture") else {}),
                     **({"source_contract": {
                         "media_type": media_type,
                         "encoding": encoding,
-                        "view": {"extractor": page["source"]["view"]["extractor"]},
+                        "view": copy.deepcopy(page["source"]["view"]),
                     }} if media_type != "text/html" else {}),
                     **(
                         {"live_observation": page["live_observation"]}
@@ -780,6 +1132,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     "source": source_receipt,
                 },
                 "assets": assets,
+                **({"asset_scope": page["asset_scope"]} if "asset_scope" in page else {}),
                 "reference_files": reference_files,
             }
         )
@@ -863,22 +1216,37 @@ def source_inventory(dataset, population, output, *, catalog=None):
         ],
     }
     if catalog is not None:
-        authored = read_json(catalog)
-        query_contract.validate_dataset(authored)
+        catalogs = [catalog] if isinstance(catalog, (str, Path)) else list(catalog)
+        if not catalogs:
+            raise ValueError("Select at least one authored catalog")
         cases = {case["source_task_id"]: case for case in result["cases"]}
-        for page in authored["pages"]:
-            for source_id in page["source_task_ids"]:
-                if source_id not in cases or cases[source_id]["url"] != page["url"]:
-                    raise ValueError("Authored page does not match its original source task URL")
-                if cases[source_id]["queries"]:
-                    raise ValueError("Group the same source page before assigning authored queries")
-                cases[source_id].update(
-                    state="draft_annotated",
-                    page_id=page["id"],
-                    queries=[q["id"] for q in page["queries"]],
-                )
-        result["catalog_sha256"] = digest(Path(catalog).read_bytes())
+        bindings, query_count = [], 0
+        for selected_catalog in catalogs:
+            authored = read_json(selected_catalog)
+            query_contract.validate_dataset(authored)
+            identity = digest(Path(selected_catalog).read_bytes())
+            bindings.append({"sha256": identity, "input_mode": authored.get("input_mode"),
+                             "pages": len(authored["pages"])})
+            for page in authored["pages"]:
+                for source_id in page["source_task_ids"]:
+                    if source_id not in cases or cases[source_id]["url"] != page["url"]:
+                        raise ValueError(
+                            "Authored page does not match its original source task URL"
+                        )
+                    if cases[source_id]["queries"]:
+                        raise ValueError(
+                            "Group the same source page before assigning authored queries"
+                        )
+                    cases[source_id].update(
+                        state="draft_annotated", page_id=page["id"], catalog_sha256=identity,
+                        queries=[q["id"] for q in page["queries"]],
+                    )
+                query_count += len(page["queries"])
+        if len(bindings) == 1:
+            result["catalog_sha256"] = bindings[0]["sha256"]
+        else:
+            result["catalogs"] = bindings
         result["summary"]["authored_source_tasks"] = sum(bool(c["queries"]) for c in cases.values())
-        result["summary"]["authored_queries"] = sum(len(p["queries"]) for p in authored["pages"])
+        result["summary"]["authored_queries"] = query_count
     save_json(output, result, exclusive=True)
     return result["summary"]

@@ -277,6 +277,27 @@ def validate_dataset(dataset):
             not isinstance(tag, str) or not tag.strip() for tag in characteristics
         ):
             raise ValueError("Declare the page's independently observed characteristics")
+        execution = page.get("snapshot_execution")
+        if execution is not None:
+            input_url = urlsplit(page["source"].get("input_url", ""))
+            if (
+                execution not in {"javascript", "javascript-eval"}
+                or dataset.get("input_mode") != "snapshot"
+                or "javascript" not in characteristics
+                or not page["source"].get("navigation_capture")
+                or not page["source"].get("rendered_input")
+                or input_url.scheme not in {"http", "https"} or not input_url.hostname
+                or input_url.username is not None or input_url.password is not None
+                or page.get("live_observation", {}).get("frame_selector") is not None
+            ):
+                raise ValueError("Declare a self-contained JavaScript snapshot and its input URL")
+        elif "input_url" in page["source"]:
+            raise ValueError("A separate input URL requires explicit snapshot execution")
+        if "asset_scope" in page and (
+            not isinstance(page["asset_scope"], str)
+            or not re.fullmatch(r"[A-Za-z0-9_-]+", page["asset_scope"])
+        ):
+            raise ValueError("Invalid shared asset scope")
         query_ids = set()
         for query in page["queries"]:
             if (

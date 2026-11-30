@@ -170,6 +170,12 @@ def fixture_url(base, case_id, suffix=""):
 def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):
     url = fixture_url(base, case_id, suffix)
     frozen = (home / "dataset/html" / (case_id + ".html")).read_bytes()
+    execution, has_assets = None, False
+    if (home / "dataset/manifest.json").is_file():
+        from harness.web_extract.snapshots import execution_inventory, resource_inventory
+
+        execution = execution_inventory(home).get(case_id)
+        has_assets = bool(resource_inventory(home))
 
     @total_deadline
     def fetch(*, timeout):
@@ -196,12 +202,26 @@ def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):
         raise ValueError("Remote fixture differs from frozen HTML: " + case_id)
     if response.url != url:
         raise ValueError("Use the canonical frozen fixture URL without redirects")
+    policy = None
+    if execution is not None:
+        from harness.web_extract.snapshots import content_security_policy
+
+        policy = response.headers.get("content-security-policy")
+        allowed = {content_security_policy(execution, assets=True)}
+        if not has_assets:
+            allowed.add(content_security_policy(execution))
+        if policy not in allowed:
+            raise ValueError(
+                "Remote input execution policy is missing or differs from the snapshot"
+            )
     return {
         "case_id": case_id,
         "sha256": expected,
         "http_status": response.status,
         "url": url,
         "qualification_fetch_attempts": attempt + 1,
+        **({"snapshot_execution": execution, "content_security_policy": policy}
+           if execution is not None else {}),
     }
 
 
@@ -1460,14 +1480,24 @@ def serve_fixtures(home: Path, *, port=8767):
     """Expose only the selected public snapshot files, without changing their bytes."""
     from functools import lru_cache
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from mimetypes import guess_type
 
     validate_dataset(home)
+    from harness.web_extract.snapshots import (
+        content_security_policy,
+        execution_inventory,
+        resource_inventory,
+    )
+
     truth = read_json(home / "dataset/dataset/ground-truth.json")
-    allowed = {key + ".html" for key in truth}
+    execution = execution_inventory(home)
+    resources = resource_inventory(home)
+    allowed = {key + ".html": "html/" + key + ".html" for key in truth}
+    allowed.update({name: name for name in resources})
 
     @lru_cache(maxsize=140)
     def encoded(name, compressed):
-        raw = (home / "dataset/html" / name).read_bytes()
+        raw = (home / "dataset" / allowed[name]).read_bytes()
         return gzip.compress(raw, mtime=0) if compressed else raw
 
     class Handler(BaseHTTPRequestHandler):
@@ -1485,7 +1515,11 @@ def serve_fixtures(home: Path, *, port=8767):
             compressed = "gzip" in self.headers.get("Accept-Encoding", "")
             raw = encoded(name, compressed)
             self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+            media_type = guess_type(name)[0] if name in resources else "text/html"
+            self.send_header("Content-Type", (media_type or "application/octet-stream")
+                             + ("; charset=utf-8" if media_type == "text/html" else ""))
+            self.send_header("Content-Security-Policy", content_security_policy(
+                execution.get(name.removesuffix(".html")), assets=bool(resources)))
             self.send_header("Cache-Control", "no-transform")
             self.send_header("Vary", "Accept-Encoding")
             if compressed:

@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -13,6 +14,54 @@ from harness.web_extract.cli import main
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_registered_source_gates_cannot_qualify_even_matching_facts(tmp_path, unit):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    controls = pipeline.read_json(registry)["web_extract"]["source-access-interstitial"]
+    for control in controls:
+        folder = tmp_path / control["id"]
+        folder.mkdir()
+        source = catalog(folder)
+        data = pipeline.read_json(source)
+        data["pages"] = data["pages"][:1]
+        original = (folder / "article.html").read_bytes()
+        if control["kind"] == "cerberus":
+            marker = (
+                '<title>Cerberus Challenge</title>'
+                '<script id="challenge-script" x-challenge="synthetic" type="module" '
+                'src="/.cerberus/static/assets/main-example.js"></script>'
+            )
+        else:
+            marker = (
+                '<h1>环境异常</h1><a id="js_verify">去验证</a>'
+                '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+            )
+        if control["expected"]:
+            import html
+
+            marker = "<aside>Verification technology explained:<pre>" + html.escape(marker) + (
+                "</pre></aside>"
+            )
+        raw = original.replace(b"<main", marker.encode() + b"<main", 1)
+        (folder / "article.html").write_bytes(raw)
+        data["pages"][0]["source"]["sha256"] = pipeline.digest(raw)
+        pipeline.save_json(source, data)
+        home = folder / "home"
+        if control["expected"]:
+            queries.prepare(home, source, unit=unit)
+            truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+            assert queries.score(truth, {cid: case["values"] for cid, case in truth.items()})[
+                "query_accuracy"
+            ]["rate"] == 1
+        else:
+            with pytest.raises(ValueError, match="access.*gate|verification page"):
+                queries.prepare(home, source, unit=unit)
+
+
 def schema(properties):
     return {
         "type": "object",
@@ -20,6 +69,130 @@ def schema(properties):
         "required": list(properties),
         "additionalProperties": False,
     }
+
+
+def source_representation_controls():
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    return json.loads(registry.read_text(encoding='utf-8'))[
+        'web_extract']['source-json-representation']
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('control', source_representation_controls(), ids=lambda c: c['id'])
+def test_json_source_representation_binds_document_identity_and_body(tmp_path, unit, control):
+    mutation = control['mutation']
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = {'documents': [{'canonical': page['url'], 'html': raw.decode('utf-8')}],
+                'metadata': {'capture': 'first'}}
+    binding = {'input': 'authority.json', 'sha256': '',
+               'identity_path': ['documents', 0, 'canonical'],
+               'body_path': ['documents', 0, 'html']}
+    original = json.dumps(response).encode('utf-8')
+    if mutation == 'metadata_only':
+        response['metadata']['capture'] = 'second'
+    elif mutation == 'wrong_url':
+        response['documents'][0]['canonical'] = 'https://source.example/another'
+    elif mutation == 'wrong_body':
+        response['documents'][0]['html'] += '<!-- old facts still present -->'
+    elif mutation == 'missing_body':
+        del response['documents'][0]['html']
+    elif mutation == 'invalid_path':
+        binding['body_path'] = ['documents', False, 'html']
+    encoded = json.dumps(response).encode('utf-8')
+    if mutation == 'duplicate_identity':
+        encoded = encoded.replace(b'"canonical":', b'"canonical": "ambiguous", "canonical":', 1)
+    binding['sha256'] = pipeline.digest(original if mutation == 'stale_response_hash' else encoded)
+    if mutation == 'stale_response_hash':
+        encoded += b'\n'
+    (tmp_path / 'authority.json').write_bytes(encoded)
+    page['source']['representation'] = binding
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    if not control['expected']:
+        with pytest.raises(ValueError, match='representation'):
+            queries.prepare(home, source, unit=unit)
+        return
+    queries.prepare(home, source, unit=unit)
+    provenance = pipeline.read_json(home / 'dataset/provenance.json')
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    assert queries.score(truth, {cid: row['values'] for cid, row in truth.items()})[
+        'query_accuracy']['rate'] == 1
+    relocated = tmp_path / 'relocated'
+    home.rename(relocated)
+    for cid, receipt in provenance.items():
+        qualified = copy.deepcopy(page)
+        qualified['source'] = receipt['qualification']['source']
+        frozen = qualified['source']['representation']
+        assert frozen['input'] == f'references/{cid}/representation.json'
+        assert (relocated / 'dataset' / frozen['input']).read_bytes() == encoded
+        queries.qualify_page(qualified, relocated / 'dataset')
+
+
+def test_json_source_representation_receipt_is_not_served_as_input(tmp_path, monkeypatch):
+    import http.server
+    import threading
+
+    from harness.http_client import request
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = json.dumps({'url': page['url'], 'html': raw.decode('utf-8')}).encode()
+    (tmp_path / 'authority.json').write_bytes(response)
+    page['source']['representation'] = {
+        'input': 'authority.json', 'sha256': pipeline.digest(response),
+        'identity_path': ['url'], 'body_path': ['html'],
+    }
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit='page')
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(('127.0.0.1', 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, 'ThreadingHTTPServer', start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    try:
+        origin = f'http://127.0.0.1:{server.server_port}'
+        assert request(origin + '/article.html').body == raw
+        assert request(origin + '/references/article/representation.json').status == 404
+        assert request(origin + '/dataset/ground-truth.json').status == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize('field,value', [
+    ('input', None), ('sha256', 1), ('identity_path', 'url'), ('body_path', []),
+])
+def test_json_source_representation_rejects_malformed_bindings(tmp_path, field, value):
+    source = catalog(tmp_path)
+    definition = pipeline.read_json(source)
+    page = definition['pages'][0]
+    raw = (tmp_path / page['source']['input']).read_bytes()
+    response = json.dumps({'url': page['url'], 'html': raw.decode('utf-8')}).encode()
+    (tmp_path / 'authority.json').write_bytes(response)
+    binding = {'input': 'authority.json', 'sha256': pipeline.digest(response),
+               'identity_path': ['url'], 'body_path': ['html']}
+    binding[field] = value
+    page['source']['representation'] = binding
+    pipeline.save_json(source, definition)
+    with pytest.raises(ValueError, match='representation'):
+        queries.prepare(tmp_path / 'invalid', source)
 
 
 def catalog(root):
@@ -391,8 +564,9 @@ def test_javascript_numeric_answer_requires_contextual_static_data(tmp_path, inc
         queries.qualify_page(page, tmp_path)
 
 
+@pytest.mark.parametrize("separate_scopes", [False, True])
 def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_bindings(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, separate_scopes
 ):
     from harness.benchmarks import data
 
@@ -420,11 +594,37 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     }
     monkeypatch.setattr(data, "binding", lambda _: selected)
     monkeypatch.setattr(data, "definition_path", lambda *args: task_path)
+    catalogs = source
+    if separate_scopes:
+        first, second = copy.deepcopy(authored), copy.deepcopy(authored)
+        first["pages"], second["pages"] = authored["pages"][:1], authored["pages"][1:]
+        first["input_mode"] = "live"
+        first_path, second_path = tmp_path / "live.json", tmp_path / "frozen.json"
+        pipeline.save_json(first_path, first)
+        pipeline.save_json(second_path, second)
+        catalogs = [first_path, second_path]
     output = tmp_path / "inventory.json"
-    summary = queries.source_inventory("synthetic", "pages", output, catalog=source)
+    summary = queries.source_inventory("synthetic", "pages", output, catalog=catalogs)
     assert summary["tasks"] == 3 and summary["authored_queries"] == 3
     rows = pipeline.read_json(output)["cases"]
     assert rows[-1]["state"] == "pending_page_inspection" and rows[-1]["queries"] == []
+    if separate_scopes:
+        assert len(pipeline.read_json(output)["catalogs"]) == 2
+        main([
+            "source-inventory", "--dataset", "synthetic", "--population", "pages",
+            "--catalog", str(first_path), "--catalog", str(second_path),
+            "--output", str(tmp_path / "cli-inventory.json"),
+        ])
+        assert pipeline.read_json(tmp_path / "cli-inventory.json")["summary"] == summary
+        with pytest.raises(ValueError, match="same source page"):
+            queries.source_inventory(
+                "synthetic", "pages", tmp_path / "duplicate.json", catalog=[first_path, first_path]
+            )
+        first["pages"][0]["url"] = "https://wrong.example/"
+        pipeline.save_json(first_path, first)
+        with pytest.raises(ValueError, match="source task URL"):
+            queries.source_inventory("synthetic", "pages", tmp_path / "bad.json", catalog=catalogs)
+        return
     authored["pages"][0]["url"] = "https://wrong.example/"
     pipeline.save_json(source, authored)
     with pytest.raises(ValueError, match="source task URL"):
@@ -436,10 +636,14 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     ([['A', 'Ada'], ['B', 'Grace']], [['A', 'Ada'], ['B', 'Grace']], True),
     ([['A', 'Ada']], [['A', 'Ada'], ['A', 'Ada']], False),
     ([['A', 'Ada'], ['A', 'Ada']], [['A', 'Ada'], ['A', 'Ada']], True),
+    ([['A', '{"x":1}']], [['A', '{"x":1}']], True),
+    ([['A', '[1,2]']], [['A', '[1,2]']], True),
+    ([['A', '{"nested":["quoted"]}']], [['A', '{"nested":["quoted"]}']], True),
 ])
 @pytest.mark.parametrize("single_record", [False, True])
+@pytest.mark.parametrize("encoding", ["object", "serialized-state", "serialized-rows"])
 def test_embedded_record_support_preserves_associations_and_multiplicity(
-    tmp_path, static_rows, expected, embedded, single_record
+    tmp_path, static_rows, expected, embedded, single_record, encoding
 ):
     source = catalog(tmp_path)
     page = pipeline.read_json(source)["pages"][0]
@@ -447,6 +651,10 @@ def test_embedded_record_support_preserves_associations_and_multiplicity(
     page["regions"][0]["characteristics"] = ["javascript"]
     static = tmp_path / 'article.html'
     data = {'rows': [dict(company=a, contact=b) for a, b in static_rows]}
+    if encoding == 'serialized-state':
+        data = {'cache': json.dumps(data)}
+    elif encoding == 'serialized-rows':
+        data = {'rows': json.dumps(data['rows'])}
     static.write_text(
         '<html><main id="story"></main><script>var rows=' + json.dumps(data) + '</script></html>',
         encoding='utf-8',
@@ -1749,7 +1957,9 @@ def test_rendered_source_observation_uses_the_registered_artifact_stage(tmp_path
     assert seen == cases
 
 
-@pytest.mark.parametrize("initial_content", ["shell", "visible", "embedded"])
+@pytest.mark.parametrize("initial_content", [
+    "shell", "visible", "embedded", "encoded", "encoded-unrelated", "encoded-split",
+])
 def test_javascript_required_documentation_qualifies_by_acquisition_not_content_genre(
     tmp_path, initial_content
 ):
@@ -1766,6 +1976,18 @@ def test_javascript_required_documentation_qualifies_by_acquisition_not_content_
     elif initial_content == 'embedded':
         initial += '<script type="application/json">{"language":"Rust",' \
                    '"install":"cargo install lab-client"}</script>'
+    elif initial_content.startswith('encoded'):
+        import json
+
+        records = [{'language': 'Rust', 'install': 'cargo install lab-client'}]
+        if initial_content == 'encoded-unrelated':
+            records = [{'language': 'Go', 'install': 'go install lab-client'}]
+        elif initial_content == 'encoded-split':
+            records = [{'language': 'Rust', 'install': 'another command'},
+                       {'language': 'Go', 'install': 'cargo install lab-client'}]
+        initial += '<script type="application/json">' + json.dumps({
+            'cache': json.dumps({'records': records}),
+        }) + '</script>'
     for name, text in [('static.html', initial), ('rendered.html', rendered)]:
         (tmp_path / name).write_text(text, encoding='utf-8')
     page.update(content_kind='technical_documentation', url='https://source.example/guide')
@@ -1787,8 +2009,1550 @@ def test_javascript_required_documentation_qualifies_by_acquisition_not_content_
         ], negative_answers=[{'language': 'Guide', 'install': 'Loading'}]),
     )]
     pipeline.save_json(source, value)
-    if initial_content == 'shell':
+    if initial_content in {'shell', 'encoded-unrelated', 'encoded-split'}:
         queries.qualify_page(page, tmp_path)
     else:
         with pytest.raises(ValueError, match='absent before JavaScript|embedded in static source'):
             queries.qualify_page(page, tmp_path)
+
+
+def navigation_catalog(tmp_path):
+    import base64
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][1]
+    value['pages'] = [page]
+    value['input_mode'] = 'live'
+    page['live_observation'] = {'selector': '#products article', 'minimum': 1}
+    raw = (tmp_path / 'static.html').read_bytes()
+    rendered = (tmp_path / 'rendered.html').read_text(encoding='utf-8')
+    receipt = dict(
+        case_id=page['id'], url=page['url'], final_url=page['url'], status='success',
+        independent=True, checked_at=page['source']['observed_at'], outer_html=rendered,
+        capture_policy={'retain_initial_document': True}, completion={'satisfied': True},
+        initial_document=dict(url=page['url'], status=200, content_type='text/html',
+                              body_base64=base64.b64encode(raw).decode(), bytes=len(raw),
+                              sha256=pipeline.digest(raw), rendered_sha256=pipeline.digest(
+                                  rendered.encode()), same_document_url=True,
+                              same_navigation=True, encoding='utf-8', request_id='request-1',
+                              frame_id='frame-1', loader_id='loader-1',
+                              rendered_frame_id='frame-1', rendered_loader_id='loader-1'),
+    )
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture'] = {
+        'input': 'navigation.json',
+        'sha256': pipeline.digest((tmp_path / 'navigation.json').read_bytes()),
+    }
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+def executable_catalog(tmp_path, *, extra_script=""):
+    import base64
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    value["input_mode"] = "snapshot"
+    page = value["pages"][0]
+    page["snapshot_execution"] = "javascript"
+    page["source"]["input_url"] = "https://frozen.example/version/catalog.html"
+    raw = (
+        '<html><section id="products"></section><script>'
+        'const name=String.fromCharCode(68,101,115,107,32,76,97,109,112);'
+        'document.getElementById("products").innerHTML='
+        '\'<article><h2>\'+name+\'</h2><p class="price">£\'+(17+12.5).toFixed(2)+'
+        '\'</p></article>\';'
+        + extra_script + '</script></html>'
+    ).encode()
+    (tmp_path / "static.html").write_bytes(raw)
+    page["source"]["sha256"] = pipeline.digest(raw)
+    receipt["url"] = receipt["final_url"] = page["source"]["input_url"]
+    receipt["initial_document"].update(
+        url=page["source"]["input_url"], body_base64=base64.b64encode(raw).decode(),
+        bytes=len(raw), sha256=pipeline.digest(raw),
+    )
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes()
+    )
+    pipeline.save_json(source, value)
+    return source, value
+
+
+def executable_resource_controls():
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    return pipeline.read_json(registry)["web_extract"]["executable-snapshot-resources"]
+
+
+def bundled_executable_catalog(tmp_path, *, execution="javascript"):
+    import base64
+
+    from lxml import html
+
+    source, value = executable_catalog(tmp_path)
+    page = value["pages"][0]
+    tree = html.fromstring(
+        (tmp_path / "static.html").read_bytes(), parser=html.HTMLParser(encoding="utf-8")
+    )
+    script = tree.xpath("//script")[0]
+    program = script.text
+    if execution == "javascript-eval":
+        program = "Function(" + json.dumps(program) + ")();"
+    script.text = None
+    script.set("src", "assets/products/app.js")
+    style = html.Element("link", rel="stylesheet", href="assets/products/app.css")
+    tree.insert(0, style)
+    raw = html.tostring(tree, encoding="utf-8")
+    (tmp_path / "static.html").write_bytes(raw)
+    page.update(snapshot_execution=execution, asset_scope="products", assets=[])
+    for name, body in [("app.js", program.encode()), ("app.css", b"#products{color:navy}")]:
+        (tmp_path / name).write_bytes(body)
+        page["assets"].append({"name": name, "input": name, "sha256": pipeline.digest(body)})
+    page["source"]["sha256"] = pipeline.digest(raw)
+    receipt = pipeline.read_json(tmp_path / "navigation.json")
+    receipt["initial_document"].update(
+        body_base64=base64.b64encode(raw).decode(), bytes=len(raw), sha256=pipeline.digest(raw)
+    )
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes()
+    )
+    pipeline.save_json(source, value)
+    return source, value
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("literal", ['{"x":1}', '[1,2]', '{"nested":["quoted"]}'])
+@pytest.mark.parametrize("embedded", [False, True])
+def test_literal_json_strings_in_frozen_resources_keep_their_scalar_identity(
+    tmp_path, unit, literal, embedded
+):
+    from lxml import html
+
+    source, value = bundled_executable_catalog(tmp_path)
+    page = value["pages"][0]
+    query = page["queries"][0]
+    query.update(query="Return the literal text of the rendered value paragraph.",
+                 schema=schema({"value": {"type": "string"}}), answer={"value": literal},
+                 evidence={"leaves": [{"pointer": "/value", "selector": ".//p[@class='literal']",
+                                      "raw_value": literal}],
+                           "negative_answers": [{"value": "Other value"}]})
+    page["queries"] = [query]
+    tree = html.fromstring((tmp_path / "rendered.html").read_bytes())
+    paragraph = html.Element("p", {"class": "literal"})
+    paragraph.text = literal
+    tree.xpath("//*[@id='products']/article")[0].append(paragraph)
+    rendered = html.tostring(tree, encoding="utf-8")
+    (tmp_path / "rendered.html").write_bytes(rendered)
+    page["source"]["rendered_sha256"] = pipeline.digest(rendered)
+    program = (tmp_path / "app.js").read_bytes() + (
+        "\nconst paragraph=document.createElement('p');paragraph.className='literal';"
+        "paragraph.textContent=String.fromCharCode(" + ",".join(map(str, map(ord, literal)))
+        + ");document.querySelector('#products article').append(paragraph);"
+    ).encode()
+    if embedded:
+        program += ("\nwindow.cache=" + json.dumps({"value": literal}) + ";").encode()
+    (tmp_path / "app.js").write_bytes(program)
+    page["assets"][0]["sha256"] = pipeline.digest(program)
+    receipt = pipeline.read_json(tmp_path / "navigation.json")
+    receipt["outer_html"] = rendered.decode()
+    receipt["initial_document"]["rendered_sha256"] = pipeline.digest(rendered)
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    if embedded:
+        with pytest.raises(ValueError, match="embedded"):
+            queries.prepare(tmp_path / "home", source, unit=unit)
+    else:
+        queries.prepare(tmp_path / "home", source, unit=unit)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("execution", [
+    c["mutation"] for c in executable_resource_controls() if c["expected"]
+])
+def test_frozen_application_resources_are_shared_across_request_units(tmp_path, unit, execution):
+    from harness.web_extract import snapshots
+
+    source, value = bundled_executable_catalog(tmp_path, execution=execution)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert all(ref["asset_scope"] == "products" for ref in truth.values())
+    assert snapshots.resource_inventory(home) == {
+        "assets/products/" + a["name"]: a["sha256"] for a in value["pages"][0]["assets"]
+    }
+    assert queries.score(truth, {cid: r["values"] for cid, r in truth.items()})[
+        "query_accuracy"
+    ]["rate"] == 1
+    built = snapshots.build({"synthetic": home}, tmp_path / "site", huggingface={
+        "repository": "example/data", "revision": "a" * 40,
+    })
+    item = built["datasets"]["synthetic"]
+    for name in item["resources"]:
+        assert (tmp_path / "site" / item["path"] / name).read_bytes() == (
+            home / "dataset" / name
+        ).read_bytes()
+    policy = (tmp_path / "site/_headers").read_text(encoding="utf-8")
+    assert "connect-src 'self'" in policy
+    assert ("unsafe-eval" in policy) is (execution == "javascript-eval")
+
+
+@pytest.mark.parametrize("mutation", [
+    c["mutation"] for c in executable_resource_controls() if not c["expected"]
+])
+def test_frozen_application_rejects_unbound_resources(tmp_path, mutation):
+    source, value = bundled_executable_catalog(tmp_path)
+    page = value["pages"][0]
+    if mutation == "missing":
+        page["assets"].pop(0)
+    elif mutation == "hash":
+        (tmp_path / "app.js").write_bytes(b"changed application")
+    elif mutation == "unsafe-name":
+        page["assets"][0]["name"] = "../app.js"
+    elif mutation == "payload":
+        body = (tmp_path / "app.js").read_bytes() + (
+            "\nwindow.answer=" + json.dumps(page["queries"][0]["answer"]) + ";"
+        ).encode()
+        (tmp_path / "app.js").write_bytes(body)
+        page["assets"][0]["sha256"] = pipeline.digest(body)
+    elif mutation == "json-payload":
+        body = json.dumps(page["queries"][0]["answer"]).encode()
+        (tmp_path / "answer.json").write_bytes(body)
+        page["assets"].append({
+            "name": "answer.json", "input": "answer.json", "sha256": pipeline.digest(body)
+        })
+    else:
+        page["asset_scope"] = "../other"
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError):
+        queries.prepare(tmp_path / "home", source)
+
+
+def test_shared_application_resource_cannot_be_overwritten_by_another_page(tmp_path):
+    import copy
+
+    source, value = bundled_executable_catalog(tmp_path)
+    second = copy.deepcopy(value["pages"][0])
+    second.update(id="second", source_task_ids=["second"])
+    changed = (tmp_path / "app.js").read_bytes() + b"\n// same output, different source"
+    (tmp_path / "second.js").write_bytes(changed)
+    second["assets"][0].update(input="second.js", sha256=pipeline.digest(changed))
+    value["pages"].append(second)
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match="resource"):
+        queries.prepare(tmp_path / "home", source)
+
+
+@pytest.mark.parametrize("embedded", [c["embedded"] for c in pipeline.read_json(
+    Path(__file__).resolve().parents[2] / "src/harness/benchmarks/scoring-regressions.json"
+)["web_extract"]["embedded-state-decoder"]])
+def test_large_application_source_is_qualified_within_a_bounded_budget(tmp_path, embedded):
+    import subprocess
+    import sys
+
+    source, value = bundled_executable_catalog(tmp_path)
+    program = b"//" + b"x" * 4_000_000 + b"\n" + b"void {notJson:1};" * 50_000
+    program += (tmp_path / "app.js").read_bytes()
+    if embedded:
+        payload = {**value["pages"][0]["queries"][0]["answer"], "padding": "x" * 2_000_000}
+        program += ("\nwindow.answer=" + json.dumps(payload) + ";").encode()
+    (tmp_path / "app.js").write_bytes(program)
+    value["pages"][0]["assets"][0]["sha256"] = pipeline.digest(program)
+    pipeline.save_json(source, value)
+    code = """
+import sys
+from pathlib import Path
+from harness.web_extract import queries
+from harness.web_extract.pipeline import read_json
+try:
+    queries.prepare(Path(sys.argv[2]), Path(sys.argv[1]))
+    truth = read_json(Path(sys.argv[2]) / 'dataset/dataset/ground-truth.json')
+    gold = {cid:r['values'] for cid,r in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+except ValueError as error:
+    assert sys.argv[3] == 'True' and 'embedded' in str(error), str(error)
+else:
+    assert sys.argv[3] == 'False', 'Complete answer payload was accepted'
+"""
+    subprocess.run(
+        [sys.executable, "-c", code, str(source), str(tmp_path / "home"), str(embedded)],
+        check=True, capture_output=True, timeout=15,
+    )
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("execution", [
+    c["mutation"] for c in executable_resource_controls() if c["expected"]
+])
+def test_local_server_runs_only_frozen_application_resources(
+    tmp_path, monkeypatch, unit, execution
+):
+    import http.server
+    import os
+    import threading
+
+    engine = pytest.importorskip("playwright.sync_api")
+    from harness.reporting.visual import browser_executable
+
+    try:
+        binary = os.environ.get("WEBSTONE_TEST_BROWSER_BINARY") or browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    source, value = bundled_executable_catalog(tmp_path, execution=execution)
+    program = (tmp_path / "app.js").read_bytes() + (
+        b'fetch("https://remote.example/current").catch(()=>'
+        b'document.documentElement.dataset.remoteBlocked="yes");'
+    )
+    (tmp_path / "app.js").write_bytes(program)
+    value["pages"][0]["assets"][0]["sha256"] = pipeline.digest(program)
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(("127.0.0.1", 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    try:
+        with engine.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=binary, headless=True)
+            try:
+                page = browser.new_page()
+                attempted = []
+                page.route("https://remote.example/**", lambda route: (
+                    attempted.append(route.request.url), route.abort()
+                ))
+                response = page.goto(f"http://127.0.0.1:{server.server_port}/{cid}.html")
+                assert ("unsafe-eval" in response.headers["content-security-policy"]) is (
+                    execution == "javascript-eval"
+                )
+                assert page.locator("#products h2").inner_text() == "Desk Lamp"
+                assert page.locator("#products .price").inner_text() == "£29.50"
+                assert page.locator("#products").evaluate(
+                    "e=>getComputedStyle(e).color"
+                ) == "rgb(0, 0, 128)"
+                page.wait_for_function("document.documentElement.dataset.remoteBlocked==='yes'")
+                assert attempted == []
+                assert page.request.get(
+                    f"http://127.0.0.1:{server.server_port}/assets/products/undeclared.js"
+                ).status == 404
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_executable_snapshot_keeps_original_url_and_native_json_contract(tmp_path, unit):
+    from harness.web_extract import snapshots
+
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    controls = pipeline.read_json(registry)["web_extract"]["executable-snapshot-input"]
+    assert any(c["mutation"] == "none" and c["expected"] for c in controls)
+
+    source, value = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    manifest = pipeline.validate_dataset(home)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert manifest["snapshot_execution"] == {cid: "javascript" for cid in truth}
+    assert all(ref["url"] == value["pages"][0]["url"] for ref in truth.values())
+    assert queries.score(truth, {cid: ref["values"] for cid, ref in truth.items()})[
+        "query_accuracy"
+    ]["rate"] == 1
+    root = tmp_path / "site"
+    result = snapshots.build(
+        {"synthetic": home}, root,
+        huggingface={"repository": "example/data", "revision": "a" * 40},
+    )
+    item = result["datasets"]["synthetic"]
+    assert item["execution"] == manifest["snapshot_execution"]
+    assert "! Content-Security-Policy" in (root / "_headers").read_text(encoding="utf-8")
+    assert "script-src 'unsafe-inline'" in (root / "_headers").read_text(encoding="utf-8")
+    assert "unsafe-eval" not in (root / "_headers").read_text(encoding="utf-8")
+    for cid in truth:
+        assert (root / item["path"] / (cid + ".html")).read_bytes() == (
+            tmp_path / "static.html"
+        ).read_bytes()
+
+
+@pytest.mark.parametrize("mutation", [
+    c["mutation"] for c in pipeline.read_json(
+        Path(__file__).resolve().parents[2]
+        / "src/harness/benchmarks/scoring-regressions.json"
+    )["web_extract"]["executable-snapshot-input"] if not c["expected"]
+])
+def test_executable_snapshot_rejects_unsupported_input_contracts(tmp_path, mutation):
+    import base64
+
+    source, value = executable_catalog(tmp_path)
+    page = value["pages"][0]
+    if mutation == "live":
+        value["input_mode"] = "live"
+    elif mutation == "unknown":
+        page["snapshot_execution"] = "arbitrary-script-policy"
+    else:
+        raw = (
+            b'<html><section id="products"></section><script src="https://remote.example/x.js">'
+            b'</script></html>' if mutation == "external" else
+            (tmp_path / "rendered.html").read_bytes() + b"<script>void 0;</script>"
+        )
+        (tmp_path / "static.html").write_bytes(raw)
+        page["source"]["sha256"] = pipeline.digest(raw)
+        receipt = pipeline.read_json(tmp_path / "navigation.json")
+        receipt["initial_document"].update(
+            body_base64=base64.b64encode(raw).decode(), bytes=len(raw), sha256=pipeline.digest(raw)
+        )
+        pipeline.save_json(tmp_path / "navigation.json", receipt)
+        page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+            (tmp_path / "navigation.json").read_bytes()
+        )
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError):
+        queries.prepare(tmp_path / "home", source)
+
+
+def test_local_snapshot_server_executes_declared_inputs_and_blocks_remote_fetch_and_eval(
+    tmp_path, monkeypatch
+):
+    import http.server
+    import os
+    import threading
+
+    engine = pytest.importorskip("playwright.sync_api")
+    from harness.reporting.visual import browser_executable
+
+    try:
+        binary = os.environ.get("WEBSTONE_TEST_BROWSER_BINARY") or browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    source, value = executable_catalog(tmp_path, extra_script=(
+        'fetch("https://remote.example/current-data").catch(()=>'
+        'document.documentElement.dataset.remoteBlocked="true");'
+        'try{eval("window.evalAllowed=true")}catch(e){'
+        'document.documentElement.dataset.evalBlocked="true"}'
+    ))
+    static_root = tmp_path / "static"
+    static_root.mkdir()
+    static_source = catalog(static_root)
+    article = pipeline.read_json(static_source)["pages"][0]
+    raw = (static_root / "article.html").read_bytes() + b'<script>window.marker=true</script>'
+    (static_root / "article.html").write_bytes(raw)
+    article["source"].update(input=str(static_root / "article.html"), sha256=pipeline.digest(raw))
+    value["pages"].append(article)
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit="page")
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    ids = {ref["task"]["page_id"]: cid for cid, ref in truth.items()}
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(("127.0.0.1", 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    try:
+        with engine.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=binary, headless=True)
+            try:
+                page = browser.new_page()
+                attempted = []
+                page.route("https://remote.example/**", lambda route: (
+                    attempted.append(route.request.url), route.abort()
+                ))
+                response = page.goto(origin + "/" + ids["catalog"] + ".html")
+                assert "script-src 'unsafe-inline'" in response.headers["content-security-policy"]
+                assert page.locator("#products h2").inner_text() == "Desk Lamp"
+                assert page.locator("#products .price").inner_text() == "£29.50"
+                page.wait_for_function("document.documentElement.dataset.remoteBlocked === 'true'")
+                assert page.evaluate("document.documentElement.dataset.evalBlocked") == "true"
+                assert page.evaluate("window.evalAllowed") is None and attempted == []
+                response = page.goto(origin + "/" + ids["article"] + ".html")
+                assert "script-src" not in response.headers["content-security-policy"]
+                assert page.locator("#org").inner_text() == "Harbor Lab"
+                assert page.evaluate("window.marker") is None
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("policy", ["valid", "valid-assets", "missing", "static", "unrestricted"])
+def test_executable_remote_input_requires_its_served_execution_policy(
+    tmp_path, monkeypatch, policy
+):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    headers = {} if policy == "missing" else {"content-security-policy": {
+        "valid": snapshots.content_security_policy("javascript"),
+        "valid-assets": snapshots.content_security_policy("javascript", assets=True),
+        "static": snapshots.content_security_policy(),
+        "unrestricted": "default-src *; script-src 'unsafe-inline' 'unsafe-eval' *",
+    }[policy]}
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url, headers=headers,
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes(),
+    ))
+    if policy in {"valid", "valid-assets"}:
+        receipt = pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+        assert receipt["snapshot_execution"] == "javascript"
+    else:
+        with pytest.raises(ValueError, match="execution policy"):
+            pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+
+
+def test_remote_executable_input_rejects_a_missing_manifest_execution_entry(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    manifest = pipeline.read_json(home / "dataset/manifest.json")
+    del manifest["snapshot_execution"]
+    pipeline.save_json(home / "dataset/manifest.json", manifest)
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url,
+        headers={"content-security-policy": snapshots.content_security_policy()},
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes()))
+    with pytest.raises(ValueError, match="Snapshot execution differs"):
+        pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("assets_allowed", [False, True])
+def test_remote_bundled_application_requires_its_asset_execution_policy(
+    tmp_path, monkeypatch, unit, assets_allowed
+):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = bundled_executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url,
+        headers={"content-security-policy": snapshots.content_security_policy(
+            "javascript", assets=assets_allowed)},
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes()))
+    if assets_allowed:
+        assert pipeline.qualify_fixture(home, "https://frozen.example/version", cid)[
+            "snapshot_execution"] == "javascript"
+    else:
+        with pytest.raises(ValueError, match="execution policy"):
+            pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("fallback", [False, True])
+@pytest.mark.parametrize("kind", ["cerberus", "wechat"])
+def test_rendered_gate_is_access_failure_even_when_old_answer_facts_remain(
+    tmp_path, monkeypatch, unit, fallback, kind
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    if fallback:
+        value["live_reference_policy"] = {"maximum_observation_age_seconds": 60}
+        value["pages"][0]["source"]["observed_at"] = receipt["checked_at"] = (
+            datetime.now(UTC).isoformat()
+        )
+        pipeline.save_json(tmp_path / "navigation.json", receipt)
+        value["pages"][0]["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+            (tmp_path / "navigation.json").read_bytes()
+        )
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    observed = copy.deepcopy(receipt)
+    marker = (
+        '<script id="challenge-script" x-challenge="synthetic" '
+        'src="/.cerberus/static/assets/main-example.js"></script>'
+        if kind == "cerberus" else
+        '<a id="js_verify">Verify</a>'
+        '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+    )
+    observed["outer_html"] = marker + observed["outer_html"]
+    monkeypatch.setattr(queries, "_observe_live", lambda *a, **kw: {"catalog": observed})
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail("A paired gate observation must not trigger another source request")
+
+    monkeypatch.setattr(http_client, "request", unrelated_http)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    if fallback:
+        rows = queries.qualify_live(home, list(truth))
+        assert all(row["source_state"] == "access_unavailable" for row in rows)
+        assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('mutation', [
+    'raw', 'rendered', 'url', 'missing', 'flag', 'loader', 'frame', 'encoding',
+])
+def test_navigation_claim_rejects_unpaired_sources_even_when_answer_facts_match(tmp_path, mutation):
+    source, value, receipt = navigation_catalog(tmp_path)
+    if mutation == 'raw':
+        raw = (tmp_path / 'static.html').read_bytes() + b'<!-- another HTTP request -->'
+        (tmp_path / 'static.html').write_bytes(raw)
+        value['pages'][0]['source']['sha256'] = pipeline.digest(raw)
+    elif mutation == 'rendered':
+        rendered = (tmp_path / 'rendered.html').read_bytes() + b'<!-- another rendering -->'
+        (tmp_path / 'rendered.html').write_bytes(rendered)
+        value['pages'][0]['source']['rendered_sha256'] = pipeline.digest(rendered)
+    else:
+        if mutation == 'url':
+            receipt['url'] = 'https://other.example/page'
+        elif mutation == 'flag':
+            receipt['initial_document']['same_navigation'] = False
+        elif mutation in {'loader', 'frame'}:
+            receipt['initial_document']['rendered_' + mutation + '_id'] = 'another-document'
+        elif mutation == 'encoding':
+            receipt['initial_document']['encoding'] = 'guess'
+        else:
+            del receipt['initial_document']
+        pipeline.save_json(tmp_path / 'navigation.json', receipt)
+        value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='navigation'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_navigation_replay_uses_retained_encoding_instead_of_original_http_charset(tmp_path):
+    source, value, receipt = navigation_catalog(tmp_path)
+    receipt['initial_document']['content_type'] = 'text/html; charset=iso-8859-1'
+    response = queries._navigation_response(value['pages'][0]['url'], receipt)
+    assert response.headers['content-type'] == 'text/html; charset=utf-8'
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('headless', [True, False])
+def test_navigation_reference_is_private_and_live_check_reuses_the_same_response(
+    tmp_path, monkeypatch, unit, headless
+):
+    from harness import http_client
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    value['pages'][0]['live_observation']['headless'] = headless
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    provenance = pipeline.read_json(home / 'dataset/provenance.json')
+    case_id = next(iter(provenance))
+    bound = provenance[case_id]['qualification']['source']['navigation_capture']
+    assert pipeline.digest((home / 'dataset' / bound['input']).read_bytes()) == bound['sha256']
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['headless'] is headless
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail('A second HTTP request cannot establish same-navigation JavaScript dependence')
+
+    monkeypatch.setattr(http_client, 'request', unrelated_http)
+    rows = queries.qualify_live(home, [case_id])
+    assert rows[0]['observed_html_sha256'] == receipt['initial_document']['sha256']
+    assert rows[0]['source_attempts'][0]['route'] == 'browser_navigation_response'
+
+
+def test_navigation_capture_allows_static_snapshot_when_raw_body_supports_the_answers(tmp_path):
+    import base64
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['required_characteristics'] = ['primary_body']
+    page['regions'][0]['characteristics'] = ['primary_body', 'product_records']
+    raw = (tmp_path / 'rendered.html').read_bytes() + b'<!-- initial response framing -->'
+    (tmp_path / 'static.html').write_bytes(raw)
+    receipt['initial_document'].update(body_base64=base64.b64encode(raw).decode(),
+                                       bytes=len(raw), sha256=pipeline.digest(raw))
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source'].update(sha256=pipeline.digest(raw))
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    value['input_mode'] = 'snapshot'
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'home', source)
+    assert (tmp_path / 'home/dataset/manifest.json').is_file()
+
+
+@pytest.mark.parametrize('fresh', [True, False])
+def test_navigation_access_failure_uses_only_a_valid_explicit_captured_policy(
+    tmp_path, monkeypatch, fresh
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+    observed = datetime.now(UTC).isoformat() if fresh else '2000-01-01T00:00:00Z'
+    value['pages'][0]['source']['observed_at'] = observed
+    receipt['checked_at'] = observed
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    monkeypatch.setattr(
+        queries, '_observe_live', lambda *a, **kw: {'catalog': {'status': 'failure'}}
+    )
+
+    def unrelated_http(*args, **kwargs):
+        pytest.fail('Failed paired observation must not trigger an unrelated replacement request')
+
+    monkeypatch.setattr(http_client, 'request', unrelated_http)
+    if fresh:
+        row = queries.qualify_live(home, list(truth))[0]
+        assert row['verification_mode'] == 'independent_captured_reference'
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('captured_fallback', [False, True])
+def test_navigation_access_failures_retain_browser_diagnostics(
+    tmp_path, monkeypatch, unit, captured_fallback
+):
+    from datetime import UTC, datetime
+
+    from harness import http_client
+    from harness.web_extract import records
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    if captured_fallback:
+        value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+        observed = datetime.now(UTC).isoformat()
+        value['pages'][0]['source']['observed_at'] = receipt['checked_at'] = observed
+        pipeline.save_json(tmp_path / 'navigation.json', receipt)
+        value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    observation = {
+        'status': 'failure', 'independent': True,
+        'url': value['pages'][0]['url'], 'attempt_count': 1,
+        'attempt_errors': [{'attempt': 1, 'type': 'Error',
+                            'message': 'Page.goto: Download is starting'}],
+        'completion': {'satisfied': False, 'timeout_ms': 30000},
+    }
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **kw: {'catalog': observation})
+    monkeypatch.setattr(http_client, 'request', lambda *a, **kw: pytest.fail(
+        'A failed browser navigation cannot trigger an unrelated replacement request'))
+    if captured_fallback:
+        rows = queries.qualify_live(home, list(truth))
+        diagnostics = [row['current_browser_observation'] for row in rows]
+        assert all(row['source_state'] == 'access_unavailable' for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError) as caught:
+            queries.qualify_live(home, list(truth))
+        assert caught.value.validity == 'unresolved'
+        diagnostics = [caught.value.source_attempts[-1]['current_browser_observation']]
+    assert all(detail['attempt_errors'] == observation['attempt_errors'] for detail in diagnostics)
+    assert all(detail['completion'] == observation['completion'] for detail in diagnostics)
+
+
+def frame_navigation_catalog(tmp_path):
+    import base64
+    import copy
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    parent = copy.deepcopy(receipt)
+    shell = ('<html><body>Parent shell<iframe id="frame" src="/child"></iframe>'
+             '<iframe id="other" src="/other"></iframe></body></html>')
+    parent['outer_html'] = shell
+    parent['initial_document'].update(
+        body_base64=base64.b64encode(shell.encode()).decode(), bytes=len(shell.encode()),
+        sha256=pipeline.digest(shell.encode()), rendered_sha256=pipeline.digest(shell.encode()),
+        frame_id='parent-frame', rendered_frame_id='parent-frame',
+    )
+    receipt['capture_policy']['frame_selector'] = '#frame'
+    receipt['frame_source'] = {'selector': '#frame', 'parent': parent}
+    receipt['initial_document'].update(
+        url='https://source.example/child', parent_frame_id='parent-frame'
+    )
+    page['live_observation']['frame_selector'] = '#frame'
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("status", [200, 429, 503])
+@pytest.mark.parametrize("target", ["document", "parent"])
+@pytest.mark.parametrize("fallback", ["none", "fresh", "expired"])
+def test_retained_http_errors_follow_source_access_policy_and_preserve_status(
+    tmp_path, monkeypatch, unit, status, target, fallback
+):
+    import copy
+    from datetime import UTC, datetime
+
+    from harness.web_extract import records
+
+    source, value, receipt = (
+        frame_navigation_catalog(tmp_path) if target == "parent" else navigation_catalog(tmp_path)
+    )
+    observed = datetime.now(UTC).isoformat() if fallback != "expired" else "2000-01-01T00:00:00Z"
+    value["pages"][0]["source"]["observed_at"] = receipt["checked_at"] = observed
+    if "frame_source" in receipt:
+        receipt["frame_source"]["parent"]["checked_at"] = observed
+    if fallback != "none":
+        value["live_reference_policy"] = {"maximum_observation_age_seconds": 3600}
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    value["pages"][0]["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    current = copy.deepcopy(receipt)
+    selected = current if target == "document" else current["frame_source"]["parent"]
+    selected["initial_document"]["status"] = status
+    monkeypatch.setattr(queries, "_observe_live", lambda *a, **kw: {"catalog": current})
+    monkeypatch.setattr("harness.http_client.request", lambda *a, **kw: pytest.fail(
+        "A paired HTTP error must not trigger an unrelated source request"))
+    if status == 200 or fallback == "fresh":
+        rows = queries.qualify_live(home, list(truth))
+        if status != 200:
+            assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+            for row in rows:
+                retained = row["current_browser_observation"]
+                retained = retained if target == "document" else retained["frame_source"]["parent"]
+                assert retained["initial_document"]["status"] == status
+    else:
+        with pytest.raises(records.LiveSourceAccessError) as caught:
+            queries.qualify_live(home, list(truth))
+        detail = caught.value.source_attempts[-1]["current_browser_observation"]
+        assert detail["navigation_http_status"][target] == status
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("policy", ["frame", "locale", "both"])
+@pytest.mark.parametrize("fresh", [False, True])
+def test_navigation_fallback_preserves_frame_and_locale_source_policy(
+    tmp_path, monkeypatch, unit, policy, fresh
+):
+    from datetime import UTC, datetime
+
+    from harness.web_extract import records
+
+    source, value, receipt = (
+        frame_navigation_catalog(tmp_path) if policy != "locale" else navigation_catalog(tmp_path)
+    )
+    page = value["pages"][0]
+    if policy != "frame":
+        page["live_observation"]["locale"] = "en-US"
+        receipt["capture_policy"]["locale"] = "en-US"
+    value["live_reference_policy"] = {"maximum_observation_age_seconds": 3600}
+    page["source"]["observed_at"] = (
+        datetime.now(UTC).isoformat() if fresh else "2000-01-01T00:00:00Z")
+    receipt["checked_at"] = page["source"]["observed_at"]
+    if "frame_source" in receipt:
+        receipt["frame_source"]["parent"]["checked_at"] = receipt["checked_at"]
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    monkeypatch.setattr(queries, "_observe_live", lambda cases, **kw: {
+        case["id"]: {"status": "failure"} for case in cases})
+    monkeypatch.setattr("harness.http_client.request", lambda *a, **kw: pytest.fail(
+        "An unavailable browser source must use the retained policy-bound observation"))
+    if fresh:
+        rows = queries.qualify_live(home, list(truth))
+        assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+    else:
+        with pytest.raises(records.LiveSourceAccessError):
+            queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_frame_query_keeps_parent_url_and_reuses_child_source(tmp_path, monkeypatch, unit):
+    source, value, receipt = frame_navigation_catalog(tmp_path)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert compiled[0]['input']['url'] == value['pages'][0]['url']
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['frame_selector'] == '#frame'
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
+    from harness import http_client
+
+    monkeypatch.setattr(
+        http_client, 'request', lambda *a, **k: pytest.fail('Unpaired HTTP request')
+    )
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    rows = queries.qualify_live(home, list(truth))
+    assert all(r['observed_html_sha256'] == receipt['initial_document']['sha256'] for r in rows)
+    gold = {cid: case['values'] for cid, case in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+
+
+@pytest.mark.parametrize('mutation', [
+    'missing-parent', 'wrong-parent', 'changed-parent-bytes', 'wrong-selector', 'foreign-child',
+    'undeclared-frame', 'missing-navigation', 'sibling-frame',
+])
+def test_frame_sources_reject_detached_or_mismatched_documents(tmp_path, mutation):
+    source, value, receipt = frame_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    if mutation == 'missing-parent':
+        del receipt['frame_source']
+    elif mutation == 'wrong-parent':
+        receipt['initial_document']['parent_frame_id'] = 'unrelated-frame'
+    elif mutation == 'changed-parent-bytes':
+        receipt['frame_source']['parent']['outer_html'] = '<html>No frame here</html>'
+    elif mutation == 'wrong-selector':
+        receipt['frame_source']['selector'] = '#other'
+    elif mutation == 'foreign-child':
+        receipt['initial_document']['url'] = 'https://unrelated.example/child'
+    elif mutation == 'sibling-frame':
+        receipt['frame_source']['selector'] = '#other'
+        receipt['capture_policy']['frame_selector'] = '#other'
+        page['live_observation']['frame_selector'] = '#other'
+    elif mutation == 'undeclared-frame':
+        del page['live_observation']['frame_selector']
+    else:
+        del page['source']['navigation_capture']
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    if 'navigation_capture' in page['source']:
+        page['source']['navigation_capture']['sha256'] = pipeline.digest(
+            (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='navigation|Frame'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_frame_source_cannot_be_hosted_as_an_unrelated_flat_snapshot(tmp_path):
+    source, value, _ = frame_navigation_catalog(tmp_path)
+    value['input_mode'] = 'snapshot'
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='Snapshot'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_live_frame_check_rejects_a_different_sibling_even_with_identical_answers(
+    tmp_path, monkeypatch
+):
+    source, _, receipt = frame_navigation_catalog(tmp_path)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    receipt['capture_policy']['frame_selector'] = '#other'
+    receipt['frame_source']['selector'] = '#other'
+    receipt['initial_document']['url'] = 'https://source.example/other'
+    receipt['initial_document']['frame_id'] = 'other-frame'
+    receipt['initial_document']['rendered_frame_id'] = 'other-frame'
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **k: {'catalog': receipt})
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    with pytest.raises(ValueError, match='frame selection'):
+        queries.qualify_live(home, list(truth))
+
+
+def collection_navigation_catalog(tmp_path):
+    from lxml import html
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    old = page['queries'][0]
+    page['regions'][0]['selector'] = "//section[@id='products']"
+    root = html.fromstring(receipt['outer_html']).xpath('//section')[0]
+    scope_hash = pipeline.digest(' '.join(queries._text([root]).split()).encode())
+    page['queries'] = [{
+        **old, 'query': 'Extract every product name and GBP price in the product list.',
+        'schema': schema({'products': {'type': 'array', 'items': old['schema']}}),
+        'answer': {'products': [old['answer']]},
+        'evidence': {
+            'leaves': [{**p, 'pointer': '/products/0'+p['pointer']}
+                       for p in old['evidence']['leaves']],
+            'record_regions': {'/products/0': {'target_index': 0, 'selector': './article[1]'}},
+            'scope_checks': [{'target_index': 0, 'selector': '.', 'text_sha256': scope_hash}],
+            'negative_answers': [{'products': []}],
+        },
+    }]
+    pipeline.save_json(source, value)
+    return source, value, receipt
+
+
+def test_complete_collection_rejects_a_new_record_even_when_all_old_facts_remain(tmp_path):
+    source, value, _ = collection_navigation_catalog(tmp_path)
+    rendered = (tmp_path / 'rendered.html').read_text(encoding="utf-8")
+    rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
+                                '<p class="price">£10</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
+    page = value['pages'][0]
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('change', ['markup', 'outside-region'])
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_collection_scope_accepts_same_text_and_unrelated_page_changes(tmp_path, change, unit):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    rendered = receipt['outer_html']
+    if change == 'markup':
+        rendered = rendered.replace('Desk Lamp', '<strong>Desk</strong> Lamp')
+    else:
+        rendered = rendered.replace('</html>', '<footer>New unrelated footer</footer></html>')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
+    page = value['pages'][0]
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    assert queries.score(truth, {k: v['values'] for k, v in truth.items()})[
+        'query_accuracy']['rate'] == 1
+
+
+def test_scope_difference_cannot_turn_static_answer_data_into_javascript_dependence(tmp_path):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    raw = receipt['outer_html'].encode()
+    rendered = receipt['outer_html'].replace('</section>', '<p>Updated helper text</p></section>')
+    (tmp_path / 'static.html').write_bytes(raw)
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
+    from lxml import html
+
+    root = html.fromstring(rendered).xpath('//section')[0]
+    page['queries'][0]['evidence']['scope_checks'][0]['text_sha256'] = pipeline.digest(
+        ' '.join(queries._text([root]).split()).encode())
+    del page['source']['navigation_capture']
+    page['source']['sha256'] = pipeline.digest(raw)
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='absent before JavaScript'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def test_live_collection_growth_rejects_the_old_reference_before_fallback(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    value['live_reference_policy'] = {'maximum_observation_age_seconds': 60}
+    receipt['checked_at'] = datetime.now(UTC).isoformat()
+    value['pages'][0]['source']['observed_at'] = receipt['checked_at']
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    value['pages'][0]['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source)
+    receipt['outer_html'] = receipt['outer_html'].replace(
+        '</section>', '<article><h2>New item</h2><p class="price">£10</p></article></section>')
+    receipt['initial_document']['rendered_sha256'] = pipeline.digest(
+        receipt['outer_html'].encode())
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **k: {'catalog': receipt})
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    with pytest.raises(ValueError, match='Live reference no longer supported'):
+        queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('check', [
+    {}, {'target_index': True, 'selector': '.', 'text_sha256': 'a'*64},
+    {'target_index': 0, 'selector': '.', 'text_sha256': 'bad'},
+    {'target_index': 0, 'selector': 'ancestor::html', 'text_sha256': 'a'*64},
+])
+def test_collection_scope_requires_a_valid_hash_and_primary_region(tmp_path, check):
+    source, value, _ = collection_navigation_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'] = [check]
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope|region'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_collection_scope_can_cover_a_growing_primary_target_population(tmp_path, changed):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['regions'][0]['selector'] += '/article'
+    evidence = page['queries'][0]['evidence']
+    evidence['record_regions']['/products/0']['selector'] = '.'
+    del evidence['scope_checks'][0]['target_index']
+    rendered = receipt['outer_html']
+    if changed:
+        rendered = rendered.replace('</section>', '<article><h2>New item</h2>'
+                                    '<p class="price">£10</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    pipeline.save_json(source, value)
+    if changed:
+        with pytest.raises(ValueError, match='scope'):
+            queries.prepare(tmp_path / 'home', source)
+    else:
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_source_locale_is_replayed_privately_for_both_units(tmp_path, monkeypatch, unit):
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    page['live_observation']['locale'] = 'en-US'
+    receipt['capture_policy']['locale'] = 'en-US'
+    pipeline.save_json(tmp_path / 'navigation.json', receipt)
+    page['source']['navigation_capture']['sha256'] = pipeline.digest(
+        (tmp_path / 'navigation.json').read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    compiled = query_contract.compile_cases(value, unit=unit)
+    assert set(compiled[0]['input']) == {'url', 'query', 'schema'}
+
+    def observe(cases, **kwargs):
+        assert cases[0]['source_verification']['browser_observation']['locale'] == 'en-US'
+        return {'catalog': receipt}
+
+    monkeypatch.setattr(queries, '_observe_live', observe)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    queries.qualify_live(home, list(truth))
+    receipt['capture_policy']['locale'] = 'de-DE'
+    with pytest.raises(ValueError, match='locale differs'):
+        queries.qualify_live(home, list(truth))
+
+
+def test_single_record_scope_rejects_changed_context_with_an_unchanged_old_price(tmp_path):
+    from lxml import html
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    root = html.fromstring(receipt['outer_html']).xpath('//article')[0]
+    check = {'target_index': 0, 'selector': '.', 'text_sha256': pipeline.digest(
+        ' '.join(queries._text([root]).split()).encode())}
+    rendered = receipt['outer_html'].replace('£29.50', 'Previously £29.50; now £40.00')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding="utf-8")
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    # Value presence alone still accepts the previous price in the changed sentence.
+    queries.qualify_page(page, tmp_path)
+    page['queries'][0]['evidence']['scope_checks'] = [check]
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+def media_source_catalog(tmp_path):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][0]
+    raw = ('<html><body><video>Video fallback text'
+           '<source src="one.mp4" type="video/mp4">'
+           '<source src="one.webm" type="video/webm"></video></body></html>')
+    (tmp_path / 'media.html').write_text(raw, encoding="utf-8")
+    page.update(id='media', content_kind='media_sources',
+                required_characteristics=['media_sources'],
+                source={'input': 'media.html', 'sha256': pipeline.digest(raw.encode()),
+                        'annotation_status': 'verified', 'observed_at': '2026-01-01T00:00:00Z',
+                        'method': 'Synthetic media source fixture'},
+                regions=[{'id': 'media', 'selector': '//video', 'primary': True,
+                          'characteristics': ['media_sources']}])
+    from lxml import html
+
+    root = html.fromstring(raw).xpath('//video')[0]
+    projection = './/source/@src | .//source/@type'
+    digest = pipeline.digest(' '.join(queries._text(root.xpath(projection)).split()).encode())
+    page['queries'] = [{
+        'id': 'sources', 'query': 'Extract every video source src/type pair in document order.',
+        'schema': schema({'sources': {'type': 'array', 'items': schema({
+            'src': {'type': 'string'}, 'media_type': {'type': 'string'}})}}),
+        'answer': {'sources': [{'src': 'one.mp4', 'media_type': 'video/mp4'},
+                               {'src': 'one.webm', 'media_type': 'video/webm'}]},
+        'selection': {'region_id': 'media', 'rationale': 'Complete media-source declarations'},
+        'evidence': {
+            'leaves': [{'pointer': f'/sources/{i}/{key}', 'selector': './@'+attr,
+                        'raw_value': val} for i, pair in enumerate([
+                            ('one.mp4', 'video/mp4'), ('one.webm', 'video/webm')])
+                       for key, attr, val in [('src', 'src', pair[0]),
+                                               ('media_type', 'type', pair[1])]],
+            'record_regions': {f'/sources/{i}': {'target_index': 0,
+                               'selector': f'(.//source)[{i+1}]'} for i in range(2)},
+            'scope_checks': [{'selector': projection, 'text_sha256': digest},
+                             {'selector': './/source', 'count': 2}],
+            'negative_answers': [{'sources': []}],
+        },
+    }]
+    value['pages'] = [page]
+    pipeline.save_json(source, value)
+    return source, value, raw
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_attribute_collection_checks_count_even_when_added_node_has_no_text_or_attributes(
+    tmp_path, unit
+):
+    source, value, raw = media_source_catalog(tmp_path)
+    queries.prepare(tmp_path / 'original', source, unit=unit)
+    changed = raw.replace('</video>', '<source></video>')
+    (tmp_path / 'media.html').write_text(changed, encoding="utf-8")
+    page = value['pages'][0]
+    page['source']['sha256'] = pipeline.digest(changed.encode())
+    counts = page['queries'][0]['evidence']['scope_checks'].pop()
+    queries.qualify_page(page, tmp_path)  # Attribute values and their text hash remain unchanged.
+    page['queries'][0]['evidence']['scope_checks'].append(counts)
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='node count'):
+        queries.prepare(tmp_path / 'changed', source, unit=unit)
+
+
+@pytest.mark.parametrize('count', [True, -1, '2', None])
+def test_scope_node_count_rejects_invalid_declarations(tmp_path, count):
+    source, value, _ = media_source_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'][-1]['count'] = count
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'home', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('new_price,changes_answer', [('10', True), ('40', False)])
+def test_filtered_collection_scope_covers_future_matches_not_only_existing_record(
+    tmp_path, unit, new_price, changes_answer
+):
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    query = page['queries'][0]
+    query['query'] = 'Extract all products priced below GBP30 in source order.'
+    query['evidence']['scope_checks'][0]['selector'] = './article[1]'
+    changed = receipt['outer_html'].replace(
+        '</section>', '<article><h2>New item</h2><p class="price">£'+new_price+
+        '</p></article></section>')
+    (tmp_path / 'rendered.html').write_text(changed, encoding="utf-8")
+    del page['source']['navigation_capture']
+    page['source']['rendered_sha256'] = pipeline.digest(changed.encode())
+    queries.qualify_page(page, tmp_path)  # Hashing just the old matching row misses new matches.
+    query['evidence']['scope_checks'][0]['selector'] = (
+        './/article[number(translate(normalize-space(p[@class="price"]), "£", "")) < 30]'
+    )
+    pipeline.save_json(source, value)
+    if changes_answer:
+        with pytest.raises(ValueError, match='scope'):
+            queries.prepare(tmp_path / 'home', source, unit=unit)
+    else:
+        queries.prepare(tmp_path / 'home', source, unit=unit)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('population', [3, 9])
+def test_source_population_rejects_incomplete_gold_even_with_complete_scope_hash(
+    tmp_path, unit, population
+):
+    from lxml import html
+
+    source, value, raw = media_source_catalog(tmp_path)
+    extra = ''.join(f'<source src="extra-{i}.ogv" type="video/ogg">'
+                    for i in range(population - 2))
+    raw = raw.replace('</video>', extra + '</video>')
+    (tmp_path / 'media.html').write_text(raw, encoding='utf-8')
+    page = value['pages'][0]
+    page['source']['sha256'] = pipeline.digest(raw.encode())
+    query = page['queries'][0]
+    root = html.fromstring(raw).xpath('//video')[0]
+    check = query['evidence']['scope_checks'][0]
+    check['text_sha256'] = pipeline.digest(
+        ' '.join(queries._text(root.xpath(check['selector'])).split()).encode())
+    query['evidence']['scope_checks'] = [check]
+    # A complete source hash and all old facts still permit an incomplete reference.
+    queries.qualify_page(page, tmp_path)
+    query['evidence']['scope_checks'].append(
+        {'selector': './/source', 'array_pointer': '/sources'})
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='array length'):
+        queries.prepare(tmp_path / 'incomplete', source, unit=unit)
+    for i in range(population - 2):
+        index = i + 2
+        pair = {'src': f'extra-{i}.ogv', 'media_type': 'video/ogg'}
+        query['answer']['sources'].append(pair)
+        query['evidence']['record_regions'][f'/sources/{index}'] = {
+            'target_index': 0, 'selector': f'(.//source)[{index+1}]'}
+        for key, attr in [('src', 'src'), ('media_type', 'type')]:
+            query['evidence']['leaves'].append({
+                'pointer': f'/sources/{index}/{key}', 'selector': './@'+attr,
+                'raw_value': pair[key]})
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'complete', source, unit=unit)
+
+
+@pytest.mark.parametrize('pointer', [None, True, '/missing', '/sources/0', '/sources/0/src'])
+def test_source_population_pointer_must_identify_an_answer_array(tmp_path, pointer):
+    source, value, _ = media_source_catalog(tmp_path)
+    value['pages'][0]['queries'][0]['evidence']['scope_checks'].append(
+        {'selector': './/source', 'array_pointer': pointer})
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'invalid', source)
+
+
+@pytest.mark.parametrize('key', ['formats/~', ''])
+def test_source_population_pointer_uses_json_pointer_escaping(tmp_path, key):
+    source, value, _ = media_source_catalog(tmp_path)
+    query = value['pages'][0]['queries'][0]
+    escaped = key.replace('~', '~0').replace('/', '~1')
+    query['answer'] = {key: query['answer']['sources']}
+    query['schema'] = schema({key: query['schema']['properties']['sources']})
+    query['query'] = f'Extract all source pairs under the JSON property {key!r}.'
+    evidence = query['evidence']
+    evidence['negative_answers'] = [{key: []}]
+    for leaf in evidence['leaves']:
+        leaf['pointer'] = leaf['pointer'].replace('/sources', '/'+escaped, 1)
+    evidence['record_regions'] = {
+        pointer.replace('/sources', '/'+escaped, 1): binding
+        for pointer, binding in evidence['record_regions'].items()}
+    evidence['scope_checks'].append({'selector': './/source', 'array_pointer': '/'+escaped})
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'escaped', source)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('group', [
+    'complete-primitive-array', 'numeric-field-association', 'literal-field-text'])
+def test_registered_answer_controls_use_the_public_query_scorer(unit, group):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][group]
+    assert {c['expected'] for c in controls} == {True, False}
+    for control in controls:
+        query = control['query']
+        truth = {'case': {'task': {'unit': unit, 'page_id': 'collection', 'queries': [query]}}}
+        prediction = control['prediction']
+        assert query_contract.validate_query(query, prediction)['schema_valid'], control['id']
+        if unit == 'page':
+            prediction = {query['id']: prediction}
+        result = queries.score(truth, {'case': prediction})
+        assert bool(result['query_accuracy']['accepted']) == control['expected'], control['id']
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('mutation', ['neutral_attributes', 'swap_labels'])
+def test_registered_column_context_controls_use_live_qualification(tmp_path, monkeypatch, unit,
+                                                                 mutation):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract']
+    control = next(c for c in controls['column-header-context'] if c['mutation'] == mutation)
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][1]
+    value.update(input_mode='live', pages=[page])
+    page['live_observation'] = {'selector': '#products table', 'minimum': 1}
+    page['regions'][0]['selector'] = "//section[@id='products']"
+    rendered = ('<html><section id="products"><table><thead><tr>'
+                '<th>Rating</th><th>Software Proficiency</th></tr></thead><tbody>'
+                '<tr><td>4</td><td>3</td></tr></tbody></table></section></html>')
+    (tmp_path / 'rendered.html').write_text(rendered, encoding='utf-8')
+    page['source']['rendered_sha256'] = pipeline.digest(rendered.encode())
+    query = copy.deepcopy(controls['numeric-field-association'][0]['query'])
+    query.update(query='Extract the Rating and Software Proficiency values from the data row.',
+                 selection={'region_id': page['regions'][0]['id'],
+                            'rationale': 'The table headers identify the two numeric field roles.'},
+                 evidence={'leaves': [
+                     {'pointer': '/rating', 'selector': './/tbody/tr/td[1]', 'raw_value': '4'},
+                     {'pointer': '/software_proficiency_percent',
+                      'selector': './/tbody/tr/td[2]', 'raw_value': '3'}],
+                     'scope_checks': [{'selector': './/thead', 'text_sha256': pipeline.digest(
+                         b'Rating Software Proficiency')}],
+                     'negative_answers': [{'rating': 3, 'software_proficiency_percent': 4}]})
+    page['queries'] = [query]
+    pipeline.save_json(source, value)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    current = (rendered.replace('<thead>', '<thead class="new-wrapper">')
+               if mutation == 'neutral_attributes' else rendered.replace(
+                   '<th>Rating</th><th>Software Proficiency</th>',
+                   '<th>Software Proficiency</th><th>Rating</th>'))
+    monkeypatch.setattr(queries, '_observe_live', lambda *a, **kw: {
+        page['id']: {'status': 'success', 'independent': True, 'url': page['url'],
+                     'completion': {'satisfied': True}, 'outer_html': current}})
+    monkeypatch.setattr('harness.http_client.request', lambda url, **kw: SimpleNamespace(
+        status=200, body=(tmp_path / 'static.html').read_bytes(), url=url,
+        headers={'content-type': 'text/html; charset=utf-8'}))
+    case_ids = list(pipeline.read_json(home / 'dataset/dataset/ground-truth.json'))
+    if control['expected']:
+        assert len(queries.qualify_live(home, case_ids)) == len(case_ids)
+    else:
+        with pytest.raises(ValueError, match='Live reference no longer supported'):
+            queries.qualify_live(home, case_ids)
+
+
+def body_fragment_catalog(tmp_path, form):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    body = ('<body><aside>Outside the article</aside><main id="story">'
+            '<h1>Harbor Research</h1><p id="org">Harbor Lab</p><p id="trials">40</p>'
+            '<section id="contact">No contact is supplied.</section></main></body>')
+    raw = '<html><head><title>Article</title></head>' + body + '</html>'
+    (tmp_path / 'article.html').write_text(raw, encoding='utf-8')
+    rendered = body if form == 'body' else raw
+    (tmp_path / 'body-rendered.html').write_text(rendered, encoding='utf-8')
+    page['source'].update(sha256=pipeline.digest(raw.encode()),
+                          rendered_input='body-rendered.html',
+                          rendered_sha256=pipeline.digest(rendered.encode()))
+    page['regions'][0]['selector'] = '/html/body/main'
+    pipeline.save_json(source, value)
+    return source, value
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('form', ['document', 'body'])
+def test_rendered_body_fragment_has_the_same_document_paths_as_a_browser(tmp_path, unit, form):
+    source, _ = body_fragment_catalog(tmp_path, form)
+    queries.prepare(tmp_path / 'home', source, unit=unit)
+
+
+def test_fragment_only_path_cannot_hide_static_answer_data_from_javascript_check(tmp_path):
+    source, value = body_fragment_catalog(tmp_path, 'body')
+    page = value['pages'][0]
+    page['regions'][0]['selector'] = '/html/div/main'
+    page['required_characteristics'] = ['javascript', 'article_body']
+    page['regions'][0]['characteristics'] = ['javascript', 'article_body']
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='primary|before JavaScript'):
+        queries.qualify_page(page, tmp_path)
+
+
+def test_registered_document_root_controls_use_source_qualification(tmp_path):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][
+        'document-root-source']
+    assert {c['expected'] for c in controls} == {True, False}
+    _, value = body_fragment_catalog(tmp_path, 'body')
+    for control in controls:
+        page = copy.deepcopy(value['pages'][0])
+        page['regions'][0]['selector'] = control['region_selector']
+        if control['expected']:
+            queries.qualify_page(page, tmp_path)
+        else:
+            with pytest.raises(ValueError, match='primary'):
+                queries.qualify_page(page, tmp_path)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_dynamic_body_fragment_roundtrip_keeps_schema_and_population_checks(tmp_path, unit):
+    from lxml import html
+
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    tree = html.document_fromstring(receipt['outer_html'])
+    rendered = html.tostring(tree.xpath('//body')[0], encoding='utf-8')
+    (tmp_path / 'rendered.html').write_bytes(rendered)
+    page['source'].pop('navigation_capture')
+    page['source']['rendered_sha256'] = pipeline.digest(rendered)
+    page['regions'][0]['selector'] = '/html/body/section'
+    page['queries'][0]['evidence']['scope_checks'].append(
+        {'selector': './article', 'array_pointer': '/products'})
+    pipeline.save_json(source, value)
+    home = tmp_path / 'body'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    gold = {cid: case['values'] for cid, case in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+    incomplete = copy.deepcopy(value)
+    query = incomplete['pages'][0]['queries'][0]
+    query['answer']['products'] = []
+    query['evidence']['leaves'] = []
+    query['evidence']['record_regions'] = {}
+    pipeline.save_json(source, incomplete)
+    with pytest.raises(ValueError, match='array length'):
+        queries.prepare(tmp_path / 'incomplete', source, unit=unit)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_attribute_scope_ignores_attribute_spelling_order_without_ignoring_record_order(
+    tmp_path, unit
+):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = {c['mutation']: c for c in pipeline.read_json(registry)['web_extract'][
+        'attribute-scope-order']}
+    assert controls['attribute_order']['expected'] and not controls['record_order']['expected']
+    source, value, raw = media_source_catalog(tmp_path)
+    reordered = raw.replace('src="one.mp4" type="video/mp4"',
+                            'type="video/mp4" src="one.mp4"').replace(
+        'src="one.webm" type="video/webm"', 'type="video/webm" src="one.webm"')
+    assert raw != reordered
+    (tmp_path / 'media.html').write_text(reordered, encoding='utf-8')
+    value['pages'][0]['source']['sha256'] = pipeline.digest(reordered.encode())
+    pipeline.save_json(source, value)
+    queries.prepare(tmp_path / 'reordered-attributes', source, unit=unit)
+    # The same fields attached to differently ordered source records remain a change.
+    first = 'type="video/mp4" src="one.mp4"'
+    second = 'type="video/webm" src="one.webm"'
+    swapped = reordered.replace(first, 'temporary-fields').replace(second, first).replace(
+        'temporary-fields', second)
+    (tmp_path / 'media.html').write_text(swapped, encoding='utf-8')
+    value['pages'][0]['source']['sha256'] = pipeline.digest(swapped.encode())
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='scope'):
+        queries.prepare(tmp_path / 'changed-records', source, unit=unit)

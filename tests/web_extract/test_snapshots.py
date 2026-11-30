@@ -203,6 +203,45 @@ def test_version_is_html_content_identity_not_reference_metadata(home, tmp_path)
         snapshots.inventory(home)
 
 
+def test_execution_policy_changes_version_without_changing_html(home, tmp_path):
+    root = home / "dataset"
+    raw = (
+        b'<html><div id="rows"></div><script>'
+        b'document.getElementById("rows").textContent="42";</script></html>'
+    )
+    (root / "html/case-a.html").write_bytes(raw)
+    (root / "html/case-b.html").write_bytes(raw)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest.update(cases=2, files={"html/" + cid + ".html": {"sha256": digest(raw)}
+                                 for cid in ["case-a", "case-b"]})
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "dataset/ground-truth.json").write_text(
+        json.dumps({"case-a": {}, "case-b": {}}), encoding="utf-8"
+    )
+    static_version, files = snapshots.inventory(home)
+    manifest["snapshot_execution"] = {"case-a": "javascript"}
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "dataset/ground-truth.json").write_text(json.dumps({
+        "case-a": {"task": {"snapshot_execution": "javascript"}}, "case-b": {},
+    }), encoding="utf-8")
+    executable_version, same_files = snapshots.inventory(home)
+    assert same_files == files and executable_version != static_version
+    site = tmp_path / "executable-site"
+    built = build_snapshot({"example": home}, site)
+    item = built["datasets"]["example"]
+    assert item["execution"] == {"case-a": "javascript"}
+    headers = (site / "_headers").read_text(encoding="utf-8")
+    assert f'/{item["path"]}/case-a\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/case-a.html\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/case-b.html\n  ! Content-Security-Policy\n' not in headers
+    assert "script-src 'unsafe-inline'" in headers and "unsafe-eval" not in headers
+    # Altering just the public execution metadata cannot grant script execution.
+    manifest["snapshot_execution"] = {"case-a": "javascript", "case-b": "javascript"}
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="execution"):
+        snapshots.inventory(home)
+
+
 @pytest.mark.parametrize(
     "origin",
     ["http://host", "https://user:password@host", "https://host?key=secret"],

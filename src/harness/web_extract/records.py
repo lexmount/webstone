@@ -218,6 +218,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
                 **({"document_base_url": base} if base != case["url"] else {}),
                 **({"query": case["query"]} if case.get("query") else {}),
                 **({"task": case["task"]} if "task" in case else {}),
+                **({"asset_scope": case["asset_scope"]} if "asset_scope" in case else {}),
             }
             schemas[cid] = schema
             provenance[cid] = {
@@ -227,15 +228,20 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             }
             for prefix, resources in (("assets", case.get("assets", [])),
                                       ("references", case.get("reference_files", []))):
+                scope = case.get("asset_scope", cid) if prefix == "assets" else cid
+                if not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", scope):
+                    raise ValueError("Invalid source resource scope")
                 for asset in resources:
                     name = Path(asset["path"])
                     if (name.is_absolute() or ".." in name.parts
-                            or name.parts[:2] != (prefix, cid)):
-                        raise ValueError("Source resources must belong to their case")
+                            or name.parts[:2] != (prefix, scope)):
+                        raise ValueError("Source resources must belong to their declared scope")
                     blob = _source_bytes(source.parent, asset["input"])
                     if digest(blob) != asset["sha256"]:
                         raise ValueError("Source resource differs from qualification")
                     path = root / name
+                    if path.exists() and path.read_bytes() != blob:
+                        raise ValueError("Conflicting shared source resource")
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(blob)
         save_json(root / "dataset/ground-truth.json", truth)
@@ -263,6 +269,14 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             **({"task_unit": definition["task_unit"]} if "task_unit" in definition else {}),
             **({"live_reference_policy": live_policy} if live_policy is not None else {}),
         }
+        execution = {
+            case["id"]: case["task"]["snapshot_execution"] for case in cases
+            if case.get("task", {}).get("snapshot_execution") is not None
+        }
+        if execution:
+            if mode != "snapshot":
+                raise ValueError("Snapshot execution requires snapshot input mode")
+            manifest["snapshot_execution"] = execution
         profile = {
             **({"source_distribution": distribution} if distribution is not None else {}),
             "name": definition["name"],
@@ -387,7 +401,8 @@ def score(truth, predictions, **options):
     return score_fields(truth, predictions, **options)
 
 
-def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None):
+def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None,
+                 source_responses=None):
     """Check declared original values on the current source, independently of answers."""
     import time
     from collections import defaultdict
@@ -402,6 +417,9 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     policy = read_json(home / "dataset/manifest.json").get("live_reference_policy")
     check = reference_support if source_check is None else source_check
     captured_check = check if captured_source_check is None else captured_source_check
+    source_responses = {} if source_responses is None else source_responses
+    if not isinstance(source_responses, dict) or set(source_responses) - set(case_ids):
+        raise ValueError("Preacquired source responses must name selected cases")
 
     def value_count(value):
         if isinstance(value, dict):
@@ -454,7 +472,13 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     def one(cid):
         reference = truth[cid]
         attempts = []
-        for index in range(3):
+        if cid in source_responses:
+            response = source_responses[cid]
+            if response is None:
+                return unavailable(cid, [{"source_observation_unavailable": True}])
+            attempts.append({"http_status": response.status,
+                             "route": "browser_navigation_response"})
+        for index in range(0 if cid in source_responses else 3):
             try:
                 response = request(
                     reference["url"],
@@ -525,7 +549,7 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     def origin_cases(ids):
         rows = []
         for index, cid in enumerate(ids):
-            if index:
+            if index and cid not in source_responses:
                 time.sleep(1)
             rows.append(one(cid))
         return rows
@@ -541,7 +565,10 @@ def access_interstitial(raw):
     from lxml.etree import ParserError
 
     try:
-        tree = html.fromstring(raw)
+        tree = html.fromstring(
+            raw, parser=html.HTMLParser(encoding=source_encoding(raw))
+            if isinstance(raw, bytes) else None,
+        )
     except (ParserError, ValueError):
         return False
     title = " ".join(tree.xpath("//title/text()")).strip().lower()
@@ -558,7 +585,31 @@ def access_interstitial(raw):
     login = title in {"sign in", "log in", "login", "authentication required"} and tree.xpath(
         "//form//input[@type='password']"
     )
-    return bool((challenge_title and markers) or login)
+    anubis = tree.xpath("//script[@id='anubis_version']") and tree.xpath(
+        "//script[contains(@src, '/anubis/static/js/')]"
+    )
+    slider = tree.xpath(
+        "//*[@id='capture-container'][.//*[@id='tips_title'] and .//*[@id='tips_message']]"
+        "//*[@id='captcha-element']//*[starts-with(@id, 'aliyunCaptcha-')]"
+    )
+    request_block = (
+        tree.xpath("//script[not(@src) and contains(., 'window.EO_REQ_ID')]")
+        and tree.xpath("//form//input[@type='hidden' and @name='reqid']")
+        and tree.xpath("//*[@id='requestId']")
+        and "您的访问被阻止了" in source_text(tree)
+    )
+    cerberus = tree.xpath(
+        "//script[@id='challenge-script' and @x-challenge "
+        "and contains(@src, '/.cerberus/')]"
+    )
+    wechat = tree.xpath("//a[@id='js_verify']") and tree.xpath(
+        "//script[not(@src) and contains(., 'PAGE_MID') "
+        "and contains(., 'mmbizwap:secitptpage/verify.html')]"
+    )
+    return bool(
+        (challenge_title and markers) or login or anubis or slider or request_block
+        or cerberus or wechat
+    )
 
 
 def reference_support(reference, raw, *, source_url=None, encoding=None, document_base=None):

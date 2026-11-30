@@ -204,6 +204,17 @@ def test_cli_duplicate_scope_fails_before_capture(tmp_path, monkeypatch, duplica
 def rendered_page():
     class Page(BaseHTTPRequestHandler):
         def do_GET(self):
+            if self.path == '/streaming-final':
+                import time
+
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html')
+                self.end_headers()
+                self.wfile.write(b'<html><head><title>Streaming document</title></head>')
+                self.wfile.flush()
+                time.sleep(3)
+                self.wfile.write(b'<body><main>Final document content</main></body></html>')
+                return
             body = b"""<html><body><nav>Navigation only</nav><main>
             <div style="display:none">Hidden panel</div>
             <div style="opacity:0"><span>Transparent menu</span></div>
@@ -214,11 +225,48 @@ def rendered_page():
             <p>Inline <strong>formatting</strong> preserved</p>
             <div aria-hidden="true" style="display:none">Excluded panel</div>
             </main><footer>Footer only</footer>
-            <script>setTimeout(()=>{for(let i=0;i<10;i++){
+            <script>document.documentElement.dataset.userAgent=navigator.userAgent;
+            setTimeout(()=>{for(let i=0;i<10;i++){
             const p=document.createElement('p');p.className='quote';p.textContent='Card '+i;
             document.querySelector('main').append(p)}},100)</script></body></html>"""
+            content_type = 'text/html'
+            if self.path == '/latin1':
+                body = body.replace(b'Navigation only', b'Caf\xe9')
+                content_type = 'text/html; charset=iso-8859-1'
+            elif self.path == '/reload':
+                body = body.replace(b'<script>', b'<script>if(!sessionStorage.reloaded){'
+                    b'sessionStorage.reloaded="yes";location.reload()};', 1)
+            elif self.path == '/oversized':
+                body = (b'<html><body><main>Visible</main><!--'
+                        + b'x' * (8 * 1024 * 1024) + b'--></body></html>')
+            elif self.path == '/history-state/':
+                body = body.replace(b'<script>',
+                                    b'<script>history.replaceState(null,"","/history-state");', 1)
+            elif self.path == '/client-navigation':
+                body = b'<html><script>location.replace("/")</script></html>'
+            elif self.path == '/locale-date':
+                body = (b'<html><body><p id="date"></p><script>'
+                        b'document.querySelector("#date").textContent='
+                        b'new Date(2020,8,12).toLocaleDateString();</script></body></html>')
+            elif self.path == '/nested-html':
+                body = (b'<html lang="en"><head><title>Outer document</title></head>'
+                        b'<body><main>Primary records</main><script>'
+                        b'const nested=document.createElement("html");nested.lang="fr";'
+                        b'document.body.append(nested);</script></body></html>')
+            elif self.path in {'/frame-host', '/duplicate-frame-host', '/hidden-frame-host'}:
+                body = (b'<html><body>Parent shell'
+                        b'<iframe id="target" src="/"></iframe>'
+                        b'<iframe id="other" src="/latin1"></iframe></body></html>')
+                if self.path == '/duplicate-frame-host':
+                    body = body.replace(b'src="/latin1"', b'src="/"')
+                elif self.path == '/hidden-frame-host':
+                    body = body.replace(b'id="target"', b'id="target" style="display:none"')
+            elif self.path == '/delayed-client-navigation':
+                body = (b'<html><body><main>Initial document</main><script>'
+                        b'setTimeout(()=>location.replace("/streaming-final"),500)'
+                        b'</script></body></html>')
             self.send_response(200)
-            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Type", content_type)
             self.end_headers()
             self.wfile.write(body)
 
@@ -253,6 +301,7 @@ def test_live_multielement_completion_preserves_declared_content_scope(
     assert row["completion"]["satisfied"] is True
     assert row["observed_records"] == 10
     assert ("outer_html" in row) == retain_html
+    assert 'initial_document' not in row
     if retain_html:
         assert '<main>' in row["outer_html"] and 'Card 9' in row["outer_html"]
     assert all(f"Card {i}" in row["content_text"] for i in range(10))
@@ -279,6 +328,96 @@ def test_live_ambiguous_content_scope_is_rejected_instead_of_truncated(rendered_
     task["url"] = rendered_page
     with pytest.raises(ValueError, match="exactly one element"):
         capture.capture(task, 10000, os.environ["WEBSTONE_TEST_BROWSER_BINARY"])
+
+
+@pytest.mark.skipif(
+    not os.getenv("WEBSTONE_TEST_BROWSER_BINARY"), reason="explicit Chromium required"
+)
+def test_selected_frame_retains_child_source_and_parent_navigation(rendered_page):
+    import base64
+
+    case = case_with({"frame_selector": "#target", "selector": ".quote", "minimum": 10,
+                      "content_selector": "html", "retain_initial_document": True,
+                      "text_mode": "dom"})
+    case['url'] = rendered_page + 'frame-host'
+    row = capture.capture(case, 15000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied']
+    assert row['url'] == case['url']
+    assert 'Parent shell' not in row['outer_html']
+    assert 'Card 9' in row['outer_html']
+    assert 'Card 9' not in base64.b64decode(row['initial_document']['body_base64']).decode()
+    parent = row['frame_source']['parent']
+    assert 'Parent shell' in parent['outer_html']
+    assert row['initial_document']['parent_frame_id'] == parent['initial_document']['frame_id']
+    assert row['initial_document']['frame_id'] != parent['initial_document']['frame_id']
+
+
+@pytest.mark.parametrize("child", [False, True])
+def test_disappearing_retained_selector_keeps_the_remaining_capture_budget(child):
+    parent = {"frame_id": "parent", "loader_id": "parent-loader"} if child else None
+    frame = {"id": "selected", "loaderId": "selected-loader", "url": "https://example.com"}
+    tree = ({"frame": {"id": "parent", "loaderId": "parent-loader"},
+             "childFrames": [{"frame": frame}]} if child else {"frame": frame})
+
+    class DisappearedSelector:
+        def evaluate(self, script, *, timeout=None):
+            assert timeout == 7, "Missing remaining deadline would wait the Playwright default"
+            raise TimeoutError("Selector disappeared within the remaining capture budget")
+
+    cdp = SimpleNamespace(send=lambda method: {"frameTree": tree})
+    with pytest.raises(TimeoutError, match="remaining capture budget"):
+        capture.retained_document(cdp, {}, DisappearedSelector(), timeout_ms=7,
+                                  frame_url=frame["url"] if child else None, parent=parent)
+
+
+@pytest.mark.skipif(
+    not os.getenv("WEBSTONE_TEST_BROWSER_BINARY"), reason="explicit Chromium required"
+)
+@pytest.mark.parametrize("child", [False, True])
+def test_navigation_after_html_capture_cannot_supply_text_from_another_document(
+    rendered_page, monkeypatch, child
+):
+    original = capture.retained_document
+
+    def navigate_after_snapshot(cdp, documents, locator, **kwargs):
+        result = original(cdp, documents, locator, **kwargs)
+        if not child or kwargs.get("parent") is not None:
+            locator.element_handle().owner_frame().goto(rendered_page + "locale-date")
+        return result
+
+    monkeypatch.setattr(capture, "retained_document", navigate_after_snapshot)
+    policy = {"selector": "body", "content_selector": "html", "text_mode": "dom",
+              "retain_initial_document": True}
+    if child:
+        policy["frame_selector"] = "#target"
+    case = case_with(policy)
+    case["url"] = rendered_page + ("frame-host" if child else "")
+    with pytest.raises(ValueError, match="document changed"):
+        capture.capture(case, 10000, os.environ["WEBSTONE_TEST_BROWSER_BINARY"])
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('rule', [
+    {'frame_selector': []}, {'frame_selector': True}, {'frame_selector': ''},
+    {'frame_selector': '#frame'},
+])
+def test_invalid_frame_selection_rejected_before_capture(scope, rule):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with(rule), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('path,reason', [
+    ('duplicate-frame-host', 'unambiguous'), ('hidden-frame-host', 'visible iframe'),
+])
+def test_ambiguous_or_hidden_child_document_is_not_primary_evidence(rendered_page, path, reason):
+    case = case_with({'frame_selector': '#target', 'selector': '.quote', 'minimum': 10,
+                      'content_selector': 'html', 'retain_initial_document': True})
+    case['url'] = rendered_page + path
+    with pytest.raises(ValueError, match=reason):
+        capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
 
 
 def test_stuck_capture_worker_is_bounded_and_remains_an_unqualified_observation(monkeypatch):
@@ -333,6 +472,7 @@ def test_batch_preserves_browser_path_relative_to_external_caller(tmp_path, monk
     (None, 'driver'), (None, 'browser'), (None, 'driver-exit'), ('missing', 'driver')])
 def test_hung_driver_cleanup_removes_owned_chrome_and_preserves_another_browser(tmp_path, monkeypatch, discovery_failure, stalled_process):
     import subprocess
+
     from playwright.sync_api import sync_playwright
 
     monkeypatch.setenv('DEBUG_COLORS', '1')
@@ -750,3 +890,224 @@ def test_missing_process_tools_reject_real_browser_before_acquisition(monkeypatc
         capture.capture_batch([case_with()], timeout_ms=20, attempts=1,
                               browser_binary=os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
     assert launches == []
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('value', ['yes', 1, None])
+def test_initial_document_policy_requires_a_boolean_before_capture(scope, value):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with({'retain_initial_document': value}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+def test_initial_document_is_the_navigation_response_before_javascript(rendered_page, scope):
+    import base64
+    import hashlib
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='main',
+                          text_mode='visible', retain_initial_document=True))
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'],
+                          observation_scope=scope)
+    initial = row['initial_document']
+    raw = base64.b64decode(initial['body_base64'], validate=True)
+    assert row['outer_html'].lstrip().startswith('<html') is (scope == 'visible_page')
+    assert initial['sha256'] == hashlib.sha256(raw).hexdigest()
+    assert initial['bytes'] == len(raw)
+    assert initial['url'] == rendered_page and initial['status'] == 200
+    assert initial['content_type'] == 'text/html'
+    assert initial['same_document_url'] is True
+    assert initial['same_navigation'] is True
+    assert initial['loader_id'] == initial['rendered_loader_id']
+    assert initial['frame_id'] == initial['rendered_frame_id']
+    assert initial['rendered_sha256'] == hashlib.sha256(row['outer_html'].encode()).hexdigest()
+    assert b'setTimeout' in raw and b'Card 9' not in raw
+    assert 'Card 9' in row['content_text'] and 'Card 9' in row['outer_html']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_initial_response_limit_applies_even_when_the_selected_dom_is_small(rendered_page):
+    case = case_with(dict(selector='main', content_selector='main',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + 'oversized'
+    with pytest.raises(ValueError, match='eight MiB'):
+        capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('route', ['history-state/', 'client-navigation', 'reload'])
+def test_navigation_identity_follows_the_active_document_after_history_or_redirect(
+    rendered_page, route
+):
+    import base64
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='main',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + route
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    initial = row['initial_document']
+    assert initial['same_navigation'] is True
+    assert initial['loader_id'] == initial['rendered_loader_id']
+    assert initial['frame_id'] == initial['rendered_frame_id']
+    raw = base64.b64decode(initial['body_base64'], validate=True)
+    assert b'setTimeout' in raw and b'Card 9' not in raw
+    assert 'Card 9' in row['outer_html']
+    if route == 'history-state/':
+        assert initial['same_document_url'] is False
+        assert initial['url'] == case['url']
+        assert row['final_url'] == case['url'].rstrip('/')
+    else:
+        assert initial['same_document_url'] is True
+        expected = case['url'] if route == 'reload' else rendered_page
+        assert initial['url'] == row['final_url'] == expected
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_retained_text_response_declares_its_actual_utf8_encoding(rendered_page):
+    import base64
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='html',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + 'latin1'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    initial = row['initial_document']
+    assert initial['content_type'] == 'text/html; charset=iso-8859-1'
+    assert initial['encoding'] == 'utf-8'
+    assert 'Café' in base64.b64decode(initial['body_base64']).decode('utf-8')
+    assert 'Café' in row['outer_html']
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('value', ['false', 0, None])
+def test_browser_window_policy_rejects_non_boolean_values_before_launch(scope, value):
+    with pytest.raises(ValueError, match='policy'):
+        capture.capture_policy(case_with({'headless': value}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_HEADED_BROWSER'), reason='explicit display session required'
+)
+@pytest.mark.parametrize('headless', [True, False])
+def test_browser_window_policy_selects_the_real_browser_mode(rendered_page, headless):
+    from lxml import html
+
+    case = case_with(dict(selector='.quote', minimum=10, content_selector='html',
+                          retain_initial_document=True, headless=headless))
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    user_agent = html.fromstring(row['outer_html']).get('data-user-agent')
+    assert ('HeadlessChrome/' in user_agent) is headless
+    assert row['capture_policy']['headless'] is headless
+    assert row['initial_document']['same_navigation'] is True
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_capture_waits_for_the_redirected_documents_streaming_body(rendered_page):
+    import base64
+
+    case = case_with({'retain_initial_document': True})
+    case['url'] = rendered_page + 'delayed-client-navigation'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'],
+                          observation_scope='visible_page')
+    assert row['completion']['satisfied'] is True
+    assert row['final_url'].endswith('/streaming-final')
+    assert 'Final document content' in row['content_text']
+    assert '<body>' in row['outer_html']
+    assert b'Final document content' in base64.b64decode(
+        row['initial_document']['body_base64'], validate=True
+    )
+
+
+@pytest.mark.parametrize('scope', ['reference', 'visible_page'])
+@pytest.mark.parametrize('locale', [True, [], '', 'en_US', 123])
+def test_invalid_locale_rejected_before_browser_launch(scope, locale):
+    with pytest.raises(ValueError, match='locale'):
+        capture.capture_policy(case_with({'locale': locale}), scope)
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('locale,date', [('en-US', '9/12/2020'), ('de-DE', '12.9.2020')])
+def test_browser_source_locale_controls_actual_date_rendering(rendered_page, locale, date):
+    case = case_with({'selector': '#date', 'locale': locale,
+                      'retain_initial_document': True, 'content_selector': 'html',
+                      'text_mode': 'visible'})
+    case['url'] = rendered_page + 'locale-date'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied']
+    assert row['capture_policy']['locale'] == locale
+    assert date in row['content_text']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+@pytest.mark.parametrize('retain', [False, True])
+def test_capture_metadata_uses_the_active_document_with_nested_html(rendered_page, retain):
+    case = case_with({'selector': 'main', 'content_selector': 'body', 'text_mode': 'dom',
+                      'retain_html': True, 'retain_initial_document': retain})
+    case['url'] = rendered_page + 'nested-html'
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied'] and 'Primary records' in row['content_text']
+    assert row['title'] == 'Outer document' and row['document_language'] == 'en'
+    assert row['final_url'] == case['url']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_retained_body_fragment_keeps_actual_browser_document_paths(rendered_page):
+    import base64
+
+    from html.parser import HTMLParser
+
+    case = case_with({'selector': '.quote', 'minimum': 10, 'content_selector': 'body',
+                      'text_mode': 'dom', 'retain_html': True, 'retain_initial_document': True})
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied'] and row['outer_html'].startswith('<body')
+    class Structure(HTMLParser):
+        def __init__(self):
+            super().__init__()
+            self.stack, self.mains, self.cards = [], [], []
+            self.card = None
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in {'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input',
+                           'link', 'meta', 'param', 'source', 'track', 'wbr'}:
+                self.stack.append(tag)
+            if tag == 'main':
+                self.mains.append(tuple(self.stack))
+            if tag == 'p' and dict(attrs).get('class') == 'quote':
+                self.card = []
+                self.cards.append(self.card)
+
+        def handle_endtag(self, tag):
+            if tag == 'p':
+                self.card = None
+            if tag in self.stack:
+                del self.stack[len(self.stack) - 1 - self.stack[::-1].index(tag):]
+
+        def handle_data(self, data):
+            if self.card is not None:
+                self.card.append(data)
+
+    initial, rendered = Structure(), Structure()
+    initial.feed(base64.b64decode(row['initial_document']['body_base64']).decode('utf-8'))
+    rendered.feed(row['outer_html'])
+    assert initial.mains == [('html', 'body', 'main')]
+    assert rendered.mains == [('body', 'main')]
+    assert initial.cards == []
+    assert [''.join(parts) for parts in rendered.cards] == [f'Card {i}' for i in range(10)]

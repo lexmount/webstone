@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-from harness.record_io import json_bytes
-from harness.distribution import repository_root
-
 import argparse
+import base64
 import hashlib
 import ipaddress
 import json
@@ -23,12 +21,11 @@ from contextlib import ExitStack
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urldefrag, urlsplit
 
-from lexbench_webfetch.metrics import normalize_for_match
-from lexbench_webfetch.paths import safe_identifier
-from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
-
+from harness.browser_context import capture_locale
+from harness.distribution import repository_root
+from harness.record_io import json_bytes
 from harness.reporting.publication import atomic_create
 from harness.web_fetch.network_dns import (
     configure_chromium_dns_profile,
@@ -42,6 +39,9 @@ from harness.web_fetch.reference_lifecycle import (
     scope_identity,
 )
 from harness.web_fetch.source_capture import extract_html
+from lexbench_webfetch.metrics import normalize_for_match
+from lexbench_webfetch.paths import safe_identifier
+from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
 
 # innerText includes opacity-zero content. Descend only through ancestors of
 # transparent subtrees; unaffected branches retain the browser's text layout.
@@ -87,11 +87,29 @@ class CapturePolicy:
     text_mode: str = "reference"
     description: str = "body"
     retain_html: bool = False
+    retain_initial_document: bool = False
+    headless: bool = True
+    frame_selector: str | None = None
+    locale: str | None = None
 
 
 def capture_policy(case: dict, observation_scope: str = "reference") -> CapturePolicy:
     if observation_scope == "visible_page":
-        return CapturePolicy(text_mode="visible")
+        rule = case.get("source_verification", {}).get("browser_observation", {})
+        retain = rule.get("retain_initial_document", False) if isinstance(rule, dict) else False
+        headless = rule.get("headless", True) if isinstance(rule, dict) else True
+        frame_selector = rule.get("frame_selector") if isinstance(rule, dict) else None
+        locale = capture_locale(rule.get("locale") if isinstance(rule, dict) else None)
+        if (type(retain) is not bool or type(headless) is not bool
+                or frame_selector is not None and (
+                    not isinstance(frame_selector, str) or not frame_selector.strip() or not retain
+                )):
+            raise ValueError("Invalid browser observation policy")
+        return CapturePolicy(
+            text_mode="visible", retain_initial_document=retain, headless=headless,
+            content_selector="html" if retain else "body", frame_selector=frame_selector,
+            locale=locale,
+        )
     if observation_scope != "reference":
         raise ValueError("Unknown browser observation scope")
     verification = case.get("source_verification", {})
@@ -120,11 +138,18 @@ def capture_policy(case: dict, observation_scope: str = "reference") -> CaptureP
             **rule,
         }
     )
+    capture_locale(policy.locale)
     if (
         type(policy.minimum) is not int
         or policy.minimum < 1
         or policy.text_mode not in {"reference", "visible", "dom"}
         or type(policy.retain_html) is not bool
+        or type(policy.retain_initial_document) is not bool
+        or type(policy.headless) is not bool
+        or policy.frame_selector is not None and (
+            not isinstance(policy.frame_selector, str) or not policy.frame_selector.strip()
+            or not policy.retain_initial_document
+        )
         or any(
             not isinstance(value, str) or not value.strip()
             for value in (policy.selector, policy.content_selector, policy.description)
@@ -295,6 +320,76 @@ def chromium_host_rule(host: str, resolved_ip: str) -> str:
     return f"MAP {host} {destination}"
 
 
+def selected_document_frame(tree, *, frame_url=None, parent=None):
+    root = tree["frame"]
+    if parent is None:
+        return root
+    if (root["id"], root["loaderId"]) != (parent["frame_id"], parent["loader_id"]):
+        raise ValueError("Parent document changed during frame capture")
+    matches = [item["frame"] for item in tree.get("childFrames", [])
+               if item["frame"]["url"] == frame_url]
+    if len(matches) != 1:
+        raise ValueError("Selected child document must have an unambiguous frame identity")
+    return matches[0]
+
+
+def retained_document(cdp, documents, content_locator, *, timeout_ms, frame_url=None, parent=None):
+    """Pair a selected document with its own active frame and loader response."""
+    def selected_frame(tree):
+        return selected_document_frame(tree, frame_url=frame_url, parent=parent)
+
+    before = selected_frame(cdp.send("Page.getFrameTree")["frameTree"])
+    snapshot = content_locator.evaluate("""element => ({
+      html: element.outerHTML, url: document.URL, title: document.title,
+      language: document.documentElement.lang,
+      readyState: document.readyState, bodyPresent: !!document.body
+    })""", timeout=timeout_ms)
+    after = selected_frame(cdp.send("Page.getFrameTree")["frameTree"])
+    identity = (before["id"], before["loaderId"])
+    if identity != (after["id"], after["loaderId"]):
+        raise ValueError("Selected document changed during source capture")
+    if snapshot["readyState"] == "loading" or not snapshot["bodyPresent"]:
+        raise ValueError("Active document body is not ready for source capture")
+    event = documents.get(identity)
+    if event is None:
+        raise ValueError("Active document has no retained network response")
+    active_response = event["response"]
+    retained = cdp.send("Network.getResponseBody", {
+        "requestId": event["requestId"],
+    })
+    body = (base64.b64decode(retained["body"], validate=True)
+            if retained["base64Encoded"] else retained["body"].encode("utf-8"))
+    if len(body) > 8 * 1024 * 1024:
+        raise ValueError("Initial document exceeds the eight MiB capture limit")
+    outer_html = snapshot["html"]
+    headers = {key.lower(): value
+               for key, value in active_response["headers"].items()}
+    initial_document = {
+        "url": active_response["url"],
+        "request_url": event.get("request_url", active_response["url"]),
+        "status": active_response["status"],
+        "content_type": headers.get("content-type", ""),
+        "encoding": "binary" if retained["base64Encoded"] else "utf-8",
+        "body_base64": base64.b64encode(body).decode("ascii"),
+        "bytes": len(body),
+        "sha256": hashlib.sha256(body).hexdigest(),
+        "rendered_sha256": hashlib.sha256(outer_html.encode()).hexdigest(),
+        "same_document_url": (
+            urldefrag(active_response["url"])[0] == urldefrag(snapshot["url"])[0]
+        ),
+        "request_id": event["requestId"],
+        "frame_id": before["id"],
+        "loader_id": before["loaderId"],
+        "rendered_frame_id": after["id"],
+        "rendered_loader_id": after["loaderId"],
+        "same_navigation": True,
+        "document_ready_state": snapshot["readyState"],
+    }
+    if parent is not None:
+        initial_document["parent_frame_id"] = parent["frame_id"]
+    return initial_document, snapshot, active_response
+
+
 def capture(
     case: dict,
     timeout_ms: int,
@@ -312,6 +407,8 @@ def capture(
     if dns_mode == "public_doh" and resolved_ip is not None:
         raise ValueError("public_doh cannot use a resolved-IP override")
     policy = capture_policy(case, observation_scope)
+    if policy.frame_selector is not None and case.get("task_kind") == "resource":
+        raise ValueError("Frame selection is supported for document content observations")
     begin = time.monotonic()
     host = url_host(case["url"])
     if resolved_ip is not None:
@@ -322,6 +419,7 @@ def capture(
     dns_metadata = {"dns_mode": dns_mode}
     browser_version = None
     primary_response_server_addr = None
+    initial_document = None
     with sync_playwright() as playwright, ExitStack() as resources:
         launch_args = (
             [f"--host-resolver-rules={chromium_host_rule(host, resolved_ip)}"]
@@ -329,8 +427,9 @@ def capture(
             else []
         )
         context = None
+        context_options = {"locale": policy.locale} if policy.locale is not None else {}
         launch = dict(
-            headless=True, executable_path=browser_binary, args=launch_args,
+            headless=policy.headless, executable_path=browser_binary, args=launch_args,
             timeout=remaining_ms(begin, timeout_ms),
         )
         if dns_mode == "public_doh":
@@ -338,12 +437,39 @@ def capture(
                 tempfile.TemporaryDirectory(prefix="browser-observation-dns-")
             )
             dns_metadata = configure_chromium_dns_profile(profile, dns_mode)
-            context = playwright.chromium.launch_persistent_context(profile, **launch)
+            context = playwright.chromium.launch_persistent_context(
+                profile, **launch, **context_options
+            )
             browser = context.browser
             page = context.new_page()
         else:
             browser = playwright.chromium.launch(**launch)
-            page = browser.new_page()
+            page = browser.new_page(**context_options)
+        documents = {}
+        document_requests = {}
+        cdp = None
+        if policy.retain_initial_document:
+            cdp = page.context.new_cdp_session(page)
+            cdp.send("Network.enable", {
+                "maxTotalBufferSize": 64 * 1024 * 1024,
+                "maxResourceBufferSize": 9 * 1024 * 1024,
+            })
+
+            def remember_document(event):
+                if event.get("type") == "Document":
+                    event["request_url"] = document_requests.get(
+                        (event["frameId"], event["loaderId"]), event["response"]["url"]
+                    )
+                    documents[(event["frameId"], event["loaderId"])] = event
+
+            def remember_request(event):
+                if event.get("type") == "Document":
+                    document_requests.setdefault(
+                        (event["frameId"], event["loaderId"]), event["request"]["url"]
+                    )
+
+            cdp.on("Network.requestWillBeSent", remember_request)
+            cdp.on("Network.responseReceived", remember_document)
         try:
             browser_version = browser.version if browser is not None else None
             response = page.goto(
@@ -360,17 +486,51 @@ def capture(
                         } or None
                 except Exception:
                     primary_response_server_addr = None
+            scope, parent_document = page, None
+            if policy.frame_selector is not None:
+                selected = page.locator(policy.frame_selector)
+                selected.wait_for(state="attached", timeout=remaining_ms(begin, timeout_ms))
+                if selected.count() != 1 or not selected.evaluate(
+                    "e => e.tagName === 'IFRAME' && e.checkVisibility({"
+                    "opacityProperty: true, visibilityProperty: true})",
+                    timeout=remaining_ms(begin, timeout_ms),
+                ):
+                    raise ValueError("Frame selector must select exactly one visible iframe")
+                handle = selected.element_handle(timeout=remaining_ms(begin, timeout_ms))
+                scope = handle.content_frame()
+                if scope is None:
+                    raise ValueError("Selected iframe has no content document")
+                scope.wait_for_function(
+                    "[\"http:\", \"https:\"].includes(location.protocol)",
+                    timeout=remaining_ms(begin, timeout_ms),
+                )
+                scope.wait_for_load_state(
+                    "domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
+                )
+                if urlsplit(scope.url)[:2] != urlsplit(page.url)[:2]:
+                    raise ValueError("Retained child documents currently require the same origin")
+                parent_initial, parent_snapshot, _ = retained_document(
+                    cdp, documents, page.locator("html"),
+                    timeout_ms=remaining_ms(begin, timeout_ms),
+                )
+                parent_document = {
+                    "url": case["url"], "final_url": parent_snapshot["url"],
+                    "status": "success", "independent": True,
+                    "completion": {"satisfied": True},
+                    "capture_policy": {"retain_initial_document": True},
+                    "initial_document": parent_initial, "outer_html": parent_snapshot["html"],
+                }
             if case.get("task_kind") == "resource":
                 captured = capture_resource_observation(page, case, timeout_ms, begin)
                 final_url, title = page.url, page.title()
             if capture_text:
-                page.wait_for_function(
+                scope.wait_for_function(
                     "([selector, minimum]) => "
                     "document.querySelectorAll(selector).length >= minimum",
                     arg=[policy.selector, policy.minimum],
                     timeout=remaining_ms(begin, timeout_ms),
                 )
-                content_locator = page.locator(policy.content_selector)
+                content_locator = scope.locator(policy.content_selector)
                 if content_locator.count() != 1:
                     raise ValueError(
                         "Browser observation content_selector must match exactly one element"
@@ -381,12 +541,41 @@ def capture(
                     )
                 if observation_scope == "visible_page":
                     page.wait_for_timeout(min(2000, remaining_ms(begin, timeout_ms) / 2))
-                final_url, title = page.url, page.title()
-                document_language = page.locator("html").get_attribute(
-                    "lang", timeout=remaining_ms(begin, timeout_ms)
+                scope.wait_for_load_state(
+                    "domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
                 )
-                outer_html = content_locator.evaluate("(element) => element.outerHTML")
-                count = page.locator(policy.selector).count()
+                scope.wait_for_function(
+                    "([selector, minimum]) => document.readyState !== 'loading' && "
+                    "document.querySelectorAll(selector).length >= minimum",
+                    arg=[policy.selector, policy.minimum],
+                    timeout=remaining_ms(begin, timeout_ms),
+                )
+                if policy.retain_initial_document:
+                    initial_document, snapshot, active_response = retained_document(
+                        cdp, documents, content_locator,
+                        timeout_ms=remaining_ms(begin, timeout_ms),
+                        frame_url=scope.url if parent_document else None,
+                        parent=parent_document["initial_document"] if parent_document else None,
+                    )
+                    outer_html = snapshot["html"]
+                    final_url, title = snapshot["url"], snapshot["title"]
+                    document_language = snapshot["language"]
+                    primary_response_server_addr = {
+                        key: active_response[source]
+                        for key, source in (("ip_address", "remoteIPAddress"),
+                                            ("port", "remotePort"))
+                        if source in active_response
+                    } or None
+                else:
+                    snapshot = content_locator.evaluate("""(element) => ({
+                        html: element.outerHTML, url: element.ownerDocument.URL,
+                        title: element.ownerDocument.title,
+                        language: element.ownerDocument.documentElement.lang
+                    })""", timeout=remaining_ms(begin, timeout_ms))
+                    outer_html = snapshot["html"]
+                    final_url, title = snapshot["url"], snapshot["title"]
+                    document_language = snapshot["language"]
+                count = scope.locator(policy.selector).count()
                 if policy.text_mode == "dom":
                     content = (
                         content_locator.text_content(timeout=remaining_ms(begin, timeout_ms)) or ""
@@ -402,7 +591,7 @@ def capture(
                 else:
                     content = extract_pruned_selector_text(outer_html, case["url"])
                     observation_method = "rendered_selector_dom_text_with_reference_scope_pruning"
-                if observation_scope == "visible_page":
+                if observation_scope == "visible_page" and not parent_document:
                     for frame in page.frames:
                         if frame == page.main_frame:
                             continue
@@ -430,6 +619,16 @@ def capture(
                             frames.append(
                                 {"url": frame.url, "status": "failure", "error": str(error)[:1000]}
                             )
+                if policy.retain_initial_document:
+                    active = selected_document_frame(
+                        cdp.send("Page.getFrameTree")["frameTree"],
+                        frame_url=scope.url if parent_document else None,
+                        parent=parent_document["initial_document"] if parent_document else None,
+                    )
+                    if (active["id"], active["loaderId"]) != (
+                        initial_document["frame_id"], initial_document["loader_id"]
+                    ):
+                        raise ValueError("Selected document changed after source capture")
         finally:
             if context is not None:
                 context.close()
@@ -487,9 +686,13 @@ def capture(
         "observation_method": observation_method,
         **(
             {"outer_html": outer_html, "settle_budget_ms": 2000, "visible_frames": frames}
-            if observation_scope == "visible_page" or policy.retain_html
+            if (observation_scope == "visible_page" or policy.retain_html
+                or policy.retain_initial_document)
             else {}
         ),
+        **({"initial_document": initial_document} if initial_document is not None else {}),
+        **({"frame_source": {"selector": policy.frame_selector, "parent": parent_document}}
+           if parent_document else {}),
         "observed_records": count,
         "scope_identity": scope_identity(case),
         "observer": observer,
@@ -615,6 +818,7 @@ def capture_source_identity() -> dict:
         "source_capture.py",
         "reference_lifecycle.py",
         "../safety.py",
+        "../browser_context.py",
         "data/browser-observation-contracts.json",
     )
     root = Path(__file__).parent

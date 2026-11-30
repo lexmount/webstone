@@ -110,6 +110,12 @@ documentation, API examples and records. Headings and loading indicators alone
 do not qualify. An inline script containing all answers is an **embedded-state**
 source, not sufficient evidence of JavaScript-required acquisition.
 
+Keep the original source track and category as provenance. Derive each Web Extract
+page's acquisition characteristics from its own primary-content evidence. When
+they differ, bind a correction receipt and propose the upstream correction through
+a dataset PR. Count only independently demonstrated JavaScript-dependent tasks
+in the JavaScript-required cohort.
+
 Inventory an existing locked population without dropping difficult pages:
 
 ```sh
@@ -139,7 +145,10 @@ Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
 collection/certification boundary. Use `source-inventory --catalog` to bind the
 authored questions to the original source IDs, retaining all remaining source
-tasks as pending. Dataset definitions and generated drafts stay outside Git.
+tasks as pending. Repeat `--catalog` for disjoint execution scopes, such as live
+URLs and executable snapshots. Assign each source task once in that inventory;
+the snapshot mirror of an existing live task is an alternative execution scope.
+Dataset definitions and generated drafts stay outside Git.
 
 Runnable preparation omits `--draft` and requires a source-qualified catalog with
 `input_mode: "snapshot"` or `input_mode: "live"`. Each `source` names original
@@ -154,6 +163,49 @@ Arrays of objects bind each answer record to one source record using
 relative `selector`. Field evidence is checked inside that record, so a value in
 another row cannot qualify a wrongly associated reference answer.
 
+When HTML comes from a JSON response, `source.representation` binds that response's
+`input` and `sha256`, plus `identity_path` and `body_path`. Each path is a nonempty
+list of object keys or array indices, such as `["documents", 0, "url"]`.
+Qualification requires the selected identity to equal the original page URL and
+the selected body's UTF-8 bytes to equal the frozen HTML. Preparation copies the
+response into private reference files, so relocated inputs retain this check.
+The fixture server exposes the HTML without exposing the reference response.
+Record the authority URL and capture method separately. An excerpt supports only
+questions whose requested facts are fully present; original live-URL access and
+full-document coverage remain separate qualification decisions.
+
+For a complete list or table, bind its source collection with
+`evidence.scope_checks`. Each check contains a relative XPath `selector` and
+`text_sha256`, an exact node `count`, or both. An optional `target_index` selects
+one primary target; omitting it checks all primary targets in source order,
+including newly added ones.
+Hash the selected nodes'
+DOM text joined with spaces, collapse whitespace runs to single spaces, trim the
+result, and encode it as UTF-8. The SHA-256 must match during qualification.
+This detects extra, missing or reordered records even when every old answer
+still appears. Changes outside the selected collection leave that check intact.
+A successful source observation with a changed collection stops collection
+before historical-reference fallback. JavaScript-dependence checks use the
+answer evidence independently of these scope hashes.
+A named record can use the same checks to preserve its full context and reject
+duplicate matches or changed meaning when old value tokens remain present.
+For attribute-only collections, check the element count and hash the relevant
+attribute nodes. An extra empty `<source>` element otherwise changes no DOM text.
+Within each source element, attribute nodes are ordered by their expanded names
+before hashing; their spelling order in HTML does not matter. Source elements
+retain document order. Use the same normalization as
+`harness.web_extract.queries.source_scope_text` when generating attribute-scope hashes.
+When one source node represents each answer item, use `array_pointer` instead of
+a literal count to bind the selected population to that answer array's length.
+For example, `{"selector": ".//li", "array_pointer": "/variants"}` rejects a
+reference that omits a list item even when every included value has evidence.
+The pointer uses JSON Pointer escaping. Keep the text or attribute hash as well
+when source order and record content must remain unchanged.
+
+Source qualification parses raw HTML and retained body fragments as complete
+documents. A retained `<body>` therefore keeps browser paths such as
+`/html/body/main`; parser-generated fragment wrappers are not source regions.
+
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,
 `application/vnd.openxmlformats-officedocument.wordprocessingml.document` or
@@ -161,6 +213,11 @@ Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `harness.document_text.document_view(raw, media_type, encoding="utf-8")` returns
 the reference view bytes and extractor identity. Save their SHA-256 and identity
 as `source.view.sha256` and `source.view.extractor`.
+Prepared live references retain both values. Live qualification rejects a changed
+decoded view even when all old answer facts remain. A metadata-only change that
+produces the identical view is accepted. Older prepared native cohorts missing
+the view digest must be prepared again before new live calls; saved answers and
+measurements keep their original bindings.
 
 Evidence selectors address this deterministic view's `//main[@id='document']`.
 PDF sections identify pages with `data-page` and extracted lines with `data-line`;
@@ -180,19 +237,82 @@ fetched original bytes. Prepared documents keep their real extensions under
 `inputs/`. Collection sends the original URL, query and schema through the
 method's native URL route. HTML snapshot hosting remains a separate input mode.
 
+PNG, WebM and MP4 sources support file and stream metadata through `ffprobe`,
+which must be available on `PATH` during source qualification. Their reference
+view records dimensions, codec names, video frame-rate fractions and available
+audio channel/sample-rate fields. Container duration is recorded in seconds when
+the file provides it. Stream sections carry `data-stream` identities; their
+`data-field` elements keep video and audio attributes associated with the right
+stream. Missing metadata stays absent. These tasks measure file specifications;
+visual descriptions, speech and events within a video need separate annotations.
+The view identity binds the metadata projection contract and its implementation.
+Equivalent decoder builds qualify when they reproduce the pinned view bytes.
+Decoding uses a local copy of the original bytes, disables network protocols and
+has a 15-second deadline. Prepared inputs retain their native file extensions.
+
 Numbers keep their precision through catalog loading, schema delivery, saved
 references and offline scoring. Numeric strings remain strings.
 JavaScript-required answer data must be absent before rendering and supported by
 the independent rendered capture. An empty placeholder may exist in the original
 HTML; answers already available in static content or embedded state do not prove
-JavaScript dependence. Rendered qualification references are hash-bound under
+JavaScript dependence. This includes JSON objects or arrays serialized inside
+other JSON values. Embedded-state checks preserve record associations, order and
+duplicate counts. Rendered qualification references are hash-bound under
 `references/`, separately from publishable input HTML and assets.
 
-Snapshot hosting disables scripts and remote resources. The served HTML must
-therefore support every answer independently of any private rendered capture.
-Preparation rejects an empty page shell whose answers appear only after rendering.
-A rendered snapshot can measure extraction from the frozen content; it does not
-measure whether a method can execute JavaScript on the original website.
+For new JavaScript-required annotations, retain the initial response and DOM from
+one browser navigation. Set
+`source_verification.browser_observation.retain_initial_document: true` in the
+case passed to `webfetch headless-observations`. The observation includes
+`initial_document`: the response URL, status, content type, base64 body, byte
+count, body hash and rendered HTML hash. Response bodies are limited to eight MiB.
+The browser records the active main frame and document loader identities before
+and after the DOM snapshot, and retains that loader's network response. History
+URL updates remain valid. After a client redirect or reload, the capture uses the
+new active document's response; a response from the previous document cannot
+qualify it. `same_document_url` separately records whether the response URL still
+matches the document's current URL. CDP text responses are retained as UTF-8;
+`encoding` distinguishes them from binary response bodies.
+
+Save that observation JSON and bind its path and hash through
+`source.navigation_capture: {"input": "captures/page.json", "sha256": "..."}`.
+Use its decoded initial body as `source.input` and its `outer_html` as the rendered
+reference. Preparation verifies both against the observation and copies the
+receipt into private references. Live qualification requests the same capture
+and reuses its initial response through the shared source-check stage, avoiding
+a second HTTP request whose session, content or price might differ. Participant
+inputs remain URL, query and schema. Historical paired captures remain readable;
+they do not establish this stronger acquisition proof.
+
+Snapshot hosting blocks scripts by default. Static snapshots must contain every
+answer in their served HTML; a private rendered capture cannot supply missing
+content. A flattened rendered snapshot measures extraction from that saved content.
+
+A frozen JavaScript snapshot declares `"snapshot_execution": "javascript"`
+on its page in a snapshot-mode catalog. Inline its script and style dependencies
+or bind them through the page's `assets`, and fix random seeds and data clocks
+in the input. Bundled resources require an `asset_scope`, a stable identifier
+shared by that page's query and page requests. Resource URLs use
+`assets/<asset_scope>/<name>` relative to the input. Each asset declares its
+`name`, source `input` and `sha256`; preparation rejects missing or changed bytes
+and conflicting resources in a shared scope. Keep the original website URL
+in `page.url`; `source.input_url` identifies the replica used for the retained
+same-navigation raw/rendered capture. Both captures and the original URL remain
+in the prepared evidence. Preparation still checks that the answers require
+JavaScript and rejects pre-rendered answers and embedded answer payloads.
+The embedded-state check also inspects bundled scripts.
+
+Snapshot identity includes the execution policy as well as the input bytes.
+Declared executable inputs can run inline scripts and their frozen local
+resources. Applications that compile examples dynamically can declare
+`"snapshot_execution": "javascript-eval"`. That policy also permits `eval`;
+ordinary `javascript` snapshots keep it blocked. Both policies block external
+origins. The local `serve` command exposes only frozen HTML and declared assets,
+and snapshot packages apply the same execution policy. Remote input qualification
+checks the response policy before admitting calls to an executable snapshot.
+Executable snapshots measure
+JavaScript acquisition from that frozen version; live runs measure the original
+website. Frame tasks currently require the existing live-document route.
 
 Keep live URLs and snapshots as separate execution scopes. A live run must call
 the original URL and independently check the declared answer region before and
@@ -200,9 +320,9 @@ after collection, within its frozen freshness policy. Changed answers need a new
 reference revision and execution scope. A snapshot binds the served bytes and
 assets, alongside its original URL and observation evidence. Both units compile
 from the same frozen questions, schemas and answers; each unit needs its own plan
-and physical calls. Direct PDF, image and video URLs stay in the source inventory
-until a native media input and qualification contract supports them; an HTML
-replacement does not preserve their original task.
+and physical calls. Formats without a native qualification contract stay in the
+source inventory. Native document and media tasks retain their original file
+URLs and bytes throughout preparation and collection.
 
 Live preparation retains the same scoped evidence and typed reference checks as
 snapshot preparation. Collection uses the existing live-source checker with the
@@ -210,12 +330,32 @@ query adapter's evidence contract. If a source requires rendering, its page also
 declares a completion condition, for example
 `"live_observation": {"selector": ".quote", "minimum": 10}`. This condition uses
 CSS syntax and must describe the initial content needed by the question. The
+optional `headless: false` selects a visible Chromium window for independent
+source checks; it requires a desktop display. The default is headless. This
+source-check setting is recorded in the observation and does not change any
+participant's request or browser configuration. An optional `locale`, such as
+`"en-US"`, fixes the reference browser's language and locale-dependent text
+formatting. The saved capture and live source checks must use that same locale.
+Request calendar components as integers when display formatting is irrelevant
+to the task. The
 shared Web Fetch observer captures the current rendered HTML once per page per
 source check; the query adapter verifies it against the current raw HTML and
 records both hashes. Install the `headless-eval` extra for these source checks;
 `CHROME_PATH` may select an existing browser in the execution environment.
 A changed answer stops collection. An incomplete capture requires the explicit
 historical-reference policy below to proceed.
+
+For content inside a visible, direct same-origin iframe, add `frame_selector` to
+`live_observation`, for example
+`{"frame_selector": "#catalog", "selector": ".product", "minimum": 10}`.
+The completion selector and evidence locators then address the child document.
+The shared observer retains both documents, binds the child's frame and loader
+to its parent, and verifies that its initial request matches the selected iframe
+destination. The catalog and participant request keep the original parent URL.
+Nested, cross-origin, hidden or ambiguous frames fail qualification. A child
+document alone cannot serve as a snapshot of this frame task. Frame embedding
+does not by itself prove JavaScript dependence; that claim still requires the
+separate initial-response check.
 
 An optional `live_reference_policy` with `maximum_observation_age_seconds`
 (at most 86,400) permits a previously verified, hash-bound observation to support

@@ -798,3 +798,95 @@ def test_docx_source_capture_preserves_tabs_and_in_paragraph_line_boundaries():
         'Left\tRight\nSecond line\nThird line'
     )
     assert extract_document_text(raw)[0] == 'Left Right Second line Third line'
+
+
+
+def native_view_control(identifier):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = pipeline.read_json(registry)['web_extract']['native-document-view-version']
+    return next(control for control in controls if control['id'] == identifier)
+
+def changed_native_document(kind, raw, *, metadata_only=False):
+    if kind == 'txt':
+        return raw + b'\n\nA newly added study contains additional findings.'
+    if kind == 'pdf':
+        if metadata_only:
+            return raw + b'\n% Neutral container metadata comment\n'
+        return source_document('pdf', pdf_lines=[
+            b'Harbor Lab completed 40 trials.',
+            b'A newly added study contains additional findings.'])[0]
+    output = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as original, zipfile.ZipFile(
+        output, 'w', compression=zipfile.ZIP_DEFLATED
+    ) as target:
+        for name in original.namelist():
+            data = original.read(name)
+            if not metadata_only and name == 'word/document.xml':
+                data = data.replace(b'</w:body>', b'<w:p><w:r><w:t>A newly added study contains '
+                                    b'additional findings.</w:t></w:r></w:p></w:body>')
+            target.writestr(name, data)
+    return output.getvalue()
+
+
+@pytest.mark.parametrize('kind', native_view_control(
+    'native-view-rejects-source-additions')['formats'])
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_live_native_view_rejects_new_content_while_every_old_answer_remains(
+    tmp_path, monkeypatch, kind, unit
+):
+    source, raw, media_type = catalog(tmp_path, kind)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    current = [raw]
+    monkeypatch.setattr('harness.http_client.request', lambda url, **kw: SimpleNamespace(
+        status=200, url=url, body=current[0], headers={'content-type': media_type}))
+    assert len(queries.qualify_live(home, list(truth))) == len(truth)
+    control = native_view_control('native-view-rejects-source-additions')
+    assert not control['expected'] and control['mutation'] == 'append_content'
+    current[0] = changed_native_document(kind, raw)
+    assert b'Harbor Lab' in document_view(current[0], media_type)[0]
+    assert b'40 trials' in document_view(current[0], media_type)[0]
+    with pytest.raises(ValueError, match='no longer supported.*document view'):
+        queries.qualify_live(home, list(truth))
+
+
+@pytest.mark.parametrize('kind', native_view_control(
+    'native-view-accepts-metadata-only-changes')['formats'])
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_live_native_view_accepts_metadata_changes_with_identical_decoded_content(
+    tmp_path, monkeypatch, kind, unit
+):
+    source, raw, media_type = catalog(tmp_path, kind)
+    control = native_view_control('native-view-accepts-metadata-only-changes')
+    assert control['expected'] and control['mutation'] == 'metadata_only'
+    changed = changed_native_document(kind, raw, metadata_only=True)
+    assert changed != raw and document_view(changed, media_type) == document_view(raw, media_type)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    monkeypatch.setattr('harness.http_client.request', lambda url, **kw: SimpleNamespace(
+        status=200, url=url, body=changed, headers={'content-type': media_type}))
+    assert len(queries.qualify_live(home, list(truth))) == len(truth)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('kind', ['pdf', 'docx', 'txt'])
+def test_native_live_qualification_rejects_an_unbound_legacy_view(
+    tmp_path, monkeypatch, unit, kind
+):
+    source, _, _ = catalog(tmp_path, kind)
+    home = tmp_path / 'home'
+    queries.prepare(home, source, unit=unit)
+    path = home / 'dataset/dataset/ground-truth.json'
+    truth = pipeline.read_json(path)
+    for reference in truth.values():
+        del reference['task']['source_contract']['view']['sha256']
+    pipeline.save_json(path, truth)
+    monkeypatch.setattr('harness.http_client.request', lambda *a, **kw: pytest.fail(
+        'An unbound reference reached source acquisition'))
+    with pytest.raises(ValueError, match='document view.*prepare'):
+        queries.qualify_live(home, list(truth))
