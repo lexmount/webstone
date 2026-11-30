@@ -1747,3 +1747,48 @@ def test_rendered_source_observation_uses_the_registered_artifact_stage(tmp_path
     cases = [{"id": "one", "url": "https://example.com/"}]
     assert queries._observe_live(cases, timeout=5) == {"one": {"status": "failure"}}
     assert seen == cases
+
+
+@pytest.mark.parametrize("initial_content", ["shell", "visible", "embedded"])
+def test_javascript_required_documentation_qualifies_by_acquisition_not_content_genre(
+    tmp_path, initial_content
+):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    page = value['pages'][1]
+    rendered = (
+        '<html><main id="guide"><p>Supported language: Rust</p>'
+        '<pre>cargo install lab-client</pre></main></html>'
+    )
+    initial = '<html><main id="guide"></main><script src="/guide.js"></script></html>'
+    if initial_content == 'visible':
+        initial = rendered
+    elif initial_content == 'embedded':
+        initial += '<script type="application/json">{"language":"Rust",' \
+                   '"install":"cargo install lab-client"}</script>'
+    for name, text in [('static.html', initial), ('rendered.html', rendered)]:
+        (tmp_path / name).write_text(text, encoding='utf-8')
+    page.update(content_kind='technical_documentation', url='https://source.example/guide')
+    page['source'].update(
+        sha256=pipeline.digest(initial.encode()),
+        rendered_sha256=pipeline.digest(rendered.encode()),
+    )
+    page['regions'] = [dict(id='guide', primary=True, selector='//main[@id="guide"]',
+                           characteristics=['javascript', 'documentation_body'])]
+    page['queries'] = [dict(
+        id='installation',
+        query='From the installation guide, copy its supported language and install command.',
+        schema=schema({'language': {'type': 'string'}, 'install': {'type': 'string'}}),
+        answer={'language': 'Rust', 'install': 'cargo install lab-client'},
+        selection=dict(region_id='guide', rationale='The guide body loads through JavaScript.'),
+        evidence=dict(leaves=[
+            dict(pointer='/language', selector='.//p', raw_value='Rust'),
+            dict(pointer='/install', selector='.//pre', raw_value='cargo install lab-client'),
+        ], negative_answers=[{'language': 'Guide', 'install': 'Loading'}]),
+    )]
+    pipeline.save_json(source, value)
+    if initial_content == 'shell':
+        queries.qualify_page(page, tmp_path)
+    else:
+        with pytest.raises(ValueError, match='absent before JavaScript|embedded in static source'):
+            queries.qualify_page(page, tmp_path)
