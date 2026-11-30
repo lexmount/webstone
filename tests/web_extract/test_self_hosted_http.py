@@ -1,6 +1,7 @@
 """Exercise the real HTTP validation boundary without loading extractor SDKs."""
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -23,6 +24,17 @@ BODY = {
 AUTH = {"Authorization": "Bearer test-service-key"}
 
 
+def backend_environment(**controls):
+    """Select test service controls independently of caller or repository settings."""
+    return {
+        **{key: os.environ[key] for key in ("PATH", "HOME", "TMPDIR") if key in os.environ},
+        "FIRECRAWL_IDENTITY_PORT": "0",
+        "FIRECRAWL_SERVICE_KIND": "extractor",
+        "PORT": "3002",
+        **controls,
+    }
+
+
 @pytest.fixture(autouse=True)
 def isolated_http_startup(tmp_path, monkeypatch):
     # HTTP contract tests replace the SDK initialization, which has its own
@@ -30,8 +42,6 @@ def isolated_http_startup(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "harness.web_extract.self_hosted.ADMISSION_DIRECTORY", tmp_path / "admission")
     monkeypatch.setenv("EXTRACTION_MAX_WORKERS", "1")
-    monkeypatch.delenv("NODE_OPTIONS", raising=False)
-    monkeypatch.delenv("NODE_PATH", raising=False)
     with patch("harness.web_extract.self_hosted.prepare_environment",
                return_value=(SimpleNamespace(cleanup=lambda: None), None)):
         yield
@@ -214,12 +224,7 @@ def test_backend_attestation_changes_with_the_native_source_and_model(tmp_path, 
         process = subprocess.Popen(
             ["node", str(wrapper)],
             cwd=tmp_path,
-            env={
-                **os.environ,
-                "FIRECRAWL_IDENTITY_PORT": "0",
-                "MODEL_NAME": model,
-                "OPENAI_BASE_URL": base["model_base"],
-            },
+            env=backend_environment(MODEL_NAME=model, OPENAI_BASE_URL=base["model_base"]),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -328,12 +333,7 @@ def test_backend_rejects_unsafe_startup_without_leaving_a_native_child(tmp_path,
         "setInterval(() => {}, 1000);",
         encoding="utf-8",
     )
-    env = {
-        **os.environ,
-        "OPENAI_BASE_URL": "https://model.example",
-        "OLLAMA_BASE_URL": "",
-        "FIRECRAWL_IDENTITY_PORT": "0",
-    }
+    env = backend_environment(OPENAI_BASE_URL="https://model.example", OLLAMA_BASE_URL="")
     with socket.socket() as occupied:
         occupied.bind(("0.0.0.0", 0))
         occupied.listen()
@@ -681,7 +681,7 @@ def test_browser_dependency_mutation_rejects_the_frozen_backend(
             '/proc/sys/kernel/random/boot_id', str(boot)), encoding='utf-8')
         process = subprocess.Popen(
             ['node', str(installed)], cwd=folder,
-            env={**os.environ, 'FIRECRAWL_IDENTITY_PORT': '0', **extra},
+            env=backend_environment(**extra),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
         )
         try:
