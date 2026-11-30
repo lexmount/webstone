@@ -346,6 +346,8 @@ def qualify_page(page, base):
     from harness.web_extract.pipeline import digest
 
     source = page["source"]
+    if "input_url" in source and page.get("snapshot_execution") != "javascript":
+        raise ValueError("A separate input URL requires explicit snapshot execution")
     if source.get("annotation_status") != "verified":
         raise ValueError(
             "Complete source annotation verification before preparing a runnable cohort"
@@ -356,6 +358,10 @@ def qualify_page(page, base):
     raw = records._source_bytes(base, source["input"])
     if digest(raw) != source["sha256"]:
         raise ValueError("Original page hash changed")
+    if page.get("snapshot_execution"):
+        from harness.web_extract.snapshots import validate_execution
+
+        validate_execution(raw, page["snapshot_execution"])
     rendered = raw
     if source.get("rendered_input"):
         rendered = records._source_bytes(base, source["rendered_input"])
@@ -379,7 +385,9 @@ def qualify_page(page, base):
             "live_observation", {}
         ).get("locale"):
             raise ValueError("Bound navigation locale changed")
-        _navigation_response(page["url"], observed, raw=raw, rendered=rendered)
+        _navigation_response(
+            source.get("input_url", page["url"]), observed, raw=raw, rendered=rendered
+        )
     elif page.get("live_observation", {}).get("frame_selector") is not None:
         raise ValueError("Frame sources require parent and child navigation evidence")
     encoding = (
@@ -921,7 +929,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
     for page in by_page.values():
         if mode == "live" and page["source"].get("rendered_input"):
             _live_observation(page)
-        if mode == "snapshot" and page["source"].get("rendered_input"):
+        if (mode == "snapshot" and page["source"].get("rendered_input")
+                and not page.get("snapshot_execution")):
             # Snapshot hosting disables scripts and remote resources. Its served bytes
             # must independently support the answer, not only a private browser capture.
             served = copy.deepcopy(page)
@@ -993,6 +1002,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                     "queries": requested,
                     "regions": page["regions"],
                     "required_characteristics": page["required_characteristics"],
+                    **({"snapshot_execution": page["snapshot_execution"]}
+                       if page.get("snapshot_execution") else {}),
                     "needs_rendered_source": bool(page["source"].get("rendered_input")),
                     **({"same_navigation_source": True}
                        if page["source"].get("navigation_capture") else {}),
@@ -1102,22 +1113,37 @@ def source_inventory(dataset, population, output, *, catalog=None):
         ],
     }
     if catalog is not None:
-        authored = read_json(catalog)
-        query_contract.validate_dataset(authored)
+        catalogs = [catalog] if isinstance(catalog, (str, Path)) else list(catalog)
+        if not catalogs:
+            raise ValueError("Select at least one authored catalog")
         cases = {case["source_task_id"]: case for case in result["cases"]}
-        for page in authored["pages"]:
-            for source_id in page["source_task_ids"]:
-                if source_id not in cases or cases[source_id]["url"] != page["url"]:
-                    raise ValueError("Authored page does not match its original source task URL")
-                if cases[source_id]["queries"]:
-                    raise ValueError("Group the same source page before assigning authored queries")
-                cases[source_id].update(
-                    state="draft_annotated",
-                    page_id=page["id"],
-                    queries=[q["id"] for q in page["queries"]],
-                )
-        result["catalog_sha256"] = digest(Path(catalog).read_bytes())
+        bindings, query_count = [], 0
+        for selected_catalog in catalogs:
+            authored = read_json(selected_catalog)
+            query_contract.validate_dataset(authored)
+            identity = digest(Path(selected_catalog).read_bytes())
+            bindings.append({"sha256": identity, "input_mode": authored.get("input_mode"),
+                             "pages": len(authored["pages"])})
+            for page in authored["pages"]:
+                for source_id in page["source_task_ids"]:
+                    if source_id not in cases or cases[source_id]["url"] != page["url"]:
+                        raise ValueError(
+                            "Authored page does not match its original source task URL"
+                        )
+                    if cases[source_id]["queries"]:
+                        raise ValueError(
+                            "Group the same source page before assigning authored queries"
+                        )
+                    cases[source_id].update(
+                        state="draft_annotated", page_id=page["id"], catalog_sha256=identity,
+                        queries=[q["id"] for q in page["queries"]],
+                    )
+                query_count += len(page["queries"])
+        if len(bindings) == 1:
+            result["catalog_sha256"] = bindings[0]["sha256"]
+        else:
+            result["catalogs"] = bindings
         result["summary"]["authored_source_tasks"] = sum(bool(c["queries"]) for c in cases.values())
-        result["summary"]["authored_queries"] = sum(len(p["queries"]) for p in authored["pages"])
+        result["summary"]["authored_queries"] = query_count
     save_json(output, result, exclusive=True)
     return result["summary"]

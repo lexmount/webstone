@@ -61,8 +61,8 @@ def build_parser(prog=None):
                        help="Inventory a locked source population for query authoring")
     p.add_argument("--dataset", required=True)
     p.add_argument("--population", required=True)
-    p.add_argument("--catalog", type=Path,
-                   help="Bind authored pages back to every original source ID")
+    p.add_argument("--catalog", type=Path, action="append",
+                   help="Bind disjoint authored catalogs to original source IDs; repeat for scopes")
     p.add_argument("--output", type=Path, required=True)
     sub.add_parser("reproduce")
     for command in ("snapshots-build", "snapshots-verify"):

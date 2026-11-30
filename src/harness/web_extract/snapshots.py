@@ -24,6 +24,60 @@ from harness.web_extract.pipeline import (
 _SNAPSHOT_HTTP = local()
 
 
+def validate_execution(raw, execution):
+    """Executable inputs must carry their scripts and styles in the frozen HTML."""
+    if execution != "javascript":
+        raise ValueError("Unsupported snapshot execution policy")
+    from lxml import html
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ValueError("Executable snapshot inputs must use UTF-8") from error
+    tree = html.document_fromstring(text)
+    if tree.xpath("//script[@src] | //link[@rel='stylesheet' and @href]"):
+        raise ValueError("Executable snapshots require self-contained scripts and styles")
+    if not any((node.text or "").strip() for node in tree.xpath("//script[not(@src)]")):
+        raise ValueError("Executable snapshot has no frozen inline script")
+
+
+def execution_inventory(home):
+    """Keep the served execution policy bound to the prepared task definitions."""
+    manifest = read_json(home / "dataset/manifest.json")
+    execution = manifest.get("snapshot_execution", {})
+    truth = read_json(home / "dataset/dataset/ground-truth.json")
+    expected = {
+        cid: ref["task"]["snapshot_execution"] for cid, ref in truth.items()
+        if ref.get("task", {}).get("snapshot_execution") is not None
+    }
+    if not isinstance(execution, dict) or execution != expected:
+        raise ValueError("Snapshot execution differs from the prepared tasks")
+    if execution and manifest.get("input_mode", "snapshot") != "snapshot":
+        raise ValueError("Snapshot execution cannot select original live URL behavior")
+    for cid, policy in execution.items():
+        name = "html/" + cid + ".html"
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", cid) or name not in manifest["files"]:
+            raise ValueError("Unsafe snapshot execution case")
+        path = home / "dataset" / name
+        raw = path.read_bytes()
+        if path.is_symlink() or bytes_sha256(raw) != manifest["files"][name]["sha256"]:
+            raise ValueError("Executable snapshot differs from the frozen input")
+        validate_execution(raw, policy)
+    return execution
+
+
+def content_security_policy(execution=None, *, assets=False):
+    if execution is not None and execution != "javascript":
+        raise ValueError("Unsupported snapshot execution policy")
+    return (
+        "default-src 'none'; "
+        + ("script-src 'unsafe-inline'; " if execution else "")
+        + ("style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; "
+           if assets else "style-src 'unsafe-inline'; img-src data:; ")
+        + "base-uri 'none'; form-action 'none'"
+    )
+
+
 def inventory(home):
     validate_dataset(home)
     manifest = read_json(home / "dataset/manifest.json")
@@ -42,6 +96,9 @@ def inventory(home):
         raise ValueError("Snapshot population differs")
     assets = resource_inventory(home)
     content = {"html": files, "assets": assets} if assets else files
+    execution = execution_inventory(home)
+    if execution:
+        content = {"html": files, "assets": assets, "execution": execution}
     version = bytes_sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode())
     return version, files
 
@@ -113,31 +170,47 @@ def build(homes, output, *, huggingface):
             "commit": profile["dataset"]["commit"],
             "source_license": profile["source_license"],
             "scope": (
-                "Original archived HTML only; website content retains its original rights. "
+                "Frozen HTML inputs and captured resources; website content retains its rights. "
                 "No reference answers or provider outputs."
             ),
         }
         save_json(folder / "NOTICE.json", notice)
+        execution = execution_inventory(home)
         registry["datasets"][name] = {
             "path": prefix,
             "html_inventory_sha256": version,
             "cases": files,
             **({"resources": assets} if assets else {}),
+            **({"execution": execution} if execution else {}),
             "source": notice,
         }
     has_assets = any(item.get("resources") for item in registry["datasets"].values())
-    (output / "_headers").write_text(
+    headers = (
         "/*\n  X-Robots-Tag: noindex, nofollow\n"
         "  Cache-Control: public, max-age=31536000, immutable, no-transform\n"
-        + (
-            "  Content-Security-Policy: default-src 'none'; style-src 'self' 'unsafe-inline'; "
-            "img-src 'self' data:; font-src 'self' data:; base-uri 'none'; form-action 'none'\n"
-            if has_assets
-            else "  Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; "
-            "img-src data:; base-uri 'none'; form-action 'none'\n"
-        ),
-        encoding="utf-8",
+        + "  Content-Security-Policy: " + content_security_policy(assets=has_assets) + "\n"
     )
+    overrides = []
+    for item in registry["datasets"].values():
+        execution = item.get("execution", {})
+        if not execution:
+            continue
+        paths = (
+            ["/" + item["path"] + "/*"] if len(execution) == len(item["cases"])
+            else ["/" + item["path"] + "/" + cid + suffix
+                  for cid in sorted(execution) for suffix in ("", ".html")]
+        )
+        overrides.extend(paths)
+    if len(overrides) >= 100:
+        raise ValueError("Snapshot execution exceeds the static host's 100 header-rule limit")
+    for path in overrides:
+        # Pages merges matching headers; detach the default before replacing it.
+        # https://developers.cloudflare.com/pages/configuration/headers/#detach-a-header
+        headers += (
+            "\n" + path + "\n  ! Content-Security-Policy\n  Content-Security-Policy: "
+            + content_security_policy("javascript", assets=has_assets) + "\n"
+        )
+    (output / "_headers").write_text(headers, encoding="utf-8")
     # Cloudflare Pages otherwise serves its root document as a missing-path fallback.
     (output / "404.html").write_text(
         "<!doctype html><title>Snapshot not found</title><h1>Snapshot not found</h1>",
@@ -146,8 +219,8 @@ def build(homes, output, *, huggingface):
     (output / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>LexBench HTML snapshots</title>'
         "<h1>LexBench HTML snapshots</h1><p>Frozen inputs for structured extraction APIs. "
-        "Original HTML bytes are preserved. Scripts and external resources are disabled "
-        "by response headers.</p><ul>"
+        "Frozen HTML bytes are preserved. External resources are disabled. Inline scripts "
+        "run only for inputs explicitly registered as executable snapshots.</p><ul>"
         + "".join(
             f"<li>{name}: {len(item['cases'])} pages — "
             f'<a href="/{item["path"]}/NOTICE.json">source</a> · '

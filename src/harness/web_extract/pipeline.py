@@ -196,12 +196,32 @@ def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):
         raise ValueError("Remote fixture differs from frozen HTML: " + case_id)
     if response.url != url:
         raise ValueError("Use the canonical frozen fixture URL without redirects")
+    execution = None
+    if (home / "dataset/manifest.json").is_file():
+        execution = read_json(home / "dataset/manifest.json").get(
+            "snapshot_execution", {}
+        ).get(case_id)
+    policy = None
+    if execution is not None:
+        from harness.web_extract.snapshots import content_security_policy, execution_inventory
+
+        if execution_inventory(home).get(case_id) != execution:
+            raise ValueError("Remote input execution policy differs from the prepared task")
+        policy = response.headers.get("content-security-policy")
+        if policy not in {
+            content_security_policy(execution), content_security_policy(execution, assets=True)
+        }:
+            raise ValueError(
+                "Remote input execution policy is missing or differs from the snapshot"
+            )
     return {
         "case_id": case_id,
         "sha256": expected,
         "http_status": response.status,
         "url": url,
         "qualification_fetch_attempts": attempt + 1,
+        **({"snapshot_execution": execution, "content_security_policy": policy}
+           if execution is not None else {}),
     }
 
 
@@ -1462,7 +1482,10 @@ def serve_fixtures(home: Path, *, port=8767):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     validate_dataset(home)
+    from harness.web_extract.snapshots import content_security_policy, execution_inventory
+
     truth = read_json(home / "dataset/dataset/ground-truth.json")
+    execution = execution_inventory(home)
     allowed = {key + ".html" for key in truth}
 
     @lru_cache(maxsize=140)
@@ -1486,6 +1509,8 @@ def serve_fixtures(home: Path, *, port=8767):
             raw = encoded(name, compressed)
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Security-Policy", content_security_policy(
+                execution.get(name.removesuffix(".html"))))
             self.send_header("Cache-Control", "no-transform")
             self.send_header("Vary", "Accept-Encoding")
             if compressed:

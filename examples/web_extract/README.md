@@ -145,7 +145,10 @@ Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
 collection/certification boundary. Use `source-inventory --catalog` to bind the
 authored questions to the original source IDs, retaining all remaining source
-tasks as pending. Dataset definitions and generated drafts stay outside Git.
+tasks as pending. Repeat `--catalog` for disjoint execution scopes, such as live
+URLs and executable snapshots. Assign each source task once in that inventory;
+the snapshot mirror of an existing live task is an alternative execution scope.
+Dataset definitions and generated drafts stay outside Git.
 
 Runnable preparation omits `--draft` and requires a source-qualified catalog with
 `input_mode: "snapshot"` or `input_mode: "live"`. Each `source` names original
@@ -270,11 +273,26 @@ a second HTTP request whose session, content or price might differ. Participant
 inputs remain URL, query and schema. Historical paired captures remain readable;
 they do not establish this stronger acquisition proof.
 
-Snapshot hosting disables scripts and remote resources. The served HTML must
-therefore support every answer independently of any private rendered capture.
-Preparation rejects an empty page shell whose answers appear only after rendering.
-A rendered snapshot can measure extraction from the frozen content; it does not
-measure whether a method can execute JavaScript on the original website.
+Snapshot hosting blocks scripts by default. Static snapshots must contain every
+answer in their served HTML; a private rendered capture cannot supply missing
+content. A flattened rendered snapshot measures extraction from that saved content.
+
+A self-contained JavaScript snapshot declares `"snapshot_execution": "javascript"`
+on its page in a snapshot-mode catalog. Inline its script and style dependencies,
+and fix random seeds and data clocks in the input. Keep the original website URL
+in `page.url`; `source.input_url` identifies the replica used for the retained
+same-navigation raw/rendered capture. Both captures and the original URL remain
+in the prepared evidence. Preparation still checks that the answers require
+JavaScript and rejects pre-rendered answers and embedded answer payloads.
+
+Snapshot identity includes the execution policy as well as the input bytes.
+Declared executable inputs can run inline scripts; remote resources and `eval`
+remain blocked. Other inputs keep the default script policy. The local `serve`
+command and snapshot packages apply the same policy. Remote input qualification
+checks the response policy before admitting calls to an executable snapshot.
+Executable snapshots measure
+JavaScript acquisition from that frozen version; live runs measure the original
+website. Frame tasks currently require the existing live-document route.
 
 Keep live URLs and snapshots as separate execution scopes. A live run must call
 the original URL and independently check the declared answer region before and

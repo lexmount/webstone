@@ -263,6 +263,14 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             **({"task_unit": definition["task_unit"]} if "task_unit" in definition else {}),
             **({"live_reference_policy": live_policy} if live_policy is not None else {}),
         }
+        execution = {
+            case["id"]: case["task"]["snapshot_execution"] for case in cases
+            if case.get("task", {}).get("snapshot_execution") is not None
+        }
+        if execution:
+            if mode != "snapshot":
+                raise ValueError("Snapshot execution requires snapshot input mode")
+            manifest["snapshot_execution"] = execution
         profile = {
             **({"source_distribution": distribution} if distribution is not None else {}),
             "name": definition["name"],

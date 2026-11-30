@@ -92081,6 +92081,38 @@
         "expected": false,
         "root_cause": "WeChat environment verification returned HTTP200 with no article; recognize its active verification control and page identity instead of treating access failure as reference drift."
       }
+    ],
+    "executable-snapshot-input": [
+      {
+        "id": "executable-snapshot-computed-records",
+        "mutation": "none",
+        "expected": true,
+        "root_cause": "A self-contained,hash-bound JavaScript input must run under its declared snapshot policy while retaining original source URL provenance."
+      },
+      {
+        "id": "executable-snapshot-rejects-live",
+        "mutation": "live",
+        "expected": false,
+        "root_cause": "A frozen replica must not be presented as qualification of the original live URL."
+      },
+      {
+        "id": "executable-snapshot-rejects-unknown",
+        "mutation": "unknown",
+        "expected": false,
+        "root_cause": "Only the registered executable-input policy can change script execution."
+      },
+      {
+        "id": "executable-snapshot-rejects-external",
+        "mutation": "external",
+        "expected": false,
+        "root_cause": "Remote script dependencies make a supposedly frozen input mutable."
+      },
+      {
+        "id": "executable-snapshot-rejects-flattened",
+        "mutation": "flattened",
+        "expected": false,
+        "root_cause": "Pre-rendered answer rows do not demonstrate JavaScript acquisition."
+      }
     ]
   }
 }

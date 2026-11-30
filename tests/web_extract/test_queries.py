@@ -4,6 +4,7 @@ import copy
 import importlib.util
 import json
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
@@ -439,8 +440,9 @@ def test_javascript_numeric_answer_requires_contextual_static_data(tmp_path, inc
         queries.qualify_page(page, tmp_path)
 
 
+@pytest.mark.parametrize("separate_scopes", [False, True])
 def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_bindings(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, separate_scopes
 ):
     from harness.benchmarks import data
 
@@ -468,11 +470,37 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     }
     monkeypatch.setattr(data, "binding", lambda _: selected)
     monkeypatch.setattr(data, "definition_path", lambda *args: task_path)
+    catalogs = source
+    if separate_scopes:
+        first, second = copy.deepcopy(authored), copy.deepcopy(authored)
+        first["pages"], second["pages"] = authored["pages"][:1], authored["pages"][1:]
+        first["input_mode"] = "live"
+        first_path, second_path = tmp_path / "live.json", tmp_path / "frozen.json"
+        pipeline.save_json(first_path, first)
+        pipeline.save_json(second_path, second)
+        catalogs = [first_path, second_path]
     output = tmp_path / "inventory.json"
-    summary = queries.source_inventory("synthetic", "pages", output, catalog=source)
+    summary = queries.source_inventory("synthetic", "pages", output, catalog=catalogs)
     assert summary["tasks"] == 3 and summary["authored_queries"] == 3
     rows = pipeline.read_json(output)["cases"]
     assert rows[-1]["state"] == "pending_page_inspection" and rows[-1]["queries"] == []
+    if separate_scopes:
+        assert len(pipeline.read_json(output)["catalogs"]) == 2
+        main([
+            "source-inventory", "--dataset", "synthetic", "--population", "pages",
+            "--catalog", str(first_path), "--catalog", str(second_path),
+            "--output", str(tmp_path / "cli-inventory.json"),
+        ])
+        assert pipeline.read_json(tmp_path / "cli-inventory.json")["summary"] == summary
+        with pytest.raises(ValueError, match="same source page"):
+            queries.source_inventory(
+                "synthetic", "pages", tmp_path / "duplicate.json", catalog=[first_path, first_path]
+            )
+        first["pages"][0]["url"] = "https://wrong.example/"
+        pipeline.save_json(first_path, first)
+        with pytest.raises(ValueError, match="source task URL"):
+            queries.source_inventory("synthetic", "pages", tmp_path / "bad.json", catalog=catalogs)
+        return
     authored["pages"][0]["url"] = "https://wrong.example/"
     pipeline.save_json(source, authored)
     with pytest.raises(ValueError, match="source task URL"):
@@ -1891,6 +1919,212 @@ def navigation_catalog(tmp_path):
     }
     pipeline.save_json(source, value)
     return source, value, receipt
+
+
+def executable_catalog(tmp_path, *, extra_script=""):
+    import base64
+
+    source, value, receipt = navigation_catalog(tmp_path)
+    value["input_mode"] = "snapshot"
+    page = value["pages"][0]
+    page["snapshot_execution"] = "javascript"
+    page["source"]["input_url"] = "https://frozen.example/version/catalog.html"
+    raw = (
+        '<html><section id="products"></section><script>'
+        'const name=String.fromCharCode(68,101,115,107,32,76,97,109,112);'
+        'document.getElementById("products").innerHTML='
+        '\'<article><h2>\'+name+\'</h2><p class="price">£\'+(17+12.5).toFixed(2)+'
+        '\'</p></article>\';'
+        + extra_script + '</script></html>'
+    ).encode()
+    (tmp_path / "static.html").write_bytes(raw)
+    page["source"]["sha256"] = pipeline.digest(raw)
+    receipt["url"] = receipt["final_url"] = page["source"]["input_url"]
+    receipt["initial_document"].update(
+        url=page["source"]["input_url"], body_base64=base64.b64encode(raw).decode(),
+        bytes=len(raw), sha256=pipeline.digest(raw),
+    )
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes()
+    )
+    pipeline.save_json(source, value)
+    return source, value
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_executable_snapshot_keeps_original_url_and_native_json_contract(tmp_path, unit):
+    from harness.web_extract import snapshots
+
+    registry = Path(__file__).resolve().parents[2] / (
+        "src/harness/benchmarks/scoring-regressions.json"
+    )
+    controls = pipeline.read_json(registry)["web_extract"]["executable-snapshot-input"]
+    assert any(c["mutation"] == "none" and c["expected"] for c in controls)
+
+    source, value = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    manifest = pipeline.validate_dataset(home)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert manifest["snapshot_execution"] == {cid: "javascript" for cid in truth}
+    assert all(ref["url"] == value["pages"][0]["url"] for ref in truth.values())
+    assert queries.score(truth, {cid: ref["values"] for cid, ref in truth.items()})[
+        "query_accuracy"
+    ]["rate"] == 1
+    root = tmp_path / "site"
+    result = snapshots.build(
+        {"synthetic": home}, root,
+        huggingface={"repository": "example/data", "revision": "a" * 40},
+    )
+    item = result["datasets"]["synthetic"]
+    assert item["execution"] == manifest["snapshot_execution"]
+    assert "! Content-Security-Policy" in (root / "_headers").read_text(encoding="utf-8")
+    assert "script-src 'unsafe-inline'" in (root / "_headers").read_text(encoding="utf-8")
+    assert "unsafe-eval" not in (root / "_headers").read_text(encoding="utf-8")
+    for cid in truth:
+        assert (root / item["path"] / (cid + ".html")).read_bytes() == (
+            tmp_path / "static.html"
+        ).read_bytes()
+
+
+@pytest.mark.parametrize("mutation", [
+    c["mutation"] for c in pipeline.read_json(
+        Path(__file__).resolve().parents[2]
+        / "src/harness/benchmarks/scoring-regressions.json"
+    )["web_extract"]["executable-snapshot-input"] if not c["expected"]
+])
+def test_executable_snapshot_rejects_unsupported_input_contracts(tmp_path, mutation):
+    import base64
+
+    source, value = executable_catalog(tmp_path)
+    page = value["pages"][0]
+    if mutation == "live":
+        value["input_mode"] = "live"
+    elif mutation == "unknown":
+        page["snapshot_execution"] = "arbitrary-script-policy"
+    else:
+        raw = (
+            b'<html><section id="products"></section><script src="https://remote.example/x.js">'
+            b'</script></html>' if mutation == "external" else
+            (tmp_path / "rendered.html").read_bytes() + b"<script>void 0;</script>"
+        )
+        (tmp_path / "static.html").write_bytes(raw)
+        page["source"]["sha256"] = pipeline.digest(raw)
+        receipt = pipeline.read_json(tmp_path / "navigation.json")
+        receipt["initial_document"].update(
+            body_base64=base64.b64encode(raw).decode(), bytes=len(raw), sha256=pipeline.digest(raw)
+        )
+        pipeline.save_json(tmp_path / "navigation.json", receipt)
+        page["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+            (tmp_path / "navigation.json").read_bytes()
+        )
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError):
+        queries.prepare(tmp_path / "home", source)
+
+
+def test_local_snapshot_server_executes_declared_inputs_and_blocks_remote_fetch_and_eval(
+    tmp_path, monkeypatch
+):
+    import http.server
+    import os
+    import threading
+
+    engine = pytest.importorskip("playwright.sync_api")
+    from harness.reporting.visual import browser_executable
+
+    try:
+        binary = os.environ.get("WEBSTONE_TEST_BROWSER_BINARY") or browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    source, value = executable_catalog(tmp_path, extra_script=(
+        'fetch("https://remote.example/current-data").catch(()=>'
+        'document.documentElement.dataset.remoteBlocked="true");'
+        'try{eval("window.evalAllowed=true")}catch(e){'
+        'document.documentElement.dataset.evalBlocked="true"}'
+    ))
+    static_root = tmp_path / "static"
+    static_root.mkdir()
+    static_source = catalog(static_root)
+    article = pipeline.read_json(static_source)["pages"][0]
+    raw = (static_root / "article.html").read_bytes() + b'<script>window.marker=true</script>'
+    (static_root / "article.html").write_bytes(raw)
+    article["source"].update(input=str(static_root / "article.html"), sha256=pipeline.digest(raw))
+    value["pages"].append(article)
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit="page")
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    ids = {ref["task"]["page_id"]: cid for cid, ref in truth.items()}
+    server_type = http.server.ThreadingHTTPServer
+    servers = []
+
+    def start_server(address, handler):
+        server = server_type(("127.0.0.1", 0), handler)
+        servers.append(server)
+        serve = server.serve_forever
+        server.serve_forever = lambda: threading.Thread(target=serve, daemon=True).start()
+        return server
+
+    monkeypatch.setattr(http.server, "ThreadingHTTPServer", start_server)
+    pipeline.serve_fixtures(home, port=0)
+    server = servers[0]
+    origin = "http://127.0.0.1:" + str(server.server_port)
+    try:
+        with engine.sync_playwright() as playwright:
+            browser = playwright.chromium.launch(executable_path=binary, headless=True)
+            try:
+                page = browser.new_page()
+                attempted = []
+                page.route("https://remote.example/**", lambda route: (
+                    attempted.append(route.request.url), route.abort()
+                ))
+                response = page.goto(origin + "/" + ids["catalog"] + ".html")
+                assert "script-src 'unsafe-inline'" in response.headers["content-security-policy"]
+                assert page.locator("#products h2").inner_text() == "Desk Lamp"
+                assert page.locator("#products .price").inner_text() == "£29.50"
+                page.wait_for_function("document.documentElement.dataset.remoteBlocked === 'true'")
+                assert page.evaluate("document.documentElement.dataset.evalBlocked") == "true"
+                assert page.evaluate("window.evalAllowed") is None and attempted == []
+                response = page.goto(origin + "/" + ids["article"] + ".html")
+                assert "script-src" not in response.headers["content-security-policy"]
+                assert page.locator("#org").inner_text() == "Harbor Lab"
+                assert page.evaluate("window.marker") is None
+            finally:
+                browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("policy", ["valid", "missing", "static", "unrestricted"])
+def test_executable_remote_input_requires_its_served_execution_policy(
+    tmp_path, monkeypatch, policy
+):
+    from types import SimpleNamespace
+
+    from harness.web_extract import snapshots
+
+    source, _ = executable_catalog(tmp_path)
+    home = tmp_path / "home"
+    queries.prepare(home, source)
+    cid = next(iter(pipeline.read_json(home / "dataset/dataset/ground-truth.json")))
+    headers = {} if policy == "missing" else {"content-security-policy": {
+        "valid": snapshots.content_security_policy("javascript"),
+        "static": snapshots.content_security_policy(),
+        "unrestricted": "default-src *; script-src 'unsafe-inline' 'unsafe-eval' *",
+    }[policy]}
+    monkeypatch.setattr(pipeline, "request", lambda url, **kw: SimpleNamespace(
+        status=200, url=url, headers=headers,
+        body=(home / "dataset/html" / (cid + ".html")).read_bytes(),
+    ))
+    if policy == "valid":
+        receipt = pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
+        assert receipt["snapshot_execution"] == "javascript"
+    else:
+        with pytest.raises(ValueError, match="execution policy"):
+            pipeline.qualify_fixture(home, "https://frozen.example/version", cid)
 
 
 @pytest.mark.parametrize("unit", ["query", "page"])
