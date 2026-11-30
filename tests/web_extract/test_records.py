@@ -1588,7 +1588,7 @@ def test_current_redirect_or_base_cannot_rebase_frozen_url_answers(current_base)
 @pytest.mark.parametrize("policy", [True, False])
 @pytest.mark.parametrize("challenge", [True, False])
 @pytest.mark.parametrize("positive_reference", [True, False])
-@pytest.mark.parametrize("gate_kind", ["cloudflare", "anubis"])
+@pytest.mark.parametrize("gate_kind", ["cloudflare", "anubis", "request-block", "slider"])
 def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
     tmp_path, monkeypatch, policy, challenge, positive_reference, gate_kind
 ):
@@ -1623,6 +1623,29 @@ def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
             if challenge else
             '<title>Profile</title><h1>Grace</h1><p>Anubis configuration explained: '
             '&lt;script id="anubis_version"&gt; is example code.</p>'
+        ).encode('utf-8')
+    elif gate_kind == 'request-block':
+        body = (
+            '<body><div class="title">405：异常访问</div>'
+            '<p>您的访问被阻止了。</p><span id="requestId">synthetic-request</span>'
+            '<form><input type="hidden" name="reqid" value="synthetic-request"></form>'
+            '<script>window.EO_REQ_ID="synthetic-request";</script></body>'
+            if challenge else
+            '<article><h1>Grace</h1><p>405：异常访问 means 您的访问被阻止了。'
+            'An example diagnostic uses &lt;script&gt;window.EO_REQ_ID="example";'
+            '&lt;/script&gt;.</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'slider':
+        body = (
+            '<body><div id="capture-container"><h1 id="tips_title">访问验证</h1>'
+            '<p id="tips_message">请按住滑块，拖动到最右边</p>'
+            '<div id="captcha-element"><div id="aliyunCaptcha-sliding-wrapper">'
+            '</div></div></div></body>'
+            if challenge else
+            '<article><h1>Grace</h1><p>访问验证: slider configuration explained. '
+            '&lt;div id="captcha-element"&gt; is example code.</p>'
+            '<form><div id="captcha-element"><div id="aliyunCaptcha-sliding-wrapper">'
+            '</div></div><input name="comment"></form></article>'
         ).encode('utf-8')
     monkeypatch.setattr(
         "harness.http_client.request",

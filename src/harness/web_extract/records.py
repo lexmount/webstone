@@ -551,7 +551,10 @@ def access_interstitial(raw):
     from lxml.etree import ParserError
 
     try:
-        tree = html.fromstring(raw)
+        tree = html.fromstring(
+            raw, parser=html.HTMLParser(encoding=source_encoding(raw))
+            if isinstance(raw, bytes) else None,
+        )
     except (ParserError, ValueError):
         return False
     title = " ".join(tree.xpath("//title/text()")).strip().lower()
@@ -571,7 +574,17 @@ def access_interstitial(raw):
     anubis = tree.xpath("//script[@id='anubis_version']") and tree.xpath(
         "//script[contains(@src, '/anubis/static/js/')]"
     )
-    return bool((challenge_title and markers) or login or anubis)
+    slider = tree.xpath(
+        "//*[@id='capture-container'][.//*[@id='tips_title'] and .//*[@id='tips_message']]"
+        "//*[@id='captcha-element']//*[starts-with(@id, 'aliyunCaptcha-')]"
+    )
+    request_block = (
+        tree.xpath("//script[not(@src) and contains(., 'window.EO_REQ_ID')]")
+        and tree.xpath("//form//input[@type='hidden' and @name='reqid']")
+        and tree.xpath("//*[@id='requestId']")
+        and "您的访问被阻止了" in source_text(tree)
+    )
+    return bool((challenge_title and markers) or login or anubis or slider or request_block)
 
 
 def reference_support(reference, raw, *, source_url=None, encoding=None, document_base=None):
