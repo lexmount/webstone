@@ -30,7 +30,8 @@ async function summarizeFile(file, observe = () => {}) {
     return {bytes, sha256:hash.digest('hex'), prefix};
 }
 
-async function sanitizeFile(source, target, values) {
+async function sanitizeFile(source, target, values, observe) {
+    observe();
     const secrets = values.map(value => Buffer.from(value)).sort((a,b) => b.length-a.length);
     const overlap = Math.max(1, ...secrets.map(value => value.length))-1;
     const descriptor = await fs.promises.open(target, 'wx', 0o600);
@@ -55,12 +56,18 @@ async function sanitizeFile(source, target, values) {
             }
         }
         carry = data.subarray(cursor);
+        observe();
         if (output.length) await descriptor.writeFile(Buffer.concat(output));
     };
     try {
-        for await (const chunk of fileChunks(source)) await consume(chunk, false);
+        for await (const chunk of fileChunks(source)) {
+            observe();
+            await consume(chunk, false);
+        }
         await consume(Buffer.alloc(0), true);
+        observe();
         await descriptor.sync();
+        observe();
     } finally { await descriptor.close(); }
 }
 
@@ -88,6 +95,10 @@ if (boundDispatch && (typeof folder !== 'string' || !path.isAbsolute(folder))) {
     throw new Error('Invalid capture run path');
 }
 const contract = readContract(folder);
+if (!['single', 'same-page', 'lexmount-cli', 'lexmount-api', 'moli-cli', 'lexmount-dispatch'].includes(contract.mode)
+    || (standalone && !['lexmount-cli', 'lexmount-api', 'moli-cli'].includes(contract.mode))) {
+    throw new Error('Unsupported capture mode or invocation');
+}
 if (boundDispatch && contract.mode !== 'lexmount-dispatch') {
     throw new Error('Invalid Lexmount dispatch run');
 }
@@ -271,10 +282,15 @@ async function extractWithCli(id, active = contract, work = folder) {
         // recover it from the private event journal independently of this PID.
         if (!event('ownership_assigned', {owner})) throw new Error('Capture journal unavailable');
         const sanitize = async () => {
+            const observe = () => {
+                if (stopping || observeDeadline()) throw new Error('Diagnostic preservation interrupted');
+            };
+            observe();
             await syncFile(stderr);
-            await sanitizeFile(rawStderr, contract.stderr, isMoli ? [] : [LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID]);
+            await sanitizeFile(rawStderr, contract.stderr, isMoli ? [] : [LEXMOUNT_API_KEY, LEXMOUNT_PROJECT_ID], observe);
             // Only confirmed cleanup can reach here. Keep the private 0600
             // spool for recovery if cleanup or sanitized persistence fails.
+            observe();
             fs.unlinkSync(rawStderr);
         };
         activeOwners.set(owner, {runtime, event, sanitize, finished, cancel:() => cancelWait?.()});

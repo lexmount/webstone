@@ -246,8 +246,9 @@ setTimeout(()=>{process.stdout.write('# retained body\\n[link](https://example.t
         assert '[link](https://example.test/)' in answer.read_text(encoding="utf-8")
         assert 'retained body' not in result.stdout.decode()
     else:
-        status = json.loads((work/'status.json').read_text(encoding='utf-8'))
-        assert status['error'] == 'DeadlineExceeded' and status['code'] is None
+        assert not (work/'status.json').exists()
+        assert (work/'debug.log.raw').exists() and (work/'answer.md.partial').exists()
+        assert any(event['event'] == 'capture_deadline_exceeded' for event in events)
 
 
 @pytest.mark.parametrize('product', ['moli', 'lexmount'])
@@ -296,9 +297,9 @@ print(json.dumps({'complete':True}))
         result = subprocess.run(command, capture_output=True, check=True, timeout=5)
         assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
         assert (tmp_path/'exit-code').read_text(encoding='utf-8') == '0'
-        status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
-        assert status['code'] is None and status['error'] == 'DeadlineExceeded'
-        assert status['cleanup_complete'] and answer.read_text(encoding='utf-8') == 'retained body'
+        assert not (tmp_path/'status.json').exists() and not answer.exists()
+        assert (tmp_path/'answer.md.partial').read_text(encoding='utf-8') == 'retained body'
+        assert (tmp_path/'debug.log.raw').exists()
     finally:
         import psutil
         if (tmp_path/'pid').exists():
@@ -356,13 +357,13 @@ global.setTimeout=(callback,delay,...args)=>timer(callback,delay+5000,...args);
     result = subprocess.run(command, capture_output=True, check=True, timeout=5)
     assert json.loads(result.stdout)['status'] == 'failed' and not result.stderr
     assert (tmp_path/'invoked').exists() is (phase != 'setup')
-    if phase != 'setup':
+    if phase == 'finalize':
         status = json.loads((tmp_path/'status.json').read_text(encoding='utf-8'))
         assert status['deadline_exceeded']
-        if phase == 'close':
-            assert status['code'] is None and status['error'] == 'DeadlineExceeded'
-        else:
-            assert status['code'] == 0 and (tmp_path/'answer.md').read_bytes() == b'retained body'
+        assert status['code'] == 0 and (tmp_path/'answer.md').read_bytes() == b'retained body'
+    elif phase in ('close', 'sanitize'):
+        assert not (tmp_path/'status.json').exists()
+        assert (tmp_path/'debug.log.raw').exists() and (tmp_path/'answer.md.partial').exists()
     else:
         events = [json.loads(line) for line in (tmp_path/'events.jsonl').read_text(encoding='utf-8').splitlines()]
         assert any(row['event'] == 'tool_error' and row.get('code') == 'DeadlineExceeded' for row in events)
@@ -809,7 +810,7 @@ def test_signal_is_serviced_while_a_cli_artifact_read_is_pending(tmp_path, phase
     if not node:
         pytest.skip('Node.js is required')
     binary = tmp_path/'synthetic-product'
-    binary.write_text(f'#!{node}\nprocess.stdout.write("body");process.stderr.write("diagnostic");\n', encoding='utf-8')
+    binary.write_text(f'#!{node}\nprocess.stdout.write("body");process.stderr.write("diagnostic".repeat(20000));\n', encoding='utf-8')
     binary.chmod(0o700)
     target = tmp_path/('answer.md.partial' if phase == 'stdout' else 'debug.log.raw')
     preload = tmp_path/'slow-read-control.cjs'
@@ -834,6 +835,7 @@ fs.promises.open=async(file,...args)=>{
  if(String(file)===target){
   const read=handle.read.bind(handle);
   handle.read=async(...values)=>{
+   fs.appendFileSync(__dirname+'/read-count','read\n');
    if(!held){held=true;started();await new Promise(resolve=>setTimeout(resolve,delay));finished();}
    return read(...values);
   };
@@ -862,6 +864,9 @@ fs.promises.open=async(file,...args)=>{
         assert not (tmp_path/'read-finished').exists(), 'Artifact scanning blocked the signal handler'
         stdout, stderr = transport.communicate(timeout=9)
         assert json.loads(stdout)['status'] == 'failed' and not stderr and not answer.exists()
+        assert (tmp_path/'read-count').read_text(encoding='utf-8') == 'read\n'
+        if phase != 'stdout':
+            assert (tmp_path/'debug.log.raw').stat().st_size > 128*1024
         terminal = [json.loads(line) for line in events.read_text(encoding='utf-8').splitlines()]
         assert terminal[-1]['event'] == 'receipt_sent' and terminal[-1]['status'] == 'failed'
     finally:
@@ -1594,6 +1599,30 @@ def test_visible_child_commentary_is_not_a_clean_receipt():
     projected=_trace_terminal(events)
     assert projected['assistant_messages']
     assert 'unexpected_final_message' in receipt_protocol_issues(projected,'script')
+
+
+@pytest.mark.parametrize('mode,arguments', [
+    ('unknown', []), ('lexmount-api-receipt', []), ('moli-cli', []),
+    ('single', ['ENV', '--invoke-url', 'https://example.test/']),
+    ('lexmount-dispatch', ['ENV', '--invoke-url', 'https://example.test/']),
+    ('lexmount-api', ['--moli-url', 'https://example.test/']),
+])
+def test_capture_rejects_unsupported_modes_without_acquisition(tmp_path, mode, arguments):
+    node = shutil.which('node')
+    if not node:
+        pytest.skip('Node.js is required')
+    (tmp_path/'contract.json').write_text(json.dumps(dict(mode=mode,
+        deadline=int((time.time()+10)*1000))), encoding='utf-8')
+    preload = tmp_path/'no-acquisition.cjs'
+    preload.write_text(r'''
+const fs=require('node:fs');
+const reject=()=>{fs.writeFileSync(__dirname+'/invoked','unexpected');throw Error('Unexpected acquisition');};
+global.fetch=reject;require('node:child_process').spawn=reject;
+''', encoding='utf-8')
+    result = subprocess.run([node,'--require',str(preload),str(BRIDGE),str(tmp_path),*arguments],
+        capture_output=True,text=True,timeout=5)
+    assert result.returncode != 0 and not result.stdout and not (tmp_path/'invoked').exists()
+    assert 'capture mode' in result.stderr or 'Local Moli requires' in result.stderr
 
 
 @pytest.mark.parametrize('receipt_at', [0, 1])
