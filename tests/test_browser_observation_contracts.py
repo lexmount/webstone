@@ -217,6 +217,9 @@ def rendered_page():
             <script>setTimeout(()=>{for(let i=0;i<10;i++){
             const p=document.createElement('p');p.className='quote';p.textContent='Card '+i;
             document.querySelector('main').append(p)}},100)</script></body></html>"""
+            if self.path == '/oversized':
+                body = (b'<html><body><main>Visible</main><!--'
+                        + b'x' * (8 * 1024 * 1024) + b'--></body></html>')
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -253,6 +256,7 @@ def test_live_multielement_completion_preserves_declared_content_scope(
     assert row["completion"]["satisfied"] is True
     assert row["observed_records"] == 10
     assert ("outer_html" in row) == retain_html
+    assert 'initial_document' not in row
     if retain_html:
         assert '<main>' in row["outer_html"] and 'Card 9' in row["outer_html"]
     assert all(f"Card {i}" in row["content_text"] for i in range(10))
@@ -783,3 +787,14 @@ def test_initial_document_is_the_navigation_response_before_javascript(rendered_
     assert initial['rendered_sha256'] == hashlib.sha256(row['outer_html'].encode()).hexdigest()
     assert b'setTimeout' in raw and b'Card 9' not in raw
     assert 'Card 9' in row['content_text'] and 'Card 9' in row['outer_html']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_initial_response_limit_applies_even_when_the_selected_dom_is_small(rendered_page):
+    case = case_with(dict(selector='main', content_selector='main',
+                          retain_initial_document=True))
+    case['url'] = rendered_page + 'oversized'
+    with pytest.raises(ValueError, match='eight MiB'):
+        capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
