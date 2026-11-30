@@ -539,7 +539,12 @@ class PlaywrightReplayTool:
                 capture_id = request_headers.get(REQUEST_BODY_CAPTURE_HEADER)
                 data = request.post_data_buffer
                 content_type = None
-                if (capture_id is None and data is None
+                normalized_headers = {name.lower(): value for name, value in request_headers.items()}
+                explicitly_empty = (
+                    normalized_headers.get("content-length", "").strip() == "0"
+                    and "transfer-encoding" not in normalized_headers
+                )
+                if (capture_id is None and data is None and not explicitly_empty
                         and request.method not in {"GET", "HEAD", "OPTIONS"}
                         and self._request_bridge_native_fallback):
                     route.continue_()

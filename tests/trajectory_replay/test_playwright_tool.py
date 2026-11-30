@@ -1953,7 +1953,7 @@ def test_request_bridge_respects_native_body_capture_capability(
     tool.request_bridge_stats = {"requests": 0, "failures": 0}
     tool._request_bridge_native_fallback = native_fallback
     tool._install_request_bridge({"http://private.test"})
-    if body is None and request_method != "OPTIONS" and native_fallback:
+    if body is None and request_method != "OPTIONS" and native_fallback and not explicitly_empty:
         tool._context.handler(Route())
         assert events == [("continue",)]
     else:
