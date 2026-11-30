@@ -830,6 +830,16 @@ def _observe_live(cases, *, timeout):
         return read_json(output)
 
 
+def _navigation_statuses(observation):
+    documents = {"document": observation.get("initial_document")}
+    frame = observation.get("frame_source")
+    parent = frame.get("parent") if isinstance(frame, dict) else None
+    if isinstance(parent, dict):
+        documents["parent"] = parent.get("initial_document")
+    return {name: document["status"] for name, document in documents.items()
+            if isinstance(document, dict) and "status" in document}
+
+
 def qualify_live(home, case_ids, *, timeout=30):
     """Reuse live acquisition with the query adapter's scoped, typed source contract."""
     from harness.web_extract.pipeline import digest, read_json
@@ -877,6 +887,7 @@ def qualify_live(home, case_ids, *, timeout=30):
                 or not observed.get("completion", {}).get("satisfied")
                 or not observed.get("outer_html")
                 or records.access_interstitial(observed.get("outer_html", ""))
+                or any(status != 200 for status in _navigation_statuses(observed).values())
             ):
                 unavailable.add(pid)
 
@@ -963,6 +974,9 @@ def qualify_live(home, case_ids, *, timeout=30):
             key: value for key, value in observations[pid].items()
             if key not in {'outer_html', 'initial_document', 'frame_source', 'content_text'}
         }
+        statuses = _navigation_statuses(observations[pid])
+        if statuses:
+            detail["navigation_http_status"] = statuses
         raise records.LiveSourceAccessError(
             error.case_id,
             [*error.source_attempts, {'current_browser_observation': detail}],

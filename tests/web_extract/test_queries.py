@@ -2781,6 +2781,55 @@ def frame_navigation_catalog(tmp_path):
 
 
 @pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("status", [200, 429, 503])
+@pytest.mark.parametrize("target", ["document", "parent"])
+@pytest.mark.parametrize("fallback", ["none", "fresh", "expired"])
+def test_retained_http_errors_follow_source_access_policy_and_preserve_status(
+    tmp_path, monkeypatch, unit, status, target, fallback
+):
+    import copy
+    from datetime import UTC, datetime
+
+    from harness.web_extract import records
+
+    source, value, receipt = (
+        frame_navigation_catalog(tmp_path) if target == "parent" else navigation_catalog(tmp_path)
+    )
+    observed = datetime.now(UTC).isoformat() if fallback != "expired" else "2000-01-01T00:00:00Z"
+    value["pages"][0]["source"]["observed_at"] = receipt["checked_at"] = observed
+    if "frame_source" in receipt:
+        receipt["frame_source"]["parent"]["checked_at"] = observed
+    if fallback != "none":
+        value["live_reference_policy"] = {"maximum_observation_age_seconds": 3600}
+    pipeline.save_json(tmp_path / "navigation.json", receipt)
+    value["pages"][0]["source"]["navigation_capture"]["sha256"] = pipeline.digest(
+        (tmp_path / "navigation.json").read_bytes())
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    current = copy.deepcopy(receipt)
+    selected = current if target == "document" else current["frame_source"]["parent"]
+    selected["initial_document"]["status"] = status
+    monkeypatch.setattr(queries, "_observe_live", lambda *a, **kw: {"catalog": current})
+    monkeypatch.setattr("harness.http_client.request", lambda *a, **kw: pytest.fail(
+        "A paired HTTP error must not trigger an unrelated source request"))
+    if status == 200 or fallback == "fresh":
+        rows = queries.qualify_live(home, list(truth))
+        if status != 200:
+            assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
+            for row in rows:
+                retained = row["current_browser_observation"]
+                retained = retained if target == "document" else retained["frame_source"]["parent"]
+                assert retained["initial_document"]["status"] == status
+    else:
+        with pytest.raises(records.LiveSourceAccessError) as caught:
+            queries.qualify_live(home, list(truth))
+        detail = caught.value.source_attempts[-1]["current_browser_observation"]
+        assert detail["navigation_http_status"][target] == status
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
 @pytest.mark.parametrize("policy", ["frame", "locale", "both"])
 @pytest.mark.parametrize("fresh", [False, True])
 def test_navigation_fallback_preserves_frame_and_locale_source_policy(
