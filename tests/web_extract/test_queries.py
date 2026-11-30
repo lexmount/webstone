@@ -2519,3 +2519,33 @@ def test_registered_document_root_controls_use_source_qualification(tmp_path):
         else:
             with pytest.raises(ValueError, match='primary'):
                 queries.qualify_page(page, tmp_path)
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+def test_dynamic_body_fragment_roundtrip_keeps_schema_and_population_checks(tmp_path, unit):
+    from lxml import html
+
+    source, value, receipt = collection_navigation_catalog(tmp_path)
+    page = value['pages'][0]
+    tree = html.document_fromstring(receipt['outer_html'])
+    rendered = html.tostring(tree.xpath('//body')[0], encoding='utf-8')
+    (tmp_path / 'rendered.html').write_bytes(rendered)
+    page['source'].pop('navigation_capture')
+    page['source']['rendered_sha256'] = pipeline.digest(rendered)
+    page['regions'][0]['selector'] = '/html/body/section'
+    page['queries'][0]['evidence']['scope_checks'].append(
+        {'selector': './article', 'array_pointer': '/products'})
+    pipeline.save_json(source, value)
+    home = tmp_path / 'body'
+    queries.prepare(home, source, unit=unit)
+    truth = pipeline.read_json(home / 'dataset/dataset/ground-truth.json')
+    gold = {cid: case['values'] for cid, case in truth.items()}
+    assert queries.score(truth, gold)['query_accuracy']['rate'] == 1
+    incomplete = copy.deepcopy(value)
+    query = incomplete['pages'][0]['queries'][0]
+    query['answer']['products'] = []
+    query['evidence']['leaves'] = []
+    query['evidence']['record_regions'] = {}
+    pipeline.save_json(source, incomplete)
+    with pytest.raises(ValueError, match='array length'):
+        queries.prepare(tmp_path / 'incomplete', source, unit=unit)
