@@ -486,8 +486,8 @@ def _qualify_content(page, raw, rendered, encoding):
         ):
             raise ValueError("Source document view differs from its qualified extractor or hash")
         rendered, encoding = raw, "utf-8"
-    static = html.fromstring(raw, parser=html.HTMLParser(encoding=encoding))
-    tree = html.fromstring(
+    static = html.document_fromstring(raw, parser=html.HTMLParser(encoding=encoding))
+    tree = html.document_fromstring(
         rendered, parser=html.HTMLParser(encoding="utf-8" if rendered != raw else encoding)
     )
     regions = {region["id"]: region for region in page["regions"]}

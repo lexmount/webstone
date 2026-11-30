@@ -91801,6 +91801,20 @@
         },
         "expected": false
       }
+    ],
+    "document-root-source": [
+      {
+        "id": "body-fragment-browser-document-path",
+        "region_selector": "/html/body/main",
+        "expected": true,
+        "root_cause": "A retained body fragment must use the same document hierarchy as the browser."
+      },
+      {
+        "id": "fragment-generated-div-is-not-a-document-root",
+        "region_selector": "/html/div/main",
+        "expected": false,
+        "root_cause": "A parser-created fragment wrapper must not hide source facts behind a different path."
+      }
     ]
   }
 }

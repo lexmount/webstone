@@ -178,6 +178,10 @@ reference that omits a list item even when every included value has evidence.
 The pointer uses JSON Pointer escaping. Keep the text or attribute hash as well
 when source order and record content must remain unchanged.
 
+Source qualification parses raw HTML and retained body fragments as complete
+documents. A retained `<body>` therefore keeps browser paths such as
+`/html/body/main`; parser-generated fragment wrappers are not source regions.
+
 Native PDF, DOCX and plain-text documents use original live URLs. Declare
 `source.media_type` as `application/pdf`,
 `application/vnd.openxmlformats-officedocument.wordprocessingml.document` or

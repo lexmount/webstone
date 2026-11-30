@@ -2462,3 +2462,60 @@ def test_registered_complete_list_controls_use_the_public_query_scorer(unit):
             prediction = {query['id']: prediction}
         result = queries.score(truth, {'case': prediction})
         assert bool(result['query_accuracy']['accepted']) == control['expected'], control['id']
+
+
+def body_fragment_catalog(tmp_path, form):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value['pages'] = value['pages'][:1]
+    page = value['pages'][0]
+    body = ('<body><aside>Outside the article</aside><main id="story">'
+            '<h1>Harbor Research</h1><p id="org">Harbor Lab</p><p id="trials">40</p>'
+            '<section id="contact">No contact is supplied.</section></main></body>')
+    raw = '<html><head><title>Article</title></head>' + body + '</html>'
+    (tmp_path / 'article.html').write_text(raw, encoding='utf-8')
+    rendered = body if form == 'body' else raw
+    (tmp_path / 'body-rendered.html').write_text(rendered, encoding='utf-8')
+    page['source'].update(sha256=pipeline.digest(raw.encode()),
+                          rendered_input='body-rendered.html',
+                          rendered_sha256=pipeline.digest(rendered.encode()))
+    page['regions'][0]['selector'] = '/html/body/main'
+    pipeline.save_json(source, value)
+    return source, value
+
+
+@pytest.mark.parametrize('unit', ['query', 'page'])
+@pytest.mark.parametrize('form', ['document', 'body'])
+def test_rendered_body_fragment_has_the_same_document_paths_as_a_browser(tmp_path, unit, form):
+    source, _ = body_fragment_catalog(tmp_path, form)
+    queries.prepare(tmp_path / 'home', source, unit=unit)
+
+
+def test_fragment_only_path_cannot_hide_static_answer_data_from_javascript_check(tmp_path):
+    source, value = body_fragment_catalog(tmp_path, 'body')
+    page = value['pages'][0]
+    page['regions'][0]['selector'] = '/html/div/main'
+    page['required_characteristics'] = ['javascript', 'article_body']
+    page['regions'][0]['characteristics'] = ['javascript', 'article_body']
+    pipeline.save_json(source, value)
+    with pytest.raises(ValueError, match='primary|before JavaScript'):
+        queries.qualify_page(page, tmp_path)
+
+
+def test_registered_document_root_controls_use_source_qualification(tmp_path):
+    from pathlib import Path
+
+    registry = Path(__file__).resolve().parents[2] / (
+        'src/harness/benchmarks/scoring-regressions.json')
+    controls = json.loads(registry.read_text(encoding='utf-8'))['web_extract'][
+        'document-root-source']
+    assert {c['expected'] for c in controls} == {True, False}
+    _, value = body_fragment_catalog(tmp_path, 'body')
+    for control in controls:
+        page = copy.deepcopy(value['pages'][0])
+        page['regions'][0]['selector'] = control['region_selector']
+        if control['expected']:
+            queries.qualify_page(page, tmp_path)
+        else:
+            with pytest.raises(ValueError, match='primary'):
+                queries.qualify_page(page, tmp_path)

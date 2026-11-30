@@ -1000,3 +1000,47 @@ def test_browser_source_locale_controls_actual_date_rendering(rendered_page, loc
     assert row['completion']['satisfied']
     assert row['capture_policy']['locale'] == locale
     assert date in row['content_text']
+
+
+@pytest.mark.skipif(
+    not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required'
+)
+def test_retained_body_fragment_qualifies_with_actual_browser_document_paths(rendered_page, tmp_path):
+    import base64
+
+    from harness.web_extract import pipeline, queries
+
+    case = case_with({'selector': '.quote', 'minimum': 10, 'content_selector': 'body',
+                      'text_mode': 'dom', 'retain_html': True, 'retain_initial_document': True})
+    case['url'] = rendered_page
+    row = capture.capture(case, 10000, os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert row['completion']['satisfied'] and row['outer_html'].startswith('<body')
+    raw = base64.b64decode(row['initial_document']['body_base64'])
+    rendered = row['outer_html'].encode('utf-8')
+    (tmp_path / 'initial.html').write_bytes(raw)
+    (tmp_path / 'body.html').write_bytes(rendered)
+    page = {
+        'id': 'browser-body', 'url': rendered_page,
+        'required_characteristics': ['javascript'],
+        'source': {'input': 'initial.html', 'sha256': pipeline.digest(raw),
+                   'rendered_input': 'body.html', 'rendered_sha256': pipeline.digest(rendered),
+                   'encoding': 'utf-8', 'annotation_status': 'verified',
+                   'method': 'Independent local Chromium document capture',
+                   'observed_at': row['checked_at']},
+        'regions': [{'id': 'cards', 'selector': '/html/body/main', 'primary': True,
+                     'characteristics': ['javascript']}],
+        'queries': [{
+            'id': 'labels', 'query': 'Extract every generated card label in order.',
+            'schema': {'type': 'object', 'properties': {'labels': {
+                'type': 'array', 'items': {'type': 'string'}}},
+                'required': ['labels'], 'additionalProperties': False},
+            'answer': {'labels': [f'Card {i}' for i in range(10)]},
+            'selection': {'region_id': 'cards', 'rationale': 'The cards are the generated content.'},
+            'evidence': {'leaves': [
+                {'pointer': f'/labels/{i}', 'selector': f'./p[@class="quote"][{i+1}]',
+                 'raw_value': f'Card {i}'} for i in range(10)],
+                'scope_checks': [{'selector': './p[@class="quote"]', 'array_pointer': '/labels'}],
+                'negative_answers': [{'labels': []}]},
+        }],
+    }
+    queries.qualify_page(page, tmp_path)
