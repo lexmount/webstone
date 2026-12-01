@@ -53,6 +53,65 @@ _REMOTE_ENDPOINT = (
 )
 
 
+@pytest.mark.parametrize("failure", [
+    {"status": "candidate_setup_failure", "error": "service unavailable"},
+    {"status": "fail", "runtime_poisoned": True, "error": "watchdog expired"},
+])
+def test_hosted_outage_preserves_failure_and_stops_remaining_tasks(
+    monkeypatch, tmp_path, failure,
+):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    dispatched = []
+    recorded = []
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+
+    def execute(frozen, *_args):
+        task_id = frozen["task_id"]
+        dispatched.append(task_id)
+        return {"task_id": task_id, **(failure if task_id == 2 else {"status": "pass"})}
+
+    def backend():
+        return catalog_runner.HostedBrowserBackend(
+            output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+            headers={}, runtime_metadata=_REMOTE_RUNTIME,
+            bound_row=lambda frozen: frozen, execute_task=execute,
+        )
+
+    tasks = [{"task_id": n} for n in [1, 2, 3, 4]]
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        replay_attempts(tasks, ("kitesurf",), backend().run, max_retries=0,
+                        record=recorded.append)
+    assert dispatched == [1, 2]
+    assert [row["task_id"] for row in recorded] == [1, 2]
+    assert recorded[-1]["status"] == failure["status"]
+
+    replay_attempts(tasks[2:], ("kitesurf",), backend().run, max_retries=0,
+                    record=recorded.append)
+    assert dispatched == [1, 2, 3, 4]
+    assert [row["task_id"] for row in recorded] == [1, 2, 3, 4]
+
+
+def test_hosted_ordinary_browser_failure_does_not_stop_collection(monkeypatch, tmp_path):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+    recorded = []
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+        headers={}, runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda frozen, *_args: {
+            "task_id": frozen["task_id"], "status": "fail", "runtime_poisoned": False,
+            "error": "button did not navigate",
+        },
+    )
+    replay_attempts([{"task_id": 1}, {"task_id": 2}], ("kitesurf",), backend.run,
+                    max_retries=0, record=recorded.append)
+    assert [row["task_id"] for row in recorded] == [1, 2]
+
+
 def test_environment_profile_reads_named_routing_only_for_engines_that_use_it(tmp_path) -> None:
     profile = tmp_path / "environment.json"
     env_file = tmp_path / "local.env"
