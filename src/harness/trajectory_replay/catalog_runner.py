@@ -61,7 +61,6 @@ from harness.trajectory_replay.runtime_deadline import (
     RuntimeDeadlineExceeded,
     check_deadline,
     deadline_path,
-    publish_deadline,
 )
 from harness.trajectory_replay.webarena_corrections import load_corrections
 from harness.trajectory_replay.webarena_runtime_source import verify_webarena_runtime_source
@@ -342,7 +341,7 @@ def _run_with_setup_recovery(
             stop_browser(current)
 
         started = time.monotonic()
-        publish_deadline(task_dir, "browser_session_setup", task_timeout_ms)
+        deadline_path(task_dir).unlink(missing_ok=True)
         watch_done = threading.Event()
 
         def watch() -> None:
@@ -519,7 +518,7 @@ def _run_remote_with_setup_recovery(
     def run_once() -> dict:
         started = time.monotonic()
         try:
-            publish_deadline(task_dir, "browser_session_setup", task_timeout_ms)
+            deadline_path(task_dir).unlink(missing_ok=True)
             return _run_forked_with_watchdog(
                 run_task, timeout_ms=task_timeout_ms, task_dir=task_dir,
             )
