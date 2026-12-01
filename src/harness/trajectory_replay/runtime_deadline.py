@@ -29,7 +29,11 @@ def check_deadline(task_dir: Path, started: float, task_timeout_ms: int) -> None
     now = time.monotonic()
     overall = {"phase": "task_timeout", "timeout_ms": task_timeout_ms, "started": started}
     path = deadline_path(task_dir)
-    state = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else overall
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        # A completed action clears this marker while the supervisor is reading.
+        state = overall
     if state["started"] + state["timeout_ms"] / 1000 > started + task_timeout_ms / 1000:
         state = overall
     if now >= state["started"] + state["timeout_ms"] / 1000:

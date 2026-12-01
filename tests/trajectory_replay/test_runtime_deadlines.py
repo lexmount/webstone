@@ -156,3 +156,32 @@ def test_session_and_cleanup_can_use_remaining_task_budget(tmp_path):
         remote_endpoint="http://browser.invalid", remote_headers={}, run_task=callback,
     )
     assert outcome["status"] == "pass"
+
+
+@pytest.mark.parametrize("whole_expired", [False, True])
+def test_finished_action_can_remove_deadline_while_supervisor_reads(
+    tmp_path, monkeypatch, whole_expired,
+):
+    from pathlib import Path
+
+    from harness.trajectory_replay.runtime_deadline import (
+        RuntimeDeadlineExceeded,
+        check_deadline,
+    )
+
+    task_dir = tmp_path / "task-1"
+    publish_deadline(task_dir, "action 1 (evaluate)", 1000)
+    path = deadline_path(task_dir)
+    original = Path.read_text
+
+    def finish_action_before_read(self, *args, **kwargs):
+        if self == path:
+            self.unlink()
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", finish_action_before_read)
+    if whole_expired:
+        with pytest.raises(RuntimeDeadlineExceeded, match="task_timeout"):
+            check_deadline(task_dir, time.monotonic() - 3, 2000)
+    else:
+        check_deadline(task_dir, time.monotonic(), 2000)
