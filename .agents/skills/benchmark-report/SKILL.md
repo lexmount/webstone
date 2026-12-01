@@ -11,6 +11,8 @@ Reports are optional; `AGENTS.md` owns the build and publication authorization r
 
 Read the repository's `AGENTS.md` first. Project rules override this general skill. Before changing a benchmark, read [evaluation design](references/evaluation-design.md). Before reviewing scores or deciding whether to rerun, read [audit and revision](references/audit-and-revision.md). Before building or publishing a report, read [report and release](references/report-and-release.md) and [presentation quality](references/presentation-quality.md).
 
+For benchmark development, source acquisition and annotation, use the [Webstone authoring workflow](../webstone/SKILL.md#develop-and-annotate-benchmarks). It covers interactive browser fallback and the distinct annotation targets for each track.
+
 Before expensive collection, follow the shared [execution contract](../../../docs/benchmark-execution.md).
 Plan dependent stages and shared resources, measure a bounded readiness/throughput
 sample, and freeze concurrency, pacing, call budgets and timing scope. Reuse the
