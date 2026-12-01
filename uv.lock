@@ -4728,6 +4728,7 @@ tree = [
     { name = "rapidfuzz" },
 ]
 web-extract-eval = [
+    { name = "cssselect" },
     { name = "huggingface-hub" },
     { name = "jsonschema" },
     { name = "lxml" },
@@ -4751,6 +4752,7 @@ requires-dist = [
     { name = "beautifulsoup4", marker = "extra == 'reference-audit'", specifier = "==4.14.2" },
     { name = "beautifulsoup4", marker = "extra == 'webmainbench-eval'", specifier = "==4.14.2" },
     { name = "crawl4ai", marker = "extra == 'oss-eval'", specifier = "==0.9.3" },
+    { name = "cssselect", marker = "extra == 'web-extract-eval'", specifier = ">=1.2,<2" },
     { name = "docker", marker = "extra == 'browser-use-eval'", specifier = ">=7,<8" },
     { name = "docker", marker = "extra == 'headless-eval'", specifier = ">=7,<8" },
     { name = "esprima", specifier = "==4.0.1" },
