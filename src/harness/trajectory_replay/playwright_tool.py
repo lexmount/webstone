@@ -1315,7 +1315,7 @@ class PlaywrightReplayTool:
         if action == "snapshot":
             try:
                 selector = str(arguments.get("selector") or "body")
-                timeout = int(arguments.get("timeout_ms", 30_000))
+                timeout = int(arguments.get("timeout_ms", 45_000))
                 if timeout < 1:
                     raise ValueError("snapshot timeout_ms must be positive")
                 value = self._snapshot(selector, timeout)

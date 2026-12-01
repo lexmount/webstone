@@ -185,3 +185,73 @@ def test_finished_action_can_remove_deadline_while_supervisor_reads(
             check_deadline(task_dir, time.monotonic() - 3, 2000)
     else:
         check_deadline(task_dir, time.monotonic(), 2000)
+
+
+def test_worker_crash_is_recorded_and_next_task_recovers_without_replay(tmp_path):
+    import os
+
+    from harness.trajectory_replay.catalog_runner import HostedBrowserBackend
+
+    calls = tmp_path / "calls"
+
+    def execute(frozen, *_args):
+        task_id = frozen["task_id"]
+        with calls.open("a") as out:
+            out.write(str(task_id) + "\n")
+        if task_id == 1:
+            task_dir = tmp_path / "task-1"
+            task_dir.mkdir()
+            (task_dir / ".trace.partial.json").write_text(json.dumps([{
+                "index": 1, "action": "evaluate", "status": "running", "output": "",
+            }]))
+            os._exit(9)
+        return {"task_id": task_id, "status": "pass"}
+
+    recovered = []
+    backend = HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=2000, endpoint="http://browser.invalid",
+        headers={}, runtime_metadata={},
+        bound_row=lambda row: {**row, "actions": []}, execute_task=execute,
+        recover_runtime=lambda: recovered.append(True),
+    )
+    first = backend.run("kitesurf", {"task_id": 1}, 1)
+    second = backend.run("kitesurf", {"task_id": 2}, 1)
+    assert first["status"] == "fail" and first["infrastructure_error"] is True
+    assert first["failure_stage"] == "runner_execution"
+    assert second["status"] == "pass"
+    assert calls.read_text().splitlines() == ["1", "2"]
+    assert recovered == [True]
+
+
+def test_committed_pass_survives_worker_exit_before_ipc_delivery(tmp_path):
+    import hashlib
+    import os
+
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        hashes = {}
+        for kind, name in {"trace": "trace.json", "network_har": "network.har",
+                           "actual_response": "actual_response.json",
+                           "evaluation": "evaluation.json"}.items():
+            content = b'{"status":"PASS","score":1}\n'
+            (task_dir / name).write_bytes(content)
+            hashes[kind] = hashlib.sha256(content).hexdigest()
+        result = {"task_id": 1, "status": "pass", "score": 1, "duration_ms": 7,
+                  "evidence_sha256": hashes}
+        (task_dir / "result.json").write_text(json.dumps(result))
+        os._exit(9)
+
+    result = run_hosted(task_dir, callback, [])
+    assert result == json.loads((task_dir / "result.json").read_text())
+    assert result["status"] == "pass" and result["duration_ms"] == 7
+
+
+def test_default_action_budget_is_45_seconds_and_explicit_budget_is_preserved():
+    records = []
+    execute_steps(SimpleNamespace(evaluate=lambda script: "ok"), [
+        {"action": "evaluate", "script": "() => 1"},
+        {"action": "evaluate", "script": "() => 1", "timeout_ms": 60000},
+    ], trace=records)
+    assert [row["timeout_ms"] for row in records] == [45000, 60000]
