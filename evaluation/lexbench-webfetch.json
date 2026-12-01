@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "e4e036818c48a813f9a40f6e8f350c55e8132c59",
+  "revision": "69d237b7e412334ee0bf887fc788fb9faa1a3eb2",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -94,6 +94,23 @@
       },
       "historical_directory": "evaluation/content-scopes-530",
       "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/content-scopes-530"
+    },
+    {
+      "id": "source-corrected-530",
+      "dataset_id": "webfetch-source-corrected-530",
+      "case_count": 530,
+      "directory": "evaluation/source-corrected-530",
+      "kind": "source_corrected_cohort",
+      "predecessor_suite": "content-scopes-530",
+      "predecessor_revision": "e4e036818c48a813f9a40f6e8f350c55e8132c59",
+      "files": {
+        "annotation-provenance.json": "7b3e018249454852e22590443500c593841c14c8eed575f347df1049680f8c40",
+        "dataset-catalog.json": "c704ebc06d1a9b5b5e8769bcca9bf91998749c3af2c0058b11e3d4baa7f0f34a",
+        "tasks.json": "88393c014fcfef5de983affaaf08ebad7938030210bea9a8907c3144b403f496",
+        "source-inputs.json": "bb490c5a5ff1ca4d31cbcbcce355878ba97bb926712fe4e917fdd46bd770fd2f"
+      },
+      "historical_directory": "evaluation/source-corrected-530",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/source-corrected-530"
     }
   ],
   "definition_files": {
@@ -122,5 +139,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "a71b0b0fea2f935fa4217c8a2eb066707687c0f9"
+  "source_revision": "65a3f2a2252ad79614aa3536a2eba4510b63dff6"
 }

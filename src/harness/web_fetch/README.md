@@ -26,16 +26,18 @@ Profiles inherit the original blocked-page and navigation constraints. They requ
 an existing full-page ordered-tree acceptance contract require separate tree
 annotations and are rejected by this scope selector.
 
-Select `content-scopes-530` when exporting the paired annotations:
+For new runs, use the locked `source-corrected-530` suite and its approved
+external inputs:
 
 ```bash
-uv run --frozen lexbench-webfetch export --suite content-scopes-530 --source <approved-input-directory> --output <new-directory>
+uv run --frozen lexbench-webfetch export --suite source-corrected-530 --source <approved-input-directory> --output <new-directory>
 uv run --frozen webstone validate --dataset <new-directory>/dataset.json --content-scope main
 ```
 
-When the approved private export is unavailable, a saved source dataset can
-restore the annotation inputs only if every task matches the annotations' source
-hash. `lexbench-webfetch restore-annotations --suite content-scopes-530 --source
+Use `--suite content-scopes-530` with the matching approved inputs to reproduce
+the earlier paired annotations. If that private export is unavailable, a saved
+source dataset can restore those annotations only when every task matches the
+source hash. `lexbench-webfetch restore-annotations --suite content-scopes-530 --source
 <source-dataset.json> --output <new-directory>` restores omitted reference text
 by SHA-256, checks the complete public acceptance projection, and retains an
 `input-provenance.json` receipt. These are explicitly derived inputs; the command
