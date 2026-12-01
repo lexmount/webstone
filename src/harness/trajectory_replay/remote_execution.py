@@ -57,6 +57,7 @@ from harness.trajectory_replay.remote_runtime import (
     validate_remote_reset_receipt,
 )
 from harness.trajectory_replay.retrieval_acceptance import validate_contract
+from harness.trajectory_replay.runtime_deadline import PHASE_TIMEOUT_MS, publish_deadline
 from harness.trajectory_replay.webarena_corrections import (
     apply_correction,
     check_replay_assertions,
@@ -122,6 +123,7 @@ def finalize_timed_out_task(
     runtime_metadata: dict[str, str] | None = None,
     remote_endpoint: str | None = None,
     remote_headers: dict[str, str] | None = None,
+    timeout_state: dict | None = None,
 ) -> dict:
     """Commit a browser runtime failure after an external process watchdog fires."""
 
@@ -133,7 +135,20 @@ def finalize_timed_out_task(
         if records_path.is_file()
         else []
     )
-    if records and records[-1].get("status") == "running":
+    if timeout_state is not None and timeout_state["phase"] != "task_timeout":
+        phase = timeout_state["phase"]
+        message = (f"ExternalPhaseTimeout: {phase} exceeded its "
+                   f"{timeout_state['timeout_ms']} ms budget")
+        if records and records[-1].get("status") == "running" and phase.startswith("action "):
+            active = records[-1]
+            active.update(status="fail", error=message, duration_ms=round(
+                (time.monotonic() - timeout_state["started"]) * 1000, 3))
+        else:
+            records.append({"index": None, "action": phase, "arguments": {},
+                            "status": "fail", "duration_ms": round(
+                                (time.monotonic() - timeout_state["started"]) * 1000, 3),
+                            "output": "", "error": message})
+    elif records and records[-1].get("status") == "running":
         active = records[-1]
         active["status"] = "fail"
         active["duration_ms"] = duration_ms
@@ -183,7 +198,9 @@ def finalize_timed_out_task(
         ),
         "duration_ms": duration_ms,
         "error": message,
-        "failure_stage": "browser_tool_execution",
+        "failure_stage": (timeout_state["phase"] if timeout_state
+                          and not timeout_state["phase"].startswith("action ")
+                          else "browser_tool_execution"),
         "runtime_poisoned": True,
         **(
             {"runtime_metadata": runtime_metadata}
@@ -472,6 +489,9 @@ def run_replay_task(
         raise ValueError("task_timeout_ms must be positive")
     if navigation_wait_until is not None and backend != "playwright":
         raise ValueError("navigation wait policy requires the Playwright backend")
+    task_dir = output / f"task-{task_id}"
+    publish_deadline(task_dir, "browser_session_setup",
+                     PHASE_TIMEOUT_MS["browser_session_setup"])
     official = benchmark.get_task(task_id)
     correction = apply_correction(official, catalog) if task_id in catalog.records else None
     evaluators = EvaluatorRegistry(benchmark=benchmark)
@@ -556,6 +576,14 @@ def run_replay_task(
         failure_stage = "browser_tool_execution"
         if portable_task is not None:
             def persist_partial_trace(current_records: list[dict]) -> None:
+                active = current_records[-1]
+                publish_deadline(
+                    task_dir,
+                    f"action {active['index']} ({active['action']})"
+                    if active["status"] == "running" else "evidence_finalization",
+                    active["timeout_ms"] if active["status"] == "running"
+                    else PHASE_TIMEOUT_MS["evidence_finalization"],
+                )
                 temporary = partial_trace_path.with_suffix(".tmp")
                 temporary.write_text(
                     json.dumps(current_records, ensure_ascii=False, indent=2) + "\n",
@@ -607,6 +635,8 @@ def run_replay_task(
                         detail = ready_observation_error or ready_result
                         raise RuntimeError(f"readiness before step {index} failed: {detail}")
             call_started = time.perf_counter()
+            publish_deadline(task_dir, f"action {index} ({action['action']})",
+                             bounded_call(action)["timeout_ms"])
             diagnostics = {}
             result_status, result = _execute_replay_call(
                 tool, bounded_call(action), diagnostics=diagnostics
@@ -662,6 +692,7 @@ def run_replay_task(
             + [int(action.get("network_settle_ms", 0)) for action in row["actions"]]
         )
         failure_stage = "evidence_finalization"
+        publish_deadline(task_dir, failure_stage, PHASE_TIMEOUT_MS[failure_stage])
         _finalize_network_recorder(service, recorder, har_path, settle_ms=settle_ms)
         recorder_started = False
         hashes["network_har"] = file_sha256(har_path)
@@ -704,6 +735,7 @@ def run_replay_task(
             status = "unsupported"
         else:
             failure_stage = "official_evaluator_execution"
+            publish_deadline(task_dir, failure_stage, remaining_task_ms())
             evaluation = evaluators.evaluate(
                 catalog_task(task_id, "catalog_acceptance", correction=correction),
                 TaskEvidence(
@@ -719,6 +751,8 @@ def run_replay_task(
             status = evaluation.status
     except Exception:
         error = traceback.format_exc()
+        publish_deadline(task_dir, "failure_evidence_capture",
+                         PHASE_TIMEOUT_MS["failure_evidence_capture"])
         failure_capture_available = bool(
             service is not None and getattr(service, "failure_capture_available", True)
         )
@@ -737,6 +771,7 @@ def run_replay_task(
             except Exception:
                 pass
     finally:
+        publish_deadline(task_dir, "browser_cleanup", PHASE_TIMEOUT_MS["browser_cleanup"])
         try:
             tool.close()
         except Exception as exc:

@@ -236,6 +236,7 @@ def execute_steps(
             "save_as": call.get("save_as"),
             "status": "running",
             "duration_ms": None,
+            "timeout_ms": timeout,
             "output": "",
         }
         records.append(record)
