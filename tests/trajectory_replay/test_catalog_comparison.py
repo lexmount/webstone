@@ -468,6 +468,46 @@ def test_catalog_results_preserve_runner_failure_stage(tmp_path: Path) -> None:
     assert results["attempts"][0]["failure_stage"] == "official_evaluator_execution"
 
 
+def test_comparison_input_resume_finishes_only_missing_outputs_and_rejects_changes(
+    tmp_path, monkeypatch,
+):
+    config = tmp_path / "config.json"
+    inputs = {name: str(tmp_path / name) for name in (
+        "catalog_path", "suite_path", "site_map_path", "profile_path", "scope_path")}
+    for path in inputs.values():
+        Path(path).write_text("{}")
+    config.write_text(json.dumps({**inputs, "participants": []}))
+    monkeypatch.setattr(catalog_comparison, "build_catalog_comparison_dataset",
+                        lambda **_kwargs: {"trajectories": []})
+    monkeypatch.setattr(catalog_comparison, "build_catalog_comparison_results",
+                        lambda **_kwargs: {"attempts": [], "physical_executions": []})
+    dataset, results = tmp_path / "dataset.json", tmp_path / "results.json"
+    args = ["--config", str(config), "--dataset-output", str(dataset),
+            "--results-output", str(results)]
+    write = catalog_comparison.write_new_file
+
+    def interrupted_write(path, payload):
+        if path == results:
+            raise KeyboardInterrupt()
+        write(path, payload)
+
+    monkeypatch.setattr(catalog_comparison, "write_new_file", interrupted_write)
+    with pytest.raises(KeyboardInterrupt):
+        catalog_comparison.inputs_main(args)
+    saved = dataset.read_bytes()
+    with pytest.raises(FileExistsError):
+        catalog_comparison.inputs_main(args)
+    monkeypatch.setattr(catalog_comparison, "write_new_file", write)
+    catalog_comparison.inputs_main([*args, "--resume"])
+    assert dataset.read_bytes() == saved and results.is_file()
+    catalog_comparison.inputs_main([*args, "--resume"])
+    results.write_text("changed")
+    dataset.unlink()
+    with pytest.raises(ValueError, match="differs from the selected inputs"):
+        catalog_comparison.inputs_main([*args, "--resume"])
+    assert not dataset.exists() and results.read_text() == "changed"
+
+
 def test_comparison_rejected_results_leave_no_partial_dataset(tmp_path, monkeypatch):
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"catalog_path": "catalog", "suite_path": "suite",
