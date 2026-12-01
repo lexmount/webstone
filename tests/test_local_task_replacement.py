@@ -220,7 +220,7 @@ def test_current_replacement_validates_live_qualification_without_before_matrice
         scope['execution_contract']['sha256'] = hashlib.sha256(
             (tmp_path/'execution-contract.json').read_bytes()).hexdigest()
     elif defect == 'call':
-        records[-1]['elapsed_ms'] = 1
+        records[-1]['elapsed_ms'] += 1
     elif defect == 'missing_source_scope':
         scope['pre_captures'].pop()
     elif defect == 'unknown_kind':
