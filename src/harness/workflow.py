@@ -172,9 +172,18 @@ def _artifact(root: Path, relative: str) -> Path:
     path = root / relative
     if (not isinstance(relative, str) or Path(relative).is_absolute()
             or '..' in Path(relative).parts or path.resolve() != path
-            or not path.is_file()):
+            or not (path.is_file() or path.is_dir())):
         raise ValueError(f'Missing or unsafe workflow artifact: {relative}')
     return path
+
+
+def _artifact_sha256(root: Path, relative: str) -> str:
+    artifact = _artifact(root, relative)
+    if artifact.is_file():
+        return file_sha256(artifact)
+    from harness.reporting.visual import tree_sha256
+
+    return tree_sha256(artifact, framed_paths=True)
 
 
 def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
@@ -204,7 +213,8 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
         positive_seconds(stage.get('timeout_seconds'), 'stage timeout_seconds')
         for key in ('inputs', 'outputs'):
             if not isinstance(stage.get(key), list) or any(
-                not isinstance(path, str) or not path or Path(path).is_absolute()
+                not isinstance(path, str) or not path or Path(path) == Path('.')
+                or Path(path).is_absolute()
                 or '..' in Path(path).parts
                 for path in stage[key]
             ):
@@ -240,10 +250,10 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
 def _execute_stages(stages, plan, output, state, journal):
     for stage in stages:
         name = stage['id']
-        inputs = {path: file_sha256(_artifact(output, path)) for path in stage['inputs']}
+        inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
         previous = state['stages'].get(name, {})
         if previous.get('status') == 'complete':
-            outputs = {path: file_sha256(_artifact(output, path)) for path in stage['outputs']}
+            outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}
             if previous['inputs'] != inputs or previous['outputs'] != outputs:
                 raise ValueError(f'Completed stage artifacts changed: {name}')
             continue
@@ -263,7 +273,7 @@ def _execute_stages(stages, plan, output, state, journal):
             if code:
                 raise RuntimeError(f'Workflow stage {name} exited {code}')
             receipt.update(status='complete', outputs={
-                path: file_sha256(_artifact(output, path)) for path in stage['outputs']})
+                path: _artifact_sha256(output, path) for path in stage['outputs']})
         except BaseException as error:
             receipt.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
                            else 'failed', error_type=type(error).__name__)

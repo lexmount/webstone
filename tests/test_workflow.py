@@ -72,6 +72,31 @@ def test_zero_exit_without_declared_result_is_not_completion(tmp_path, monkeypat
     assert state['stages']['collect']['status'] == 'failed'
 
 
+def test_resume_verifies_report_assets_beyond_the_manifest(tmp_path, monkeypatch):
+    profile = plan(tmp_path, stages=[{
+        'id': 'report', 'command': 'report', 'args': [], 'inputs': [],
+        'outputs': ['site'], 'timeout_seconds': 10,
+    }])
+    invocations = []
+
+    def command(_argv, *, cwd, **_kwargs):
+        invocations.append('report')
+        (cwd / 'site/assets').mkdir(parents=True)
+        (cwd / 'site/index.html').write_text('<script src="assets/app.js"></script>')
+        (cwd / 'site/assets/app.js').write_text('const answer = 42;')
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    output = tmp_path / 'run'
+    workflow.execute(profile, output)
+    workflow.execute(profile, output)
+    assert invocations == ['report']
+    (output / 'site/assets/app.js').write_text('changed')
+    with pytest.raises(ValueError, match='artifacts changed'):
+        workflow.execute(profile, output)
+    assert invocations == ['report']
+
+
 def test_changed_plan_and_concurrent_owner_cannot_dispatch_again(tmp_path, monkeypatch):
     profile = plan(tmp_path)
     output = tmp_path / 'run'

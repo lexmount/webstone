@@ -30,7 +30,7 @@ This credential-free example collects the offline Web Fetch fixture and builds i
 }
 ```
 
-Commands must belong to the selected track's stage registry. `{run}` expands to the output directory. Input and output artifact names are relative to that directory. Declare the files that establish each stage's completion, including its status receipt when available. Set realistic stage deadlines for a full run.
+Commands must belong to the selected track's stage registry. `{run}` expands to the output directory. Input and output artifact names are relative to that directory. Declare immutable files or directories that establish each stage's completion, including its status receipt when available. Declare the complete report directory so resume verifies HTML and assets as well as its manifest. Publication owners retain their own mutable target profiles and transaction journals; do not list those as immutable outputs. Set realistic stage deadlines for a full run.
 
 The workflow locks its output, freezes the profile, bounds child processes and records stage status in `workflow-state.json`. Run the same command after an interruption: completed stages are skipped only after their declared hashes verify. The incomplete stage runs again through its existing owner, so select collection commands that support evidence-preserving resume. Changed inputs or completed artifacts cause a nonzero exit. Stage logs remain beside the state file. A service manager may restart the same command after a host reboot; no agent is required.
 
