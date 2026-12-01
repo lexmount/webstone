@@ -574,6 +574,8 @@ uv run --frozen python -m harness.trajectory_replay qualification apply --suite 
 ```
 ## Unattended catalog execution
 
+Use `catalog-comparison-inputs --resume` when a workflow builds comparison inputs. It verifies any retained dataset and result bytes against the selected evidence, then writes only missing files. Without this option, existing outputs remain an error. Changed retained bytes are rejected before another output is written.
+
 `webstone trajectory-replay catalog-run` accepts `--runtime-recovery /path/to/recovery.json` for a hosted CDP browser. Keep the profile outside Git:
 
 ```json
