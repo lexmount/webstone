@@ -1000,6 +1000,7 @@
     "dataset.source.recorded": "已记录的冻结轨迹",
     "dataset.tasks_detail": "点击任务可查看验收输入、完整轨迹和各方法的实测证据。",
     "review.trajectory.source_scope": "{tasks} 个任务；{sources}。",
-    "review.trajectory.source_binding": "每个任务保留原始来源标记与冻结动作序列。"
+    "review.trajectory.source_binding": "每个任务保留原始来源标记与冻结动作序列。",
+    "review.none": "本报告未进行结果审查。页面展示评分和已记录的错误，不提供审查后的原因判断。"
   }
 }

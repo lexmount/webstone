@@ -1,0 +1,224 @@
+"""Unattended execution, durable resume and recovery without an agent runtime."""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import pytest
+
+from harness import workflow
+
+
+def save(path, value):
+    path.write_text(json.dumps(value), encoding='utf-8')
+    return path
+
+
+def plan(tmp_path, *, stages=None):
+    return save(tmp_path / 'plan.json', {
+        'schema': 'webstone_workflow/1', 'track': 'webfetch',
+        'stages': stages or [
+            {'id': 'collect', 'command': 'run', 'args': [], 'inputs': [],
+             'outputs': ['calls.json'], 'timeout_seconds': 10},
+            {'id': 'report', 'command': 'report', 'args': [], 'inputs': ['calls.json'],
+             'outputs': ['report.json'], 'timeout_seconds': 10},
+        ],
+    })
+
+
+def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage(
+    tmp_path, monkeypatch,
+):
+    invoked = []
+
+    def command(argv, *, cwd, **_kwargs):
+        stage = argv[4]
+        invoked.append(stage)
+        if stage == 'run':
+            save(cwd / 'calls.json', {'calls': [1, 2]})
+        elif invoked.count('report') == 1:
+            return 1
+        else:
+            save(cwd / 'report.json', {'complete': True})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    profile = plan(tmp_path)
+    output = tmp_path / 'run'
+    with pytest.raises(RuntimeError, match='report exited 1'):
+        workflow.execute(profile, output)
+    assert json.loads((output / 'workflow-state.json').read_text())['status'] == 'failed'
+    assert workflow.execute(profile, output)['status'] == 'complete'
+    assert invoked == ['run', 'report', 'report']
+    workflow.execute(profile, output)
+    assert invoked == ['run', 'report', 'report']
+    save(output / 'calls.json', {'calls': [99]})
+    with pytest.raises(ValueError, match='artifacts changed'):
+        workflow.execute(profile, output)
+    assert json.loads((output / 'workflow-state.json').read_text())['status'] == 'failed'
+    assert invoked == ['run', 'report', 'report']
+
+
+def test_zero_exit_without_declared_result_is_not_completion(tmp_path, monkeypatch):
+    monkeypatch.setattr(workflow, 'run_command', lambda *_args, **_kwargs: 0)
+    output = tmp_path / 'run'
+    with pytest.raises(ValueError, match='artifact'):
+        workflow.execute(plan(tmp_path), output)
+    state = json.loads((output / 'workflow-state.json').read_text())
+    assert state['status'] == 'failed'
+    assert state['stages']['collect']['status'] == 'failed'
+
+
+def test_changed_plan_and_concurrent_owner_cannot_dispatch_again(tmp_path, monkeypatch):
+    profile = plan(tmp_path)
+    output = tmp_path / 'run'
+    output.mkdir()
+    monkeypatch.setattr(workflow, 'run_command', lambda *_a, **_k: pytest.fail('dispatched'))
+    with workflow.exclusive(output / '.workflow.lock'):
+        with pytest.raises(RuntimeError, match='Another process'):
+            workflow.execute(profile, output)
+    save(output / 'workflow-state.json', {'profile_sha256': '0' * 64, 'stages': {}})
+    with pytest.raises(ValueError, match='profile changed'):
+        workflow.execute(profile, output)
+
+
+def test_publication_is_rejected_before_any_calls_without_explicit_authorization(
+    tmp_path, monkeypatch,
+):
+    profile = plan(tmp_path, stages=[
+        {'id': 'share', 'command': 'publish', 'args': [], 'inputs': [],
+         'outputs': ['publication.json'], 'timeout_seconds': 10},
+    ])
+    monkeypatch.setattr(workflow, 'run_command', lambda *_a, **_k: pytest.fail('dispatched'))
+    with pytest.raises(ValueError, match='--publish'):
+        workflow.execute(profile, tmp_path / 'run')
+
+
+def test_runtime_recovery_budget_survives_a_new_process_and_profile_changes(
+    tmp_path, monkeypatch,
+):
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    marker = tmp_path / 'restarted'
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1',
+        'restart': [sys.executable, '-c',
+                    f'from pathlib import Path; Path({str(marker)!r}).touch()'],
+        'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': 5,
+        'readiness_interval_seconds': .01, 'max_recoveries': 1,
+    })
+    journal = tmp_path / 'recovery-state.json'
+    answers = iter([False, True])
+    control = workflow.RuntimeRecovery(profile, journal)
+    monkeypatch.setattr(control, '_ready', lambda remaining: next(answers))
+    control()
+    assert marker.is_file()
+    assert json.loads(journal.read_text())['status'] == 'ready'
+    with pytest.raises(RuntimeError, match='budget exhausted'):
+        workflow.RuntimeRecovery(profile, journal)()
+    changed = json.loads(profile.read_text())
+    changed['max_recoveries'] = 2
+    save(profile, changed)
+    with pytest.raises(ValueError, match='profile changed'):
+        workflow.RuntimeRecovery(profile, journal)()
+
+
+def test_runtime_restart_error_is_terminal_and_never_claims_readiness(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1',
+        'restart': [sys.executable, '-c', 'raise SystemExit(7)'],
+        'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': 3,
+        'max_recoveries': 1,
+    })
+    journal = tmp_path / 'state.json'
+    with pytest.raises(RuntimeError, match='exited 7'):
+        workflow.RuntimeRecovery(profile, journal)()
+    state = json.loads(journal.read_text())
+    assert state['status'] == 'failed' and state['recoveries'] == 1
+
+
+def test_command_hang_is_bounded_and_process_is_reaped(tmp_path):
+    with pytest.raises(subprocess.TimeoutExpired):
+        workflow.run_command([sys.executable, '-c', 'import time; time.sleep(30)'],
+                             timeout=.1, log=tmp_path / 'hang.log', cwd=tmp_path)
+
+
+def test_restart_waits_for_real_http_readiness_without_restarting_again(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    requests = []
+    marker = tmp_path / 'restart-count.txt'
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            requests.append(self.path)
+            self.send_response(503 if len(requests) < 3 else 200)
+            self.end_headers()
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1',
+        'restart': [sys.executable, '-c',
+                    'from pathlib import Path; import sys; '
+                    'p=Path(sys.argv[1]); p.write_text(p.read_text()+"restart\\n" '
+                    'if p.exists() else "restart\\n")', str(marker)],
+        'health_url': f'http://127.0.0.1:{server.server_port}/health',
+        'timeout_seconds': 5, 'readiness_interval_seconds': .01, 'max_recoveries': 1,
+    })
+    try:
+        probes = []
+
+        def verify(remaining):
+            assert 0 < remaining <= 5
+            probes.append('cdp')
+            return len(probes) == 2
+
+        workflow.RuntimeRecovery(profile, tmp_path / 'recovery-state.json')(verify=verify)
+        assert requests == ['/health'] * 4
+        assert probes == ['cdp', 'cdp']
+        assert marker.read_text() == 'restart\n'
+        assert json.loads((tmp_path / 'recovery-state.json').read_text())['status'] == 'ready'
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_real_public_workflow_collects_scores_reports_and_resumes_without_agents(tmp_path):
+    profile = plan(tmp_path, stages=[
+        {'id': 'collect', 'command': 'run',
+         'args': ['--delay', '0', '--no-report', '--max-failure-retries', '0',
+                  '--output', '{run}/calls'], 'inputs': [],
+         'outputs': ['calls/results.jsonl'], 'timeout_seconds': 60},
+        {'id': 'report', 'command': 'report', 'args': ['{run}/calls'],
+         'inputs': ['calls/results.jsonl'], 'outputs': ['calls/report/reliability.json'],
+         'timeout_seconds': 60},
+    ])
+    output = tmp_path / 'run'
+    argv = [sys.executable, '-m', 'harness.cli', 'workflow', '--profile', str(profile),
+            '--output', str(output)]
+    empty_bin = tmp_path / 'empty-bin'
+    empty_bin.mkdir()
+    environment = {**os.environ, 'PATH': str(empty_bin)}
+    result = subprocess.run(argv, cwd=tmp_path, env=environment,
+                            capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0, result.stdout + result.stderr
+    rows = [json.loads(line) for line in (output / 'calls/results.jsonl').read_text().splitlines()]
+    assert len(rows) == 2 and {row['ok'] for row in rows} == {True, False}
+    report = json.loads((output / 'calls/report/reliability.json').read_text())
+    assert report['complete'] and report['expected_calls'] == 2
+    before = (output / 'calls/results.jsonl').read_bytes()
+    resumed = subprocess.run(argv, cwd=tmp_path, env=environment,
+                             capture_output=True, text=True, timeout=30)
+    assert resumed.returncode == 0, resumed.stdout + resumed.stderr
+    assert (output / 'calls/results.jsonl').read_bytes() == before
+    state = json.loads((output / 'workflow-state.json').read_text())
+    assert state['status'] == 'complete'
+    assert {row['invocations'] for row in state['stages'].values()} == {1}

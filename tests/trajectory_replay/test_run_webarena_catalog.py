@@ -112,6 +112,95 @@ def test_hosted_ordinary_browser_failure_does_not_stop_collection(monkeypatch, t
     assert [row["task_id"] for row in recorded] == [1, 2]
 
 
+def test_hosted_runtime_recovery_continues_without_replaying_a_measured_failure(
+    monkeypatch, tmp_path,
+):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    dispatched, recovered, recorded = [], [], []
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+
+    def execute(frozen, *_args):
+        task_id = frozen["task_id"]
+        dispatched.append(task_id)
+        return {"task_id": task_id, "status": "fail" if task_id == 1 else "pass",
+                "runtime_poisoned": task_id == 1}
+
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+        headers={}, runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=execute, recover_runtime=lambda: recovered.append("recovered"),
+    )
+    replay_attempts([{"task_id": 1}, {"task_id": 2}], ("kitesurf",), backend.run,
+                    max_retries=0, record=recorded.append)
+    assert dispatched == [1, 2]
+    assert recovered == ["recovered"]
+    assert [row["status"] for row in recorded] == ["fail", "pass"]
+
+
+def test_hosted_setup_recovery_recovers_the_service_before_repeating_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog_runner, "_run_forked_with_watchdog",
+                        lambda callback, **_kwargs: callback())
+    events = []
+    def execute():
+        events.append("connect")
+        if len(events) == 1:
+            raise ConnectionError("service unavailable")
+        return {"task_id": 1, "status": "pass"}
+
+    result = _run_remote_with_setup_recovery(
+        task_id=1, task_dir=tmp_path / "task-1", row={"task_id": 1, "actions": []},
+        task_timeout_ms=1000, runtime_metadata=_REMOTE_RUNTIME,
+        remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=execute,
+        recover_runtime=lambda: events.append("recover"),
+    )
+    assert events == ["connect", "recover", "connect"]
+    assert result["status"] == "pass"
+
+
+@pytest.mark.parametrize("status", ["401 Unauthorized", "403 Forbidden"])
+def test_hosted_authorization_failure_never_restarts_or_retries(tmp_path, monkeypatch, status):
+    calls = []
+
+    def execute():
+        calls.append("connect")
+        raise RuntimeError(status)
+
+    monkeypatch.setattr(catalog_runner, "_run_forked_with_watchdog",
+                        lambda callback, **_kwargs: callback())
+    with pytest.raises(PermissionError, match="authorization failed"):
+        _run_remote_with_setup_recovery(
+            task_id=1, task_dir=tmp_path / "task-1", row={"task_id": 1, "actions": []},
+            task_timeout_ms=1000, runtime_metadata=_REMOTE_RUNTIME,
+            remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=execute,
+            recover_runtime=lambda: calls.append("restart"),
+        )
+    assert calls == ["connect"]
+
+
+def test_http_ready_browser_still_waits_for_cdp_and_rejects_identity_drift(monkeypatch):
+    calls = []
+
+    def probe(*_args, **_kwargs):
+        calls.append("probe")
+        if len(calls) == 1:
+            raise ConnectionError("CDP still starting")
+        return _REMOTE_RUNTIME
+
+    def recover(*, verify):
+        assert verify(5) is False
+        assert verify(5) is True
+
+    monkeypatch.setattr(catalog_runner, "_probe_hosted_runtime", probe)
+    assert catalog_runner._recover_hosted_runtime(
+        recover, None, _REMOTE_ENDPOINT, {}, expected=_REMOTE_RUNTIME) == _REMOTE_RUNTIME
+    with pytest.raises(ValueError, match="identity changed"):
+        catalog_runner._recover_hosted_runtime(
+            lambda *, verify: verify(5), None, _REMOTE_ENDPOINT, {},
+            expected={"product": "a different browser"})
+
+
 def test_environment_profile_reads_named_routing_only_for_engines_that_use_it(tmp_path) -> None:
     profile = tmp_path / "environment.json"
     env_file = tmp_path / "local.env"
@@ -1136,7 +1225,7 @@ def _catalog_run_inputs(
     monkeypatch, tmp_path: Path, output: str, engine: str, address: str,
     navigation_wait_until: str | None = None,
 ) -> dict:
-    """Run the entry point up to its bound inputs; the empty catalog then has no pending task."""
+    """Inspect input bindings without pretending the deliberately empty fake ran a task."""
 
     monkeypatch.setattr(
         catalog_runner,
@@ -1184,7 +1273,8 @@ def _catalog_run_inputs(
               if navigation_wait_until is not None else ()),
         ),
     )
-    catalog_runner.main()
+    with pytest.raises(RuntimeError, match="collection is incomplete"):
+        catalog_runner.main()
     return json.loads((tmp_path / output / "inputs.json").read_text(encoding="utf-8"))
 
 

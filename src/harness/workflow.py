@@ -1,0 +1,286 @@
+"""Durable, non-interactive execution of explicitly selected track stages."""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import importlib
+import json
+import math
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from contextlib import contextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from harness.process_ownership import owned_environment, terminate_process_owner
+from harness.record_io import file_sha256
+from harness.safety import unlinked_path
+
+
+def atomic_json(path: Path, value: dict) -> None:
+    path = unlinked_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = unlinked_path(path.with_suffix(path.suffix + '.tmp'))
+    with temporary.open('w', encoding='utf-8') as stream:
+        json.dump(value, stream, indent=2, allow_nan=False)
+        stream.write('\n')
+        stream.flush()
+        os.fsync(stream.fileno())
+    temporary.replace(path)
+
+
+@contextmanager
+def exclusive(path: Path):
+    path = unlinked_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError('Another process owns this workflow') from None
+        yield
+
+
+def positive_seconds(value, field: str) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        raise ValueError(f'{field} must be finite and positive')
+    return float(value)
+
+
+def command_argv(value) -> list[str]:
+    if not isinstance(value, list) or not value or any(
+        not isinstance(item, str) or not item or '\x00' in item for item in value
+    ):
+        raise ValueError('Command arguments must be a nonempty string array')
+    return value
+
+
+def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
+                environment: dict | None = None) -> int:
+    """Bound a trusted command and clean up its descendants on interruption."""
+    owner, environment = owned_environment(environment)
+    with unlinked_path(log).open('ab') as stream:
+        process = subprocess.Popen(command_argv(argv), cwd=cwd, env=environment,
+                                   stdout=stream, stderr=stream, start_new_session=True)
+        prior = None
+        if threading.current_thread() is threading.main_thread():
+            prior = signal.getsignal(signal.SIGTERM)
+            signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
+        try:
+            return process.wait(timeout=timeout)
+        except BaseException:
+            if process.poll() is None:
+                try:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    process.wait(timeout=2)
+                except (ProcessLookupError, subprocess.TimeoutExpired):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait(timeout=2)
+            if not terminate_process_owner(owner):
+                raise RuntimeError('Command descendants could not be cleaned up') from None
+            raise
+        finally:
+            if prior is not None:
+                signal.signal(signal.SIGTERM, prior)
+
+
+class RuntimeRecovery:
+    """Run a declared restart command, then verify bounded HTTP readiness."""
+
+    def __init__(self, profile: Path, journal: Path):
+        self.profile = unlinked_path(profile).resolve(strict=True)
+        self.digest = file_sha256(self.profile)
+        self.config = json.loads(self.profile.read_text(encoding='utf-8'))
+        if self.config.get('schema') != 'webstone_runtime_recovery/1':
+            raise ValueError('Unsupported runtime recovery profile')
+        command_argv(self.config.get('restart'))
+        self.timeout = positive_seconds(self.config.get('timeout_seconds'), 'timeout_seconds')
+        self.interval = positive_seconds(self.config.get('readiness_interval_seconds', 1),
+                                         'readiness_interval_seconds')
+        maximum = self.config.get('max_recoveries')
+        if type(maximum) is not int or maximum < 1:
+            raise ValueError('max_recoveries must be a positive integer')
+        url = urlsplit(self.config.get('health_url', ''))
+        if url.scheme not in {'http', 'https'} or not url.hostname or url.username or url.password:
+            raise ValueError('Runtime recovery requires an HTTP(S) health URL without credentials')
+        self.journal = unlinked_path(journal)
+
+    def _ready(self, remaining: float) -> bool:
+        try:
+            with urllib.request.urlopen(self.config['health_url'],
+                                        timeout=min(5, remaining)) as response:
+                return response.status == 200
+        except urllib.error.HTTPError as error:
+            if error.code in {401, 403}:
+                raise RuntimeError('Runtime health authorization failed') from None
+            return False
+        except (OSError, TimeoutError):
+            return False
+
+    def __call__(self, *, verify=None) -> None:
+        from harness.runtime_env import repository_env
+
+        with exclusive(self.journal.with_suffix('.lock')):
+            state = (json.loads(self.journal.read_text(encoding='utf-8'))
+                     if self.journal.exists() else {'recoveries': 0})
+            if state.get('profile_sha256', self.digest) != self.digest:
+                raise ValueError('Runtime recovery profile changed during the run')
+            if state['recoveries'] >= self.config['max_recoveries']:
+                raise RuntimeError('Runtime recovery budget exhausted')
+            state.update(schema='webstone_runtime_recovery_state/1',
+                         profile_sha256=self.digest, recoveries=state['recoveries'] + 1,
+                         status='recovering')
+            state.pop('error_type', None)
+            atomic_json(self.journal, state)
+            deadline = time.monotonic() + self.timeout
+            try:
+                code = run_command(self.config['restart'], timeout=self.timeout,
+                                   log=self.journal.with_suffix('.log'),
+                                   cwd=self.profile.parent,
+                                   environment={**os.environ, **repository_env()})
+                if code:
+                    raise RuntimeError(f'Runtime restart command exited {code}')
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('Runtime readiness deadline exceeded')
+                    if self._ready(remaining):
+                        remaining = deadline - time.monotonic()
+                        if remaining > 0 and (verify is None or verify(remaining)):
+                            break
+                    time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
+            except BaseException as error:
+                state.update(status='failed', error_type=type(error).__name__)
+                atomic_json(self.journal, state)
+                raise
+            state.update(status='ready')
+            atomic_json(self.journal, state)
+
+
+def _artifact(root: Path, relative: str) -> Path:
+    path = root / relative
+    if (not isinstance(relative, str) or Path(relative).is_absolute()
+            or '..' in Path(relative).parts or path.resolve() != path
+            or not path.is_file()):
+        raise ValueError(f'Missing or unsafe workflow artifact: {relative}')
+    return path
+
+
+def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
+    """Run registered owners in order; completed stages are verified, never replayed."""
+    from harness.cli import TRACKS
+
+    profile = unlinked_path(profile)
+    raw = profile.read_bytes()
+    plan = json.loads(raw)
+    if plan.get('schema') != 'webstone_workflow/1' or plan.get('track') not in TRACKS:
+        raise ValueError('Select a supported workflow schema and track')
+    stages = plan.get('stages')
+    if not isinstance(stages, list) or not stages:
+        raise ValueError('A workflow requires explicit stages')
+    registry = importlib.import_module(TRACKS[plan['track']].cli).STAGES
+    identifiers = set()
+    for stage in stages:
+        name = stage.get('id', '')
+        if not re.fullmatch(r'[a-z][a-z0-9_-]*', name) or name in identifiers:
+            raise ValueError('Workflow stage IDs must be safe and unique')
+        identifiers.add(name)
+        registry.command(stage.get('command'))
+        if not isinstance(stage.get('args'), list) or any(
+            not isinstance(arg, str) for arg in stage['args']
+        ):
+            raise ValueError('Workflow stage args must be a string array')
+        positive_seconds(stage.get('timeout_seconds'), 'stage timeout_seconds')
+        for key in ('inputs', 'outputs'):
+            if not isinstance(stage.get(key), list) or any(
+                not isinstance(path, str) or not path or Path(path).is_absolute()
+                or '..' in Path(path).parts
+                for path in stage[key]
+            ):
+                raise ValueError('Declare relative input and output artifact lists')
+        if not stage['outputs']:
+            raise ValueError('Each stage must declare its completion artifacts')
+    if any(stage['command'] == 'publish' for stage in stages) and not publish:
+        raise ValueError('Publishing requires the explicit --publish option')
+    output = unlinked_path(output).resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    journal = unlinked_path(output / 'workflow-state.json')
+    with exclusive(output / '.workflow.lock'):
+        state = (json.loads(journal.read_text(encoding='utf-8')) if journal.exists()
+                 else {'schema': 'webstone_workflow_state/1',
+                       'profile_sha256': file_sha256(profile),
+                       'stages': {}})
+        if state.get('profile_sha256') != file_sha256(profile):
+            raise ValueError('Workflow profile changed; select a new output directory')
+        frozen = unlinked_path(output / 'workflow-profile.json')
+        if not frozen.exists():
+            frozen.write_bytes(raw)
+        elif frozen.read_bytes() != raw:
+            raise ValueError('Frozen workflow profile changed')
+        try:
+            return _execute_stages(stages, plan, output, state, journal)
+        except BaseException as error:
+            state.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
+                         else 'failed', error_type=type(error).__name__)
+            atomic_json(journal, state)
+            raise
+
+
+def _execute_stages(stages, plan, output, state, journal):
+    for stage in stages:
+        name = stage['id']
+        inputs = {path: file_sha256(_artifact(output, path)) for path in stage['inputs']}
+        previous = state['stages'].get(name, {})
+        if previous.get('status') == 'complete':
+            outputs = {path: file_sha256(_artifact(output, path)) for path in stage['outputs']}
+            if previous['inputs'] != inputs or previous['outputs'] != outputs:
+                raise ValueError(f'Completed stage artifacts changed: {name}')
+            continue
+        if previous and previous.get('inputs') != inputs:
+            raise ValueError(f'Interrupted stage inputs changed: {name}')
+        receipt = dict(status='running', inputs=inputs,
+                       invocations=previous.get('invocations', 0) + 1)
+        state.update(status='running', active_stage=name)
+        state.pop('error_type', None)
+        state['stages'][name] = receipt
+        atomic_json(journal, state)
+        args = [arg.replace('{run}', str(output)) for arg in stage['args']]
+        try:
+            code = run_command([sys.executable, '-m', 'harness.cli', plan['track'],
+                                stage['command'], *args], timeout=stage['timeout_seconds'],
+                               log=output / f'{name}.log', cwd=output)
+            if code:
+                raise RuntimeError(f'Workflow stage {name} exited {code}')
+            receipt.update(status='complete', outputs={
+                path: file_sha256(_artifact(output, path)) for path in stage['outputs']})
+        except BaseException as error:
+            receipt.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
+                           else 'failed', error_type=type(error).__name__)
+            state.update(status=receipt['status'])
+            atomic_json(journal, state)
+            raise
+        atomic_json(journal, state)
+    state.update(status='complete', active_stage=None)
+    state.pop('error_type', None)
+    atomic_json(journal, state)
+    return state
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--profile', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--publish', action='store_true')
+    args = parser.parse_args()
+    print(json.dumps(execute(args.profile, args.output, publish=args.publish)))

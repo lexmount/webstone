@@ -251,15 +251,16 @@ def _local_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
 
     monkeypatch.setattr(catalog_runner, "start_local_browser", start_local_browser)
     monkeypatch.setattr(catalog_runner, "run_replay_task", run_replay_task)
-    _run_catalog(
-        monkeypatch,
-        _catalog_argv(
-            tmp_path,
-            *("--binary", str(tmp_path / "browser")),
-            *("--engine", "chromium"),
-            *("--task-timeout-ms", "400"),
-        ),
-    )
+    with pytest.raises(RuntimeError, match="collection is incomplete"):
+        _run_catalog(
+            monkeypatch,
+            _catalog_argv(
+                tmp_path,
+                *("--binary", str(tmp_path / "browser")),
+                *("--engine", "chromium"),
+                *("--task-timeout-ms", "400"),
+            ),
+        )
     return _catalog_snapshot(tmp_path, events, capsys.readouterr().out)
 
 

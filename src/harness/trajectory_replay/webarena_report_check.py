@@ -537,6 +537,7 @@ def _check_trajectory_sources(root: Path, manifest: dict) -> None:
 def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, int]:
     root = open_report(report_dir)
     manifest = read_json(root / "report-manifest.json")
+    no_review = manifest.get("independent_result_review_scope") == "none"
     _check_trajectory_sources(root, manifest)
     check_report_identity(root, manifest, "trajectory-replay", profile_path)
     # Reports built before the template record keep their earlier page shape.
@@ -547,6 +548,10 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         profile = read_json(profile_path)
         if manifest.get("execution_backend") != profile.get("execution_backend"):
             raise ValueError("report backend differs from the bound instance profile")
+        if manifest.get("independent_result_review_scope", "machine_failures") != profile.get(
+            "independent_result_review_scope", "machine_failures"
+        ):
+            raise ValueError("report review scope differs from the bound instance profile")
     for lang, note in (manifest.get("measurement_notes") or {}).items():
         language_root = root if lang == "zh" else root / lang
         for name in ("index.html", "environment.html"):
@@ -619,7 +624,7 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         raise ValueError("report home does not state the browser and method populations")
     home_soup = BeautifulSoup(home, "html.parser")
     signature = home_soup.select_one("[data-failure-signatures]")
-    failing_participants = [
+    failing_participants = [] if no_review else [
         participant
         for participant in participants
         if any(row["participant_id"] == participant and row["status"] != "pass" for row in results)
@@ -729,11 +734,30 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
     ):
         raise ValueError("replay report contains a separate diagnostic appendix")
     failures = [item for item in results if item["status"] != "pass"]
-    if manifest["failed_results"] != len(failures) or manifest["reviewed_failures"] != len(
-        failures
-    ):
+    expected_reviews = 0 if no_review else len(failures)
+    if (manifest["failed_results"] != len(failures)
+            or manifest["reviewed_failures"] != expected_reviews):
         raise ValueError("report must contain a review for every final failure")
-    if any(not item[f"reason_{lang}"] for item in failures for lang in report_languages(root)):
+    if no_review and (manifest.get("review_sha256") is not None or any(
+        row.get("cause_code") or row.get("reason_en") or row.get("reason_zh") for row in failures
+    )):
+        raise ValueError("an unreviewed report cannot contain reviewed causes")
+    if no_review:
+        from harness.trajectory_replay.messages import report_text
+
+        for lang in report_languages(root):
+            page = read_page(root / ("review.html" if lang == "zh" else f"{lang}/review.html"))
+            scope = page.select_one('[data-review-scope="none"]')
+            note = report_text(lang)(
+                "review.none", "No result review was requested. Scores and recorded errors "
+                "are shown without a reviewed cause.")
+            if (scope is None or scope.get("data-reviewed") != "0"
+                    or scope.get("data-unreviewed") != str(len(failures))
+                    or scope.get_text() != note):
+                raise ValueError("report must disclose its unreviewed failure scope")
+    if not no_review and any(
+        not item[f"reason_{lang}"] for item in failures for lang in report_languages(root)
+    ):
         raise ValueError("every failed result needs a reviewed cause in each generated language")
 
     zh_details = {path.name for path in (root / "result").glob("*.html")}
@@ -822,7 +846,7 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         "evidence-viewer.html",
     )
     if manifest.get("interpretation"):
-        _check_interpretation(root, results, participants)
+        _check_interpretation(root, results, [] if no_review else participants)
         core_names += ("interpretation.html", "article.html")
     core, chinese_details, english_details = _semantic_page_inventory(root, core_names)
     forbidden = (

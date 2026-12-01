@@ -1,6 +1,42 @@
 # Agent workflows
 
-Webstone is designed for agents working on a user's behalf. The **skill plans the task and enforces evidence boundaries**; the **CLI executes maintained stage owners**. There is no universal run-all command and no automatic conversion of arbitrary reports into leaderboard scores. Choose the Track and benchmark contract first.
+Webstone runs through its CLI without an agent runtime. Choose the track and benchmark contract first. `webstone workflow` runs a declared sequence of maintained stages and saves its progress; the optional skill helps prepare that plan. Arbitrary reports do not automatically become leaderboard scores.
+
+## Unattended workflows
+
+Save a workflow profile outside Git and run:
+
+```sh
+webstone workflow --profile /path/to/workflow.json --output /path/to/run
+```
+
+This credential-free example collects the offline Web Fetch fixture and builds its report:
+
+```json
+{
+  "schema": "webstone_workflow/1",
+  "track": "webfetch",
+  "stages": [
+    {
+      "id": "collect", "command": "run",
+      "args": ["--delay", "0", "--no-report", "--max-failure-retries", "0", "--output", "{run}/calls"],
+      "inputs": [], "outputs": ["calls/results.jsonl"], "timeout_seconds": 60
+    },
+    {
+      "id": "report", "command": "report", "args": ["{run}/calls"],
+      "inputs": ["calls/results.jsonl"], "outputs": ["calls/report/reliability.json"], "timeout_seconds": 60
+    }
+  ]
+}
+```
+
+Commands must belong to the selected track's stage registry. `{run}` expands to the output directory. Input and output artifact names are relative to that directory. Declare the files that establish each stage's completion, including its status receipt when available. Set realistic stage deadlines for a full run.
+
+The workflow locks its output, freezes the profile, bounds child processes and records stage status in `workflow-state.json`. Run the same command after an interruption: completed stages are skipped only after their declared hashes verify. The incomplete stage runs again through its existing owner, so select collection commands that support evidence-preserving resume. Changed inputs or completed artifacts cause a nonzero exit. Stage logs remain beside the state file. A service manager may restart the same command after a host reboot; no agent is required.
+
+For a real comparison, list admission, environment preparation, collection, scoring or acceptance validation, report, check and package stages in dependency order. Shared writable sites require sequential method stages. Use the existing reset owner before each method when the protocol requires it; never add per-task resets during resume. Credentials remain in the repository `.env` and are not embedded in the plan.
+
+Hosted Browser Trajectory Replay supports a bounded restart/readiness policy through `catalog-run --runtime-recovery`; see the [replay protocol](trajectory-replay-protocol.md#unattended-hosted-collection). Add its `--status-receipt` output to the workflow's completion artifacts. Publication additionally requires `workflow --publish` and a host-bound publication profile. Independent result review remains opt-in. An explicitly selected report profile with `independent_result_review_scope: "none"` builds from machine scores and saved errors without a reviewer; requested failure review retains its evidence-bound release gate.
 
 ## Install software and skill
 
