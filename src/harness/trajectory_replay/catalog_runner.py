@@ -58,7 +58,6 @@ from harness.trajectory_replay.remote_runtime import (
     remote_benchmark,
 )
 from harness.trajectory_replay.runtime_deadline import (
-    PHASE_TIMEOUT_MS,
     RuntimeDeadlineExceeded,
     check_deadline,
     deadline_path,
@@ -343,8 +342,7 @@ def _run_with_setup_recovery(
             stop_browser(current)
 
         started = time.monotonic()
-        publish_deadline(task_dir, "browser_session_setup",
-                             PHASE_TIMEOUT_MS["browser_session_setup"])
+        publish_deadline(task_dir, "browser_session_setup", task_timeout_ms)
         watch_done = threading.Event()
 
         def watch() -> None:
@@ -521,8 +519,7 @@ def _run_remote_with_setup_recovery(
     def run_once() -> dict:
         started = time.monotonic()
         try:
-            publish_deadline(task_dir, "browser_session_setup",
-                             PHASE_TIMEOUT_MS["browser_session_setup"])
+            publish_deadline(task_dir, "browser_session_setup", task_timeout_ms)
             return _run_forked_with_watchdog(
                 run_task, timeout_ms=task_timeout_ms, task_dir=task_dir,
             )
@@ -921,7 +918,7 @@ def _execute_catalog(args: argparse.Namespace) -> None:
             "backend": args.backend,
             "action_timeout_ms": args.action_timeout_ms,
             "task_timeout_ms": args.task_timeout_ms,
-            "runtime_phase_timeout_ms": PHASE_TIMEOUT_MS,
+            "runtime_phase_timeout_policy": "remaining_task_budget",
             "corrections_sha256": corrections.source_sha256,
             "webarena_revision": webarena_runtime.revision,
             "runner_revision": subprocess.check_output(

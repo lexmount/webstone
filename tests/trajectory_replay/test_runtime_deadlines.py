@@ -112,3 +112,47 @@ def test_local_browser_hang_uses_the_same_action_deadline(tmp_path, monkeypatch)
     assert time.monotonic() - started < 1
     assert "80 ms" in result["error"]
     assert result["runtime_poisoned"] is True
+
+
+def test_phase_transitions_share_one_whole_task_budget(tmp_path):
+    """Starting cleanup cannot grant a fresh task allowance."""
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        publish_deadline(task_dir, "browser_session_setup", 180)
+        time.sleep(0.11)
+        publish_deadline(task_dir, "browser_cleanup", 180)
+        time.sleep(1)
+        return {"task_id": 1, "status": "pass"}
+
+    started = time.monotonic()
+    outcome = _run_remote_with_setup_recovery(
+        task_id=1, task_dir=task_dir, row={"task_id": 1, "actions": []},
+        task_timeout_ms=180, runtime_metadata={},
+        remote_endpoint="http://browser.invalid", remote_headers={}, run_task=callback,
+    )
+    assert 0.16 <= time.monotonic() - started < 0.6
+    assert outcome["status"] == "fail"
+    assert "180 ms" in outcome["error"]
+    assert "task budget" in outcome["error"]
+
+
+def test_session_and_cleanup_can_use_remaining_task_budget(tmp_path):
+    """Non-action work completes when the combined work fits the task allowance."""
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        publish_deadline(task_dir, "browser_session_setup", 300)
+        time.sleep(0.08)
+        publish_deadline(task_dir, "browser_cleanup", 300)
+        time.sleep(0.08)
+        return {"task_id": 1, "status": "pass"}
+
+    outcome = _run_remote_with_setup_recovery(
+        task_id=1, task_dir=task_dir, row={"task_id": 1, "actions": []},
+        task_timeout_ms=300, runtime_metadata={},
+        remote_endpoint="http://browser.invalid", remote_headers={}, run_task=callback,
+    )
+    assert outcome["status"] == "pass"
