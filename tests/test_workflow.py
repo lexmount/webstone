@@ -247,3 +247,58 @@ def test_real_public_workflow_collects_scores_reports_and_resumes_without_agents
     state = json.loads((output / 'workflow-state.json').read_text())
     assert state['status'] == 'complete'
     assert {row['invocations'] for row in state['stages'].values()} == {1}
+
+
+def test_only_declared_safe_preflight_failures_retry_inside_recovery_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    counter = tmp_path / 'preflight-count'
+    program = (
+        'from pathlib import Path; import sys; '
+        f'p=Path({str(counter)!r}); '
+        'n=int(p.read_text())+1 if p.exists() else 1; '
+        'p.write_text(str(n)); sys.exit(75 if n<3 else 0)'
+    )
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': [sys.executable, '-c', program],
+        'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': 3,
+        'readiness_interval_seconds': .01, 'max_recoveries': 1,
+        'restart_retry_exit_codes': [75], 'restart_max_attempts': 4,
+    })
+    control = workflow.RuntimeRecovery(profile, tmp_path / 'state.json')
+    monkeypatch.setattr(control, '_ready', lambda remaining: True)
+    control()
+    assert counter.read_text() == '3'
+    assert json.loads((tmp_path / 'state.json').read_text())['recoveries'] == 1
+
+
+def test_undeclared_restart_error_is_never_replayed(tmp_path, monkeypatch):
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    calls = []
+    monkeypatch.setattr(workflow, 'run_command', lambda *a, **kw: calls.append(a) or 7)
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': ['restart-browser'],
+        'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': 3,
+        'max_recoveries': 1, 'restart_retry_exit_codes': [75], 'restart_max_attempts': 3,
+    })
+    with pytest.raises(RuntimeError, match='exited 7'):
+        workflow.RuntimeRecovery(profile, tmp_path / 'state.json')()
+    assert len(calls) == 1
+
+
+def test_safe_preflight_retries_do_not_restart_the_recovery_deadline(tmp_path, monkeypatch):
+    import time
+
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    calls = []
+    monkeypatch.setattr(workflow, 'run_command', lambda *a, **kw: calls.append(a) or 75)
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': ['restart-browser'],
+        'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': .05,
+        'readiness_interval_seconds': .01, 'max_recoveries': 1,
+        'restart_retry_exit_codes': [75], 'restart_max_attempts': 1000,
+    })
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match='recovery deadline'):
+        workflow.RuntimeRecovery(profile, tmp_path / 'state.json')()
+    assert time.monotonic() - started < .5
+    assert 1 < len(calls) < 20

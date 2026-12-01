@@ -35,7 +35,7 @@ from harness.trajectory_replay.catalog_runner import (
 )
 from harness.trajectory_replay.remote_execution import (
     _sanitize_remote_payload,
-    finalize_timed_out_task,
+    finalize_interrupted_task,
     sanitize_remote_text,
 )
 from harness.trajectory_replay.remote_runtime import rebind_remote_calls
@@ -358,7 +358,7 @@ def test_external_timeout_commits_the_active_action_and_hashes(tmp_path: Path) -
         "omitted_diagnostic_observer_sha256": None,
     }
 
-    result = finalize_timed_out_task(
+    result = finalize_interrupted_task(
         task_dir, row, duration_ms=360_000, task_timeout_ms=300_000
     )
 
@@ -403,9 +403,11 @@ def test_remote_setup_recovery_never_repeats_after_evidence_exists(tmp_path: Pat
     )
 
     assert calls.read_text(encoding="utf-8").splitlines() == ["call"]
-    assert result["status"] == "candidate_setup_failure"
+    assert result["status"] == "fail"
+    assert result["infrastructure_error"] is True
     assert "browser action failed" in result["error"]
     assert not (task_dir / ".trace.partial.json").exists()
+    assert (task_dir / ".trace.unparsed.json").is_file()
 
 
 def test_remote_setup_recovery_retries_connection_before_evidence(tmp_path: Path) -> None:

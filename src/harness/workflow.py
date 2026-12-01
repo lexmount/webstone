@@ -114,6 +114,15 @@ class RuntimeRecovery:
         url = urlsplit(self.config.get('health_url', ''))
         if url.scheme not in {'http', 'https'} or not url.hostname or url.username or url.password:
             raise ValueError('Runtime recovery requires an HTTP(S) health URL without credentials')
+        retry_codes = self.config.get("restart_retry_exit_codes", [])
+        if not isinstance(retry_codes, list) or any(
+            type(code) is not int or not 1 <= code <= 255 for code in retry_codes
+        ):
+            raise ValueError("restart_retry_exit_codes must contain nonzero exit codes")
+        self.retry_codes = set(retry_codes)
+        self.restart_attempts = self.config.get("restart_max_attempts", 1)
+        if type(self.restart_attempts) is not int or self.restart_attempts < 1:
+            raise ValueError("restart_max_attempts must be positive")
         self.journal = unlinked_path(journal)
 
     def _ready(self, remaining: float) -> bool:
@@ -145,12 +154,19 @@ class RuntimeRecovery:
             atomic_json(self.journal, state)
             deadline = time.monotonic() + self.timeout
             try:
-                code = run_command(self.config['restart'], timeout=self.timeout,
-                                   log=self.journal.with_suffix('.log'),
-                                   cwd=self.profile.parent,
-                                   environment={**os.environ, **repository_env()})
-                if code:
-                    raise RuntimeError(f'Runtime restart command exited {code}')
+                for attempt in range(self.restart_attempts):
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise TimeoutError('Runtime recovery deadline exceeded')
+                    code = run_command(self.config['restart'], timeout=remaining,
+                                       log=self.journal.with_suffix('.log'),
+                                       cwd=self.profile.parent,
+                                       environment={**os.environ, **repository_env()})
+                    if code == 0:
+                        break
+                    if code not in self.retry_codes or attempt + 1 == self.restart_attempts:
+                        raise RuntimeError(f'Runtime restart command exited {code}')
+                    time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
                 while True:
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:

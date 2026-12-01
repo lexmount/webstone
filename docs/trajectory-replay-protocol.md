@@ -589,9 +589,13 @@ Use `catalog-comparison-inputs --resume` when a workflow builds comparison input
 }
 ```
 
+The default action budget is 45 seconds; explicit per-action budgets take priority. The external watchdog enforces the selected action budget even when protocol calls stop responding. A committed task result is hash-verified and recovered after a worker delivery failure. A worker crash before committing a result is recorded as an infrastructure failure, with partial evidence retained, and recovery precedes the next task. Actions already dispatched are not replayed automatically.
+
 The restart program must be non-interactive, bounded and restricted to the measured browser service. It must preserve the image, host, quotas and website state. Its nonzero exit stops collection. The runner waits for HTTP readiness within the same deadline, then verifies the bound CDP runtime identity. Authorization failures stop immediately. The durable recovery counter survives process restarts; changing the recovery profile requires a new run.
 
 The catalog runner enforces action deadlines outside the browser protocol loop, including JavaScript evaluation. An action uses its declared timeout or the default action budget, capped by the remaining task budget. Session setup, network finalization, failure capture and browser cleanup share the remaining whole-task budget, without separate phase limits. The same policy applies to local and hosted browsers and is saved in the run inputs. A hung hosted worker is terminated; a hung local browser process is stopped. The result records the expired phase and actual elapsed time. The whole-task budget remains a final ceiling.
+
+A recovery profile may declare `restart_retry_exit_codes` and `restart_max_attempts`. Only codes that guarantee no restart request was submitted may be retried. All attempts and readiness checks share the original recovery deadline. An unlisted failure or unknown write result stops recovery without replaying the mutation.
 
 A native task timeout remains a failed measured attempt. Recovery continues with the next task. A connection failure before evidence exists may repeat setup once after recovery; ordinary failed outcomes are never retried for a better score. Unexecuted setup errors prevent successful completion. Use `--status-receipt /path/to/status.json` for machine-readable running, failed, interrupted or complete status and counts. A zero exit requires every selected task to have an executed outcome.
 

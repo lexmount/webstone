@@ -46,7 +46,7 @@ from harness.trajectory_replay.catalog_contracts import (
 )
 from harness.trajectory_replay.core.runner import replay_attempts
 from harness.trajectory_replay.remote_execution import (
-    finalize_timed_out_task,
+    finalize_interrupted_task,
     run_replay_task,
     sanitize_remote_text,
     start_local_browser,
@@ -119,6 +119,19 @@ def _task_origins(benchmark: object, task_id: int, sites: dict) -> set[str]:
     }
 
 
+def _committed_attempt(task_dir: Path, task_id: int) -> dict | None:
+    result_path = task_dir / "result.json"
+    if result_path.is_symlink():
+        raise ValueError("Committed result must not be a symlink")
+    if not result_path.is_file():
+        return None
+    row = json.loads(result_path.read_text(encoding="utf-8"))
+    if row.get("task_id") != task_id:
+        raise ValueError(f"task {task_id} committed result identity changed")
+    verify_physical_evidence(task_dir.parent, row)
+    return row
+
+
 def _recover_completed_attempts(output: Path, progress: Path, ids: list[int]) -> set[int]:
     """Commit a finished result left between task completion and progress append."""
 
@@ -128,16 +141,12 @@ def _recover_completed_attempts(output: Path, progress: Path, ids: list[int]) ->
         task_dir = output / f"task-{task_id}"
         if not task_dir.exists():
             break
-        result_path = task_dir / "result.json"
-        if result_path.is_symlink() or not result_path.is_file():
+        row = _committed_attempt(task_dir, task_id)
+        if row is None:
             raise ValueError(
                 f"task {task_id} has interrupted evidence without a committed result; "
                 "use a fresh prepared deployment before retrying"
             )
-        row = json.loads(result_path.read_text(encoding="utf-8"))
-        if row.get("task_id") != task_id:
-            raise ValueError(f"task {task_id} committed result identity changed")
-        verify_physical_evidence(output, row)
         _append(progress, row)
         done.add(task_id)
     return done
@@ -374,7 +383,7 @@ def _run_with_setup_recovery(
                 raise TimeoutError(
                     f"task {task_id} exceeded its {task_timeout_ms} ms budget before evidence began"
                 )
-            return finalize_timed_out_task(
+            return finalize_interrupted_task(
                 task_dir,
                 row,
                 duration_ms=int((time.monotonic() - started) * 1_000),
@@ -420,6 +429,9 @@ def _run_with_pre_evidence_recovery(
         raise
     except Exception:
         first_error = traceback.format_exc()
+        committed = _committed_attempt(task_dir, task_id)
+        if committed is not None:
+            return committed
         if task_dir.exists():
             (task_dir / ".trace.partial.json").unlink(missing_ok=True)
             return {
@@ -433,6 +445,9 @@ def _run_with_pre_evidence_recovery(
     except (FileExistsError, PermissionError):
         raise
     except Exception:
+        committed = _committed_attempt(task_dir, task_id)
+        if committed is not None:
+            return committed
         if task_dir.exists():
             (task_dir / ".trace.partial.json").unlink(missing_ok=True)
         return {
@@ -499,6 +514,12 @@ def _run_forked_with_watchdog(
         return payload
     finally:
         receiver.close()
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=2)
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=2)
 
 
 def _run_remote_with_setup_recovery(
@@ -523,9 +544,12 @@ def _run_remote_with_setup_recovery(
                 run_task, timeout_ms=task_timeout_ms, task_dir=task_dir,
             )
         except TimeoutError as exc:
+            committed = _committed_attempt(task_dir, task_id)
+            if committed is not None:
+                return committed
             if not task_dir.is_dir():
                 raise
-            return finalize_timed_out_task(
+            return finalize_interrupted_task(
                 task_dir,
                 row,
                 duration_ms=int((time.monotonic() - started) * 1_000),
@@ -538,6 +562,18 @@ def _run_remote_with_setup_recovery(
         except Exception as error:
             if _authorization_error(error):
                 raise PermissionError("Hosted browser authorization failed") from None
+            if isinstance(error, (ValueError, FileExistsError, PermissionError)):
+                raise
+            committed = _committed_attempt(task_dir, task_id)
+            if committed is not None:
+                return committed
+            if task_dir.is_dir():
+                return finalize_interrupted_task(
+                    task_dir, row, duration_ms=int((time.monotonic() - started) * 1000),
+                    task_timeout_ms=task_timeout_ms, runtime_metadata=runtime_metadata,
+                    remote_endpoint=remote_endpoint, remote_headers=remote_headers,
+                    interruption_error=str(error) or type(error).__name__,
+                )
             raise
         finally:
             deadline_path(task_dir).unlink(missing_ok=True)
@@ -650,7 +686,7 @@ class HostedBrowserBackend:
             self._previous.get("runtime_poisoned")
             or self._previous.get("status") == "candidate_setup_failure"
         ):
-            if self._previous.get("runtime_poisoned") and self._recover_runtime is not None:
+            if self._recover_runtime is not None:
                 self._recover_runtime()
             else:
                 raise RuntimeError(
@@ -746,7 +782,7 @@ def main() -> None:
         "--status-receipt", type=Path,
         help="Write a machine-readable running, complete, interrupted or failed receipt",
     )
-    parser.add_argument("--action-timeout-ms", type=int, default=30_000)
+    parser.add_argument("--action-timeout-ms", type=int, default=45_000)
     parser.add_argument(
         "--navigation-wait-until", choices=("domcontentloaded", "load"),
         help="Default navigation readiness for Playwright; explicit action waits take priority",

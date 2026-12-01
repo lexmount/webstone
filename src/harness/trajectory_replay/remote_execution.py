@@ -114,7 +114,7 @@ def _sanitize_remote_payload(value: object, endpoint: str, headers: dict[str, st
     return value
 
 
-def finalize_timed_out_task(
+def finalize_interrupted_task(
     task_dir: Path,
     row: dict,
     *,
@@ -124,18 +124,28 @@ def finalize_timed_out_task(
     remote_endpoint: str | None = None,
     remote_headers: dict[str, str] | None = None,
     timeout_state: dict | None = None,
+    interruption_error: str | None = None,
 ) -> dict:
-    """Commit a browser runtime failure after an external process watchdog fires."""
+    """Commit a measured interruption without repeating actions already dispatched."""
 
     partial_path = task_dir / ".trace.partial.json"
     trace_path = task_dir / "trace.json"
     records_path = partial_path if partial_path.is_file() else trace_path
-    records = (
-        json.loads(records_path.read_text(encoding="utf-8"))
-        if records_path.is_file()
-        else []
-    )
-    if timeout_state is not None and timeout_state["phase"] != "task_timeout":
+    try:
+        records = (json.loads(records_path.read_text(encoding="utf-8"))
+                   if records_path.is_file() else [])
+    except json.JSONDecodeError:
+        records_path.replace(task_dir / ".trace.unparsed.json")
+        records = []
+    if interruption_error is not None:
+        message = f"WorkerExecutionError: {interruption_error}"
+        if records and records[-1].get("status") == "running":
+            records[-1].update(status="fail", error=message, duration_ms=duration_ms)
+        else:
+            records.append({"index": None, "action": "worker_failure", "arguments": {},
+                            "status": "fail", "duration_ms": duration_ms,
+                            "output": "", "error": message})
+    elif timeout_state is not None and timeout_state["phase"] != "task_timeout":
         phase = timeout_state["phase"]
         message = (f"ExternalPhaseTimeout: {phase} exceeded its "
                    f"{timeout_state['timeout_ms']} ms budget")
@@ -198,10 +208,12 @@ def finalize_timed_out_task(
         ),
         "duration_ms": duration_ms,
         "error": message,
-        "failure_stage": (timeout_state["phase"] if timeout_state
+        "failure_stage": ("runner_execution" if interruption_error is not None
+                          else timeout_state["phase"] if timeout_state
                           and not timeout_state["phase"].startswith("action ")
                           else "browser_tool_execution"),
         "runtime_poisoned": True,
+        **({"infrastructure_error": True} if interruption_error is not None else {}),
         **(
             {"runtime_metadata": runtime_metadata}
             if runtime_metadata is not None
@@ -474,7 +486,7 @@ def run_replay_task(
     catalog: object,
     candidate_override_path: Path | None = None,
     portable_task: BrowserTask | None = None,
-    portable_action_timeout_ms: int = 30_000,
+    portable_action_timeout_ms: int = 45_000,
     navigation_wait_until: str | None = None,
     backend: str = "browsertool",
     engine: str | None = None,
