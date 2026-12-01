@@ -1230,12 +1230,12 @@ def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product, *, pr
     for index in range(2):
         collector.api_collection_main([product+'-reserve','--run',str(run),'--url',f'https://preflight.test/{index}'])
     capsys.readouterr()
-    for index, row in enumerate(map(json.loads, (run/'cases.jsonl').read_text(encoding='utf-8').splitlines())):
-        duration = 1
-        if preflight_intervals is not None:
-            start, end = preflight_intervals[index]
-            row = {**row, 'reserved_at':row['reserved_at']+start}
-            duration = end-start
+    rows = list(map(json.loads, (run/'cases.jsonl').read_text(encoding='utf-8').splitlines()))
+    origin = rows[0]['reserved_at']
+    for index, row in enumerate(rows):
+        start, end = preflight_intervals[index] if preflight_intervals is not None else (0, 1)
+        row = {**row, 'reserved_at':origin+start}
+        duration = end-start
         _complete_synthetic_capture(run, row, contract, markdown=product!='api', duration=duration)
     collector.api_collection_main([product+'-admit','--run',str(run)])
     capsys.readouterr()
@@ -1244,7 +1244,12 @@ def _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product, *, pr
 
 @pytest.mark.parametrize('product', ['api', 'cli', 'moli'])
 @pytest.mark.parametrize('overlap', [False, True])
-def test_preflight_admission_measures_session_overlap(tmp_path, monkeypatch, capsys, product, overlap):
+@pytest.mark.parametrize('reservation_gap', [0, .25, 2])
+def test_preflight_admission_measures_session_overlap(tmp_path, monkeypatch, capsys, product, overlap, reservation_gap):
+    from types import SimpleNamespace
+    from harness.web_fetch import lexmount_collection as collector
+    ticks = iter(1_800_000_000 + index * reservation_gap for index in range(1000))
+    monkeypatch.setattr(collector, 'time', SimpleNamespace(time=lambda: next(ticks)))
     intervals = [(0, 2), (1, 3)] if overlap else [(0, 1), (2, 3)]
     if overlap:
         _, run, _ = _admitted_synthetic_collection(tmp_path, monkeypatch, capsys, product,
@@ -1256,7 +1261,7 @@ def test_preflight_admission_measures_session_overlap(tmp_path, monkeypatch, cap
         run = tmp_path/'experiments/health-control'
     receipt = json.loads((run/'preflight.json').read_text(encoding='utf-8'))
     assert receipt['max_in_flight'] == (2 if overlap else 1)
-    assert receipt['wall_seconds'] == pytest.approx(3, abs=.1)
+    assert receipt['wall_seconds'] == 3
     assert json.loads((run/'contract.json').read_text(encoding='utf-8'))['admitted'] is overlap
 
 

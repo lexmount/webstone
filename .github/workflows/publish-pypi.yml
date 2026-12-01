@@ -10,7 +10,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: read
@@ -27,15 +27,18 @@ jobs:
         with:
           version: '0.7.8'
       - name: Require successful full CI on this exact commit
+        timeout-minutes: 25
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -euo pipefail
           sha="$(git rev-parse HEAD)"
-          run_id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$sha&status=completed&per_page=100" --jq '[.workflow_runs[] | select(.event == "push" and .head_branch == "main" and .conclusion == "success")] | first | .id // empty')"
-          if [[ -z "$run_id" ]]; then
-            echo "No successful main CI run for $sha." >&2
-            exit 1
-          fi
+          run_id=""
+          while [[ -z "$run_id" ]]; do
+            run_id="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" -f event=push -f "branch=$GITHUB_REF_NAME" -f "head_sha=$sha" -f per_page=100 --jq '.workflow_runs[0].id // empty')"
+            if [[ -z "$run_id" ]]; then sleep 10; fi
+          done
+          gh run watch "$run_id" -R "$GITHUB_REPOSITORY" --exit-status --interval 10
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest" --jq '.jobs[] | select(.name == "Installation and packaging") | .conclusion' | grep -Fxq success
       - run: uv lock --check
       - run: uv sync --frozen
