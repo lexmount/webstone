@@ -569,8 +569,17 @@ class HostedBrowserBackend:
         self._runtime_metadata = runtime_metadata
         self._bound_row = bound_row
         self._execute_task = execute_task
+        self._previous: dict | None = None
 
     def run(self, _engine: str, frozen: dict, _attempt: int) -> dict:
+        if self._previous is not None and (
+            self._previous.get("runtime_poisoned")
+            or self._previous.get("status") == "candidate_setup_failure"
+        ):
+            raise RuntimeError(
+                "Recover the hosted browser before resuming the remaining tasks; "
+                f"task {self._previous['task_id']} evidence has been preserved"
+            )
         task_id = frozen["task_id"]
         row = self._bound_row(frozen)
         outcome = _run_remote_with_setup_recovery(
@@ -587,6 +596,7 @@ class HostedBrowserBackend:
             outcome["error"] = sanitize_remote_text(
                 str(outcome["error"]), self._endpoint, self._headers
             )
+        self._previous = outcome
         return outcome
 
 
