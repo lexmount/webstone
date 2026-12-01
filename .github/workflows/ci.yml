@@ -120,6 +120,9 @@ jobs:
           extract_env="$(mktemp -d)/venv"
           UV_PROJECT_ENVIRONMENT="$extract_env" uv sync --frozen --extra web-extract-eval --extra test
           UV_PROJECT_ENVIRONMENT="$extract_env" uv run --frozen --no-sync python -m pytest tests/web_extract/test_swde.py -q
+          UV_PROJECT_ENVIRONMENT="$extract_env" uv run --frozen --no-sync python -m pytest -q \
+            tests/web_extract/test_queries.py::test_frame_query_keeps_parent_url_and_reuses_child_source \
+            tests/web_extract/test_queries.py::test_frame_sources_reject_detached_or_mismatched_documents
 
   browser:
     name: Rendered reference and report checks

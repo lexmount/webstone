@@ -79,6 +79,7 @@ oss-eval = [
 ]
 
 web-extract-eval = [
+  "cssselect>=1.2,<2",
   "huggingface-hub==1.31.0",
   "jsonschema>=4.25,<5",
   "requests>=2.32,<3",
