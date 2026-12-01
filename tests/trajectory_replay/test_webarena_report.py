@@ -74,7 +74,7 @@ STEP_DURATION_SAMPLES = ({"duration_ms": 0}, {}, {"duration_ms": None})
 
 def build_replay_fixture(
     tmp_path: Path, monkeypatch, extra_methods=0, *, failed=False, step_samples=None,
-    source_kind="authoritative_successful_browser_use_execution",
+    source_kind="authoritative_successful_browser_use_execution", review_scope=None,
 ):
     """Build the synthetic report.
 
@@ -105,6 +105,8 @@ def build_replay_fixture(
             "site_stack": "self-hosted Rainbond WebArena app",
         },
     }
+    if review_scope is not None:
+        profile["independent_result_review_scope"] = review_scope
     actions = [{"action": "snapshot"}]
     attempts = [
         {"participant_id": method["id"], "engine": method["engine"],
@@ -167,10 +169,51 @@ def build_replay_fixture(
     output = tmp_path / "report"
     manifest = build_webarena_replay_report(
         results_path=files["results.json"], dataset_path=files["dataset.json"],
-        review_path=files["review.json"], profile_path=files["profile.json"],
+        review_path=None if review_scope == "none" else files["review.json"],
+        profile_path=files["profile.json"],
         output_dir=output, language="en",
     )
     return output, manifest, methods, profile, data, attempts, files
+
+
+def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path, monkeypatch):
+    output, manifest, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+
+    assert manifest["reviewed_failures"] == 0
+    assert manifest["failed_results"] == 1
+    assert manifest["review_sha256"] is None
+    assert "No result review was requested" in (output / "en/review.html").read_text()
+    assert "Fixture action failed" in (output / "en/result/moli-old-29.html").read_text()
+    check(output, profile_path=files["profile.json"])
+    review_page = output / "en/review.html"
+    original = review_page.read_text()
+    review_page.write_text(original.replace('data-reviewed="0"', 'data-reviewed="1"'))
+    with pytest.raises(ValueError, match="disclose its unreviewed"):
+        check(output, profile_path=files["profile.json"])
+    review_page.write_text(original)
+    path = output / "report-manifest.json"
+    value = json.loads(path.read_text())
+    value["reviewed_failures"] = 1
+    path.write_text(json.dumps(value))
+    with pytest.raises(ValueError, match="review for every final failure"):
+        check(output, profile_path=files["profile.json"])
+
+
+def test_review_requirement_cannot_be_silently_downgraded(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+    from harness.trajectory_replay.webarena_review import selected_review_path
+
+    with pytest.raises(ValueError, match="cannot include reviewed"):
+        selected_review_path(profile, files["review.json"])
+    profile["independent_result_review_scope"] = "machine_failures"
+    files["profile.json"].write_text(json.dumps(profile))
+    with pytest.raises(ValueError):
+        check(output, profile_path=files["profile.json"])
+    assert selected_review_path(profile, None) is not None
 
 
 def test_check_binds_the_renderer_not_the_entry_point(tmp_path, monkeypatch):

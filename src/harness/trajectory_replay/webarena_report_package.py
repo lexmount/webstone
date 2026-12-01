@@ -22,6 +22,7 @@ from harness.trajectory_replay.webarena_report_check import check as check_repor
 from harness.trajectory_replay.webarena_report_publish import tree_sha256
 from harness.trajectory_replay.webarena_report_visual import check as check_visual
 from harness.trajectory_replay.webarena_report_visual import receipt_is_current
+from harness.trajectory_replay.webarena_review import selected_review_path
 
 PROFILE: Path | None = None
 REVIEW = Path("research/trajectory-replay-failure-review.json")
@@ -70,13 +71,16 @@ def package(
     profile_path = profile_path or PROFILE
     if profile_path is None:
         raise ValueError("Select an external report instance with --profile")
-    review_path = review_path or REVIEW
     attestation_path = attestation_path or ATTESTATION
     if not evidence.is_file():
         raise ValueError(f"missing replay evidence: {evidence}")
     profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    review_path = selected_review_path(profile, review_path if profile.get(
+        "independent_result_review_scope") == "none" else review_path or REVIEW)
     dataset_path = bound_dataset_path(profile)
-    inputs = [report, evidence, profile_path, dataset_path, review_path]
+    inputs = [report, evidence, profile_path, dataset_path]
+    if review_path is not None:
+        inputs.append(review_path)
     summary = {}
 
     def validate() -> None:
@@ -126,7 +130,7 @@ def package(
             "file_count": sum(path.is_file() for path in packaged.rglob("*")),
             "profile_sha256": file_sha256(profile_path),
             "dataset_sha256": file_sha256(dataset_path),
-            "review_sha256": file_sha256(review_path),
+            "review_sha256": file_sha256(review_path) if review_path is not None else None,
             "evidence": str(evidence),
             "evidence_sha256": file_sha256(evidence),
             **summary,
@@ -147,7 +151,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=ARCHIVE)
     parser.add_argument("--visual-receipt", type=Path, default=VISUAL_RECEIPT)
     parser.add_argument("--profile", type=Path, required=True)
-    parser.add_argument("--review", type=Path, default=REVIEW)
+    parser.add_argument("--review", type=Path)
     parser.add_argument("--attestation", type=Path, default=ATTESTATION)
     args = parser.parse_args()
     print(

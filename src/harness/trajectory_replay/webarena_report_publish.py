@@ -12,12 +12,13 @@ from harness.reporting.publication import PublicationClient
 from harness.reporting.publish import BoundTrack, publish
 from harness.reporting.visual import tree_sha256 as _tree_sha256
 from harness.trajectory_replay.report_inputs import bound_dataset_path
+from harness.trajectory_replay.webarena_review import selected_review_path
 
 ARCHIVE = Path("publish/trajectory-replay-artifact-site.zip")
 ATTESTATION = Path("publish/trajectory-replay-artifact-site.attestation.json")
 RECEIPT = Path("publish/trajectory-replay-artifact-site-receipt.json")
 PROFILE: Path | None = None
-REVIEW = Path("research/trajectory-replay-failure-review.json")
+REVIEW: Path | None = None
 BINDING_JOURNAL = Path("publish/trajectory-replay-artifact-site-binding-pending.json")
 OPERATION_JOURNAL = Path("publish/trajectory-replay-artifact-site-operation-pending.json")
 PUBLIC_REPORT_MARKERS = (
@@ -48,6 +49,7 @@ def validate_package() -> dict:
     if PROFILE is None:
         raise ValueError("Select an external report instance with --profile")
     profile = json.loads(PROFILE.read_text(encoding="utf-8"))
+    review_path = selected_review_path(profile, REVIEW)
     dataset_path = bound_dataset_path(profile)
     if (profile.get("scoring") or {}).get("require_all_reference_validity") is True:
         from harness.trajectory_replay.webarena_report import require_all_reference_validity
@@ -66,7 +68,8 @@ def validate_package() -> dict:
         == attestation.get("packaged_report_tree_sha256", attestation.get("report_tree_sha256")),
         "profile": file_sha256(PROFILE) == attestation.get("profile_sha256"),
         "dataset": file_sha256(dataset_path) == attestation.get("dataset_sha256"),
-        "review": file_sha256(REVIEW) == attestation.get("review_sha256"),
+        "review": (file_sha256(review_path) if review_path is not None else None)
+        == attestation.get("review_sha256"),
         "evidence": (
             evidence.is_file() and file_sha256(evidence) == attestation.get("evidence_sha256")
         ),

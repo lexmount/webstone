@@ -572,3 +572,31 @@ uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite 
 uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite <evidence>/qualification/repair-suite.json --webarena-config <runtime-config> --qualification-run --qualification-pass-index 2 --qualification-required-passes 2 --engines chromium --failure-retries 0 --output <evidence>/qualification/repairs/pass-2
 uv run --frozen python -m harness.trajectory_replay qualification apply --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/adjudicated.json --output <evidence>/qualification/qualified-suite.json
 ```
+## Unattended catalog execution
+
+`webstone trajectory-replay catalog-run` accepts `--runtime-recovery /path/to/recovery.json` for a hosted CDP browser. Keep the profile outside Git:
+
+```json
+{
+  "schema": "webstone_runtime_recovery/1",
+  "restart": ["/absolute/path/to/authorized-restart", "browser-service"],
+  "health_url": "https://browser.example.test/health",
+  "timeout_seconds": 600,
+  "readiness_interval_seconds": 5,
+  "max_recoveries": 20
+}
+```
+
+The restart program must be non-interactive, bounded and restricted to the measured browser service. It must preserve the image, host, quotas and website state. Its nonzero exit stops collection. The runner waits for HTTP readiness within the same deadline, then verifies the bound CDP runtime identity. Authorization failures stop immediately. The durable recovery counter survives process restarts; changing the recovery profile requires a new run.
+
+A native task timeout remains a failed measured attempt. Recovery continues with the next task. A connection failure before evidence exists may repeat setup once after recovery; ordinary failed outcomes are never retried for a better score. Unexecuted setup errors prevent successful completion. Use `--status-receipt /path/to/status.json` for machine-readable running, failed, interrupted or complete status and counts. A zero exit requires every selected task to have an executed outcome.
+
+Use the shared [workflow command](agent-workflows.md#unattended-workflows) to chain `execution-preflight`, environment preparation, collection, acceptance validation and report stages. `environment` exposes the existing Docker environment owner; `environment-pool` exposes the existing Rainbond slice owner. Select their configuration explicitly. For an unattended report without an evidence audit, explicitly set `independent_result_review_scope: "none"` in its report profile and omit `--review`. The report retains scores and programmatic errors, states that review was not requested, and publishes zero reviewed failures. A profile requiring review still needs its complete, hash-bound audit before release. Recovery does not change that policy.
+
+Environment and admission entry points:
+
+```sh
+uv run --frozen python -m harness.trajectory_replay execution-preflight --plan /path/to/execution-plan.json
+uv run --frozen python -m harness.trajectory_replay environment verify --config /path/to/runtime.json --receipt /path/to/verification.json
+uv run --frozen python -m harness.trajectory_replay environment-pool --config /path/to/pool.json reset --slice-dir /path/to/slice
+```

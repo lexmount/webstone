@@ -55,6 +55,8 @@ TRACKS = {
 DEFAULT_TRACK = "webfetch"
 # Commands that serve every track: name -> (module, function reading sys.argv, summary).
 SHARED_COMMANDS = {
+    "workflow": ("harness.workflow", "main",
+                 "Run and resume an explicit, non-interactive track workflow"),
     "tracks": ("harness.agent_workflows", "tracks_main",
                "Discover tracks, installed capabilities and exact dataset selections as JSON"),
     "skills": ("harness.agent_workflows", "skills_main",

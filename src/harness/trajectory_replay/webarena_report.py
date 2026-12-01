@@ -67,6 +67,7 @@ from harness.trajectory_replay.webarena_review import (
     load_validated_failure_review,
     programmatic_failure,
     review_evidence_path,
+    selected_review_path,
 )
 from lexbench_webfetch.metrics import percentile
 
@@ -870,8 +871,9 @@ def _detail_page(
         "unverified" if (attempt.get("reference_validity") or {}).get("status") == "unverifiable" else "valid"
     )
     status = _verdict_label(attempt["status"], semantic_status, lang)
-    reason = (review.get("reason_zh") if zh else review.get("reason_en")) if review else ""
-    label = (review.get("label_zh") if zh else review.get("label_en")) if review else ""
+    reason = (review.get("reason_zh") if zh else review.get("reason_en")) if review else t(
+        "review.none", "No result review was requested. Scores and recorded errors are shown without a reviewed cause.")
+    label = (review.get("label_zh") if zh else review.get("label_en")) if review else t("failure.unreviewed", "Unreviewed")
     key = f'{attempt["participant_id"]}-{attempt["task_id"]}'
     report_root = "../" if zh else "../../"
     stage_labels = {
@@ -1077,7 +1079,7 @@ def build_webarena_replay_report(
     *,
     results_path: str | Path,
     dataset_path: str | Path,
-    review_path: str | Path,
+    review_path: str | Path | None,
     profile_path: str | Path,
     output_dir: str | Path,
     diagnostic_closure_path: str | Path | None = None,
@@ -1111,7 +1113,12 @@ def build_webarena_replay_report(
         raise ValueError("replay report requires the declared common execution protocol")
     if diagnostic_closure_path is not None:
         raise ValueError("diagnostic-only cohorts cannot enter the replay report")
-    validated = load_validated_failure_review(results_path, review_path, methods=profile["methods"])
+    review_path = selected_review_path(profile, review_path)
+    validated = (
+        load_validated_failure_review(results_path, review_path, methods=profile["methods"])
+        if review_path is not None else
+        {"results": json.loads(Path(results_path).read_text(encoding="utf-8")), "by_result": {}}
+    )
     results = validated_results(validated["results"], Path(results_path).name)
     reviews = validated["by_result"]
     results_source = Path(results_path)
@@ -1387,7 +1394,7 @@ def build_webarena_replay_report(
             failure_signature_cards(
                 methods, public_rows, lang, participants=failure_participants
             )
-            if failure_participants
+            if failure_participants and review_path is not None
             else ""
         )
         notice_html = _validity_notice_html(validity_notice, lang)
@@ -1688,10 +1695,22 @@ def build_webarena_replay_report(
             "<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in (title, scope, finding, correction, remaining)) + "</tr>"
             for title, scope, finding, correction, remaining in review_rows
         )
+        if review_path is None:
+            review_table_rows = "<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in (
+                t("review.failures.title", "Failure evidence review"),
+                f"0 / {sum(row['status'] != 'pass' for row in public_rows)}",
+                t("review.none", "No result review was requested. Scores and recorded errors are shown without a reviewed cause."),
+                "—", "—")) + "</tr>"
         review_headers = (t("review.column.round", "Round"), t("review.column.scope", "Scope"), t("review.column.finding", "Finding"), t("review.column.correction", "Correction"), t("review.column.open", "Open"))
         review_status = (
             t("review.status", "The report contains {tasks} {tasks|task|tasks} with one result per each registered method; {failures}/{failures} final failures received evidence-bound review.", tasks=task_count, failures=reviewed_failure_count)
         )
+        if review_path is None:
+            review_status = (
+                f'<span data-review-scope="none" data-reviewed="0" '
+                f'data-unreviewed="{sum(row["status"] != "pass" for row in public_rows)}">'
+                + _e(t("review.none", "No result review was requested. Scores and recorded errors are shown without a reviewed cause."))
+                + '</span>')
         if unverifiable_ids:
             review_status += (
                 t("review.status_unverifiable", " The {tasks} {tasks|task|tasks} with unverifiable references are excluded from the separate verifiable-task denominator.", tasks=len(unverifiable_ids))
@@ -1762,7 +1781,8 @@ def build_webarena_replay_report(
                     f'<section id="scoring" class="presentation-slide"><h2>{t("interpretation.scoring", "Scoring")}</h2><p>{scoring}</p>'
                     f'<a href="task/{task_id}.html">Task {task_id}</a></section>'
                     f'<section id="browser-diagnoses" class="presentation-slide"><h2>{t("interpretation.failures", "Failures by method")}</h2>'
-                    + ''.join(browser_failure_profile(methods, public_rows, lang, name) for name in failed_participants)
+                    + (''.join(browser_failure_profile(methods, public_rows, lang, name) for name in failed_participants)
+                       if review_path is not None else '<p>' + _e(t("review.none", "No result review was requested. Scores and recorded errors are shown without a reviewed cause.")) + '</p>')
                     + '</section><section id="scope" class="presentation-slide"><h2>'
                     + (t("interpretation.scope", "Measurement scope")) + '</h2><p>'
                     + _e((profile.get("measurement_notes") or {}).get(lang) or scoring)
@@ -1821,7 +1841,8 @@ def build_webarena_replay_report(
         "english_status": "generated" if include_english else "not_generated",
         "results_sha256": file_sha256(Path(results_path)),
         "dataset_sha256": file_sha256(Path(dataset_path)),
-        "review_sha256": file_sha256(Path(review_path)),
+        "review_sha256": file_sha256(review_path) if review_path is not None else None,
+        "independent_result_review_scope": profile.get("independent_result_review_scope", "machine_failures"),
         "task_count": len(tasks),
         "trajectory_source_counts": dict(source_counts),
         "participant_count": len(comparison_methods),
@@ -2329,7 +2350,7 @@ def build_main(argv=None) -> None:
         if not isinstance(expected, str):
             raise ValueError("explicit report dataset requires a profile hash binding")
         dataset_path = verified_dataset_path(dataset_path, expected)
-    review_path = args.review or Path("research/trajectory-replay-failure-review.json")
+    review_path = selected_review_path(profile, args.review)
     def build(interpretation_path=None):
         return build_webarena_replay_report(
             results_path=args.results,

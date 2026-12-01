@@ -113,7 +113,10 @@ def test_running_operation_does_not_resubmit_upload(tmp_path: Path) -> None:
     ]
 
 
-def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("review_scope", ["machine_failures", "none"])
+def test_package_binds_report_evidence_and_release_gate(
+    monkeypatch, tmp_path: Path, review_scope
+) -> None:
     report = tmp_path / "report"
     report.mkdir()
     (report / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
@@ -124,7 +127,8 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     review = tmp_path / "review.json"
     dataset.write_text("{}", encoding="utf-8")
     profile.write_text(
-        json.dumps({"dataset": {"path": str(dataset), "sha256": _sha256(dataset)}}),
+        json.dumps({"dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+                    "independent_result_review_scope": review_scope}),
         encoding="utf-8",
     )
     review.write_text("{}", encoding="utf-8")
@@ -136,6 +140,8 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     monkeypatch.setattr(packager, "PROFILE", profile)
     monkeypatch.setattr(packager, "REVIEW", review)
     monkeypatch.setattr(packager, "ATTESTATION", attestation)
+    if review_scope == "none":
+        review.unlink()
     monkeypatch.setattr(
         packager,
         "validate_release",
@@ -147,8 +153,10 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     assert result["archive_sha256"] == _sha256(output)
     assert result["evidence_sha256"] == _sha256(evidence)
     assert result["file_count"] == 2
+    assert result["review_sha256"] == (None if review_scope == "none" else _sha256(review))
     profile.write_text(json.dumps({
         "dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+        "independent_result_review_scope": review_scope,
         "scoring": {"require_all_reference_validity": True},
     }), encoding="utf-8")
     with pytest.raises(ValueError, match="registered methods and the declared task set"):

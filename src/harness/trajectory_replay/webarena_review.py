@@ -196,3 +196,12 @@ def load_validated_failure_review(
     if coverage != {"failed_results": len(failed), "verified_results": len(reviewed)}:
         raise ValueError("failure review coverage summary is incorrect")
     return {"review": review, "results": results, "by_result": reviewed}
+
+
+def selected_review_path(profile: dict, supplied: str | Path | None) -> Path | None:
+    """Only an explicit no-review profile may omit an evidence audit."""
+    if profile.get("independent_result_review_scope") == "none":
+        if supplied is not None:
+            raise ValueError("A no-review profile cannot include reviewed results")
+        return None
+    return Path(supplied or "research/trajectory-replay-failure-review.json")
