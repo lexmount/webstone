@@ -316,10 +316,15 @@ def _hosted_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
         }
 
     monkeypatch.setattr(catalog_runner, "run_replay_task", run_replay_task)
-    _run_catalog(
-        monkeypatch,
-        _catalog_argv(tmp_path, *("--engine", "kitesurf"), *("--task-timeout-ms", "1500")),
+    argv = _catalog_argv(
+        tmp_path, *("--engine", "kitesurf"), *("--task-timeout-ms", "1500")
     )
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        _run_catalog(monkeypatch, argv)
+    assert [row[1] for row in _jsonl(log)] == [1, 2, 2, 3]
+    assert [row["task_id"] for row in _jsonl(tmp_path / "output/progress.jsonl")] == [1, 2, 3]
+    # A caller recovers the remote service, then resumes without replaying task 3.
+    _run_catalog(monkeypatch, argv)
     snapshot = _catalog_snapshot(tmp_path, _jsonl(log), capsys.readouterr().out)
     snapshot["inputs"] = snapshot["files"].pop("inputs.json")
     return snapshot
