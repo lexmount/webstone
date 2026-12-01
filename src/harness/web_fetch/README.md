@@ -916,6 +916,12 @@ fixture. Avoid the answer-replaying `fixture` provider as a rendering baseline.
 
 ## Stable acceptance and text quality
 
+In a `product` contract, set `text_exclusions.apply_to_records` to `true`
+when a reviewed auxiliary region must be excluded from product counts and
+duplicate checks. Use `html_selectors` for HTML regions or `text_patterns`
+for bounded text blocks. Product records outside those exclusions still
+need to satisfy the existing count and uniqueness rules.
+
 Rendering requirements and value stability are separate axes. Most of the
 dynamic examples are fixed demonstration data delivered after loading; popular
 rankings and catalogs change frequently. Annotate fields, not whole websites:
