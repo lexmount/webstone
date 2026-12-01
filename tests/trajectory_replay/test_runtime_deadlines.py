@@ -1,0 +1,114 @@
+"""A hung protocol call must not consume the whole-task allowance."""
+
+import json
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from harness.trajectory_replay.catalog_runner import _run_remote_with_setup_recovery
+from harness.trajectory_replay.public_webarena.executor import execute_steps
+from harness.trajectory_replay.runtime_deadline import deadline_path, publish_deadline
+
+
+def run_hosted(task_dir, callback, actions):
+    return _run_remote_with_setup_recovery(
+        task_id=1, task_dir=task_dir, row={"task_id": 1, "actions": actions},
+        task_timeout_ms=2000, runtime_metadata={},
+        remote_endpoint="http://browser.invalid", remote_headers={}, run_task=callback,
+    )
+
+
+def test_hung_evaluate_stops_at_action_deadline_and_does_not_run_next_action(tmp_path):
+    task_dir = tmp_path / "task-1"
+    calls = tmp_path / "calls"
+    actions = [{"action": "evaluate", "script": "() => new Promise(() => {})",
+                "timeout_ms": 80}, {"action": "evaluate", "script": "() => 2"}]
+
+    def callback():
+        task_dir.mkdir()
+
+        def evaluate(_script):
+            calls.write_text("first action only")
+            time.sleep(10)
+
+        def trace(records):
+            active = records[-1]
+            (task_dir / ".trace.partial.json").write_text(json.dumps(records))
+            if active["status"] == "running":
+                publish_deadline(task_dir, f"action {active['index']} ({active['action']})",
+                                 active["timeout_ms"])
+
+        execute_steps(SimpleNamespace(evaluate=evaluate), actions, trace_observer=trace)
+
+    started = time.monotonic()
+    outcome = run_hosted(task_dir, callback, actions)
+    assert time.monotonic() - started < 1
+    assert outcome["status"] == "fail"
+    assert outcome["runtime_poisoned"] is True
+    assert "action 1 (evaluate)" in outcome["error"]
+    assert "80 ms" in outcome["error"]
+    assert outcome["duration_ms"] < 1000
+    records = json.loads((task_dir / "trace.json").read_text())
+    assert len(records) == 1
+    assert records[0]["status"] == "fail"
+    assert calls.read_text() == "first action only"
+    assert not deadline_path(task_dir).exists()
+
+
+@pytest.mark.parametrize("phase", ["browser_session_setup", "evidence_finalization",
+                                   "failure_evidence_capture", "browser_cleanup"])
+def test_hung_non_action_phase_is_bounded(tmp_path, phase):
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        publish_deadline(task_dir, phase, 80)
+        time.sleep(10)
+
+    started = time.monotonic()
+    outcome = run_hosted(task_dir, callback, [])
+    assert time.monotonic() - started < 1
+    assert outcome["status"] == "fail"
+    assert outcome["failure_stage"] == phase
+    assert phase in outcome["error"]
+
+
+def test_explicit_longer_action_budget_and_success_are_preserved(tmp_path):
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        publish_deadline(task_dir, "action 1 (evaluate)", 300)
+        time.sleep(0.1)
+        return {"task_id": 1, "status": "pass", "score": 1}
+
+    assert run_hosted(task_dir, callback, [])["status"] == "pass"
+    assert not deadline_path(task_dir).exists()
+
+
+def test_local_browser_hang_uses_the_same_action_deadline(tmp_path, monkeypatch):
+    import threading
+
+    from harness.trajectory_replay import catalog_runner
+
+    stopped = threading.Event()
+    process = SimpleNamespace(poll=lambda: None)
+    monkeypatch.setattr(catalog_runner, "stop_browser", lambda _: stopped.set())
+    task_dir = tmp_path / "task-1"
+
+    def callback():
+        task_dir.mkdir()
+        publish_deadline(task_dir, "action 1 (evaluate)", 80)
+        assert stopped.wait(1)
+        return {"task_id": 1, "status": "fail"}
+
+    started = time.monotonic()
+    result, _ = catalog_runner._run_with_setup_recovery(
+        task_id=1, task_dir=task_dir, process=process,
+        restart_browser=lambda _: process, run_task=callback,
+        row={"task_id": 1, "actions": []}, task_timeout_ms=2000,
+    )
+    assert time.monotonic() - started < 1
+    assert "80 ms" in result["error"]
+    assert result["runtime_poisoned"] is True

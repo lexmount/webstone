@@ -57,6 +57,13 @@ from harness.trajectory_replay.remote_runtime import (
     rebind_remote_calls,
     remote_benchmark,
 )
+from harness.trajectory_replay.runtime_deadline import (
+    PHASE_TIMEOUT_MS,
+    RuntimeDeadlineExceeded,
+    check_deadline,
+    deadline_path,
+    publish_deadline,
+)
 from harness.trajectory_replay.webarena_corrections import load_corrections
 from harness.trajectory_replay.webarena_runtime_source import verify_webarena_runtime_source
 
@@ -336,7 +343,20 @@ def _run_with_setup_recovery(
             stop_browser(current)
 
         started = time.monotonic()
-        timer = threading.Timer(task_timeout_ms / 1_000, expire)
+        publish_deadline(task_dir, "browser_session_setup",
+                             PHASE_TIMEOUT_MS["browser_session_setup"])
+        watch_done = threading.Event()
+
+        def watch() -> None:
+            while not watch_done.wait(0.02):
+                try:
+                    check_deadline(task_dir, started, task_timeout_ms)
+                except RuntimeDeadlineExceeded as exc:
+                    state["timeout_state"] = exc.state
+                    expire()
+                    return
+
+        timer = threading.Thread(target=watch)
         timer.daemon = True
         timer.start()
         error: Exception | None = None
@@ -349,8 +369,9 @@ def _run_with_setup_recovery(
             with lock:
                 state["finished"] = True
                 timed_out = state["timed_out"]
-            timer.cancel()
+            watch_done.set()
             timer.join()
+            deadline_path(task_dir).unlink(missing_ok=True)
         if timed_out:
             if not task_dir.is_dir():
                 raise TimeoutError(
@@ -359,8 +380,9 @@ def _run_with_setup_recovery(
             return finalize_timed_out_task(
                 task_dir,
                 row,
-                duration_ms=max(task_timeout_ms, int((time.monotonic() - started) * 1_000)),
+                duration_ms=int((time.monotonic() - started) * 1_000),
                 task_timeout_ms=task_timeout_ms,
+                timeout_state=state.get("timeout_state"),
             )
         if error is not None:
             raise error
@@ -432,7 +454,9 @@ def _fork_worker(sender, run_task) -> None:
         sender.close()
 
 
-def _run_forked_with_watchdog(run_task, *, timeout_ms: int) -> dict:
+def _run_forked_with_watchdog(
+    run_task, *, timeout_ms: int, task_dir: Path | None = None,
+) -> dict:
     """Run one hosted-browser operation behind a killable process boundary."""
 
     if "fork" not in multiprocessing.get_all_start_methods():
@@ -443,12 +467,27 @@ def _run_forked_with_watchdog(run_task, *, timeout_ms: int) -> dict:
     worker.start()
     sender.close()
     try:
-        if not receiver.poll(timeout_ms / 1_000):
+        started = time.monotonic()
+        expired = None
+        while not receiver.poll(min(0.02, timeout_ms / 1_000)):
+            if task_dir is not None:
+                try:
+                    check_deadline(task_dir, started, timeout_ms)
+                except RuntimeDeadlineExceeded as exc:
+                    expired = exc
+                    break
+            elif time.monotonic() - started >= timeout_ms / 1_000:
+                break
+        else:
+            expired = False
+        if expired is not False:
             worker.terminate()
             worker.join(timeout=10)
             if worker.is_alive():
                 worker.kill()
                 worker.join(timeout=10)
+            if expired is not None:
+                raise expired
             raise TimeoutError(f"hosted browser operation exceeded {timeout_ms} ms")
         kind, payload = receiver.recv()
         worker.join(timeout=10)
@@ -482,17 +521,20 @@ def _run_remote_with_setup_recovery(
     def run_once() -> dict:
         started = time.monotonic()
         try:
-            return _run_forked_with_watchdog(run_task, timeout_ms=task_timeout_ms)
-        except TimeoutError:
+            publish_deadline(task_dir, "browser_session_setup",
+                             PHASE_TIMEOUT_MS["browser_session_setup"])
+            return _run_forked_with_watchdog(
+                run_task, timeout_ms=task_timeout_ms, task_dir=task_dir,
+            )
+        except TimeoutError as exc:
             if not task_dir.is_dir():
                 raise
             return finalize_timed_out_task(
                 task_dir,
                 row,
-                duration_ms=max(
-                    task_timeout_ms, int((time.monotonic() - started) * 1_000)
-                ),
+                duration_ms=int((time.monotonic() - started) * 1_000),
                 task_timeout_ms=task_timeout_ms,
+                timeout_state=getattr(exc, "state", None),
                 runtime_metadata=runtime_metadata,
                 remote_endpoint=remote_endpoint,
                 remote_headers=remote_headers,
@@ -501,6 +543,8 @@ def _run_remote_with_setup_recovery(
             if _authorization_error(error):
                 raise PermissionError("Hosted browser authorization failed") from None
             raise
+        finally:
+            deadline_path(task_dir).unlink(missing_ok=True)
 
     return _run_with_pre_evidence_recovery(
         task_id=task_id,
@@ -877,6 +921,7 @@ def _execute_catalog(args: argparse.Namespace) -> None:
             "backend": args.backend,
             "action_timeout_ms": args.action_timeout_ms,
             "task_timeout_ms": args.task_timeout_ms,
+            "runtime_phase_timeout_ms": PHASE_TIMEOUT_MS,
             "corrections_sha256": corrections.source_sha256,
             "webarena_revision": webarena_runtime.revision,
             "runner_revision": subprocess.check_output(
