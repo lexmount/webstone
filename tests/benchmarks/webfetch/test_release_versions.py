@@ -21,9 +21,9 @@ def test_shipped_catalog_retains_registered_task_suites_without_counting_annotat
     path.write_text(json.dumps(shipped), encoding="utf-8")
     release = catalog_release(path)
     assert release["tag"] == "bench-v" + release["version"]
-    entries = [row for row in registry()["suites"] if row.get("kind") != "annotation_cohort"]
-    assert [row["suite"] for row in release["suites"]] == [row["id"] for row in entries]
-    assert len(entries) == 5
+    original_suites = ["webfetch", "popular-sites", "dynamic-content", "access-restrictions", "articles"]
+    assert [row["suite"] for row in release["suites"]] == original_suites
+    entries = [row for row in registry()["suites"] if row["id"] in original_suites]
     assert release["case_count"] == sum(row["case_count"] for row in entries) == 550
     cohort = read(definitions() / "evaluation/content-scopes-530/tasks.json")
     population = read(definitions() / "populations/primary-content-20261103.json")
@@ -41,7 +41,8 @@ def synthetic_catalog(tmp_path, monkeypatch):
                "files": {"tasks.json": name[0] * 64}} for name in ("alpha", "beta")]
     cohort = {**suites[0], "id": "alpha-annotations", "kind": "annotation_cohort",
               "source_population": "alpha"}
-    registered = {"suites": [*suites, cohort]}
+    corrected = {**suites[1], "id": "beta-corrected", "kind": "source_corrected_cohort"}
+    registered = {"suites": [*suites, cohort, corrected]}
     invalid = set()
 
     def validate(identifier):
@@ -62,7 +63,9 @@ def synthetic_catalog(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("change", [
-    "omitted_suite", "count", "reference", "scorer", "tag", "extra_task_suite", "corrupt_annotation"])
+    "omitted_suite", "count", "reference", "scorer", "tag", "extra_task_suite",
+    "corrupt_annotation", "corrupt_corrected_cohort",
+])
 def test_published_catalog_rejects_changed_population_rules_or_reference_bindings(
         tmp_path, change, synthetic_catalog):
     path, registered, invalid = synthetic_catalog
@@ -80,12 +83,14 @@ def test_published_catalog_rejects_changed_population_rules_or_reference_binding
         release["tag"] = "bench-v99.0.0"
     elif change == "extra_task_suite":
         registered["suites"].append({**registered["suites"][0], "id": "extra-tasks"})
-    else:
-        # Annotation cohorts do not count as tasks but must still validate.
+    elif change == "corrupt_annotation":
         invalid.add("alpha-annotations")
+    else:
+        invalid.add("beta-corrected")
     path.write_text(json.dumps(release), encoding="utf-8")
     expected = {"tag": "tag differs", "scorer": "scoring source changed",
-                "corrupt_annotation": "Changed suite file"}.get(
+                "corrupt_annotation": "Changed suite file",
+                "corrupt_corrected_cohort": "Changed suite file"}.get(
         change, "task or frozen reference bindings changed")
     with pytest.raises(ValueError, match=expected):
         catalog_release(path)

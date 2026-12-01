@@ -95,6 +95,14 @@ The `queries` benchmark adapter accepts independently authored
 method collection and `score` stages. It does not use SWDE page-hit matching or
 product-only fields to decide whether a query was answered correctly.
 
+Fetch the pinned LexBench Web Extract definitions with
+`uv run --frozen webstone datasets fetch web-extract-queries`. The command
+prints their full Hugging Face commit. The catalogs are in the
+`definitions/` directory of that commit under
+`~/.webstone/datasets/web-extract-queries/` or `WEBSTONE_DATASET_CACHE`.
+Use `live.json` or `frozen.json` as `--source`. Qualified preparation also
+requires the approved source files listed in the dataset's `source-inputs.json`.
+
 A catalog records each page's explicit `url`, source task IDs, observed content
 kind, primary regions and required characteristics. Each query has its own
 instruction, closed JSON Schema, typed `answer`, source evidence and

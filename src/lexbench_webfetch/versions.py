@@ -18,6 +18,7 @@ RELEASED_SCORERS = {
     "0.8.0": "0d1eee6feda0ad00834f24ed8ff6ab2434cafe2aea28fc23c54ee221255b032b",
     "0.9.0": "0fe8931734e1ba7282e1e9c8303eea958d20fdcee83d84e87cdc7e08cd08169e",
     "0.10.0": "0fe8931734e1ba7282e1e9c8303eea958d20fdcee83d84e87cdc7e08cd08169e",
+    "0.11.0": "d5e5cd98756abe17d2fa913a3bb6d09b642b392e93cbd1eca84f50f6ed2ee86d",
 }
 
 
@@ -202,9 +203,9 @@ def catalog_release(path: Path | None = None, *, require_current_scorer: bool = 
     actual = []
     for entry in registry()["suites"]:
         validated = validate(entry["id"])
-        # Annotation cohorts add alternate rules over an existing population.
-        # They do not expand the task population of its frozen catalog edition.
-        if entry.get("kind") == "annotation_cohort":
+        # Alternate cohorts have their own population. Validate their files
+        # without counting them in the historical catalog.
+        if entry.get("kind") in {"annotation_cohort", "source_corrected_cohort"}:
             continue
         actual.append({**validated, "dataset_id": entry["dataset_id"],
                        "directory": entry["directory"], "files": entry["files"]})
