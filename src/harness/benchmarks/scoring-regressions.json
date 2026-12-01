@@ -2,6 +2,90 @@
   "schema_version": 1,
   "cases": [
     {
+      "id": "product-scope-complete-list-with-promotions",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "declared_scope_exclusions",
+      "case": {
+        "id": "product-region",
+        "name": "Product listing",
+        "url": "https://example.test/shop",
+        "category": "catalog",
+        "task_kind": "body",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "product",
+          "minimum_records": 2,
+          "stable_text_anchors": [],
+          "text_exclusions": {
+            "html_selectors": [
+              "aside.featured"
+            ],
+            "apply_to_records": true
+          }
+        }
+      },
+      "artifact": "<main><div><p>Steel bottle</p><p>$18</p></div><div><p>Lunch bag</p><p>$26</p></div></main><aside class=\"featured\"><div><p>Trending category</p><p>$9</p></div><div><p>Trending category</p><p>$17</p></div></aside>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "product-scope-only-promotion-prices",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "declared_scope_exclusions",
+      "case": {
+        "id": "product-region",
+        "name": "Product listing",
+        "url": "https://example.test/shop",
+        "category": "catalog",
+        "task_kind": "body",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "product",
+          "minimum_records": 2,
+          "stable_text_anchors": [],
+          "text_exclusions": {
+            "html_selectors": [
+              "aside.featured"
+            ],
+            "apply_to_records": true
+          }
+        }
+      },
+      "artifact": "<aside class=\"featured\"><div><p>Trending category</p><p>$9</p></div><div><p>Trending category</p><p>$17</p></div></aside>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "product-scope-duplicate-main-records",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "declared_scope_exclusions",
+      "case": {
+        "id": "product-region",
+        "name": "Product listing",
+        "url": "https://example.test/shop",
+        "category": "catalog",
+        "task_kind": "body",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "product",
+          "minimum_records": 2,
+          "stable_text_anchors": [],
+          "text_exclusions": {
+            "html_selectors": [
+              "aside.featured"
+            ],
+            "apply_to_records": true
+          }
+        }
+      },
+      "artifact": "<main><div><p>Steel bottle</p><p>$18</p></div><div><p>Lunch bag</p><p>$26</p></div></main><main><div><p>Steel bottle</p><p>$18</p></div><div><p>Lunch bag</p><p>$26</p></div></main><aside class=\"featured\"><div><p>Trending category</p><p>$9</p></div><div><p>Trending category</p><p>$17</p></div></aside>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
       "id": "article-image-only-post",
       "failure_mode": "false-positive",
       "category": "answer-surface",

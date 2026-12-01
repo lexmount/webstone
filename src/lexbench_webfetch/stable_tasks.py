@@ -1468,9 +1468,15 @@ def validate_acceptance_contract(contract: dict) -> None:
         raise ValueError('Invalid stable content scope')
     exclusions = contract.get('text_exclusions', {})
     if (not isinstance(exclusions, dict)
-            or set(exclusions) - {'html_selectors', 'text_patterns'}):
+            or set(exclusions) - {'html_selectors', 'text_patterns', 'apply_to_records'}
+            or type(exclusions.get('apply_to_records', False)) is not bool):
         raise ValueError('Invalid stable text exclusions')
-    for key, values in exclusions.items():
+    if exclusions.get('apply_to_records') and (
+            contract['schema'] != 'product'
+            or not (exclusions.get('html_selectors') or exclusions.get('text_patterns'))):
+        raise ValueError('Product record exclusions require a selector or text pattern')
+    for key in ('html_selectors', 'text_patterns'):
+        values = exclusions.get(key, [])
         if (not isinstance(values, list)
                 or any(not isinstance(value, str) or not value.strip() for value in values)):
             raise ValueError('Invalid stable text exclusions')
@@ -1940,8 +1946,13 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
     else:
         excluded_entries = []
         source_mismatches = []
-        records = _structured_record_view(content, contract, representation=representation,
-            allow_closed_title_cards=allow_closed_title_cards, visible=visible)
+        filter_records = exclusions.get('apply_to_records', False)
+        records = _structured_record_view(
+            non_record_content if filter_records else content, contract, representation=representation,
+            allow_closed_title_cards=allow_closed_title_cards,
+            visible=None if filter_records else visible,
+            text_patterns=exclusions.get('text_patterns', []) if filter_records else (),
+        )
     # Flat structured rows prove field ownership, but cannot establish a
     # reviewed DOM selector, table region or excluded section boundary.
     if returned_records and SCHEMA_FIELDS[schema] and schema not in {'named_link', 'linked_product'} and not exclusions and not any(
@@ -1989,7 +2000,8 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
                 consumed.add(match)
                 records[match] = record
     anchor_records = records
-    if exclusions and (SCHEMA_FIELDS[schema] or schema == 'table_row') and schema not in {'named_link', 'linked_product'}:
+    if (exclusions and not exclusions.get('apply_to_records')
+            and (SCHEMA_FIELDS[schema] or schema == 'table_row') and schema not in {'named_link', 'linked_product'}):
         anchor_records = _structured_record_view(non_record_content, contract, representation=representation,
             allow_closed_title_cards=allow_closed_title_cards,
             text_patterns=exclusions.get('text_patterns', []))
