@@ -6,13 +6,6 @@ import json
 import time
 from pathlib import Path
 
-PHASE_TIMEOUT_MS = {
-    "browser_session_setup": 60_000,
-    "evidence_finalization": 10_000,
-    "failure_evidence_capture": 10_000,
-    "browser_cleanup": 10_000,
-}
-
 
 class RuntimeDeadlineExceeded(TimeoutError):
     def __init__(self, state: dict):
