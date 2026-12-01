@@ -116,7 +116,7 @@
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
-          "after_sha256": "15fbf3980d62b5cb9ff99b58914cacc09641f43ac8bfc7a5f59c35fd003a0c59"
+          "after_sha256": "b41783d3481efa9ec88c9faa2729ed7f4ec2e40c58be0816116edb8e8c3a4b9b"
         },
         "annotation_revisions.py": {
           "before_sha256": "98792092a82af477cf2b975c62e37378e75c083bf8370d75d65e08fd25f3d843",
