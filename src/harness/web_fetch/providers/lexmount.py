@@ -121,7 +121,7 @@ class LexmountProvider(Provider):
 
     def native_route(self, case):
         return NativeRoute('http', '/v1/extract',
-                           ('result.main_text', 'result.final_url', 'result.url',
+                           ('result', 'result.main_text', 'result.final_url', 'result.url',
                             'result.title', 'result.links', 'result.images', 'result.extra.dom_summary',
                             'result.extra.reviews', 'result.author', 'result.publish_time', 'result.extra'))
 

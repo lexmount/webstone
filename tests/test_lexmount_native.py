@@ -146,6 +146,7 @@ def test_native_markdown_uses_direct_api_result_without_cli_conversion():
     assert request.call_args.kwargs['json_body'] == {
         'extract': {'url': case.url, 'format': 'markdown',
                     'options': {'engine_preference': 'auto'}}}
+    assert 'result' in instance.native_route(case).answer_fields
     require_native_answer_projection(result.content, result.metadata, raw,
         title=result.title, final_url=result.final_url, request_url=case.url)
 
