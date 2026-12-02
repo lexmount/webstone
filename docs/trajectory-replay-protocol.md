@@ -608,3 +608,5 @@ uv run --frozen python -m harness.trajectory_replay execution-preflight --plan /
 uv run --frozen python -m harness.trajectory_replay environment verify --config /path/to/runtime.json --receipt /path/to/verification.json
 uv run --frozen python -m harness.trajectory_replay environment-pool --config /path/to/pool.json reset --slice-dir /path/to/slice
 ```
+
+For a predeclared action-budget correction, `catalog-audit-acceptance --supersede-execution-task TASK_ID` permits a replacement after a passing attempt only when the recorded action budget changes. Supply the new run through `--repair`; both physical outcomes remain in the ledger, including a lower replacement score. The requested task scope must be complete. Unchanged-budget repetitions remain invalid.
