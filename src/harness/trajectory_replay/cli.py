@@ -16,6 +16,12 @@ PROG = "python -m harness.trajectory_replay"
 _PACKAGE = "harness.trajectory_replay"
 _CLI = f"{_PACKAGE}.cli"
 COMMANDS = {
+    "environment": ("harness.environments.webarena.cli", "main",
+                    "Prepare, verify or reset the selected WebArena containers"),
+    "environment-pool": ("harness.environments.webarena.rainbond", "pool_main",
+                         "Manage declared Rainbond WebArena slices"),
+    "execution-preflight": ("harness.benchmark_execution", "main",
+                            "Validate the frozen execution admission plan"),
     "run": (_CLI, "run", "Replay one registered benchmark and save its evidence"),
     "seeds": (_CLI, "seeds", "Build private replay candidates from Browser Use evidence"),
     "expert-seeds": (_CLI, "expert_seeds", "Merge reviewed expert repairs into a seed manifest"),

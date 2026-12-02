@@ -97,11 +97,11 @@ def failure_signature_cards(
         )
     total = len(participants)
     heading = (
-        t("failure.signature.heading.one", "Dominant failures in {count} browser", count=total)
+        t("failure.signature.heading.one", "Dominant failures in {count} method", count=total)
         if total == 1
         else t(
             "failure.signature.heading.other",
-            "Dominant failures in {count} {count|browser|browsers}",
+            "Dominant failures in {count} {count|method|methods}",
             count=total,
         )
     )
@@ -116,11 +116,11 @@ def failure_signature_cards(
         f'<div class="section-heading"><div><h2>{heading}</h2>'
         f'<p>{note}</p></div><a href="interpretation.html#browser-diagnoses">'
         + (
-            t("failure.signature.read_chapters.one", "Read {count} browser chapter", count=total)
+            t("failure.signature.read_chapters.one", "Read {count} method chapter", count=total)
             if total == 1
             else t(
                 "failure.signature.read_chapters.other",
-                "Read {count} browser chapters",
+                "Read {count} method chapters",
                 count=total,
             )
         )

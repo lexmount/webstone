@@ -9,6 +9,8 @@ Produce a report whose conclusions can be traced to frozen inputs, measured outp
 
 Reports are optional; `AGENTS.md` owns the build and publication authorization rule.
 
+For unattended evaluations, use the registered `webstone workflow` owner and an external stage profile. The CLI owns progress, deadlines and hash-verified resume; it does not need an agent to advance stages. Configure hosted-browser recovery through `catalog-run --runtime-recovery`. Select result review explicitly: a Browser Trajectory Replay profile with `independent_result_review_scope: "none"` can build and release programmatic results without review, with zero reviewed coverage. Never select this mode to bypass an already requested audit.
+
 Read the repository's `AGENTS.md` first. Project rules override this general skill. Before changing a benchmark, read [evaluation design](references/evaluation-design.md). Before reviewing scores or deciding whether to rerun, read [audit and revision](references/audit-and-revision.md). Before building or publishing a report, read [report and release](references/report-and-release.md) and [presentation quality](references/presentation-quality.md).
 
 For benchmark development, source acquisition and annotation, use the [Webstone authoring workflow](../webstone/SKILL.md#develop-and-annotate-benchmarks). It covers interactive browser fallback and the distinct annotation targets for each track.

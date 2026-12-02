@@ -135,7 +135,19 @@ if(inventory){
     if(!result)return;
     const detail=result.detail_url||'result/'+result.key+'.html';
     dialog.querySelector('[data-dialog-title]').textContent=result.browser+' · '+(zh?'任务':'Task')+' #'+result.task_id;
-    dialog.querySelector('[data-dialog-stage]').textContent=result.failure_stage==='browser_session_setup'?(zh?'浏览器会话初始化':'Browser session setup'):result.failure_stage==='browser_tool_execution'?(zh?'浏览器动作':'Browser action'):result.failure_stage==='evidence_finalization'?(zh?'执行证据收尾':'Evidence finalization'):result.failure_stage==='official_evaluator_execution'?(zh?'官方评测器执行':'Official evaluator execution'):result.failure_stage==='side_effect_not_observed'?(zh?'网络验收条件未满足':'Network acceptance not satisfied'):result.failure_stage==='official_evaluation'?(zh?'官方验收':'Official evaluation'):(zh?'无':'None');
+    const stages={
+      browser_session_setup:['Browser session setup','浏览器会话初始化'],
+      browser_tool_execution:['Browser action','浏览器动作'],
+      evidence_finalization:['Evidence finalization','执行证据收尾'],
+      official_evaluator_execution:['Official evaluator execution','官方评测器执行'],
+      side_effect_not_observed:['Network acceptance not satisfied','网络验收条件未满足'],
+      official_evaluation:['Official evaluation','官方验收'],
+      task_timeout:['Task timeout','任务超时'],
+      runner_execution:['Runner execution','执行器运行'],
+      browser_cleanup:['Browser cleanup','浏览器清理'],
+      failure_evidence_capture:['Failure evidence capture','失败证据采集'],
+    };
+    dialog.querySelector('[data-dialog-stage]').textContent=(stages[result.failure_stage]||['None','无'])[zh?1:0];
     dialog.querySelector('[data-dialog-error]').textContent=zh?'正在读取完整证据…':'Loading complete evidence…';
     delete dialog.dataset.loaded;
     dialog.querySelector('[data-dialog-link]').href=detail;

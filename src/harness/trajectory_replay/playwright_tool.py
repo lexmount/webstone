@@ -406,7 +406,7 @@ class PlaywrightReplayTool:
         )
         self._layout_sessions: dict[Any, Any] = {}
         self._viewport_sessions: dict[Any, Any] = {}
-        self._layout_connection_poisoned = False
+        self._connection_poisoned = False
         self._playwright = sync_playwright().start()
         self._browser = None
         self._context = None
@@ -1178,6 +1178,9 @@ class PlaywrightReplayTool:
                 })""",
                 limit,
             )
+        except TimeoutError:
+            self._connection_poisoned = True
+            raise
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous_handler)
@@ -1218,7 +1221,7 @@ class PlaywrightReplayTool:
     def failure_capture_available(self) -> bool:
         """Whether another renderer command can still complete reliably."""
 
-        return not self._layout_connection_poisoned
+        return not self._connection_poisoned
 
     def _publish_page_layout(self, page: Any, timeout_ms: int = 5_000) -> None:
         """Publish Moli's current layout before Playwright consumes geometry.
@@ -1253,7 +1256,7 @@ class PlaywrightReplayTool:
             # The renderer still owns the timed-out CDP command.  Sending a
             # screenshot or graceful close behind it can block forever, so let
             # the catalog runner terminate the isolated browser process.
-            self._layout_connection_poisoned = True
+            self._connection_poisoned = True
             raise TimeoutError("Moli layout publication timed out") from exc
         if not isinstance(result, dict) or not isinstance(result.get("layoutViewport"), dict):
             raise RuntimeError("Moli layout publication returned no layout metrics")
@@ -1312,7 +1315,7 @@ class PlaywrightReplayTool:
         if action == "snapshot":
             try:
                 selector = str(arguments.get("selector") or "body")
-                timeout = int(arguments.get("timeout_ms", 30_000))
+                timeout = int(arguments.get("timeout_ms", 45_000))
                 if timeout < 1:
                     raise ValueError("snapshot timeout_ms must be positive")
                 value = self._snapshot(selector, timeout)
@@ -1345,7 +1348,7 @@ class PlaywrightReplayTool:
         if getattr(self, "_request_bridge_session", None) is not None:
             try:
                 unroute_all = getattr(self._context, "unroute_all", None)
-                if unroute_all is not None:
+                if unroute_all is not None and not getattr(self, "_connection_poisoned", False):
                     unroute_all(behavior="wait")
             except BaseException as exc:
                 bridge_close_errors.append(exc)
@@ -1354,7 +1357,7 @@ class PlaywrightReplayTool:
             except BaseException as exc:
                 bridge_close_errors.append(exc)
         try:
-            if not getattr(self, "_layout_connection_poisoned", False):
+            if not getattr(self, "_connection_poisoned", False):
                 try:
                     if (
                         self._context is not None

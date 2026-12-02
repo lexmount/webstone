@@ -486,6 +486,12 @@ uv run --frozen python examples/trajectory_replay/public_webarena/rebuild_report
 
 Reports keep the dataset separate from measured verdicts. Every task needs a contract-and-qualified-trajectory page; every result needs a same-task all-browser comparison, a reader-facing failure locator, the exact failed-action or evaluator error, reviewed cause, complete expandable tool responses, and on-demand public evidence. The result inventory stays compact, fixed-height, filterable and linked to a diagnosis dialog. The same-task explorer uses a registry-driven baseline, multi-select comparison browsers and explicit outcome relations; group pass/fail links instead of adding one result column per future browser. Keep Chinese and English task/result routes aligned.
 
+After a scoped correction, an inherited review cohort may declare `scope` as a
+list of participant and task identities. Its source hash still binds the complete
+original cohort; every selected result must exactly match the current result.
+Changed results require fresh review, while unchanged results retain their
+existing judgments.
+
 A BrowserTool call that returns success does not prove its intended site mutation occurred. When the official evaluator rejects a completed trajectory for an absent required network event, locate the last plausible trigger action and publish the exact missing-event assertion, but do not mark that action as failed or change the official verdict. Repair asynchronous or position-dependent trajectory inputs only through new qualification evidence and a frozen full-scope comparison rerun.
 
 Component tests exercise Sites-style tokenized preview navigation from a nested result back to the report root; plain relative-link validation alone does not prove that behavior.
@@ -572,3 +578,48 @@ uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite 
 uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite <evidence>/qualification/repair-suite.json --webarena-config <runtime-config> --qualification-run --qualification-pass-index 2 --qualification-required-passes 2 --engines chromium --failure-retries 0 --output <evidence>/qualification/repairs/pass-2
 uv run --frozen python -m harness.trajectory_replay qualification apply --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/adjudicated.json --output <evidence>/qualification/qualified-suite.json
 ```
+## Unattended catalog execution
+
+Use `catalog-comparison-inputs --resume` when a workflow builds comparison inputs. It verifies any retained dataset and result bytes against the selected evidence, then writes only missing files. Without this option, existing outputs remain an error. Changed retained bytes are rejected before another output is written.
+
+`webstone trajectory-replay catalog-run` accepts `--runtime-recovery /path/to/recovery.json` for a hosted CDP browser. Keep the profile outside Git:
+
+```json
+{
+  "schema": "webstone_runtime_recovery/1",
+  "restart": ["/absolute/path/to/authorized-restart", "browser-service"],
+  "health_url": "https://browser.example.test/health",
+  "timeout_seconds": 600,
+  "readiness_interval_seconds": 5,
+  "max_recoveries": 20
+}
+```
+
+The default action budget is 45 seconds; explicit per-action budgets take priority. The external watchdog enforces the selected action budget even when protocol calls stop responding. A committed task result is hash-verified and recovered after a worker delivery failure. A worker crash before committing a result is recorded as an infrastructure failure, with partial evidence retained, and recovery precedes the next task. Actions already dispatched are not replayed automatically.
+
+The restart program must be non-interactive, bounded and restricted to the measured browser service. It must preserve the image, host, quotas and website state. Its nonzero exit stops collection. The runner waits for HTTP readiness within the same deadline, then verifies the bound CDP runtime identity. Authorization failures stop immediately. The durable recovery counter survives process restarts; changing the recovery profile requires a new run.
+
+For an existing run without an automatic recovery profile, restart the hosted browser,
+then resume with `--runtime-recovered-after-task TASK_ID`. The ID must match the last
+interrupted task. The runner verifies the pinned runtime identity, saves the operator's
+confirmation alongside the unchanged progress, and continues with the next task.
+A successful automatic startup recovery also satisfies this gate; it consumes no
+second restart for the same interruption.
+
+The catalog runner enforces action deadlines outside the browser protocol loop, including JavaScript evaluation. An action uses its declared timeout or the default action budget, capped by the remaining task budget. Session setup, network finalization, failure capture and browser cleanup share the remaining whole-task budget, without separate phase limits. The same policy applies to local and hosted browsers and is saved in the run inputs. A hung hosted worker is terminated; a hung local browser process is stopped. The result records the expired phase and actual elapsed time. The whole-task budget remains a final ceiling.
+
+A recovery profile may declare `restart_retry_exit_codes` and `restart_max_attempts`. Only codes that guarantee no restart request was submitted may be retried. All attempts and readiness checks share the original recovery deadline. An unlisted failure or unknown write result stops recovery without replaying the mutation.
+
+A native task timeout remains a failed measured attempt. Recovery continues with the next task. A connection failure before evidence exists may repeat setup once after recovery; ordinary failed outcomes are never retried for a better score. Unexecuted setup errors prevent successful completion. Use `--status-receipt /path/to/status.json` for machine-readable running, failed, interrupted or complete status and counts. A zero exit requires every selected task to have an executed outcome.
+
+Use the shared [workflow command](agent-workflows.md#unattended-workflows) to chain `execution-preflight`, environment preparation, collection, acceptance validation and report stages. `environment` exposes the existing Docker environment owner; `environment-pool` exposes the existing Rainbond slice owner. Select their configuration explicitly. For an unattended report without an evidence audit, explicitly set `independent_result_review_scope: "none"` in its report profile and omit `--review`. The report retains scores and programmatic errors, states that review was not requested, and publishes zero reviewed failures. A profile requiring review still needs its complete, hash-bound audit before release. Recovery does not change that policy.
+
+Environment and admission entry points:
+
+```sh
+uv run --frozen python -m harness.trajectory_replay execution-preflight --plan /path/to/execution-plan.json
+uv run --frozen python -m harness.trajectory_replay environment verify --config /path/to/runtime.json --receipt /path/to/verification.json
+uv run --frozen python -m harness.trajectory_replay environment-pool --config /path/to/pool.json reset --slice-dir /path/to/slice
+```
+
+For a predeclared action-budget correction, `catalog-audit-acceptance --supersede-execution-task TASK_ID` permits a replacement after a passing attempt only when the recorded action budget changes. Supply the new run through `--repair`; both physical outcomes remain in the ledger, including a lower replacement score. The requested task scope must be complete. Unchanged-budget repetitions remain invalid.
