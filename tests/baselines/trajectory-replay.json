@@ -503,7 +503,7 @@
      "h1: Browser Trajectory Replay",
      "h2: Core metrics",
      "h2: Resource data",
-     "h2: Dominant failures in 1 browser"
+     "h2: Dominant failures in 1 method"
     ],
     "tables": [
      [
@@ -668,7 +668,7 @@
      "h1: 浏览器轨迹重放评测",
      "h2: 核心指标",
      "h2: 资源数据",
-     "h2: 1 款浏览器的主导错误"
+     "h2: 1 种方法的主要失败"
     ],
     "tables": [
      [
@@ -826,7 +826,7 @@
    "en/dataset.html 004df654e9ff15d8c98f",
    "en/environment.html 76ffed44db6f7fe361b7",
    "en/evidence-viewer.html 9efe88b9668811e8d430",
-   "en/index.html eb437ea163b5b7a263cd",
+   "en/index.html ba019f49e227aa7e294d",
    "en/interpretation.html dc006933c168186e584c",
    "en/result/chromium-29.html c1ed4d574b2a326e4004",
    "en/result/moli-fixed-29.html 83d26ec869ac8127cf5d",
@@ -836,7 +836,7 @@
    "en/task/29.html 0f0ff0b293a1ad5ddbd8",
    "environment.html c6f1edbf4396facccc3c",
    "evidence-viewer.html 7ffb910475987a3d3e76",
-   "index.html 1cd0d5b32188b013ffdf",
+   "index.html 1b146240e287432835ce",
    "interpretation.html 6cfe3b324cd2f51892f8",
    "report-manifest.json e762c73c87625d8bc611",
    "result/chromium-29.html 5e336cd13c43aca36316",

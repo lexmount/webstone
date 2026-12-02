@@ -163,6 +163,60 @@ def test_package_binds_report_evidence_and_release_gate(
         packager.package(report, evidence, output, tmp_path / "visual.json")
 
 
+def test_large_package_keeps_lossless_compact_files_for_later_publication(monkeypatch, tmp_path):
+    report = tmp_path / "report"
+    for name in ("task", "result", "data/evidence", "data/trajectory", "assets"):
+        (report / name).mkdir(parents=True, exist_ok=True)
+    (report / "index.html").write_text('<a href="task/1.html">Task</a>', encoding="utf-8")
+    (report / "task/1.html").write_text(
+        '<a href="../result/browser-1.html">Result</a>', encoding="utf-8"
+    )
+    (report / "result/browser-1.html").write_text(
+        "<p>" + "Recorded task output\n" * 4_000 + "</p>", encoding="utf-8"
+    )
+    (report / "data/evidence/browser-1.json").write_text('{"score":0}', encoding="utf-8")
+    (report / "data/trajectory/browser-1.json").write_text('{"actions":[]}', encoding="utf-8")
+    (report / "assets/app.js").write_text("window.ready=true", encoding="utf-8")
+    dataset, evidence, profile = [tmp_path / name for name in (
+        "dataset.json", "results.json", "profile.json"
+    )]
+    dataset.write_text("{}", encoding="utf-8")
+    evidence.write_text("{}", encoding="utf-8")
+    profile.write_text(json.dumps({
+        "dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+        "independent_result_review_scope": "none",
+    }), encoding="utf-8")
+    (report / "report-manifest.json").write_text(json.dumps({
+        "task_count": 1, "logical_results": 1, "languages": ["zh"],
+        "dataset_sha256": _sha256(dataset), "results_sha256": _sha256(evidence),
+    }), encoding="utf-8")
+    visual, archive, receipt = [tmp_path / name for name in (
+        "visual.json", "package.zip", "attestation.json"
+    )]
+    visual.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 30_000)
+    monkeypatch.setattr(packager, "validate_release", lambda *a, **k: {})
+    monkeypatch.setattr(packager, "check_compact_navigation", lambda *a, **k: None)
+    proof = packager.package(report, evidence, archive, visual,
+                             profile_path=profile, attestation_path=receipt)
+    compact = Path(proof["packaged_report"])
+    assert compact.is_dir()
+    assert (compact / "pages/result-01.json.gz").is_file()
+    assert proof["expanded_bytes"] < 30_000
+    for key, value in (("PROFILE", profile), ("REVIEW", None), ("ARCHIVE", archive),
+                       ("ATTESTATION", receipt)):
+        monkeypatch.setattr(publisher, key, value)
+    assert publisher.validate_package()["archive_sha256"] == proof["archive_sha256"]
+    packager.package(report, evidence, archive, visual,
+                     profile_path=profile, attestation_path=receipt)
+    before = archive.read_bytes(), receipt.read_bytes()
+    monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 1)
+    with pytest.raises(ValueError, match="expanded byte limit"):
+        packager.package(report, evidence, archive, visual,
+                         profile_path=profile, attestation_path=receipt)
+    assert before == (archive.read_bytes(), receipt.read_bytes())
+
+
 def test_package_reruns_private_preview_gate_for_old_receipt(monkeypatch, tmp_path: Path) -> None:
     old_schema = "lex_webarena_replay_visual_qa/3"
     report = tmp_path / "report"

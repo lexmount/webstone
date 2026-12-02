@@ -31,6 +31,7 @@ ATTESTATION = Path("publish/trajectory-replay-artifact-site.attestation.json")
 VISUAL_RECEIPT = Path("publish/trajectory-replay-visual-qa.json")
 MAX_FILES = 2_000
 MAX_ARCHIVE_BYTES = 300_000_000
+MAX_EXPANDED_BYTES = 300_000_000
 
 
 def validate_release(
@@ -59,14 +60,23 @@ def package(
     review_path: Path | None = None,
     attestation_path: Path | None = None,
 ) -> dict:
-    if package_report is None and sum(path.is_file() for path in report.rglob("*")) > MAX_FILES:
+    report_files = [path for path in report.rglob("*") if path.is_file()]
+    if package_report is None and (
+        len(report_files) > MAX_FILES
+        or sum(path.stat().st_size for path in report_files) > MAX_EXPANDED_BYTES
+    ):
         output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="replay-package-", dir=output.parent) as temporary:
-            compact = Path(temporary) / "report"
-            compact_report(report, compact)
-            return package(report, evidence, output, visual_receipt, package_report=compact,
-                           profile_path=profile_path, review_path=review_path,
-                           attestation_path=attestation_path)
+        compact = output.with_name(output.stem + "-report")
+        if not compact.exists():
+            with tempfile.TemporaryDirectory(
+                prefix="replay-package-", dir=output.parent
+            ) as temporary:
+                candidate = Path(temporary) / "report"
+                compact_report(report, candidate, compressed_json=True)
+                candidate.rename(compact)
+        return package(report, evidence, output, visual_receipt, package_report=compact,
+                       profile_path=profile_path, review_path=review_path,
+                       attestation_path=attestation_path)
     packaged = package_report or report
     profile_path = profile_path or PROFILE
     if profile_path is None:
@@ -84,6 +94,11 @@ def package(
     summary = {}
 
     def validate() -> None:
+        expanded_bytes = sum(
+            path.stat().st_size for path in packaged.rglob("*") if path.is_file()
+        )
+        if expanded_bytes > MAX_EXPANDED_BYTES:
+            raise ValueError("publication package exceeds the expanded byte limit")
         summary.update(validate_release(report, visual_receipt, profile_path=profile_path))
         report_manifest = json.loads((report / "report-manifest.json").read_text(encoding="utf-8"))
         profile = json.loads(profile_path.read_text(encoding="utf-8"))
@@ -123,6 +138,9 @@ def package(
             "archive": str(output),
             "archive_sha256": file_sha256(archive),
             "archive_bytes": archive.stat().st_size,
+            "expanded_bytes": sum(
+                path.stat().st_size for path in packaged.rglob("*") if path.is_file()
+            ),
             "report": str(report),
             "report_tree_sha256": tree_sha256(report),
             "packaged_report": str(packaged),

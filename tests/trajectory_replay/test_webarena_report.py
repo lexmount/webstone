@@ -203,6 +203,18 @@ def test_report_covers_supervised_failure_stages(tmp_path, monkeypatch, stage, e
     check_report(output, profile_path=files["profile.json"])
 
 
+def test_home_keeps_core_table_before_detailed_measurement_notes(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, _ = build_replay_fixture(tmp_path, monkeypatch)
+    for prefix, language in (("en/", "en"), ("", "zh")):
+        soup = BeautifulSoup(
+            (output / f"{prefix}index.html").read_text(encoding="utf-8"), "html.parser"
+        )
+        table = soup.select_one('[data-metric="core-pass"]').find_parent("table")
+        note = soup.find("p", string=profile["measurement_notes"][language])
+        assert note is not None
+        assert table.find_next("p", class_="callout") == note
+
+
 def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path, monkeypatch):
     output, manifest, _, _, _, _, files = build_replay_fixture(
         tmp_path, monkeypatch, failed=True, review_scope="none")
@@ -988,7 +1000,8 @@ def test_replay_task_and_result_have_connected_drilldown() -> None:
     assert 'href="../evidence-viewer.html?file=data/evidence/moli-29.json"' in detail
 
 
-def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None:
+@pytest.mark.parametrize("stage", ["browser_tool_execution", "task_timeout"])
+def test_detail_page_preserves_task_timeout_with_unknown_active_action(stage) -> None:
     task = {
         "task_id": 90,
         "task": {"intent": "Open the route", "sites": ["map"]},
@@ -1007,7 +1020,7 @@ def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None
     }
     evidence = {
         "programmatic_failure": {
-            "stage": "browser_tool_execution",
+            "stage": stage,
             "step": None,
             "trigger_step": None,
             "message": "browser stopped responding",

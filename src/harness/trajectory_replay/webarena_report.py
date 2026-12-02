@@ -1427,13 +1427,14 @@ def build_webarena_replay_report(
             method_rows, lang, show_valid_reference=bool(unverifiable_ids)
         )
         measurement_note = (profile.get("measurement_notes") or {}).get(lang)
-        if measurement_note:
-            core_metrics_note += " " + _e(measurement_note)
+        measurement_context = (
+            f'<p class="callout">{_e(measurement_note)}</p>' if measurement_note else ""
+        )
         resource_table = _resource_table(method_rows, lang)
         resource_section = (
             f'<section><h2>{t("home.resources.heading", "Resources and network")}</h2><p>{t("home.resources.lead", "These per-task samples cover all {tasks} {tasks|task|tasks}. Each n counts observed values; missing samples are not zero, and measured zeroes are retained. Network bytes and CPU utilization are not ranked: lower values may reflect early failure, caching, or waiting.", tasks=task_count)}</p><details class="matrix-disclosure"><summary>{t("home.resources.open", "Open resource and network statistics")}</summary>{resource_table}</details></section>'
             if resource_table
-            else f'<section><h2>{t("home.resources.unavailable_heading", "Resource data")}</h2><p class="callout">{t("home.resources.unavailable", "This run did not record process-level CPU, memory, or network samples. Those metrics are unavailable, so the report does not show empty tables or resource rankings. End-to-end and action latency come from the retained trajectories and require no rerun.")}</p></section>'
+            else f'<section><h2>{t("home.resources.unavailable_heading", "Resource data")}</h2><p class="callout">{t("home.resources.unavailable", "This run did not record process-level CPU, memory, or network samples. Those metrics are unavailable, so the report does not show empty tables or resource rankings. End-to-end and action latency come from the retained trajectories.")}</p></section>'
         )
         legacy_link = (
             f'<p class="evidence-actions"><a href="{"" if zh else "../"}data/legacy-retrieval-provenance.json">{t("home.link.legacy_provenance", "Inspect hashes for all {count} historical retrieval inputs", count=legacy_provenance["retrieval_results"])}</a></p>'
@@ -1447,7 +1448,7 @@ def build_webarena_replay_report(
                 [charts.Bar.rate(_e(row["label"]), row["passed"], row["total"]) for row in method_rows],
                 title=t("metrics.official_pass_rate", "Official pass rate"),
                 caption=t("chart.pass_rate_caption", "Ordered by pass rate; n/N is official passes / tasks.")))
-            + f'<section><h2>{t("home.core_metrics", "Core metrics")}</h2><p class="callout">{core_metrics_note}</p>{core_metrics_table}</section>',
+            + f'<section><h2>{t("home.core_metrics", "Core metrics")}</h2><p class="callout">{core_metrics_note}</p>{core_metrics_table}{measurement_context}</section>',
             "summary": resource_section,
             "findings": failure_signatures,
         }
