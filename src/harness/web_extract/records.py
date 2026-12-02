@@ -425,6 +425,7 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     from collections import defaultdict
     from concurrent.futures import ThreadPoolExecutor
     from email.message import Message
+    from http.client import IncompleteRead
     from urllib.parse import urlsplit
 
     from harness.http_client import request
@@ -503,7 +504,7 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
                     max_bytes=8_000_000,
                     headers={"User-Agent": "Mozilla/5.0 (compatible; benchmark-source-check/1.0)"},
                 )
-            except OSError as error:
+            except (OSError, IncompleteRead) as error:
                 attempts.append({"error": type(error).__name__})
                 if index == 2:
                     return unavailable(cid, attempts)

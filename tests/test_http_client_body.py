@@ -16,6 +16,11 @@ def endpoint():
     received = []
 
     class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            received.append((dict(self.headers), self.path.encode()))
+            self.send_response(200)
+            self.end_headers()
+
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
             received.append((dict(self.headers), raw))
@@ -65,6 +70,16 @@ def test_native_json_request_preserves_exact_schema_numbers(endpoint):
     assert http_client.request(url, method="POST", json_body=value).status == 200
     assert json.loads(received[0][1], parse_float=Decimal) == value
     assert b'"minimum": 1.0000000000000001' in received[0][1]
+
+
+def test_unicode_url_path_is_encoded_without_reencoding_existing_escapes(endpoint):
+    url, received = endpoint
+    response = http_client.request(url + "/管理者/%E4%B8%8A%E6%B5%B7?q=中文")
+    assert response.status == 200
+    assert received[0][1] == (
+        b"/upload/%E7%AE%A1%E7%90%86%E8%80%85/"
+        b"%E4%B8%8A%E6%B5%B7?q=%E4%B8%AD%E6%96%87"
+    )
 
 
 @pytest.mark.parametrize(
