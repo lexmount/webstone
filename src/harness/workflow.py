@@ -41,7 +41,7 @@ def atomic_json(path: Path, value: dict) -> None:
 def exclusive(path: Path):
     path = unlinked_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a') as stream:
+    with path.open('a', encoding="utf-8") as stream:
         try:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

@@ -19,7 +19,7 @@
       "https://site-1.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": [],
      "request_bridge_origins": [
       "https://site-1.test"
@@ -58,7 +58,7 @@
       "https://site-2.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": [],
      "request_bridge_origins": [
       "https://site-2.test"
@@ -97,7 +97,7 @@
       "https://site-2.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": [],
      "request_bridge_origins": [
       "https://site-2.test"
@@ -136,7 +136,7 @@
       "https://site-3.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": [],
      "request_bridge_origins": [
       "https://site-3.test"
@@ -175,7 +175,7 @@
       "https://site-4.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": [],
      "request_bridge_origins": [
       "https://site-4.test"
@@ -220,7 +220,7 @@
       "trace"
      ],
      "executed_actions_sha256": "b589c333b4df4200f61e4253d0b37e848086ea853ef5635d6b270fd20de434ac",
-     "failure_stage": "browser_tool_execution",
+     "failure_stage": "task_timeout",
      "omitted_diagnostic_observer_sha256": null,
      "runtime_metadata": {
       "product": "Hosted/1.0"
@@ -249,7 +249,7 @@
      "trace"
     ],
     "executed_actions_sha256": "b589c333b4df4200f61e4253d0b37e848086ea853ef5635d6b270fd20de434ac",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_metadata": {
      "product": "Hosted/1.0"
@@ -274,7 +274,7 @@
    ]
   },
   "inputs": {
-   "action_timeout_ms": 30000,
+   "action_timeout_ms": 45000,
    "backend": "playwright",
    "binary_sha256": null,
    "catalog_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
@@ -302,6 +302,7 @@
    },
    "run_count_per_task": 1,
    "runner_revision": "<volatile>",
+   "runtime_phase_timeout_policy": "remaining_task_budget",
    "schema": "lex_trajectory_replay_catalog_run/2",
    "site_map_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
    "site_reset_between_tasks": false,
@@ -332,7 +333,7 @@
      "trace"
     ],
     "executed_actions_sha256": "b589c333b4df4200f61e4253d0b37e848086ea853ef5635d6b270fd20de434ac",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_metadata": {
      "product": "Hosted/1.0"
@@ -362,7 +363,7 @@
     "completed_actions": 0,
     "duration_ms": "<volatile>",
     "executed_actions_sha256": "b589c333b4df4200f61e4253d0b37e848086ea853ef5635d6b270fd20de434ac",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_metadata": {
      "product": "Hosted/1.0"
@@ -401,7 +402,7 @@
       "https://site-1.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -434,7 +435,7 @@
       "https://site-2.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -474,7 +475,7 @@
       "https://site-2.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -507,7 +508,7 @@
       "https://site-3.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -551,7 +552,7 @@
       "https://site-4.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -591,7 +592,7 @@
       "https://site-5.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -624,7 +625,7 @@
       "https://site-6.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -668,7 +669,7 @@
       "https://site-7.test"
      ],
      "output": "<tmp>/output",
-     "portable_action_timeout_ms": 30000,
+     "portable_action_timeout_ms": 45000,
      "request_bridge_host_overrides": null,
      "request_bridge_origins": null,
      "row": {
@@ -694,7 +695,7 @@
   ],
   "files": {
    "inputs.json": {
-    "action_timeout_ms": 30000,
+    "action_timeout_ms": 45000,
     "backend": "playwright",
     "binary_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "catalog_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
@@ -714,6 +715,7 @@
     "portable_suite_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "run_count_per_task": 1,
     "runner_revision": "<volatile>",
+    "runtime_phase_timeout_policy": "remaining_task_budget",
     "schema": "lex_trajectory_replay_catalog_run/2",
     "site_map_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "site_reset_between_tasks": false,
@@ -762,7 +764,7 @@
       "trace"
      ],
      "executed_actions_sha256": "e5ef8f4947b20191063b1bc764ab601df13d4ac95c0b0eebd86ec436e8233c70",
-     "failure_stage": "browser_tool_execution",
+     "failure_stage": "task_timeout",
      "omitted_diagnostic_observer_sha256": null,
      "runtime_poisoned": true,
      "score": null,
@@ -789,7 +791,7 @@
      "trace"
     ],
     "executed_actions_sha256": "e5ef8f4947b20191063b1bc764ab601df13d4ac95c0b0eebd86ec436e8233c70",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_poisoned": true,
     "score": null,
@@ -848,7 +850,7 @@
      "trace"
     ],
     "executed_actions_sha256": "e5ef8f4947b20191063b1bc764ab601df13d4ac95c0b0eebd86ec436e8233c70",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_poisoned": true,
     "score": null,
@@ -891,7 +893,7 @@
     "completed_actions": 0,
     "duration_ms": "<volatile>",
     "executed_actions_sha256": "e5ef8f4947b20191063b1bc764ab601df13d4ac95c0b0eebd86ec436e8233c70",
-    "failure_stage": "browser_tool_execution",
+    "failure_stage": "task_timeout",
     "omitted_diagnostic_observer_sha256": null,
     "runtime_poisoned": true,
     "score": null,
@@ -2011,7 +2013,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [
@@ -2170,7 +2172,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [
@@ -2316,7 +2318,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [
@@ -2449,7 +2451,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [
@@ -2593,7 +2595,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [
@@ -2762,7 +2764,7 @@
     {
      "action": "get_text",
      "selector": "#answer",
-     "timeout_ms": 30000
+     "timeout_ms": 45000
     }
    ],
    [

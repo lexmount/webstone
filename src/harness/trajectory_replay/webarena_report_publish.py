@@ -114,7 +114,7 @@ def track() -> BoundTrack:
         receipt=RECEIPT,
         operation_journal=OPERATION_JOURNAL,
         binding_journal=BINDING_JOURNAL,
-        inputs=(ATTESTATION, PROFILE, REVIEW),
+        inputs=tuple(path for path in (ATTESTATION, PROFILE, REVIEW) if path is not None),
         operation_prefix="trajectory-replay-",
         operation_schema="lex_webarena_replay_artifact_operation/1",
         binding_schema="lex_webarena_replay_publication_binding/2",

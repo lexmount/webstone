@@ -750,7 +750,8 @@ class HeadlessTests(unittest.TestCase):
         result = ProviderResult(True, 'Fixture', metadata={'_rendered_html': html,
             'rendered_html_sha256': hashlib.sha256(html.encode()).hexdigest()})
         with tempfile.TemporaryDirectory() as directory, patch.object(provider, 'validate', return_value=[]), \
-                patch.object(provider, 'fetch', return_value=result):
+                patch.object(provider, 'fetch', return_value=result), \
+                patch('harness.web_fetch.runner.preflight_guarded_providers', return_value=None):
             root = Path(directory)
             records, _ = run_evaluation(output_dir=root, dataset_meta={'id':'fixture','cases':[]},
                 dataset_path=root/'input.json', cases=[case], providers=[provider],

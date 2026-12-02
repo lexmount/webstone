@@ -184,19 +184,25 @@ def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path,
     assert manifest["reviewed_failures"] == 0
     assert manifest["failed_results"] == 1
     assert manifest["review_sha256"] is None
-    assert "No result review was requested" in (output / "en/review.html").read_text()
-    assert "Fixture action failed" in (output / "en/result/moli-old-29.html").read_text()
+    assert "No result review was requested" in (output / "en/review.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Fixture action failed" in (output / "en/result/moli-old-29.html").read_text(
+        encoding="utf-8"
+    )
     check(output, profile_path=files["profile.json"])
     review_page = output / "en/review.html"
-    original = review_page.read_text()
-    review_page.write_text(original.replace('data-reviewed="0"', 'data-reviewed="1"'))
+    original = review_page.read_text(encoding="utf-8")
+    review_page.write_text(
+        original.replace('data-reviewed="0"', 'data-reviewed="1"'), encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="disclose its unreviewed"):
         check(output, profile_path=files["profile.json"])
-    review_page.write_text(original)
+    review_page.write_text(original, encoding="utf-8")
     path = output / "report-manifest.json"
-    value = json.loads(path.read_text())
+    value = json.loads(path.read_text(encoding="utf-8"))
     value["reviewed_failures"] = 1
-    path.write_text(json.dumps(value))
+    path.write_text(json.dumps(value), encoding="utf-8")
     with pytest.raises(ValueError, match="review for every final failure"):
         check(output, profile_path=files["profile.json"])
 
@@ -210,7 +216,7 @@ def test_review_requirement_cannot_be_silently_downgraded(tmp_path, monkeypatch)
     with pytest.raises(ValueError, match="cannot include reviewed"):
         selected_review_path(profile, files["review.json"])
     profile["independent_result_review_scope"] = "machine_failures"
-    files["profile.json"].write_text(json.dumps(profile))
+    files["profile.json"].write_text(json.dumps(profile), encoding="utf-8")
     with pytest.raises(ValueError):
         check(output, profile_path=files["profile.json"])
     assert selected_review_path(profile, None) is not None

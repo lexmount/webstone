@@ -29,12 +29,12 @@ def test_hung_evaluate_stops_at_action_deadline_and_does_not_run_next_action(tmp
         task_dir.mkdir()
 
         def evaluate(_script):
-            calls.write_text("first action only")
+            calls.write_text("first action only", encoding="utf-8")
             time.sleep(10)
 
         def trace(records):
             active = records[-1]
-            (task_dir / ".trace.partial.json").write_text(json.dumps(records))
+            (task_dir / ".trace.partial.json").write_text(json.dumps(records), encoding="utf-8")
             if active["status"] == "running":
                 publish_deadline(task_dir, f"action {active['index']} ({active['action']})",
                                  active["timeout_ms"])
@@ -49,10 +49,10 @@ def test_hung_evaluate_stops_at_action_deadline_and_does_not_run_next_action(tmp
     assert "action 1 (evaluate)" in outcome["error"]
     assert "80 ms" in outcome["error"]
     assert outcome["duration_ms"] < 1000
-    records = json.loads((task_dir / "trace.json").read_text())
+    records = json.loads((task_dir / "trace.json").read_text(encoding="utf-8"))
     assert len(records) == 1
     assert records[0]["status"] == "fail"
-    assert calls.read_text() == "first action only"
+    assert calls.read_text(encoding="utf-8") == "first action only"
     assert not deadline_path(task_dir).exists()
 
 
@@ -196,14 +196,14 @@ def test_worker_crash_is_recorded_and_next_task_recovers_without_replay(tmp_path
 
     def execute(frozen, *_args):
         task_id = frozen["task_id"]
-        with calls.open("a") as out:
+        with calls.open("a", encoding="utf-8") as out:
             out.write(str(task_id) + "\n")
         if task_id == 1:
             task_dir = tmp_path / "task-1"
             task_dir.mkdir()
             (task_dir / ".trace.partial.json").write_text(json.dumps([{
                 "index": 1, "action": "evaluate", "status": "running", "output": "",
-            }]))
+            }]), encoding="utf-8")
             os._exit(9)
         return {"task_id": task_id, "status": "pass"}
 
@@ -219,7 +219,7 @@ def test_worker_crash_is_recorded_and_next_task_recovers_without_replay(tmp_path
     assert first["status"] == "fail" and first["infrastructure_error"] is True
     assert first["failure_stage"] == "runner_execution"
     assert second["status"] == "pass"
-    assert calls.read_text().splitlines() == ["1", "2"]
+    assert calls.read_text(encoding="utf-8").splitlines() == ["1", "2"]
     assert recovered == [True]
 
 
@@ -240,11 +240,11 @@ def test_committed_pass_survives_worker_exit_before_ipc_delivery(tmp_path):
             hashes[kind] = hashlib.sha256(content).hexdigest()
         result = {"task_id": 1, "status": "pass", "score": 1, "duration_ms": 7,
                   "evidence_sha256": hashes}
-        (task_dir / "result.json").write_text(json.dumps(result))
+        (task_dir / "result.json").write_text(json.dumps(result), encoding="utf-8")
         os._exit(9)
 
     result = run_hosted(task_dir, callback, [])
-    assert result == json.loads((task_dir / "result.json").read_text())
+    assert result == json.loads((task_dir / "result.json").read_text(encoding="utf-8"))
     assert result["status"] == "pass" and result["duration_ms"] == 7
 
 
