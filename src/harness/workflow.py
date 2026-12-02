@@ -124,19 +124,22 @@ def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
             if code and not terminate_process_owner(owner):
                 raise RuntimeError('Command descendants could not be cleaned up')
             return code
-        except BaseException:
-            if process.poll() is None:
-                try:
-                    os.killpg(process.pid, signal.SIGTERM)
-                    process.wait(timeout=2)
-                except (ProcessLookupError, subprocess.TimeoutExpired):
+        except BaseException as error:
+            try:
+                if process.poll() is None:
                     try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait(timeout=2)
+                        os.killpg(process.pid, signal.SIGTERM)
+                        process.wait(timeout=2)
+                    except (ProcessLookupError, subprocess.TimeoutExpired):
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        process.wait(timeout=2)
+            except Exception as cleanup_error:
+                error.add_note(f'Process group cleanup failed: {type(cleanup_error).__name__}')
             if not terminate_process_owner(owner):
-                raise RuntimeError('Command descendants could not be cleaned up') from None
+                error.add_note('Command descendants could not be cleaned up')
             raise
         finally:
             if prior is not None:
@@ -405,8 +408,9 @@ def _execute_stages(stages, plan, output, state, journal):
                                owner=owner, environment=environment)
             if code:
                 raise RuntimeError(f'Workflow stage {name} exited {code}')
-            receipt.update(status='complete', outputs={
-                path: _artifact_sha256(output, path) for path in stage['outputs']})
+            outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}
+            _verify_checkpointed_artifacts(output, state)
+            receipt.update(status='complete', outputs=outputs)
             atomic_json(journal, state)
         except BaseException as error:
             receipt.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
@@ -419,6 +423,19 @@ def _execute_stages(stages, plan, output, state, journal):
     state.pop('error_type', None)
     atomic_json(journal, state)
     return state
+
+
+def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
+    expected = {}
+    for receipt in state['stages'].values():
+        for kind in ('inputs', 'outputs'):
+            for relative, digest in receipt.get(kind, {}).items():
+                if relative in expected and expected[relative] != digest:
+                    raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')
+                expected[relative] = digest
+    for relative, digest in expected.items():
+        if _artifact_sha256(output, relative) != digest:
+            raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')
 
 
 def main() -> None:

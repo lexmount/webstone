@@ -142,6 +142,86 @@ def test_nonzero_exit_cleans_detached_descendants(tmp_path):
     assert not marker.exists()
 
 
+@pytest.mark.parametrize('failure', ['timeout', 'interrupt', 'interrupt-with-cleanup-error'])
+def test_command_cleanup_preserves_triggering_exception(tmp_path, monkeypatch, failure):
+    original_wait = subprocess.Popen.wait
+    processes = []
+    waits = 0
+
+    def wait(process, timeout=None):
+        nonlocal waits
+        if process not in processes:
+            processes.append(process)
+        waits += 1
+        if failure != 'timeout' and waits == 1:
+            raise KeyboardInterrupt('operator interrupted the command')
+        if failure == 'interrupt-with-cleanup-error' and waits in {2, 3}:
+            raise subprocess.TimeoutExpired(process.args, timeout)
+        return original_wait(process, timeout)
+
+    monkeypatch.setattr(subprocess.Popen, 'wait', wait)
+    monkeypatch.setattr(workflow, 'terminate_process_owner', lambda _owner: False)
+    expected = subprocess.TimeoutExpired if failure == 'timeout' else KeyboardInterrupt
+    try:
+        with pytest.raises(expected) as raised:
+            workflow.run_command([sys.executable, '-c', 'import time;time.sleep(30)'],
+                                 timeout=.05, log=tmp_path / 'command.log', cwd=tmp_path)
+        assert any('could not be cleaned up' in note for note in raised.value.__notes__)
+    finally:
+        for process in processes:
+            if process.poll() is None:
+                process.kill()
+            original_wait(process, timeout=3)
+
+
+@pytest.mark.parametrize('mutation', ['initial-input', 'current-input', 'earlier-output', 'none'])
+def test_stage_revalidates_inputs_and_prior_outputs_before_completion(
+    tmp_path, monkeypatch, mutation,
+):
+    output = tmp_path / 'run'
+    output.mkdir()
+    save(output / 'seed.json', {'source': 'original'})
+    stages = [
+        {'id': 'collect', 'command': 'run', 'args': [], 'inputs': ['seed.json'],
+         'outputs': ['calls.json', 'reference.json'], 'timeout_seconds': 10},
+        {'id': 'score', 'command': 'score', 'args': [], 'inputs': ['calls.json'],
+         'outputs': ['report.json'], 'timeout_seconds': 10},
+        {'id': 'report', 'command': 'report', 'args': [], 'inputs': ['report.json'],
+         'outputs': ['final.json'], 'timeout_seconds': 10},
+    ]
+    invoked = []
+
+    def command(argv, *, cwd, **_kwargs):
+        invoked.append(argv[4])
+        if argv[4] == 'run':
+            save(cwd / 'calls.json', {'score': 0})
+            save(cwd / 'reference.json', {'source': 'original'})
+            if mutation == 'initial-input':
+                save(cwd / 'seed.json', {'source': 'changed'})
+        elif argv[4] == 'score':
+            if mutation == 'current-input':
+                save(cwd / 'calls.json', {'score': 1})
+            if mutation == 'earlier-output':
+                save(cwd / 'reference.json', {'source': 'changed'})
+            save(cwd / 'report.json', {'rendered': True})
+        else:
+            save(cwd / 'final.json', {'complete': True})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    profile = plan(tmp_path, stages=stages)
+    if mutation == 'none':
+        assert workflow.execute(profile, output)['status'] == 'complete'
+        assert invoked == ['run', 'score', 'report']
+    else:
+        with pytest.raises(ValueError, match='artifacts changed'):
+            workflow.execute(profile, output)
+        assert invoked == (['run'] if mutation == 'initial-input' else ['run', 'score'])
+        state = json.loads((output / 'workflow-state.json').read_text(encoding='utf-8'))
+        receipt = state['stages']['collect' if mutation == 'initial-input' else 'score']
+        assert receipt['status'] == 'failed' and receipt['cleanup_complete'] is True
+
+
 @pytest.mark.parametrize('target', ['stage', 'recovery', 'changed-prior'])
 def test_resume_after_supervisor_sigkill_stops_previous_command_before_retry(tmp_path, target):
     output = tmp_path / 'run'

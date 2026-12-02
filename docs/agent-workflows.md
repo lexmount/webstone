@@ -41,6 +41,7 @@ keeps the normal cleanup checks. Journal updates sync the file and its parent di
 
 A stage's outputs must not contain, replace or sit inside an input or an earlier output.
 Later stages may read earlier outputs. Invalid path overlaps are rejected before any calls.
+After each command, the runner checks saved inputs and earlier outputs before recording success.
 
 For a real comparison, list admission, environment preparation, collection, scoring or acceptance validation, report, check and package stages in dependency order. Shared writable sites require sequential method stages. Use the existing reset owner before each method when the protocol requires it; never add per-task resets during resume. Credentials remain in the repository `.env` and are not embedded in the plan.
 
