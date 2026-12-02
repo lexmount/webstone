@@ -32,6 +32,7 @@ from harness.environments.webarena.topology import (
     TRUSTED_RECORDED_HOSTS,
     require_site_credentials,
 )
+from harness.process_ownership import bind_parent_lifetime
 from harness.record_io import file_sha256
 from harness.trajectory_replay.catalog_contracts import (
     RUN_SCHEMA,
@@ -458,6 +459,7 @@ def _run_with_pre_evidence_recovery(
 
 
 def _fork_worker(sender, run_task) -> None:
+    bind_parent_lifetime()
     try:
         sender.send(("result", run_task()))
     except BaseException:

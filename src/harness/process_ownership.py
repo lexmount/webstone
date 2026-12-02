@@ -5,20 +5,33 @@ detached children. This is lifecycle bookkeeping for cooperative local tools,
 not containment of a program deliberately discarding its ownership environment.
 """
 
-import json
 import ctypes
 import errno
+import json
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
 import sys
 import time
+from pathlib import Path
 from uuid import UUID, uuid4
 
-
 OWNER_VARIABLE = 'WEBSTONE_PROCESS_OWNER'
+
+
+def bind_parent_lifetime():
+    """Stop an isolated multiprocessing worker when its supervisor exits."""
+    import multiprocessing
+    import threading
+
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def stop_orphan():
+            parent.join()
+            os._exit(1)
+
+        threading.Thread(target=stop_orphan, daemon=True).start()
 
 
 def boot_identity():
@@ -34,7 +47,8 @@ def boot_identity():
 
 def identity_signals_available():
     if sys.platform == 'linux':
-        if not callable(getattr(os, 'pidfd_open', None)) or not callable(getattr(signal, 'pidfd_send_signal', None)):
+        if (not callable(getattr(os, 'pidfd_open', None))
+                or not callable(getattr(signal, 'pidfd_send_signal', None))):
             return False
         try:
             descriptor = os.pidfd_open(os.getpid())
@@ -46,7 +60,8 @@ def identity_signals_available():
         except OSError:
             return False
     if sys.platform == 'darwin':
-        return getattr(ctypes.CDLL('libproc.dylib'), 'proc_signal_with_audittoken', None) is not None
+        return getattr(ctypes.CDLL('libproc.dylib'),
+                       'proc_signal_with_audittoken', None) is not None
     return False
 
 
@@ -247,7 +262,8 @@ def _darwin_snapshot(owner, *, deadline=None):
             info = _darwin_info(pid, 3, 136)  # PROC_PIDTBSDINFO
             status = ctypes.c_uint32.from_buffer(info, 4).value
             uid = ctypes.c_uint32.from_buffer(info, 20).value
-            started = ctypes.c_uint64.from_buffer(info, 120).value + ctypes.c_uint64.from_buffer(info, 128).value/1e6
+            started = (ctypes.c_uint64.from_buffer(info, 120).value
+                       + ctypes.c_uint64.from_buffer(info, 128).value/1e6)
             if status == 5 or uid != os.getuid() or started < born-.001:
                 continue
             environment = _darwin_environment(pid)

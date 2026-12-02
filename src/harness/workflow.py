@@ -23,9 +23,28 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from harness.process_ownership import boot_identity, owned_environment, terminate_process_owner
+from harness.process_ownership import (
+    bind_parent_lifetime,
+    boot_identity,
+    owned_environment,
+    terminate_process_owner,
+)
 from harness.record_io import file_sha256
 from harness.safety import unlinked_path
+
+_LOCK_DESCRIPTORS: set[int] = set()
+
+
+def _close_inherited_locks() -> None:
+    for descriptor in _LOCK_DESCRIPTORS:
+        try:
+            os.close(descriptor)
+        except OSError:
+            pass
+    _LOCK_DESCRIPTORS.clear()
+
+
+os.register_at_fork(after_in_child=_close_inherited_locks)
 
 
 def atomic_json(path: Path, value: dict) -> None:
@@ -57,12 +76,19 @@ def atomic_bytes(path: Path, payload: bytes) -> None:
 def exclusive(path: Path):
     path = unlinked_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open('a', encoding="utf-8") as stream:
+    descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_APPEND, 0o600)
+    owner = os.getpid()
+    _LOCK_DESCRIPTORS.add(descriptor)
+    try:
         try:
-            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise RuntimeError('Another process owns this workflow') from None
         yield
+    finally:
+        if os.getpid() == owner:
+            _LOCK_DESCRIPTORS.discard(descriptor)
+            os.close(descriptor)
 
 
 def positive_seconds(value, field: str) -> float:
@@ -147,13 +173,7 @@ def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
 
 
 def _health_request(url: str, timeout: float, connection) -> None:
-    parent = multiprocessing.parent_process()
-    if parent is not None:
-        def stop_orphan() -> None:
-            parent.join()
-            os._exit(1)
-
-        threading.Thread(target=stop_orphan, daemon=True).start()
+    bind_parent_lifetime()
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             connection.send(response.status)
@@ -286,13 +306,17 @@ def _artifact(root: Path, relative: str) -> Path:
     return path
 
 
-def _artifact_sha256(root: Path, relative: str) -> str:
+def _artifact_sha256(root: Path, relative: str, *, typed: bool = False) -> str:
     artifact = _artifact(root, relative)
     if artifact.is_file():
-        return file_sha256(artifact)
-    from harness.reporting.visual import tree_sha256
+        kind, digest = 'file', file_sha256(artifact)
+    else:
+        from harness.reporting.visual import tree_sha256
 
-    return tree_sha256(artifact, framed_paths=True)
+        kind, digest = 'directory', tree_sha256(artifact, framed_paths=True)
+    if typed:
+        return hashlib.sha256(kind.encode('ascii') + b'\0' + bytes.fromhex(digest)).hexdigest()
+    return digest
 
 
 def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
@@ -358,9 +382,11 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
     journal = unlinked_path(output / 'workflow-state.json')
     with exclusive(output / '.workflow.lock'):
         state = (json.loads(journal.read_text(encoding='utf-8')) if journal.exists()
-                 else {'schema': 'webstone_workflow_state/1',
+                 else {'schema': 'webstone_workflow_state/2',
                        'profile_sha256': digest,
                        'stages': {}})
+        if state.get('schema') not in {'webstone_workflow_state/1', 'webstone_workflow_state/2'}:
+            raise ValueError('Unsupported workflow state schema')
         for name, previous in state['stages'].items():
             if previous.get('status') != 'complete' and not reconcile_command(previous):
                 raise RuntimeError(f'Interrupted stage ownership could not be cleaned up: {name}')
@@ -381,12 +407,14 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
 
 
 def _execute_stages(stages, plan, output, state, journal):
+    typed = state['schema'] == 'webstone_workflow_state/2'
     for stage in stages:
         name = stage['id']
         previous = state['stages'].get(name, {})
-        inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
+        inputs = {path: _artifact_sha256(output, path, typed=typed) for path in stage['inputs']}
         if previous.get('status') == 'complete':
-            outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}
+            outputs = {path: _artifact_sha256(output, path, typed=typed)
+                       for path in stage['outputs']}
             if previous['inputs'] != inputs or previous['outputs'] != outputs:
                 raise ValueError(f'Completed stage artifacts changed: {name}')
             continue
@@ -408,7 +436,8 @@ def _execute_stages(stages, plan, output, state, journal):
                                owner=owner, environment=environment)
             if code:
                 raise RuntimeError(f'Workflow stage {name} exited {code}')
-            outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}
+            outputs = {path: _artifact_sha256(output, path, typed=typed)
+                       for path in stage['outputs']}
             _verify_checkpointed_artifacts(output, state)
             receipt.update(status='complete', outputs=outputs)
             atomic_json(journal, state)
@@ -434,7 +463,8 @@ def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
                     raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')
                 expected[relative] = digest
     for relative, digest in expected.items():
-        if _artifact_sha256(output, relative) != digest:
+        if _artifact_sha256(output, relative,
+                            typed=state['schema'] == 'webstone_workflow_state/2') != digest:
             raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')
 
 

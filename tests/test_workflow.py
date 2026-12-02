@@ -15,6 +15,174 @@ import pytest
 from harness import workflow
 
 
+@pytest.mark.parametrize('directory', [False, True])
+@pytest.mark.parametrize('as_input', [False, True])
+def test_checkpoint_identity_rejects_empty_file_directory_swap(
+    tmp_path, monkeypatch, directory, as_input,
+):
+    output = tmp_path / 'run'
+    output.mkdir()
+    artifact = output / 'artifact'
+
+    def create():
+        artifact.mkdir() if directory else artifact.touch()
+
+    if as_input:
+        create()
+    calls = []
+
+    def command(_argv, **_kwargs):
+        calls.append('run')
+        if as_input:
+            save(output / 'calls.json', {})
+        else:
+            create()
+        return 0
+
+    profile = plan(tmp_path, stages=[{
+        'id': 'collect', 'command': 'run', 'args': [],
+        'inputs': ['artifact'] if as_input else [],
+        'outputs': ['calls.json'] if as_input else ['artifact'], 'timeout_seconds': 10,
+    }])
+    monkeypatch.setattr(workflow, 'run_command', command)
+    initial = workflow.execute(profile, output)
+    artifact.rmdir() if directory else artifact.unlink()
+    artifact.touch() if directory else artifact.mkdir()
+    with pytest.raises(ValueError, match='artifacts changed'):
+        workflow.execute(profile, output)
+    assert initial['schema'] == 'webstone_workflow_state/2'
+    assert calls == ['run']
+
+
+def test_legacy_workflow_journal_keeps_its_original_digest_contract(tmp_path, monkeypatch):
+    import hashlib
+
+    from harness.record_io import file_sha256
+
+    output = tmp_path / 'run'
+    output.mkdir()
+    (output / 'artifact').mkdir()
+    profile = plan(tmp_path, stages=[{
+        'id': 'collect', 'command': 'run', 'args': [], 'inputs': [],
+        'outputs': ['artifact'], 'timeout_seconds': 10,
+    }])
+    original = {'schema': 'webstone_workflow_state/1', 'profile_sha256': file_sha256(profile),
+                'stages': {'collect': {'status': 'complete', 'inputs': {},
+                                      'outputs': {'artifact': hashlib.sha256(b'').hexdigest()},
+                                      'invocations': 1}}}
+    save(output / 'workflow-state.json', original)
+    (output / 'workflow-profile.json').write_bytes(profile.read_bytes())
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda *_args, **_kwargs: pytest.fail('legacy collection replayed'))
+    resumed = workflow.execute(profile, output)
+    assert resumed['schema'] == original['schema']
+    assert resumed['stages'] == original['stages']
+
+
+def test_forked_worker_cannot_retain_the_supervisors_workflow_lock(tmp_path):
+    import multiprocessing
+
+    context = multiprocessing.get_context('fork')
+    ready = context.Event()
+
+    def hold():
+        ready.set()
+        time.sleep(30)
+
+    worker = context.Process(target=hold)
+    lock = tmp_path / 'workflow.lock'
+    try:
+        with workflow.exclusive(lock):
+            worker.start()
+            assert ready.wait(10)
+        assert worker.is_alive()
+        with workflow.exclusive(lock):
+            assert worker.is_alive()
+    finally:
+        if worker.pid is not None:
+            worker.terminate()
+            worker.join(timeout=3)
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=3)
+
+
+def test_cdp_verification_sigkill_releases_recovery_lock_and_resumes(tmp_path, monkeypatch):
+    import psutil
+
+    from harness.environments.browser import BROWSERS
+    from harness.process_ownership import owned_environment, terminate_process_owner
+    from harness.trajectory_replay import catalog_runner, playwright_tool
+
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': [sys.executable, '-c', 'pass'],
+        'health_url': 'http://unused.test', 'timeout_seconds': 30, 'max_recoveries': 2,
+    })
+    journal = tmp_path / 'recovery-state.json'
+    pid_file = tmp_path / 'cdp.pid'
+    script = tmp_path / 'cdp-parent.py'
+    script.write_text(f'''import os,time
+from pathlib import Path
+from harness import workflow,runtime_env
+from harness.environments.browser import BROWSERS
+from harness.trajectory_replay import catalog_runner,playwright_tool
+runtime_env.repository_env = lambda: {{}}
+class HungTool:
+    def __init__(self,*args,**kwargs):
+        Path({str(pid_file)!r}).write_text(str(os.getpid()),encoding='utf-8')
+        time.sleep(30)
+playwright_tool.PlaywrightReplayTool = HungTool
+recovery = workflow.RuntimeRecovery(Path({str(profile)!r}), Path({str(journal)!r}))
+recovery._ready = lambda remaining: True
+catalog_runner._recover_hosted_runtime(recovery,BROWSERS.get('kitesurf'),'ws://unused.test',{{}})
+''', encoding='utf-8')
+    owner, environment = owned_environment({
+        **os.environ, 'PYTHONPATH': str(Path(workflow.__file__).parents[1]),
+    })
+    supervisor = subprocess.Popen([sys.executable, str(script)], env=environment)
+
+    class ReadyTool:
+        runtime_metadata = {'product': 'synthetic/1.0'}
+
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def close(self):
+            pass
+
+    try:
+        deadline = time.monotonic() + 10
+        while not pid_file.exists() or not pid_file.read_text(encoding='utf-8').strip():
+            assert supervisor.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(.01)
+        worker = psutil.Process(int(pid_file.read_text(encoding='utf-8')))
+        with pytest.raises(RuntimeError, match='Another process'):
+            with workflow.exclusive(journal.with_suffix('.lock')):
+                pass
+        supervisor.kill()
+        supervisor.wait(timeout=3)
+        recovery = workflow.RuntimeRecovery(profile, journal)
+        monkeypatch.setattr(recovery, '_ready', lambda _remaining: True)
+        monkeypatch.setattr(playwright_tool, 'PlaywrightReplayTool', ReadyTool)
+        metadata = catalog_runner._recover_hosted_runtime(
+            recovery, BROWSERS.get('kitesurf'), 'ws://unused.test', {},
+        )
+        assert metadata == ReadyTool.runtime_metadata
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        assert state['status'] == 'ready' and state['recoveries'] == 2
+        try:
+            assert not worker.is_running() or worker.status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            pass
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=3)
+        terminate_process_owner(owner)
+
+
 def test_atomic_journal_syncs_directory_after_installing_new_state(tmp_path, monkeypatch):
     import stat
 
@@ -702,7 +870,8 @@ def test_changed_plan_and_concurrent_owner_cannot_dispatch_again(tmp_path, monke
     with workflow.exclusive(output / '.workflow.lock'):
         with pytest.raises(RuntimeError, match='Another process'):
             workflow.execute(profile, output)
-    save(output / 'workflow-state.json', {'profile_sha256': '0' * 64, 'stages': {}})
+    save(output / 'workflow-state.json', {'schema': 'webstone_workflow_state/1',
+                                        'profile_sha256': '0' * 64, 'stages': {}})
     with pytest.raises(ValueError, match='profile changed'):
         workflow.execute(profile, output)
 
