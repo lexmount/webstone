@@ -861,9 +861,10 @@ def _execute_catalog(args: argparse.Namespace) -> None:
 
         recovery = RuntimeRecovery(args.runtime_recovery, args.output / "runtime-recovery.json")
         previous_inputs = args.output / "inputs.json"
-        if previous_inputs.is_file() and json.loads(previous_inputs.read_text()).get(
-            "runtime_recovery_sha256"
-        ) != recovery.digest:
+        if previous_inputs.is_file() and (
+            json.loads(previous_inputs.read_text(encoding="utf-8")).get("runtime_recovery_sha256")
+            != recovery.digest
+        ):
             raise ValueError("Runtime recovery profile changed during the run")
     if adapter.hosted_cdp is not None:
         if args.backend != "playwright":

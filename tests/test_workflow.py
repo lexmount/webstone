@@ -50,7 +50,7 @@ def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage
     output = tmp_path / 'run'
     with pytest.raises(RuntimeError, match='report exited 1'):
         workflow.execute(profile, output)
-    assert json.loads((output / 'workflow-state.json').read_text())['status'] == 'failed'
+    assert json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))['status'] == 'failed'
     assert workflow.execute(profile, output)['status'] == 'complete'
     assert invoked == ['run', 'report', 'report']
     workflow.execute(profile, output)
@@ -58,7 +58,7 @@ def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage
     save(output / 'calls.json', {'calls': [99]})
     with pytest.raises(ValueError, match='artifacts changed'):
         workflow.execute(profile, output)
-    assert json.loads((output / 'workflow-state.json').read_text())['status'] == 'failed'
+    assert json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))['status'] == 'failed'
     assert invoked == ['run', 'report', 'report']
 
 
@@ -67,7 +67,7 @@ def test_zero_exit_without_declared_result_is_not_completion(tmp_path, monkeypat
     output = tmp_path / 'run'
     with pytest.raises(ValueError, match='artifact'):
         workflow.execute(plan(tmp_path), output)
-    state = json.loads((output / 'workflow-state.json').read_text())
+    state = json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))
     assert state['status'] == 'failed'
     assert state['stages']['collect']['status'] == 'failed'
 
@@ -82,8 +82,8 @@ def test_resume_verifies_report_assets_beyond_the_manifest(tmp_path, monkeypatch
     def command(_argv, *, cwd, **_kwargs):
         invocations.append('report')
         (cwd / 'site/assets').mkdir(parents=True)
-        (cwd / 'site/index.html').write_text('<script src="assets/app.js"></script>')
-        (cwd / 'site/assets/app.js').write_text('const answer = 42;')
+        (cwd / 'site/index.html').write_text('<script src="assets/app.js"></script>', encoding="utf-8")
+        (cwd / 'site/assets/app.js').write_text('const answer = 42;', encoding="utf-8")
         return 0
 
     monkeypatch.setattr(workflow, 'run_command', command)
@@ -91,7 +91,7 @@ def test_resume_verifies_report_assets_beyond_the_manifest(tmp_path, monkeypatch
     workflow.execute(profile, output)
     workflow.execute(profile, output)
     assert invocations == ['report']
-    (output / 'site/assets/app.js').write_text('changed')
+    (output / 'site/assets/app.js').write_text('changed', encoding="utf-8")
     with pytest.raises(ValueError, match='artifacts changed'):
         workflow.execute(profile, output)
     assert invocations == ['report']
@@ -140,10 +140,10 @@ def test_runtime_recovery_budget_survives_a_new_process_and_profile_changes(
     monkeypatch.setattr(control, '_ready', lambda remaining: next(answers))
     control()
     assert marker.is_file()
-    assert json.loads(journal.read_text())['status'] == 'ready'
+    assert json.loads(journal.read_text(encoding="utf-8"))['status'] == 'ready'
     with pytest.raises(RuntimeError, match='budget exhausted'):
         workflow.RuntimeRecovery(profile, journal)()
-    changed = json.loads(profile.read_text())
+    changed = json.loads(profile.read_text(encoding="utf-8"))
     changed['max_recoveries'] = 2
     save(profile, changed)
     with pytest.raises(ValueError, match='profile changed'):
@@ -161,7 +161,7 @@ def test_runtime_restart_error_is_terminal_and_never_claims_readiness(tmp_path, 
     journal = tmp_path / 'state.json'
     with pytest.raises(RuntimeError, match='exited 7'):
         workflow.RuntimeRecovery(profile, journal)()
-    state = json.loads(journal.read_text())
+    state = json.loads(journal.read_text(encoding="utf-8"))
     assert state['status'] == 'failed' and state['recoveries'] == 1
 
 
@@ -208,8 +208,8 @@ def test_restart_waits_for_real_http_readiness_without_restarting_again(tmp_path
         workflow.RuntimeRecovery(profile, tmp_path / 'recovery-state.json')(verify=verify)
         assert requests == ['/health'] * 4
         assert probes == ['cdp', 'cdp']
-        assert marker.read_text() == 'restart\n'
-        assert json.loads((tmp_path / 'recovery-state.json').read_text())['status'] == 'ready'
+        assert marker.read_text(encoding="utf-8") == 'restart\n'
+        assert json.loads((tmp_path / 'recovery-state.json').read_text(encoding="utf-8"))['status'] == 'ready'
     finally:
         server.shutdown()
         server.server_close()
@@ -235,16 +235,16 @@ def test_real_public_workflow_collects_scores_reports_and_resumes_without_agents
     result = subprocess.run(argv, cwd=tmp_path, env=environment,
                             capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
-    rows = [json.loads(line) for line in (output / 'calls/results.jsonl').read_text().splitlines()]
+    rows = [json.loads(line) for line in (output / 'calls/results.jsonl').read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2 and {row['ok'] for row in rows} == {True, False}
-    report = json.loads((output / 'calls/report/reliability.json').read_text())
+    report = json.loads((output / 'calls/report/reliability.json').read_text(encoding="utf-8"))
     assert report['complete'] and report['expected_calls'] == 2
     before = (output / 'calls/results.jsonl').read_bytes()
     resumed = subprocess.run(argv, cwd=tmp_path, env=environment,
                              capture_output=True, text=True, timeout=30)
     assert resumed.returncode == 0, resumed.stdout + resumed.stderr
     assert (output / 'calls/results.jsonl').read_bytes() == before
-    state = json.loads((output / 'workflow-state.json').read_text())
+    state = json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))
     assert state['status'] == 'complete'
     assert {row['invocations'] for row in state['stages'].values()} == {1}
 
@@ -267,8 +267,8 @@ def test_only_declared_safe_preflight_failures_retry_inside_recovery_budget(tmp_
     control = workflow.RuntimeRecovery(profile, tmp_path / 'state.json')
     monkeypatch.setattr(control, '_ready', lambda remaining: True)
     control()
-    assert counter.read_text() == '3'
-    assert json.loads((tmp_path / 'state.json').read_text())['recoveries'] == 1
+    assert counter.read_text(encoding="utf-8") == '3'
+    assert json.loads((tmp_path / 'state.json').read_text(encoding="utf-8"))['recoveries'] == 1
 
 
 def test_undeclared_restart_error_is_never_replayed(tmp_path, monkeypatch):

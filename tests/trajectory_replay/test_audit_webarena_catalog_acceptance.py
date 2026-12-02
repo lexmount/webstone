@@ -767,9 +767,9 @@ def test_declared_budget_correction_preserves_both_outcomes(tmp_path, monkeypatc
     original = _run(tmp_path, 'original', [7], {})
     correction = _run(tmp_path, 'correction', [7], {7: new_status})
     inputs = correction / 'inputs.json'
-    binding = json.loads(inputs.read_text())
+    binding = json.loads(inputs.read_text(encoding="utf-8"))
     binding['action_timeout_ms'] = 45000
-    inputs.write_text(json.dumps(binding))
+    inputs.write_text(json.dumps(binding), encoding="utf-8")
     ledger = acceptance.audit(scope, [original], [correction], superseded_execution_tasks={7})
     assert ledger['rows'][0]['status'] == new_status
     assert [a['status'] for a in ledger['rows'][0]['attempts']] == ['pass', new_status]
