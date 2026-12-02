@@ -238,6 +238,20 @@ def test_slow_http_headers_cannot_extend_health_wall_budget(tmp_path):
         server.server_close()
 
 
+def detached_service_command(tmp_path):
+    pid_file = tmp_path / 'service.pid'
+    child = ('import os,time;from pathlib import Path;'
+             f'Path({str(pid_file)!r}).write_text(str(os.getpid()),encoding="utf-8");'
+             'time.sleep(30)')
+    restart = ('import subprocess,sys,time;from pathlib import Path;'
+               f'subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True, '
+               'stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);'
+               f'p=Path({str(pid_file)!r});'
+               '\nwhile not p.exists() or not p.read_text(encoding="utf-8").strip():'
+               'time.sleep(.01)')
+    return [sys.executable, '-c', restart], pid_file
+
+
 @pytest.mark.parametrize('failure', ['timeout', 'authorization', 'verification'])
 def test_failed_readiness_cleans_successfully_started_detached_service(
     tmp_path, monkeypatch, failure,
@@ -247,17 +261,9 @@ def test_failed_readiness_cleans_successfully_started_detached_service(
     from harness.process_ownership import terminate_process_owner
 
     monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
-    pid_file = tmp_path / 'service.pid'
-    child = ('import os,time;from pathlib import Path;'
-             f'Path({str(pid_file)!r}).write_text(str(os.getpid()),encoding="utf-8");'
-             'time.sleep(30)')
-    restart = ('import subprocess,sys,time;from pathlib import Path;'
-               f'subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True, '
-               'stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);'
-               f'p=Path({str(pid_file)!r});'
-               '\nwhile not p.exists() or not p.read_text(encoding="utf-8").strip():time.sleep(.01)')
+    command, pid_file = detached_service_command(tmp_path)
     profile = save(tmp_path / 'recovery.json', {
-        'schema': 'webstone_runtime_recovery/1', 'restart': [sys.executable, '-c', restart],
+        'schema': 'webstone_runtime_recovery/1', 'restart': command,
         'health_url': 'http://unused.test', 'timeout_seconds': 3,
         'readiness_interval_seconds': .01, 'max_recoveries': 2,
     })
@@ -289,7 +295,9 @@ def test_failed_readiness_cleans_successfully_started_detached_service(
             terminate_process_owner(json.loads(journal.read_text(encoding='utf-8'))['process_owner'])
 
 
-def test_failed_recovery_preserves_original_error_when_cleanup_is_unconfirmed(tmp_path, monkeypatch):
+def test_failed_recovery_preserves_original_error_when_cleanup_is_unconfirmed(
+    tmp_path, monkeypatch,
+):
     profile = save(tmp_path / 'recovery.json', {
         'schema': 'webstone_runtime_recovery/1', 'restart': ['unused'],
         'health_url': 'http://unused.test', 'timeout_seconds': 3, 'max_recoveries': 2,
@@ -310,6 +318,187 @@ def test_failed_recovery_preserves_original_error_when_cleanup_is_unconfirmed(tm
     recovery()
     state = json.loads(journal.read_text(encoding='utf-8'))
     assert state['status'] == 'ready' and 'cleanup_complete' not in state
+
+
+@pytest.mark.parametrize('slow', [False, True])
+def test_recovery_verification_must_finish_before_deadline(tmp_path, monkeypatch, slow):
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': ['unused'],
+        'health_url': 'http://unused.test', 'timeout_seconds': .2, 'max_recoveries': 2,
+    })
+    journal = tmp_path / 'state.json'
+    recovery = workflow.RuntimeRecovery(profile, journal)
+    monkeypatch.setattr(workflow, 'run_command', lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(recovery, '_ready', lambda _remaining: True)
+
+    def verify(_remaining):
+        if slow:
+            time.sleep(.3)
+        return True
+
+    if slow:
+        with pytest.raises(TimeoutError, match='verification deadline'):
+            recovery(verify=verify)
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        assert state['status'] == 'failed' and state['cleanup_complete'] is True
+    else:
+        recovery(verify=verify)
+        assert json.loads(journal.read_text(encoding='utf-8'))['status'] == 'ready'
+
+
+def test_missing_stage_output_cleans_successfully_started_service(tmp_path, monkeypatch):
+    import psutil
+
+    from harness.process_ownership import terminate_process_owner
+
+    command, pid_file = detached_service_command(tmp_path)
+    original = workflow.run_command
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda _argv, **kwargs: original(command, **kwargs))
+    output = tmp_path / 'run'
+    try:
+        with pytest.raises(ValueError, match='artifact'):
+            workflow.execute(plan(tmp_path), output)
+        try:
+            assert psutil.Process(int(pid_file.read_text(encoding='utf-8'))).status() == (
+                psutil.STATUS_ZOMBIE)
+        except psutil.NoSuchProcess:
+            pass
+        receipt = json.loads((output / 'workflow-state.json').read_text(encoding='utf-8'))[
+            'stages']['collect']
+        assert receipt['status'] == 'failed' and receipt['cleanup_complete'] is True
+        assert receipt['error_type'] == 'ValueError'
+    finally:
+        journal = output / 'workflow-state.json'
+        if journal.exists():
+            receipt = json.loads(journal.read_text(encoding='utf-8'))['stages']['collect']
+            terminate_process_owner(receipt['process_owner'])
+
+
+@pytest.mark.parametrize('target', ['stage', 'recovery'])
+def test_success_receipt_failure_stops_owned_service(tmp_path, monkeypatch, target):
+    import psutil
+
+    from harness.process_ownership import terminate_process_owner
+
+    command, pid_file = detached_service_command(tmp_path)
+    original_run = workflow.run_command
+    original_write = workflow.atomic_json
+    failed = False
+
+    def run(_argv, **kwargs):
+        code = original_run(command, **kwargs)
+        save(kwargs['cwd'] / 'calls.json', {})
+        return code
+
+    def write(path, value):
+        nonlocal failed
+        complete = (value.get('status') == 'ready' or any(
+            stage.get('status') == 'complete' for stage in value.get('stages', {}).values()))
+        if complete and not failed:
+            failed = True
+            raise OSError('success receipt could not be committed')
+        return original_write(path, value)
+
+    monkeypatch.setattr(workflow, 'run_command', run)
+    monkeypatch.setattr(workflow, 'atomic_json', write)
+    if target == 'stage':
+        output = tmp_path / 'run'
+        journal = output / 'workflow-state.json'
+        profile = plan(tmp_path)
+        def execute():
+            return workflow.execute(profile, output)
+    else:
+        profile = save(tmp_path / 'recovery.json', {
+            'schema': 'webstone_runtime_recovery/1', 'restart': command,
+            'health_url': 'http://unused.test', 'timeout_seconds': 3, 'max_recoveries': 2,
+        })
+        journal = tmp_path / 'state.json'
+        execute = workflow.RuntimeRecovery(profile, journal)
+        monkeypatch.setattr(execute, '_ready', lambda _remaining: True)
+    try:
+        with pytest.raises(OSError, match='success receipt'):
+            execute()
+        try:
+            assert psutil.Process(int(pid_file.read_text(encoding='utf-8'))).status() == (
+                psutil.STATUS_ZOMBIE)
+        except psutil.NoSuchProcess:
+            pass
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        receipt = state['stages']['collect'] if target == 'stage' else state
+        assert receipt['status'] == 'failed' and receipt['cleanup_complete'] is True
+    finally:
+        if journal.exists():
+            state = json.loads(journal.read_text(encoding='utf-8'))
+            receipt = state['stages']['collect'] if target == 'stage' else state
+            terminate_process_owner(receipt['process_owner'])
+
+
+def test_health_probe_exits_when_supervisor_dies_during_slow_headers(tmp_path):
+    import psutil
+
+    from harness.process_ownership import owned_environment, terminate_process_owner
+
+    accepted = threading.Event()
+
+    class SlowHeaders(BaseHTTPRequestHandler):
+        def do_GET(self):
+            try:
+                self.wfile.write(b'HTTP/1.1 200 OK\r\nX-Slow: ')
+                self.wfile.flush()
+                accepted.set()
+                for _ in range(1000):
+                    self.wfile.write(b'.')
+                    self.wfile.flush()
+                    time.sleep(.01)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), SlowHeaders)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    pid_file = tmp_path / 'health.pid'
+    script = tmp_path / 'probe-parent.py'
+    script.write_text(f'''import os
+from pathlib import Path
+from harness import workflow
+original = workflow._health_request
+def request(*args):
+    Path({str(pid_file)!r}).write_text(str(os.getpid()), encoding='utf-8')
+    original(*args)
+workflow._health_request = request
+if __name__ == '__main__':
+    recovery = workflow.RuntimeRecovery.__new__(workflow.RuntimeRecovery)
+    recovery.config = {{'health_url': 'http://127.0.0.1:{server.server_port}'}}
+    recovery._ready(30)
+''', encoding='utf-8')
+    owner, environment = owned_environment({
+        **os.environ, 'PYTHONPATH': str(Path(workflow.__file__).parents[1]),
+    })
+    supervisor = subprocess.Popen([sys.executable, str(script)], env=environment)
+    try:
+        assert accepted.wait(10), 'probe never entered the slow HTTP response'
+        worker = psutil.Process(int(pid_file.read_text(encoding='utf-8')))
+        supervisor.kill()
+        supervisor.wait(timeout=3)
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                if not worker.is_running() or worker.status() == psutil.STATUS_ZOMBIE:
+                    break
+            except psutil.NoSuchProcess:
+                break
+            assert time.monotonic() < deadline, 'health probe survived supervisor death'
+            time.sleep(.01)
+    finally:
+        if supervisor.poll() is None:
+            supervisor.kill()
+            supervisor.wait(timeout=3)
+        terminate_process_owner(owner)
+        server.shutdown()
+        server.server_close()
 
 
 def save(path, value):

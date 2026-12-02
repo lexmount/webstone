@@ -97,6 +97,13 @@ def reconcile_command(receipt: dict) -> bool:
     return owner is not None and terminate_process_owner(owner)
 
 
+def cleanup_failed_command(owner: str, receipt: dict, error: BaseException) -> None:
+    cleaned = terminate_process_owner(owner)
+    receipt['cleanup_complete'] = cleaned
+    if not cleaned:
+        error.add_note('Command descendants could not be cleaned up')
+
+
 def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
                 environment: dict | None = None, owner: str | None = None) -> int:
     """Bound a trusted command and clean up its descendants on interruption."""
@@ -137,6 +144,13 @@ def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
 
 
 def _health_request(url: str, timeout: float, connection) -> None:
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def stop_orphan() -> None:
+            parent.join()
+            os._exit(1)
+
+        threading.Thread(target=stop_orphan, daemon=True).start()
     try:
         with urllib.request.urlopen(url, timeout=timeout) as response:
             connection.send(response.status)
@@ -247,18 +261,17 @@ class RuntimeRecovery:
                     if self._ready(remaining):
                         remaining = deadline - time.monotonic()
                         if remaining > 0 and (verify is None or verify(remaining)):
+                            if time.monotonic() >= deadline:
+                                raise TimeoutError('Runtime verification deadline exceeded')
                             break
                     time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
-            except BaseException as error:
-                cleaned = terminate_process_owner(owner)
-                state.update(status='failed', error_type=type(error).__name__,
-                             cleanup_complete=cleaned)
+                state.update(status='ready')
                 atomic_json(self.journal, state)
-                if not cleaned:
-                    error.add_note('Runtime recovery descendants could not be cleaned up')
+            except BaseException as error:
+                state.update(status='failed', error_type=type(error).__name__)
+                cleanup_failed_command(owner, state, error)
+                atomic_json(self.journal, state)
                 raise
-            state.update(status='ready')
-            atomic_json(self.journal, state)
 
 
 def _artifact(root: Path, relative: str) -> Path:
@@ -386,13 +399,14 @@ def _execute_stages(stages, plan, output, state, journal):
                 raise RuntimeError(f'Workflow stage {name} exited {code}')
             receipt.update(status='complete', outputs={
                 path: _artifact_sha256(output, path) for path in stage['outputs']})
+            atomic_json(journal, state)
         except BaseException as error:
             receipt.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
                            else 'failed', error_type=type(error).__name__)
+            cleanup_failed_command(owner, receipt, error)
             state.update(status=receipt['status'])
             atomic_json(journal, state)
             raise
-        atomic_json(journal, state)
     state.update(status='complete', active_stage=None)
     state.pop('error_type', None)
     atomic_json(journal, state)
