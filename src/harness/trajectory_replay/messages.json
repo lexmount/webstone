@@ -315,8 +315,8 @@
     "failure.profile.official_passes": "官方通过",
     "failure.profile.representative_task": "代表题",
     "failure.profile.task_count": "{count} 题",
-    "failure.signature.heading.one": "{count} 款浏览器的主导错误",
-    "failure.signature.heading.other": "{count} 款浏览器的主导错误",
+    "failure.signature.heading.one": "{count} 种方法的主要失败",
+    "failure.signature.heading.other": "{count} 种方法的主要失败",
     "failure.signature.inspect_tasks": "查看这些任务",
     "failure.signature.note": "每条失败只进入一个复核子类。这里显示各方法数量最多的三类；完整分类、原因和逐题证据见报告解读。",
     "failure.signature.official_failures": "官方失败",
@@ -341,7 +341,7 @@
     "home.resources.heading": "资源与网络",
     "home.resources.lead": "下表覆盖全部 {tasks} 题；n 表示有观测值的样本数，缺失不计为零。真实零值保留。网络传输量和 CPU 使用率不直接判优，低数值也可能来自提前失败、缓存或等待。",
     "home.resources.open": "展开资源与网络统计",
-    "home.resources.unavailable": "本轮没有记录进程级 CPU、内存和网络采样，因此这些指标不可用，报告不展示空值表或资源排名。端到端耗时和动作耗时来自现有轨迹记录，无需重新执行任务。",
+    "home.resources.unavailable": "本轮没有记录进程级 CPU、内存和网络采样，因此这些指标不可用，报告不展示空值表或资源排名。端到端耗时和动作耗时来自现有轨迹记录。",
     "home.resources.unavailable_heading": "资源数据",
     "home.title": "浏览器轨迹重放",
     "interpretation.complete_results": "完整结果",
@@ -926,7 +926,6 @@
     "review.column.scope": "范围",
     "review.current_status": "当前状态",
     "review.failures.correction": "{failures}/{failures} 条绑定当前证据哈希；分别展示程序报错、动作位置、复核原因和处理状态，原始分数未改。",
-    "review.failures.finding": "{session} 条浏览器会话初始化失败；{action} 条动作执行失败；{evidence} 条证据收尾失败；{evaluator} 条评测器执行失败；{network} 条网络验收失败。",
     "review.failures.open": "失败根因与处理状态见逐题结果详情。",
     "review.failures.scope": "{failures} 条最终失败结果。",
     "review.failures.title": "失败证据复核",
@@ -943,6 +942,10 @@
     "stage.browser_action_execution": "浏览器动作执行",
     "stage.browser_session_setup": "浏览器会话初始化",
     "stage.evidence_finalization": "执行证据收尾",
+    "stage.failure_evidence_capture": "失败取证",
+    "stage.browser_cleanup": "浏览器收尾",
+    "stage.task_timeout": "整题超时",
+    "stage.runner_execution": "评测工作进程",
     "stage.none": "无",
     "stage.official_evaluation": "官方验收",
     "stage.official_evaluator_execution": "官方评测器执行",
@@ -1000,6 +1003,7 @@
     "dataset.source.recorded": "已记录的冻结轨迹",
     "dataset.tasks_detail": "点击任务可查看验收输入、完整轨迹和各方法的实测证据。",
     "review.trajectory.source_scope": "{tasks} 个任务；{sources}。",
-    "review.trajectory.source_binding": "每个任务保留原始来源标记与冻结动作序列。"
+    "review.trajectory.source_binding": "每个任务保留原始来源标记与冻结动作序列。",
+    "review.none": "本报告未进行结果审查。页面展示评分和已记录的错误，不提供审查后的原因判断。"
   }
 }

@@ -244,6 +244,7 @@ def audit(
     *,
     replacement_dirs: list[Path] | None = None,
     superseded_catalog_tasks: set[int] | None = None,
+    superseded_execution_tasks: set[int] | None = None,
     excluded_duplicate_repair_tasks: set[int] | None = None,
     expected_backend: str = "browsertool",
     action_overrides_paths: list[Path] | None = None,
@@ -289,6 +290,11 @@ def audit(
         raise ValueError("acceptance segments are required")
     if not superseded_requested <= set(ids):
         raise ValueError("catalog replacement scope is outside the declared task scope")
+    execution_requested = set(superseded_execution_tasks or ())
+    if not execution_requested <= set(ids):
+        raise ValueError("execution correction scope is outside the declared task scope")
+    execution_seen: set[int] = set()
+    last_action_budgets: dict[int, int] = {}
     states = {
         task_id: {"task_id": task_id, "attempts": [], "action_sha256s": []}
         for task_id in ids
@@ -562,7 +568,19 @@ def audit(
                         }
                     )
                     continue
-                if kind == "repair" and (
+                execution_replacement = (
+                    kind == "repair" and task_id in execution_requested
+                    and states[task_id]["attempts"]
+                    and states[task_id]["attempts"][-1]["status"] == "pass"
+                )
+                if execution_replacement:
+                    previous_budget = last_action_budgets.get(task_id)
+                    current_budget = binding.get("action_timeout_ms")
+                    if (task_id in execution_seen or previous_budget is None
+                            or current_budget is None or previous_budget == current_budget):
+                        raise ValueError("execution correction requires a changed action budget")
+                    execution_seen.add(task_id)
+                if kind == "repair" and not execution_replacement and (
                     not states[task_id]["attempts"]
                     or states[task_id]["attempts"][-1]["status"] == "pass"
                 ):
@@ -570,6 +588,7 @@ def audit(
                 if (
                     states[task_id]["attempts"]
                     and states[task_id]["attempts"][-1]["status"] == "pass"
+                    and not execution_replacement
                 ):
                     raise ValueError(f"task {task_id} repeated after passing")
                 attempt, physical = _verified_attempt(
@@ -595,9 +614,12 @@ def audit(
                     )
                 physical_attempts += int(physical)
                 states[task_id]["attempts"].append(attempt)
+                last_action_budgets[task_id] = binding.get("action_timeout_ms")
                 states[task_id]["action_sha256s"].append(
                     row.get("executed_actions_sha256")
                 )
+    if execution_seen != execution_requested:
+        raise ValueError("declared execution correction scope is incomplete")
     if excluded_seen != excluded_requested:
         raise ValueError("declared duplicate repair exclusions were not found")
     if set(override_sources) - used_override_sources:
@@ -627,6 +649,7 @@ def audit(
         "runs": bindings,
         "excluded_attempts": excluded_attempts,
         "superseded_catalog_tasks": sorted(superseded_requested),
+        "superseded_execution_tasks": sorted(execution_requested),
         "counts": {
             "total": len(ids),
             "pass": sum(row["status"] == "pass" for row in rows),
@@ -682,6 +705,7 @@ def main() -> None:
     parser.add_argument("--repair", type=Path, action="append", default=[])
     parser.add_argument("--replacement", type=Path, action="append", default=[])
     parser.add_argument("--supersede-catalog-task", type=int, action="append", default=[])
+    parser.add_argument("--supersede-execution-task", type=int, action="append", default=[])
     parser.add_argument("--action-overrides", type=Path, action="append", default=[])
     parser.add_argument("--site-map", type=Path)
     parser.add_argument("--evaluator-transition", type=Path)
@@ -699,6 +723,7 @@ def main() -> None:
         args.repair,
         replacement_dirs=args.replacement,
         superseded_catalog_tasks=set(args.supersede_catalog_task),
+        superseded_execution_tasks=set(args.supersede_execution_task),
         excluded_duplicate_repair_tasks=set(args.exclude_duplicate_repair_task),
         expected_backend=args.expected_backend,
         action_overrides_paths=args.action_overrides,

@@ -524,7 +524,7 @@ def test_action_can_wait_for_loading_mask_to_disappear_before_clicking():
         ),
     )
     assert page.calls[:2] == [
-        ("wait_for", ".loading-mask", {"state": "hidden", "timeout": 30000}),
+        ("wait_for", ".loading-mask", {"state": "hidden", "timeout": 45000}),
         ("first", "button.filters"),
     ]
 
@@ -547,7 +547,7 @@ def test_wait_selector_uses_declared_readiness_instead_of_sleeping(selector, dec
     ]
 
 
-def test_default_action_timeout_is_thirty_seconds():
+def test_default_action_timeout_is_forty_five_seconds():
     page = FakePage()
 
     class Locator:
@@ -562,7 +562,7 @@ def test_default_action_timeout_is_thirty_seconds():
 
     execute_steps(page, ({"action": "click", "selector": "#target"},))
 
-    assert page.calls == [("timeout", 30_000)]
+    assert page.calls == [("timeout", 45_000)]
 
 
 def test_wait_for_url_uses_declared_readiness_contract():
@@ -1041,7 +1041,7 @@ def test_table_column_is_selected_by_visible_header_instead_of_position():
         "get_table_column",
         "table.data-grid",
         {"header": "Search Query", "maxItems": 3},
-        {"timeout": 30_000},
+        {"timeout": 45_000},
     ) in page.calls
 
 

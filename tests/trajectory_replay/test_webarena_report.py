@@ -74,7 +74,8 @@ STEP_DURATION_SAMPLES = ({"duration_ms": 0}, {}, {"duration_ms": None})
 
 def build_replay_fixture(
     tmp_path: Path, monkeypatch, extra_methods=0, *, failed=False, step_samples=None,
-    source_kind="authoritative_successful_browser_use_execution",
+    source_kind="authoritative_successful_browser_use_execution", review_scope=None,
+    failed_stage=None,
 ):
     """Build the synthetic report.
 
@@ -105,6 +106,8 @@ def build_replay_fixture(
             "site_stack": "self-hosted Rainbond WebArena app",
         },
     }
+    if review_scope is not None:
+        profile["independent_result_review_scope"] = review_scope
     actions = [{"action": "snapshot"}]
     attempts = [
         {"participant_id": method["id"], "engine": method["engine"],
@@ -119,6 +122,8 @@ def build_replay_fixture(
     if failed:
         attempts[1].update(status="fail", process_status="fail", evaluator_status="fail",
                            completed_action_count=0, error="Fixture action failed")
+        if failed_stage is not None:
+            attempts[1]["failure_stage"] = failed_stage
     for position, attempt in enumerate(attempts):
         trace = tmp_path / (attempt["participant_id"] + "-trace.json")
         step = {"action": "snapshot", "status": attempt["status"],
@@ -167,10 +172,93 @@ def build_replay_fixture(
     output = tmp_path / "report"
     manifest = build_webarena_replay_report(
         results_path=files["results.json"], dataset_path=files["dataset.json"],
-        review_path=files["review.json"], profile_path=files["profile.json"],
+        review_path=None if review_scope == "none" else files["review.json"],
+        profile_path=files["profile.json"],
         output_dir=output, language="en",
     )
     return output, manifest, methods, profile, data, attempts, files
+
+
+@pytest.mark.parametrize(
+    ("stage", "english", "chinese"),
+    [
+        ("failure_evidence_capture", "Failure evidence capture", "失败取证"),
+        ("browser_cleanup", "Browser cleanup", "浏览器收尾"),
+        ("task_timeout", "Whole-task deadline", "整题超时"),
+        ("runner_execution", "Evaluation worker", "评测工作进程"),
+    ],
+)
+def test_report_covers_supervised_failure_stages(tmp_path, monkeypatch, stage, english, chinese):
+    output, _, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, failed_stage=stage,
+    )
+    for prefix, label in (("en/", english), ("", chinese)):
+        detail = (output / f"{prefix}result/moli-old-29.html").read_text(encoding="utf-8")
+        assert label in detail
+        assert "Fixture action failed" in detail
+        results = (output / f"{prefix}results.html").read_text(encoding="utf-8")
+        assert f'<option value="{stage}">{label}</option>' in results
+        review = (output / f"{prefix}review.html").read_text(encoding="utf-8")
+        assert f"{label}: 1" in review
+    check_report(output, profile_path=files["profile.json"])
+
+
+def test_home_keeps_core_table_before_detailed_measurement_notes(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, _ = build_replay_fixture(tmp_path, monkeypatch)
+    for prefix, language in (("en/", "en"), ("", "zh")):
+        soup = BeautifulSoup(
+            (output / f"{prefix}index.html").read_text(encoding="utf-8"), "html.parser"
+        )
+        table = soup.select_one('[data-metric="core-pass"]').find_parent("table")
+        note = soup.find("p", string=profile["measurement_notes"][language])
+        assert note is not None
+        assert table.find_next("p", class_="callout") == note
+
+
+def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path, monkeypatch):
+    output, manifest, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+
+    assert manifest["reviewed_failures"] == 0
+    assert manifest["failed_results"] == 1
+    assert manifest["review_sha256"] is None
+    assert "No result review was requested" in (output / "en/review.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Fixture action failed" in (output / "en/result/moli-old-29.html").read_text(
+        encoding="utf-8"
+    )
+    check(output, profile_path=files["profile.json"])
+    review_page = output / "en/review.html"
+    original = review_page.read_text(encoding="utf-8")
+    review_page.write_text(
+        original.replace('data-reviewed="0"', 'data-reviewed="1"'), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="disclose its unreviewed"):
+        check(output, profile_path=files["profile.json"])
+    review_page.write_text(original, encoding="utf-8")
+    path = output / "report-manifest.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    value["reviewed_failures"] = 1
+    path.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="review for every final failure"):
+        check(output, profile_path=files["profile.json"])
+
+
+def test_review_requirement_cannot_be_silently_downgraded(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+    from harness.trajectory_replay.webarena_review import selected_review_path
+
+    with pytest.raises(ValueError, match="cannot include reviewed"):
+        selected_review_path(profile, files["review.json"])
+    profile["independent_result_review_scope"] = "machine_failures"
+    files["profile.json"].write_text(json.dumps(profile), encoding="utf-8")
+    with pytest.raises(ValueError):
+        check(output, profile_path=files["profile.json"])
+    assert selected_review_path(profile, None) is not None
 
 
 def test_check_binds_the_renderer_not_the_entry_point(tmp_path, monkeypatch):
@@ -912,7 +1000,8 @@ def test_replay_task_and_result_have_connected_drilldown() -> None:
     assert 'href="../evidence-viewer.html?file=data/evidence/moli-29.json"' in detail
 
 
-def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None:
+@pytest.mark.parametrize("stage", ["browser_tool_execution", "task_timeout"])
+def test_detail_page_preserves_task_timeout_with_unknown_active_action(stage) -> None:
     task = {
         "task_id": 90,
         "task": {"intent": "Open the route", "sites": ["map"]},
@@ -931,7 +1020,7 @@ def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None
     }
     evidence = {
         "programmatic_failure": {
-            "stage": "browser_tool_execution",
+            "stage": stage,
             "step": None,
             "trigger_step": None,
             "message": "browser stopped responding",

@@ -188,7 +188,7 @@ def execute_steps(
     document_observer: Callable[[Any, int, int], tuple[str, str]] | None = None,
     trace_observer: Callable[[list[dict[str, Any]]], None] | None = None,
     task_timeout_ms: int | None = None,
-    default_action_timeout_ms: int = 30_000,
+    default_action_timeout_ms: int = 45_000,
     default_navigation_wait_until: str = "domcontentloaded",
 ) -> dict[str, str]:
     """Execute declared calls; implicit readiness waits are internal and not calls."""
@@ -236,6 +236,7 @@ def execute_steps(
             "save_as": call.get("save_as"),
             "status": "running",
             "duration_ms": None,
+            "timeout_ms": timeout,
             "output": "",
         }
         records.append(record)

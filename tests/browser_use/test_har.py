@@ -1187,7 +1187,8 @@ def test_stop_retains_pending_redirect_target_with_its_ordinal(tmp_path) -> None
     assert second["_capture"]["state"] == "incomplete"
 
 
-def test_stop_drains_only_an_observed_slow_document_navigation(tmp_path) -> None:
+@pytest.mark.parametrize("resource_type", ["Document", "Fetch", "XHR"])
+def test_stop_drains_only_an_observed_slow_mutation(tmp_path, resource_type) -> None:
     recorder = CdpHarRecorder()
 
     class Session:
@@ -1205,7 +1206,7 @@ def test_stop_drains_only_an_observed_slow_document_navigation(tmp_path) -> None
         key,
         {
             "requestId": "slow",
-            "type": "Document",
+            "type": resource_type,
             "request": {"method": "POST", "url": "http://example.test/save"},
         },
     )
@@ -1634,8 +1635,9 @@ def test_body_fallback_callbacks_do_not_mutate_frozen_lifecycle_snapshot(tmp_pat
 
 @pytest.mark.parametrize("closed_stage", ["before", "during"])
 @pytest.mark.parametrize("outcome", ["finished", "failed", "timeout"])
-def test_playwright_finalization_waits_for_observed_document_only(
-    tmp_path, monkeypatch, outcome, closed_stage
+@pytest.mark.parametrize("resource_type", ["document", "fetch", "xhr"])
+def test_playwright_finalization_waits_for_dispatched_mutation(
+    tmp_path, monkeypatch, outcome, closed_stage, resource_type
 ):
     class Request:
         method = "POST"
@@ -1649,6 +1651,7 @@ def test_playwright_finalization_waits_for_observed_document_only(
             return self.headers
 
     request = Request()
+    request.resource_type = resource_type
     redirect = Request()
     redirect.method = "GET"
     redirect.url = "http://example.test/saved"

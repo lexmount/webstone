@@ -9,6 +9,42 @@ import pytest
 from harness.process_ownership import owned_environment, owned_processes, terminate_process_owner
 
 
+@pytest.mark.parametrize('value', ['11111111-1111-4111-8111-111111111111', 'invalid', None])
+def test_boot_identity_requires_a_readable_canonical_uuid(monkeypatch, value):
+    from pathlib import Path
+
+    from harness import process_ownership
+
+    monkeypatch.setattr(process_ownership.sys, 'platform', 'linux')
+
+    def read(*_args, **_kwargs):
+        if value is None:
+            raise PermissionError('boot identity unavailable')
+        return value + '\n'
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    assert process_ownership.boot_identity() == (value if value and value != 'invalid' else None)
+
+
+@pytest.mark.parametrize('environment', [[], [b'WEBSTONE_PROCESS_OWNER=marked']])
+def test_darwin_distinguishes_empty_environment_from_unreadable_process(monkeypatch, environment):
+    import ctypes
+    from types import SimpleNamespace
+
+    from harness import process_ownership
+
+    payload = ((1).to_bytes(4, sys.byteorder, signed=True) + b'/worker\0\0/worker\0'
+               + b'\0'.join(environment) + b'\0')
+
+    def sysctl(_query, _length, data, size, *_args):
+        ctypes.memmove(data, payload, len(payload))
+        size._obj.value = len(payload)
+        return 0
+
+    monkeypatch.setattr(ctypes, 'CDLL', lambda *_args, **_kwargs: SimpleNamespace(sysctl=sysctl))
+    assert process_ownership._darwin_environment(27) == environment
+
+
 @pytest.mark.skipif(sys.platform not in {'linux', 'darwin'}, reason='POSIX CLI ownership')
 @pytest.mark.parametrize('depth', [1, 2])
 def test_detached_orphans_keep_ownership_after_all_ancestors_exit(tmp_path, depth):

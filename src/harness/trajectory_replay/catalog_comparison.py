@@ -405,12 +405,14 @@ def inputs_main(argv=None) -> None:
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--dataset-output", type=Path, required=True)
     parser.add_argument("--results-output", type=Path, required=True)
+    parser.add_argument("--resume", action="store_true",
+                        help="Retain byte-identical outputs and finish an interrupted input build")
     args = parser.parse_args(argv)
     args.dataset_output = unlinked_path(args.dataset_output)
     args.results_output = unlinked_path(args.results_output)
     if args.dataset_output == args.results_output:
         raise ValueError("catalog comparison outputs must be distinct")
-    if args.dataset_output.exists() or args.results_output.exists():
+    if not args.resume and (args.dataset_output.exists() or args.results_output.exists()):
         raise FileExistsError("catalog comparison output already exists")
     config = json.loads(args.config.read_text(encoding="utf-8"))
     dataset = build_catalog_comparison_dataset(
@@ -433,9 +435,14 @@ def inputs_main(argv=None) -> None:
         participants=config["participants"],
         canonical_site_map_path=Path(config["site_map_path"]),
     )
-    write_new_file(args.dataset_output, dataset_bytes)
-    write_new_file(args.results_output,
-                   (json.dumps(results, ensure_ascii=False, indent=2) + "\n").encode())
+    outputs = [(args.dataset_output, dataset_bytes), (args.results_output,
+                (json.dumps(results, ensure_ascii=False, indent=2) + "\n").encode())]
+    for path, payload in outputs:
+        if path.exists() and path.read_bytes() != payload:
+            raise ValueError("Existing comparison output differs from the selected inputs")
+    for path, payload in outputs:
+        if not path.exists():
+            write_new_file(path, payload)
     print(
         json.dumps(
             {
