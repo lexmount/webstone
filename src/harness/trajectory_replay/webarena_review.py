@@ -107,8 +107,22 @@ def load_validated_failure_review(
         prior = json.loads(source.read_text(encoding="utf-8"))
         prior_rows = [bind_participant(row, registry) for row in prior.get("attempts") or []]
         keys = {(row["participant_id"], int(row["task_id"])) for row in prior_rows}
-        if (not keys or len(keys) != len(prior_rows)
-                or prior.get("dataset_sha256") != results.get("dataset_sha256")
+        if not keys or len(keys) != len(prior_rows):
+            raise ValueError("inherited result cohort identities are empty or duplicated")
+        if "scope" in ref:
+            scope = ref["scope"]
+            if (not isinstance(scope, list) or not scope
+                    or any(not isinstance(row, dict) or type(row.get("task_id")) is not int
+                           for row in scope)):
+                raise ValueError("inherited result cohort scope is invalid")
+            selected = {(resolve_participant_id(row, registry), row["task_id"])
+                        for row in scope}
+            if len(selected) != len(scope) or not selected.issubset(keys):
+                raise ValueError("inherited result cohort scope is duplicated or absent")
+            prior_rows = [row for row in prior_rows
+                          if (row["participant_id"], int(row["task_id"])) in selected]
+            keys = selected
+        if (prior.get("dataset_sha256") != results.get("dataset_sha256")
                 or any(current_rows.get((row["participant_id"], int(row["task_id"]))) != row
                        for row in prior_rows)):
             raise ValueError("inherited result cohort rows changed or are absent")
