@@ -815,7 +815,7 @@ def _observe_live(cases, *, timeout):
             "--timeout-ms",
             str(int(timeout * 1000)),
             "--attempts",
-            "1",
+            "2",
             "--workers",
             str(min(4, len(cases))),
         ]

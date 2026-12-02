@@ -1995,6 +1995,7 @@ def test_rendered_source_observation_uses_the_registered_artifact_stage(tmp_path
 
     def stage(args):
         assert args[:2] == ["webfetch", "headless-observations"]
+        assert args[args.index("--attempts") + 1] == "2"
         cases = pipeline.read_json(Path(args[args.index("--dataset") + 1]))["cases"]
         seen.extend(cases)
         output = Path(args[args.index("--output") + 1])
