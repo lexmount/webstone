@@ -75,6 +75,7 @@ STEP_DURATION_SAMPLES = ({"duration_ms": 0}, {}, {"duration_ms": None})
 def build_replay_fixture(
     tmp_path: Path, monkeypatch, extra_methods=0, *, failed=False, step_samples=None,
     source_kind="authoritative_successful_browser_use_execution", review_scope=None,
+    failed_stage=None,
 ):
     """Build the synthetic report.
 
@@ -121,6 +122,8 @@ def build_replay_fixture(
     if failed:
         attempts[1].update(status="fail", process_status="fail", evaluator_status="fail",
                            completed_action_count=0, error="Fixture action failed")
+        if failed_stage is not None:
+            attempts[1]["failure_stage"] = failed_stage
     for position, attempt in enumerate(attempts):
         trace = tmp_path / (attempt["participant_id"] + "-trace.json")
         step = {"action": "snapshot", "status": attempt["status"],
@@ -174,6 +177,30 @@ def build_replay_fixture(
         output_dir=output, language="en",
     )
     return output, manifest, methods, profile, data, attempts, files
+
+
+@pytest.mark.parametrize(
+    ("stage", "english", "chinese"),
+    [
+        ("failure_evidence_capture", "Failure evidence capture", "失败取证"),
+        ("browser_cleanup", "Browser cleanup", "浏览器收尾"),
+        ("task_timeout", "Whole-task deadline", "整题超时"),
+        ("runner_execution", "Evaluation worker", "评测工作进程"),
+    ],
+)
+def test_report_covers_supervised_failure_stages(tmp_path, monkeypatch, stage, english, chinese):
+    output, _, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, failed_stage=stage,
+    )
+    for prefix, label in (("en/", english), ("", chinese)):
+        detail = (output / f"{prefix}result/moli-old-29.html").read_text(encoding="utf-8")
+        assert label in detail
+        assert "Fixture action failed" in detail
+        results = (output / f"{prefix}results.html").read_text(encoding="utf-8")
+        assert f'<option value="{stage}">{label}</option>' in results
+        review = (output / f"{prefix}review.html").read_text(encoding="utf-8")
+        assert f"{label}: 1" in review
+    check_report(output, profile_path=files["profile.json"])
 
 
 def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path, monkeypatch):

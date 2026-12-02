@@ -44,6 +44,10 @@ def programmatic_failure(attempt: dict[str, Any]) -> dict[str, Any]:
             "browser_tool_execution",
             "evidence_finalization",
             "official_evaluator_execution",
+            "failure_evidence_capture",
+            "browser_cleanup",
+            "task_timeout",
+            "runner_execution",
         }:
             raise ValueError(f"unsupported process failure stage: {stage}")
         return {

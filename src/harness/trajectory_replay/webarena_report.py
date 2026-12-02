@@ -880,6 +880,10 @@ def _detail_page(
         "browser_session_setup": t("stage.browser_session_setup", "Browser session setup"),
         "browser_tool_execution": t("stage.browser_action_execution", "Browser action execution"),
         "evidence_finalization": t("stage.evidence_finalization", "Evidence finalization"),
+        "failure_evidence_capture": t("stage.failure_evidence_capture", "Failure evidence capture"),
+        "browser_cleanup": t("stage.browser_cleanup", "Browser cleanup"),
+        "task_timeout": t("stage.task_timeout", "Whole-task deadline"),
+        "runner_execution": t("stage.runner_execution", "Evaluation worker"),
         "official_evaluator_execution": t("stage.official_evaluator_execution", "Official evaluator execution"),
         "side_effect_not_observed": t("stage.side_effect_not_observed", "Network acceptance not satisfied"),
         "official_evaluation": t("stage.official_evaluation", "Official evaluation"),
@@ -1486,6 +1490,10 @@ def build_webarena_replay_report(
             "browser_session_setup": t("stage.browser_session_setup", "Browser session setup"),
             "browser_tool_execution": t("stage.browser_action", "Browser action"),
             "evidence_finalization": t("stage.evidence_finalization", "Evidence finalization"),
+            "failure_evidence_capture": t("stage.failure_evidence_capture", "Failure evidence capture"),
+            "browser_cleanup": t("stage.browser_cleanup", "Browser cleanup"),
+            "task_timeout": t("stage.task_timeout", "Whole-task deadline"),
+            "runner_execution": t("stage.runner_execution", "Evaluation worker"),
             "official_evaluator_execution": t("stage.official_evaluator_execution", "Official evaluator execution"),
             "side_effect_not_observed": t("stage.side_effect_not_observed", "Network acceptance not satisfied"),
             "official_evaluation": t("stage.official_evaluation", "Official evaluation"),
@@ -1686,7 +1694,10 @@ def build_webarena_replay_report(
             (
                 t("review.failures.title", "Failure evidence review"),
                 t("review.failures.scope", "{failures} final failed outcomes.", failures=reviewed_failure_count),
-                t("review.failures.finding", "{session} browser-session setup failures; {action} browser-action failures; {evidence} evidence-finalization failures; {evaluator} evaluator-execution failures; {network} network-acceptance failures.", session=stage_counts["browser_session_setup"], action=stage_counts["browser_tool_execution"], evidence=stage_counts["evidence_finalization"], evaluator=stage_counts["official_evaluator_execution"], network=stage_counts["side_effect_not_observed"]),
+                ("；" if zh else "; ").join(
+                    f"{label}: {stage_counts[code]}"
+                    for code, label in stage_labels.items() if stage_counts[code]
+                ),
                 t("review.failures.correction", "{failures}/{failures} reviews are bound to the current evidence hash. Program errors, action locators, reviewed causes and treatment states are separate; official scores did not change.", failures=reviewed_failure_count),
                 t("review.failures.open", "Failure causes and treatment status appear on each failed result page."),
             ),

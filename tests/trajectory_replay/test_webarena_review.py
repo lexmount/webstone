@@ -99,6 +99,11 @@ def test_programmatic_failure_keeps_location_separate_from_root_cause(attempt, e
     assert programmatic_failure({"process_status": "fail", **attempt}) == expected
 
 
+def test_programmatic_failure_rejects_an_unknown_stage() -> None:
+    with pytest.raises(ValueError, match="unsupported process failure stage"):
+        programmatic_failure({"process_status": "fail", "failure_stage": "unknown_stage"})
+
+
 @pytest.mark.parametrize("tamper", ["row", "digest", "symlink", "new-result"])
 def test_append_methods_keeps_old_diagnostics_bound_to_unchanged_results(
     tmp_path: Path, tamper

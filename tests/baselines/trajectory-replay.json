@@ -618,7 +618,7 @@
      [
       "Round | Scope | Finding | Correction | Open",
       "Trajectory qualification | 1 task; Autonomous success: 1. | Each task retains its recorded source and frozen action sequence. | Recorded per-task acceptance yielded 1/1 passes on Chromium. Frozen trajectories contain no Agent or model decisions. | Method-specific frozen inputs and official evaluations are available on each result page.",
-      "Failure evidence review | 1 final failed outcomes. | 0 browser-session setup failures; 1 browser-action failures; 0 evidence-finalization failures; 0 evaluator-execution failures; 0 network-acceptance failures. | 1/1 reviews are bound to the current evidence hash. Program errors, action locators, reviewed causes and treatment states are separate; official scores did not change. | Failure causes and treatment status appear on each failed result page."
+      "Failure evidence review | 1 final failed outcomes. | Browser action: 1 | 1/1 reviews are bound to the current evidence hash. Program errors, action locators, reviewed causes and treatment states are separate; official scores did not change. | Failure causes and treatment status appear on each failed result page."
      ]
     ]
    },
@@ -783,7 +783,7 @@
      [
       "轮次 | 范围 | 发现 | 纠正 | 未完成",
       "轨迹资格核验 | 1 个任务；自主执行成功: 1。 | 每个任务保留原始来源标记与冻结动作序列。 | 记录的逐题验收中，Chromium 通过 1/1 题；固定轨迹不包含 Agent 或模型决策。 | 逐方法冻结输入及官方验收证据可在结果页查看。",
-      "失败证据复核 | 1 条最终失败结果。 | 0 条浏览器会话初始化失败；1 条动作执行失败；0 条证据收尾失败；0 条评测器执行失败；0 条网络验收失败。 | 1/1 条绑定当前证据哈希；分别展示程序报错、动作位置、复核原因和处理状态，原始分数未改。 | 失败根因与处理状态见逐题结果详情。"
+      "失败证据复核 | 1 条最终失败结果。 | 浏览器动作: 1 | 1/1 条绑定当前证据哈希；分别展示程序报错、动作位置、复核原因和处理状态，原始分数未改。 | 失败根因与处理状态见逐题结果详情。"
      ]
     ]
    },
@@ -832,7 +832,7 @@
    "en/result/moli-fixed-29.html 83d26ec869ac8127cf5d",
    "en/result/moli-old-29.html 69a6a719f28a27461981",
    "en/results.html 5472580ccff6aca83193",
-   "en/review.html c42a317c522ed220df9a",
+   "en/review.html 8901b3959c7ffb50bbe4",
    "en/task/29.html 0f0ff0b293a1ad5ddbd8",
    "environment.html c6f1edbf4396facccc3c",
    "evidence-viewer.html 7ffb910475987a3d3e76",
@@ -843,7 +843,7 @@
    "result/moli-fixed-29.html bc20f4b9cbab59f6d2e3",
    "result/moli-old-29.html 4b078608fac197e68451",
    "results.html e6386f909f4ccd88c6eb",
-   "review.html 3f9206f3c284093d16a0",
+   "review.html b8663ce60362f89c8439",
    "task/29.html 50c8256804f3dfcf5a4d",
    "webstone-version.json 561aadb67df5738a512b"
   ]
