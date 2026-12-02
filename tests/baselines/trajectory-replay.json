@@ -593,11 +593,8 @@
       "#29 reddit | Pass | Fail | Pass"
      ],
      [
-      "Method | Failures / tasks | Other / unreviewed",
-      "Synthetic action failure",
-      "Chromium | 0 / 1 | 0",
-      "Moli 1.1.3 | 1 / 1 | 1",
-      "Moli 1.1.7 | 0 / 1 | 0"
+      "Reviewed categoryFailures / tasks | Chromium0 / 1 | Moli 1.1.31 / 1 | Moli 1.1.70 / 1",
+      "Synthetic action failureOther / unreviewed | 0 | 1 | 0"
      ],
      [
       "Action | Chromium | Moli 1.1.3 | Moli 1.1.7"
@@ -758,11 +755,8 @@
       "#29 reddit | 通过 | 失败 | 通过"
      ],
      [
-      "方法 | 失败 / 任务 | 其他／未复核",
-      "合成动作失败",
-      "Chromium | 0 / 1 | 0",
-      "Moli 1.1.3 | 1 / 1 | 1",
-      "Moli 1.1.7 | 0 / 1 | 0"
+      "复核分类失败 / 任务 | Chromium0 / 1 | Moli 1.1.31 / 1 | Moli 1.1.70 / 1",
+      "合成动作失败其他／未复核 | 0 | 1 | 0"
      ],
      [
       "动作 | Chromium | Moli 1.1.3 | Moli 1.1.7"
@@ -809,9 +803,9 @@
    }
   },
   "routes": [
-   "article.html 5446a71838311c1a2cc3",
-   "assets/app.js 405c9f5519ae8a379765",
-   "assets/report.css ce83f381976b1f7454d4",
+   "article.html 239c9783cc5bc0f2d581",
+   "assets/app.js 60e671029f89d1396e16",
+   "assets/report.css 91cf30b9dc5ea7de9886",
    "data/evidence/chromium-29.json 7af41bab3cc4a2417d33",
    "data/evidence/moli-fixed-29.json d12c19c0ec05c0651285",
    "data/evidence/moli-old-29.json 9825a8e65f76172b61ee",
@@ -822,7 +816,7 @@
    "data/trajectory/moli-fixed-29.json 4eebb464e35447d582ff",
    "data/trajectory/moli-old-29.json e23ca9b49bdc27567ec3",
    "dataset.html 3977b5c18232804ca9a4",
-   "en/article.html bd7546059c8b49131654",
+   "en/article.html 5b026cf025ae82efbd42",
    "en/dataset.html 004df654e9ff15d8c98f",
    "en/environment.html 76ffed44db6f7fe361b7",
    "en/evidence-viewer.html 9efe88b9668811e8d430",
@@ -831,7 +825,7 @@
    "en/result/chromium-29.html c1ed4d574b2a326e4004",
    "en/result/moli-fixed-29.html 83d26ec869ac8127cf5d",
    "en/result/moli-old-29.html 69a6a719f28a27461981",
-   "en/results.html 5472580ccff6aca83193",
+   "en/results.html 785fc41934041e395c6a",
    "en/review.html 8901b3959c7ffb50bbe4",
    "en/task/29.html 0f0ff0b293a1ad5ddbd8",
    "environment.html c6f1edbf4396facccc3c",
@@ -842,7 +836,7 @@
    "result/chromium-29.html 5e336cd13c43aca36316",
    "result/moli-fixed-29.html bc20f4b9cbab59f6d2e3",
    "result/moli-old-29.html 4b078608fac197e68451",
-   "results.html e6386f909f4ccd88c6eb",
+   "results.html 6545800f87e05f185440",
    "review.html b8663ce60362f89c8439",
    "task/29.html 50c8256804f3dfcf5a4d",
    "webstone-version.json 561aadb67df5738a512b"
