@@ -227,47 +227,38 @@ def failure_category_matrix(
     remaining = sorted(set(labels) - assigned)
     if remaining:
         families.append(("other", t("failure.family.other", "Other / unreviewed"), remaining))
-    columns = [code for _, _, codes in families for code in codes]
-    groups = "".join(
-        f'<th scope="colgroup" colspan="{len(codes)}" data-family="{family}">{escape(label)}</th>'
-        for family, label, codes in families
-    )
     headers = "".join(
-        f'<th scope="col" data-category="{escape(code)}">'
-        f'{escape(labels[code][0 if zh else 1])}</th>'
-        for code in columns
+        f'<th scope="col" data-method="{escape(method)}">{escape(entry["label"])}'
+        f'<small data-failure-total="{totals[method]}">{totals[method]} / '
+        f'{population[method]}</small></th>'
+        for method, entry in methods.items()
     )
     body = []
-    for method, entry in methods.items():
-        cells = []
-        for code in columns:
-            count = counts[method, code]
-            query = {"participant": method, "status": "fail"}
-            # The existing inventory uses the Chinese review label as a stable
-            # filter value in both localizations.
-            if code != "unreviewed":
-                query["cause"] = labels[code][0]
-            url = "results.html?" + urlencode(query) + "#result-inventory"
-            value = (
-                f'<a href="{escape(url, quote=True)}">{count}</a>'
-                if count and code != "unreviewed"
-                else str(count)
+    for family, family_label, codes in families:
+        for code in sorted(codes, key=lambda code: (-sum(counts[m, code] for m in methods), code)):
+            cells = []
+            for method in methods:
+                count = counts[method, code]
+                query = {"participant": method, "status": "fail"}
+                if code != "unreviewed":
+                    query["cause"] = labels[code][0]
+                url = "results.html?" + urlencode(query) + "#result-inventory"
+                value = (f'<a href="{escape(url, quote=True)}">{count}</a>'
+                         if count and code != "unreviewed" else str(count))
+                cells.append(f'<td data-method="{escape(method)}" data-count="{count}">'
+                             f'{value}</td>')
+            body.append(
+                f'<tr data-category="{escape(code)}" data-family="{family}">'
+                f'<th scope="row">{escape(labels[code][0 if zh else 1])}'
+                f'<small>{escape(family_label)}</small></th>{"".join(cells)}</tr>'
             )
-            cells.append(f'<td data-category="{escape(code)}" data-count="{count}">{value}</td>')
-        body.append(
-            f'<tr data-method="{escape(method)}"><th scope="row">{escape(entry["label"])}</th>'
-            f'<td data-failure-total="{totals[method]}">{totals[method]} / '
-            f'{population[method]}</td>'
-            + "".join(cells)
-            + "</tr>"
-        )
     title = t("failure.matrix.title", "Failures by family and subtype")
     note = t(
         "failure.matrix.note",
         'The denominator is all tasks for each method. Each '
-        'failure belongs to one subtype. Scroll horizontally '
-        'for all categories and select a count to inspect its '
-        'cases; fault ownership and root-cause evidence are in each diagnosis.',
+        'failure belongs to one subtype. Rows list every subtype; columns '
+        'show every method. Select a count to inspect its cases. '
+        'Each diagnosis explains fault ownership and root-cause evidence.',
     )
     tag = "div" if embedded else "section"
     heading = "" if embedded else f"<h2>{title}</h2>"
@@ -275,7 +266,7 @@ def failure_category_matrix(
         f"<{tag} data-failure-matrix>{heading}<p>{note}</p>"
         f'<div class="table-scroll failure-category-matrix" '
         f'tabindex="0" role="region" aria-label="{title}"><table><thead><tr>'
-        f'<th scope="col" rowspan="2">{t("common.method", "Method")}</th>'
-        f'<th scope="col" rowspan="2">{t("failure.matrix.failures_tasks", "Failures / tasks")}</th>'
-        f"{groups}</tr><tr>{headers}</tr></thead><tbody>{''.join(body)}</tbody></table></div></{tag}>"
+        f'<th scope="col">{t("common.reviewed_category", "Reviewed category")}'
+        f'<small>{t("failure.matrix.failures_tasks", "Failures / tasks")}</small></th>'
+        f"{headers}</tr></thead><tbody>{''.join(body)}</tbody></table></div></{tag}>"
     )

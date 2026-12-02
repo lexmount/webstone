@@ -309,7 +309,7 @@
     "failure.family.network": "网络传输与记录",
     "failure.family.other": "其他／未复核",
     "failure.matrix.failures_tasks": "失败 / 任务",
-    "failure.matrix.note": "每个方法的全部任务为分母；每条失败只计入一个子类。横向滚动查看全部分类，点击计数查看对应题目。分类描述故障位置，责任归属与根因证据见逐题诊断。",
+    "failure.matrix.note": "分母为每个方法的全部任务，每条失败只计入一个子类。每行是失败类型，每列是方法；点击数字查看对应 case，再打开诊断或完整详情。责任归属与根因证据见逐题诊断。",
     "failure.matrix.title": "失败分布：大类与子类",
     "failure.profile.failures_reviewed": "条失败，全部已复核",
     "failure.profile.official_passes": "官方通过",

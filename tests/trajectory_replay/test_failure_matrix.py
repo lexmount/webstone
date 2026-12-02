@@ -80,11 +80,12 @@ def test_matrix_counts_disjoint_families_and_links_to_existing_filters(lang):
         _row("candidate", 2, "input_navigation_lifecycle"),
     ]
     soup = BeautifulSoup(failure_category_matrix(methods, rows, lang), "html.parser")
-    assert soup.select_one('[data-family="geometry"]')["colspan"] == "2"
-    assert soup.select_one('[data-family="interaction"]')["colspan"] == "1"
+    assert len(soup.select('tbody tr[data-family="geometry"]')) == 2
+    assert len(soup.select('tbody tr[data-family="interaction"]')) == 1
     for method, total in (("baseline", 0), ("candidate", 3)):
-        row = soup.select_one(f'[data-method="{method}"]')
-        assert sum(int(cell["data-count"]) for cell in row.select("[data-count]")) == total
+        row = soup.select_one(f'thead [data-method="{method}"]')
+        cells = soup.select(f'tbody [data-method="{method}"]')
+        assert sum(int(cell["data-count"]) for cell in cells) == total
         assert row.select_one("[data-failure-total]").text == f"{total} / 3"
     for link in soup.select("tbody a"):
         query = parse_qs(urlsplit(link["href"]).query)
@@ -99,10 +100,10 @@ def test_matrix_keeps_unknown_and_unreviewed_failures_in_denominator():
     soup = BeautifulSoup(
         failure_category_matrix({"new": {"label": "New"}}, rows, "en"), "html.parser"
     )
-    assert soup.select_one('[data-family="other"]')["colspan"] == "2"
+    assert len(soup.select('tbody tr[data-family="other"]')) == 2
     assert soup.select_one("[data-failure-total]").text == "2 / 2"
-    assert soup.select_one('td[data-category="unreviewed"]').text == "1"
-    assert not soup.select_one('td[data-category="unreviewed"] a')
+    assert soup.select_one('tr[data-category="unreviewed"] td').text == "1"
+    assert not soup.select_one('tr[data-category="unreviewed"] td a')
 
 
 @pytest.mark.parametrize("rows, message", [
@@ -139,3 +140,16 @@ def test_release_gate_rejects_broken_matrix(mutation):
         soup.select_one("[data-failure-total]").string = "1 / 90"
     with pytest.raises(ValueError, match="failure"):
         _check_failure_matrix(str(soup), rows, ["one"])
+
+
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_many_failure_types_add_rows_without_widening_method_columns(lang):
+    methods = {"baseline": {"label": "Baseline"}, "candidate": {"label": "Candidate"}}
+    rows = [_row("baseline", i, status="pass") for i in range(130)]
+    rows += [_row("candidate", i, f"cause-{i}") for i in range(130)]
+    soup = BeautifulSoup(failure_category_matrix(methods, rows, lang), "html.parser")
+    assert len(soup.select("thead tr")) == 1
+    assert len(soup.select("thead th")) == 3
+    assert len(soup.select("tbody tr[data-category]")) == 130
+    assert all(len(row.select("td")) == 2 for row in soup.select("tbody tr"))
+    assert len(soup.select("tbody a")) == 130

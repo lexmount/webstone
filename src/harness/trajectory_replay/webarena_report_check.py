@@ -432,34 +432,31 @@ def _check_failure_matrix(page: str, results: list[dict], participants: list[str
     matrix = soup.select_one("[data-failure-matrix]")
     if matrix is None:
         raise ValueError("failure category matrix is missing")
-    method_rows = matrix.select("tbody tr[data-method]")
-    if [row["data-method"] for row in method_rows] != participants:
+    headers = matrix.select("thead th[data-method]")
+    if [cell["data-method"] for cell in headers] != participants:
         raise ValueError("failure matrix participant inventory differs")
-    counts = Counter(
-        (row["participant_id"], row.get("cause_code") or "unreviewed")
-        for row in results
-        if row["status"] != "pass"
-    )
+    counts = Counter((row["participant_id"], row.get("cause_code") or "unreviewed")
+                     for row in results if row["status"] != "pass")
     categories = {code for _, code in counts}
-    headers = matrix.select("thead [data-category]")
-    if len(headers) != len(categories) or {cell["data-category"] for cell in headers} != categories:
+    category_rows = matrix.select("tbody tr[data-category]")
+    if (len(category_rows) != len(categories)
+            or {row["data-category"] for row in category_rows} != categories):
         raise ValueError("failure matrix category inventory differs")
-    for row in method_rows:
-        method = row["data-method"]
+    for header in headers:
+        method = header["data-method"]
         population = [item for item in results if item["participant_id"] == method]
         failed = sum(item["status"] != "pass" for item in population)
-        total = row.select_one("[data-failure-total]")
-        if (
-            total is None
-            or total.text != f"{failed} / {len(population)}"
-            or int(total["data-failure-total"]) != failed
-        ):
+        total = header.select_one("[data-failure-total]")
+        if (total is None or total.text != f"{failed} / {len(population)}"
+                or int(total["data-failure-total"]) != failed):
             raise ValueError("failure matrix denominator differs")
-        cells = row.select("td[data-category]")
-        if len(cells) != len(categories) or {cell["data-category"] for cell in cells} != categories:
+    for row in category_rows:
+        code = row["data-category"]
+        cells = row.select("td[data-method]")
+        if [cell["data-method"] for cell in cells] != participants:
             raise ValueError("failure matrix cells are missing or duplicated")
         for cell in cells:
-            code = cell["data-category"]
+            method = cell["data-method"]
             count = counts[method, code]
             if cell.get("data-count") != str(count) or cell.get_text(strip=True) != str(count):
                 raise ValueError("failure matrix count differs from evidence")
@@ -467,14 +464,11 @@ def _check_failure_matrix(page: str, results: list[dict], participants: list[str
                 continue
             link = cell.select_one("a[href]")
             url = urlsplit(link["href"]) if link else None
-            source = next(item for item in population if item.get("cause_code") == code)
+            source = next(item for item in results
+                          if item["participant_id"] == method and item.get("cause_code") == code)
             expected = {"participant": [method], "status": ["fail"], "cause": [source["cause_zh"]]}
-            if (
-                url is None
-                or url.path != "results.html"
-                or url.fragment != "result-inventory"
-                or parse_qs(url.query) != expected
-            ):
+            if (url is None or url.path != "results.html"
+                    or url.fragment != "result-inventory" or parse_qs(url.query) != expected):
                 raise ValueError("failure matrix drilldown target differs")
             if soup.select_one("#result-inventory") is None:
                 raise ValueError("failure matrix inventory anchor is missing")
