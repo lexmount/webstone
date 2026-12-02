@@ -429,6 +429,37 @@ def test_transient_source_failure_can_recover_without_retrying_provider_calls(
     assert receipt[0]["source_attempts"] == [{"http_status": 503}, {"http_status": 200}]
 
 
+def test_incomplete_source_download_can_recover(tmp_path, monkeypatch):
+    from http.client import IncompleteRead
+
+    home = prepared(tmp_path)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    responses = iter(
+        [
+            IncompleteRead(b"<h1>Ad"),
+            SimpleNamespace(
+                status=200,
+                body=b"<h1>Ada</h1>",
+                url="https://source.example/person/1",
+                headers={},
+            ),
+        ]
+    )
+
+    def source(*args, **kwargs):
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr("harness.http_client.request", source)
+    receipt = records.qualify_live(home, ["one"])
+    assert receipt[0]["source_attempts"] == [
+        {"error": "IncompleteRead"},
+        {"http_status": 200},
+    ]
+
+
 @pytest.mark.parametrize("status", [202, 403, 404, 429, 503])
 def test_source_access_failure_does_not_decide_task_validity(tmp_path, monkeypatch, status):
     home = prepared(tmp_path)
