@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hashlib
 import importlib
 import json
 import math
@@ -28,14 +29,17 @@ from harness.safety import unlinked_path
 
 
 def atomic_json(path: Path, value: dict) -> None:
+    atomic_bytes(path, (json.dumps(value, indent=2, allow_nan=False) + '\n').encode('utf-8'))
+
+
+def atomic_bytes(path: Path, payload: bytes) -> None:
     path = unlinked_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+    with tempfile.NamedTemporaryFile(mode='wb', dir=path.parent,
                                      prefix=path.name + '.', suffix='.tmp', delete=False) as stream:
         temporary = Path(stream.name)
         try:
-            json.dump(value, stream, indent=2, allow_nan=False)
-            stream.write('\n')
+            stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
             stream.close()
@@ -276,6 +280,7 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
 
     profile = unlinked_path(profile)
     raw = profile.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
     plan = json.loads(raw)
     if plan.get('schema') != 'webstone_workflow/1' or plan.get('track') not in TRACKS:
         raise ValueError('Select a supported workflow schema and track')
@@ -317,7 +322,7 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
                     raise ValueError('Stage artifacts conflict with a generated workflow log')
         if not stage['outputs']:
             raise ValueError('Each stage must declare its completion artifacts')
-    if any(stage['command'] == 'publish' for stage in stages) and not publish:
+    if any('publish' in stage['command'].split('-') for stage in stages) and not publish:
         raise ValueError('Publishing requires the explicit --publish option')
     output = unlinked_path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -325,13 +330,16 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
     with exclusive(output / '.workflow.lock'):
         state = (json.loads(journal.read_text(encoding='utf-8')) if journal.exists()
                  else {'schema': 'webstone_workflow_state/1',
-                       'profile_sha256': file_sha256(profile),
+                       'profile_sha256': digest,
                        'stages': {}})
-        if state.get('profile_sha256') != file_sha256(profile):
+        for name, previous in state['stages'].items():
+            if previous.get('status') != 'complete' and not reconcile_command(previous):
+                raise RuntimeError(f'Interrupted stage ownership could not be cleaned up: {name}')
+        if state.get('profile_sha256') != digest or file_sha256(profile) != digest:
             raise ValueError('Workflow profile changed; select a new output directory')
         frozen = unlinked_path(output / 'workflow-profile.json')
         if not frozen.exists():
-            frozen.write_bytes(raw)
+            atomic_bytes(frozen, raw)
         elif frozen.read_bytes() != raw:
             raise ValueError('Frozen workflow profile changed')
         try:
@@ -347,9 +355,6 @@ def _execute_stages(stages, plan, output, state, journal):
     for stage in stages:
         name = stage['id']
         previous = state['stages'].get(name, {})
-        if previous and previous.get('status') != 'complete':
-            if not reconcile_command(previous):
-                raise RuntimeError(f'Interrupted stage ownership could not be cleaned up: {name}')
         inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
         if previous.get('status') == 'complete':
             outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}

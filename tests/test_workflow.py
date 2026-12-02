@@ -118,7 +118,7 @@ def test_nonzero_exit_cleans_detached_descendants(tmp_path):
     assert not marker.exists()
 
 
-@pytest.mark.parametrize('target', ['stage', 'recovery'])
+@pytest.mark.parametrize('target', ['stage', 'recovery', 'changed-prior'])
 def test_resume_after_supervisor_sigkill_stops_previous_command_before_retry(tmp_path, target):
     output = tmp_path / 'run'
     output.mkdir()
@@ -136,7 +136,9 @@ with Path('resource.lock').open('a', encoding='utf-8') as resource:
         time.sleep(30)
     Path('calls.json').write_text('{}', encoding='utf-8')
 ''', encoding='utf-8')
-    if target == 'stage':
+    if target == 'changed-prior':
+        profile = plan(tmp_path)
+    if target != 'recovery':
         journal = output / 'workflow-state.json'
         operation = f'workflow.execute(Path({str(profile)!r}), Path({str(output)!r}))'
     else:
@@ -153,6 +155,9 @@ from pathlib import Path
 from harness import workflow
 original = workflow.run_command
 def command(argv, **kwargs):
+    if {target!r} == 'changed-prior' and argv[4] == 'run':
+        (kwargs['cwd'] / 'calls.json').write_text('{{}}', encoding='utf-8')
+        return 0
     return original([sys.executable, {str(worker)!r}], **kwargs)
 workflow.run_command = command
 workflow.RuntimeRecovery._ready = lambda *_: True
@@ -169,12 +174,22 @@ workflow.RuntimeRecovery._ready = lambda *_: True
             assert time.monotonic() < deadline
             time.sleep(.02)
         state = json.loads(journal.read_text(encoding='utf-8'))
-        receipt = state['stages']['collect'] if target == 'stage' else state
+        stage = 'report' if target == 'changed-prior' else 'collect'
+        receipt = state['stages'][stage] if target != 'recovery' else state
         assert receipt['process_owner']
         process.send_signal(signal.SIGKILL)
         process.wait(timeout=5)
+        if target == 'changed-prior':
+            (output / 'calls.json').write_text('{"changed":true}', encoding='utf-8')
         resumed = subprocess.run([sys.executable, str(launcher)], env=environment, timeout=10,
                                  capture_output=True, text=True)
+        if target == 'changed-prior':
+            import fcntl
+
+            assert resumed.returncode != 0 and 'artifacts changed' in resumed.stderr
+            with (output / 'resource.lock').open('a', encoding='utf-8') as resource:
+                fcntl.flock(resource, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return
         assert resumed.returncode == 0, resumed.stderr
         resumed_state = json.loads(journal.read_text(encoding='utf-8'))
         assert resumed_state['status'] == ('complete' if target == 'stage' else 'ready')
@@ -186,7 +201,8 @@ workflow.RuntimeRecovery._ready = lambda *_: True
             process.wait()
         if journal.exists():
             state = json.loads(journal.read_text(encoding='utf-8'))
-            receipt = state['stages']['collect'] if target == 'stage' else state
+            stage = 'report' if target == 'changed-prior' else 'collect'
+            receipt = state['stages'][stage] if target != 'recovery' else state
             owner = receipt.get('process_owner')
             if owner:
                 terminate_process_owner(owner)
@@ -324,15 +340,90 @@ def test_changed_plan_and_concurrent_owner_cannot_dispatch_again(tmp_path, monke
         workflow.execute(profile, output)
 
 
+@pytest.mark.parametrize(('track', 'command'), [
+    ('webfetch', 'publish'), ('webfetch', 'site-publish'), ('webfetch', 'wcxb-publish'),
+    ('web-extract', 'snapshots-publish'),
+])
 def test_publication_is_rejected_before_any_calls_without_explicit_authorization(
-    tmp_path, monkeypatch,
+    tmp_path, monkeypatch, track, command,
 ):
     profile = plan(tmp_path, stages=[
-        {'id': 'share', 'command': 'publish', 'args': [], 'inputs': [],
+        {'id': 'share', 'command': command, 'args': [], 'inputs': [],
          'outputs': ['publication.json'], 'timeout_seconds': 10},
     ])
+    value = json.loads(profile.read_text(encoding='utf-8'))
+    value['track'] = track
+    save(profile, value)
     monkeypatch.setattr(workflow, 'run_command', lambda *_a, **_k: pytest.fail('dispatched'))
     with pytest.raises(ValueError, match='--publish'):
+        workflow.execute(profile, tmp_path / 'run')
+
+
+def test_publication_alias_runs_only_with_explicit_opt_in(tmp_path, monkeypatch):
+    profile = plan(tmp_path, stages=[{
+        'id': 'share', 'command': 'site-publish', 'args': [], 'inputs': [],
+        'outputs': ['publication.json'], 'timeout_seconds': 10,
+    }])
+
+    def command(argv, *, cwd, **_kwargs):
+        assert argv[4] == 'site-publish'
+        save(cwd / 'publication.json', {'verified': True})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    assert workflow.execute(profile, tmp_path / 'run', publish=True)['status'] == 'complete'
+
+
+def test_interrupted_snapshot_write_keeps_original_profile_resumable(tmp_path, monkeypatch):
+    profile = plan(tmp_path)
+    raw = b' \n' + profile.read_bytes() + b'\n  '
+    profile.write_bytes(raw)
+    output = tmp_path / 'run'
+    script = f'''import importlib,resource,signal
+from pathlib import Path
+from harness import workflow
+from harness.cli import TRACKS
+importlib.import_module(TRACKS['webfetch'].cli)
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+resource.setrlimit(resource.RLIMIT_FSIZE, (64,64))
+try:
+    workflow.execute(Path({str(profile)!r}), Path({str(output)!r}))
+except OSError as error:
+    print(error.errno)
+else:
+    raise SystemExit('expected an interrupted snapshot write')
+'''
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True,
+                            timeout=15, env={**os.environ, 'PYTHONPATH':
+                                            str(Path(workflow.__file__).parents[1])})
+    assert result.returncode == 0, result.stderr
+    import errno
+    assert int(result.stdout.strip()) == errno.EFBIG
+    assert not (output / 'workflow-profile.json').exists()
+
+    def command(argv, *, cwd, **_kwargs):
+        save(cwd / ('calls.json' if argv[4] == 'run' else 'report.json'), {})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    assert workflow.execute(profile, output)['status'] == 'complete'
+    assert (output / 'workflow-profile.json').read_bytes() == raw
+
+
+def test_profile_changed_during_preflight_cannot_start_calls(tmp_path, monkeypatch):
+    profile = plan(tmp_path)
+    original = workflow.positive_seconds
+
+    def validate(value, field):
+        changed = json.loads(profile.read_text(encoding='utf-8'))
+        changed['stages'][0]['timeout_seconds'] += 1
+        save(profile, changed)
+        return original(value, field)
+
+    monkeypatch.setattr(workflow, 'positive_seconds', validate)
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda *_args, **_kwargs: pytest.fail('changed profile dispatched'))
+    with pytest.raises(ValueError, match='profile changed'):
         workflow.execute(profile, tmp_path / 'run')
 
 
