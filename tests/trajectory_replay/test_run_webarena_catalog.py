@@ -1628,3 +1628,71 @@ def test_confirmed_recovery_resumes_only_its_verified_progress_and_runtime(tmp_p
     progress.write_text(json.dumps({'task_id': 1, 'status': 'pass'}), encoding='utf-8')
     target.write_text(json.dumps(record), encoding='utf-8')
     assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+
+
+@pytest.mark.parametrize('error_type', [PermissionError, FileExistsError, ValueError])
+def test_real_worker_nonretryable_failure_never_restarts_hosted_service(tmp_path, error_type):
+    def run_task():
+        raise error_type('invalid local setup')
+
+    with pytest.raises(error_type, match='invalid local setup'):
+        _run_remote_with_setup_recovery(
+            task_id=7, task_dir=tmp_path / 'task-7', row={'actions': []},
+            task_timeout_ms=2000, runtime_metadata=_REMOTE_RUNTIME,
+            remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=run_task,
+            recover_runtime=lambda: pytest.fail('local failure restarted the hosted service'),
+        )
+
+
+def test_nonportable_worker_timeout_preserves_completed_action_output(tmp_path, monkeypatch):
+    from harness.trajectory_replay import remote_execution
+    from tests.baselines.test_trajectory_replay_execution import _remote_task
+
+    actions = [{'action': 'get_text', 'selector': '#answer', 'timeout_ms': 100}] * 2
+    actual_run = remote_execution.run_replay_task
+
+    def two_actions(**kwargs):
+        kwargs['row']['actions'] = actions
+        return actual_run(**kwargs)
+
+    calls = 0
+
+    def execute(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            threading.Event().wait(30)
+        return 'success', 'completed output'
+
+    monkeypatch.setattr(remote_execution, 'run_replay_task', two_actions)
+    monkeypatch.setattr(remote_execution, '_execute_replay_call', execute)
+    task_dir = tmp_path / 'remote/task-7'
+    result = _run_remote_with_setup_recovery(
+        task_id=7, task_dir=task_dir, row={'task_id': 7, 'actions': actions},
+        task_timeout_ms=2000, runtime_metadata=_REMOTE_RUNTIME,
+        remote_endpoint=_REMOTE_ENDPOINT, remote_headers={},
+        run_task=lambda: _remote_task(tmp_path, monkeypatch, 'pass'),
+    )
+    trace = json.loads((task_dir / 'trace.json').read_text(encoding='utf-8'))
+    assert trace[0]['status'] == 'success'
+    assert trace[0]['result'] == 'completed output'
+    assert trace[1]['index'] == 2 and trace[1]['status'] == 'fail'
+    assert result['completed_actions'] == 1
+
+
+@pytest.mark.parametrize('worker_error', [None, 'worker died'])
+def test_interrupted_action_does_not_inherit_whole_task_duration(tmp_path, worker_error):
+    trace = [
+        {'index': 1, 'action': 'get_text', 'status': 'success', 'duration_ms': 60000,
+         'result': 'retained'},
+        {'index': 2, 'action': 'get_text', 'status': 'running', 'duration_ms': None},
+    ]
+    (tmp_path / '.trace.partial.json').write_text(json.dumps(trace), encoding='utf-8')
+    result = finalize_interrupted_task(
+        tmp_path, {'task_id': 7, 'actions': [{}, {}]}, duration_ms=61000,
+        task_timeout_ms=180000, interruption_error=worker_error,
+    )
+    saved = json.loads((tmp_path / 'trace.json').read_text(encoding='utf-8'))
+    assert saved[0] == trace[0]
+    assert saved[1]['duration_ms'] is None
+    assert result['duration_ms'] == 61000

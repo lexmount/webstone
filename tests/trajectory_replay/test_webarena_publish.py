@@ -253,10 +253,12 @@ def test_large_package_keeps_lossless_compact_files_for_later_publication(monkey
     assert publisher.validate_package()['archive_sha256'] == updated['archive_sha256']
     before = archive.read_bytes(), receipt.read_bytes()
     monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 1)
+    retained = set(tmp_path.iterdir())
     with pytest.raises(ValueError, match="expanded byte limit"):
         packager.package(report, evidence, archive, visual,
                          profile_path=profile, attestation_path=receipt)
     assert before == (archive.read_bytes(), receipt.read_bytes())
+    assert set(tmp_path.iterdir()) == retained
 
 
 def test_package_reruns_private_preview_gate_for_old_receipt(monkeypatch, tmp_path: Path) -> None:

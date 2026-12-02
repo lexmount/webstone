@@ -282,7 +282,7 @@
      "arguments": {
       "url": "<remote-cdp-endpoint>"
      },
-     "duration_ms": "<volatile>",
+     "duration_ms": null,
      "error": "ExternalTaskTimeout: browser stopped responding during action 0 (evaluate) and exceeded the 1500 ms task budget",
      "index": 0,
      "output": "",
@@ -819,7 +819,7 @@
     {
      "action": "evaluate",
      "arguments": {},
-     "duration_ms": "<volatile>",
+     "duration_ms": null,
      "error": "ExternalTaskTimeout: browser stopped responding during action 0 (evaluate) and exceeded the 400 ms task budget",
      "index": 0,
      "output": "",

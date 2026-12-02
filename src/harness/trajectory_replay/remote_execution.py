@@ -140,7 +140,7 @@ def finalize_interrupted_task(
     if interruption_error is not None:
         message = f"WorkerExecutionError: {interruption_error}"
         if records and records[-1].get("status") == "running":
-            records[-1].update(status="fail", error=message, duration_ms=duration_ms)
+            records[-1].update(status="fail", error=message, duration_ms=None)
         else:
             records.append({"index": None, "action": "worker_failure", "arguments": {},
                             "status": "fail", "duration_ms": duration_ms,
@@ -161,7 +161,7 @@ def finalize_interrupted_task(
     elif records and records[-1].get("status") == "running":
         active = records[-1]
         active["status"] = "fail"
-        active["duration_ms"] = duration_ms
+        active["duration_ms"] = None
         active["error"] = (
             f"ExternalTaskTimeout: browser stopped responding during action "
             f"{active.get('index')} ({active.get('action')}) and exceeded the "
@@ -570,6 +570,13 @@ def run_replay_task(
         declared = int(call.get("timeout_ms", portable_action_timeout_ms))
         return {**call, "timeout_ms": min(declared, remaining_ms)}
 
+    def write_partial_trace() -> None:
+        temporary = partial_trace_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+        temporary.chmod(0o600)
+        temporary.replace(partial_trace_path)
+
     status = "fail"
     score = None
     error = ""
@@ -597,13 +604,7 @@ def run_replay_task(
                                      active["timeout_ms"])
                 else:
                     clear_action_deadline()
-                temporary = partial_trace_path.with_suffix(".tmp")
-                temporary.write_text(
-                    json.dumps(current_records, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                temporary.chmod(0o600)
-                temporary.replace(partial_trace_path)
+                write_partial_trace()
 
             service._submit(
                 lambda: execute_steps(
@@ -648,6 +649,9 @@ def run_replay_task(
                         detail = ready_observation_error or ready_result
                         raise RuntimeError(f"readiness before step {index} failed: {detail}")
             call_started = time.perf_counter()
+            records.append({"index": index, "action": action['action'], "arguments": action,
+                            "status": "running", "duration_ms": None, "output": ""})
+            write_partial_trace()
             publish_deadline(task_dir, f"action {index} ({action['action']})",
                              bounded_call(action)["timeout_ms"])
             diagnostics = {}
@@ -663,30 +667,29 @@ def run_replay_task(
             effective_status, observation_error = _replay_step_status(
                 action, result_status, result, dispatched=dispatched
             )
-            records.append(
-                {
-                    "index": index,
-                    "arguments": action,
-                    "status": effective_status,
-                    "tool_status": result_status,
-                    "duration_ms": round((time.perf_counter() - call_started) * 1000, 3),
-                    "result": result,
-                    **({"action_diagnostics": diagnostics} if diagnostics else {}),
-                    **(
-                        {
-                            "observation_status": "error",
-                            "observation_error": observation_error,
-                        }
-                        if observation_error is not None
-                        else {}
-                    ),
-                    **(
-                        {"recovery": "click_dispatched_navigation_wait_timeout"}
-                        if dispatched
-                        else {}
-                    ),
-                }
-            )
+            records[-1] = {
+                "index": index,
+                "arguments": action,
+                "status": effective_status,
+                "tool_status": result_status,
+                "duration_ms": round((time.perf_counter() - call_started) * 1000, 3),
+                "result": result,
+                **({"action_diagnostics": diagnostics} if diagnostics else {}),
+                **(
+                    {
+                        "observation_status": "error",
+                        "observation_error": observation_error,
+                    }
+                    if observation_error is not None
+                    else {}
+                ),
+                **(
+                    {"recovery": "click_dispatched_navigation_wait_timeout"}
+                    if dispatched
+                    else {}
+                ),
+            }
+            write_partial_trace()
             if effective_status != "success":
                 if getattr(service, "failure_capture_available", True):
                     try:

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -73,9 +74,13 @@ def package(
             compact_report(report, candidate, compressed_json=True)
             compact = output.with_name(output.stem + "-report-" + Path(temporary).name)
             candidate.rename(compact)
-        return package(report, evidence, output, visual_receipt, package_report=compact,
-                       profile_path=profile_path, review_path=review_path,
-                       attestation_path=attestation_path)
+        try:
+            return package(report, evidence, output, visual_receipt, package_report=compact,
+                           profile_path=profile_path, review_path=review_path,
+                           attestation_path=attestation_path)
+        except BaseException:
+            shutil.rmtree(compact)
+            raise
     packaged = package_report or report
     profile_path = profile_path or PROFILE
     if profile_path is None:

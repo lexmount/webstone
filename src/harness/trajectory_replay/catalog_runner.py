@@ -427,7 +427,7 @@ def _run_with_pre_evidence_recovery(
 
     try:
         return run_once()
-    except (FileExistsError, PermissionError):
+    except (ValueError, FileExistsError, PermissionError):
         raise
     except Exception:
         first_error = traceback.format_exc()
@@ -444,7 +444,7 @@ def _run_with_pre_evidence_recovery(
     recover()
     try:
         return run_once()
-    except (FileExistsError, PermissionError):
+    except (ValueError, FileExistsError, PermissionError):
         raise
     except Exception:
         committed = _committed_attempt(task_dir, task_id)
@@ -463,8 +463,10 @@ def _fork_worker(sender, run_task) -> None:
     bind_parent_lifetime()
     try:
         sender.send(("result", run_task()))
-    except BaseException:
-        sender.send(("error", traceback.format_exc()))
+    except BaseException as exc:
+        category = next((kind.__name__ for kind in (PermissionError, FileExistsError, ValueError)
+                         if isinstance(exc, kind)), "RuntimeError")
+        sender.send(("error", (category, traceback.format_exc())))
     finally:
         sender.close()
 
@@ -511,7 +513,10 @@ def _run_forked_with_watchdog(
             worker.join(timeout=10)
             raise RuntimeError("hosted browser worker did not exit after returning a result")
         if kind == "error":
-            raise RuntimeError(payload)
+            category, message = payload
+            error_type = {"PermissionError": PermissionError, "FileExistsError": FileExistsError,
+                          "ValueError": ValueError}.get(category, RuntimeError)
+            raise error_type(message)
         if worker.exitcode != 0:
             raise RuntimeError(f"hosted browser worker exited with code {worker.exitcode}")
         return payload
