@@ -758,3 +758,29 @@ def test_acceptance_rejects_runs_with_different_resolved_routing(tmp_path, monke
     (late / "inputs.json").write_text(json.dumps(inputs), encoding="utf-8")
     with pytest.raises(ValueError, match="mixed engine, backend, or deployment"):
         acceptance.audit(scope, [early, late], [])
+
+
+@pytest.mark.parametrize('new_status', ['pass', 'fail'])
+def test_declared_budget_correction_preserves_both_outcomes(tmp_path, monkeypatch, new_status):
+    monkeypatch.setattr(acceptance, '_verified_attempt', _fake_verified)
+    scope = _scope(tmp_path, [7])
+    original = _run(tmp_path, 'original', [7], {})
+    correction = _run(tmp_path, 'correction', [7], {7: new_status})
+    inputs = correction / 'inputs.json'
+    binding = json.loads(inputs.read_text())
+    binding['action_timeout_ms'] = 45000
+    inputs.write_text(json.dumps(binding))
+    ledger = acceptance.audit(scope, [original], [correction], superseded_execution_tasks={7})
+    assert ledger['rows'][0]['status'] == new_status
+    assert [a['status'] for a in ledger['rows'][0]['attempts']] == ['pass', new_status]
+    assert ledger['counts']['physical_attempts'] == 2
+    assert ledger['superseded_execution_tasks'] == [7]
+
+
+def test_execution_correction_cannot_repeat_an_unchanged_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(acceptance, '_verified_attempt', _fake_verified)
+    scope = _scope(tmp_path, [7])
+    original = _run(tmp_path, 'original', [7], {})
+    duplicate = _run(tmp_path, 'duplicate', [7], {})
+    with pytest.raises(ValueError, match='changed action budget'):
+        acceptance.audit(scope, [original], [duplicate], superseded_execution_tasks={7})
