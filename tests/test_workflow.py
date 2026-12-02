@@ -238,6 +238,80 @@ def test_slow_http_headers_cannot_extend_health_wall_budget(tmp_path):
         server.server_close()
 
 
+@pytest.mark.parametrize('failure', ['timeout', 'authorization', 'verification'])
+def test_failed_readiness_cleans_successfully_started_detached_service(
+    tmp_path, monkeypatch, failure,
+):
+    import psutil
+
+    from harness.process_ownership import terminate_process_owner
+
+    monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    pid_file = tmp_path / 'service.pid'
+    child = ('import os,time;from pathlib import Path;'
+             f'Path({str(pid_file)!r}).write_text(str(os.getpid()),encoding="utf-8");'
+             'time.sleep(30)')
+    restart = ('import subprocess,sys,time;from pathlib import Path;'
+               f'subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True, '
+               'stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);'
+               f'p=Path({str(pid_file)!r});'
+               '\nwhile not p.exists() or not p.read_text(encoding="utf-8").strip():time.sleep(.01)')
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': [sys.executable, '-c', restart],
+        'health_url': 'http://unused.test', 'timeout_seconds': 3,
+        'readiness_interval_seconds': .01, 'max_recoveries': 2,
+    })
+    journal = tmp_path / 'recovery-state.json'
+    recovery = workflow.RuntimeRecovery(profile, journal)
+
+    def ready(_remaining):
+        if failure == 'authorization':
+            raise RuntimeError('Runtime health authorization failed')
+        return failure == 'verification'
+
+    def verify(_remaining):
+        raise ValueError('runtime identity changed')
+
+    monkeypatch.setattr(recovery, '_ready', ready)
+    expected = {'timeout': TimeoutError, 'authorization': RuntimeError, 'verification': ValueError}
+    try:
+        with pytest.raises(expected[failure]):
+            recovery(verify=verify if failure == 'verification' else None)
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        assert state['status'] == 'failed' and state['cleanup_complete'] is True
+        pid = int(pid_file.read_text(encoding='utf-8'))
+        try:
+            assert psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:
+            pass
+    finally:
+        if journal.exists():
+            terminate_process_owner(json.loads(journal.read_text(encoding='utf-8'))['process_owner'])
+
+
+def test_failed_recovery_preserves_original_error_when_cleanup_is_unconfirmed(tmp_path, monkeypatch):
+    profile = save(tmp_path / 'recovery.json', {
+        'schema': 'webstone_runtime_recovery/1', 'restart': ['unused'],
+        'health_url': 'http://unused.test', 'timeout_seconds': 3, 'max_recoveries': 2,
+    })
+    journal = tmp_path / 'state.json'
+    recovery = workflow.RuntimeRecovery(profile, journal)
+    monkeypatch.setattr(workflow, 'run_command', lambda *_args, **_kwargs: 0)
+    monkeypatch.setattr(workflow, 'terminate_process_owner', lambda _owner: False)
+    monkeypatch.setattr(recovery, '_ready', lambda _remaining: (_ for _ in ()).throw(
+        RuntimeError('original readiness failure')))
+    with pytest.raises(RuntimeError, match='original readiness failure') as raised:
+        recovery()
+    state = json.loads(journal.read_text(encoding='utf-8'))
+    assert state['cleanup_complete'] is False and state['error_type'] == 'RuntimeError'
+    assert 'could not be cleaned up' in raised.value.__notes__[0]
+    monkeypatch.setattr(workflow, 'terminate_process_owner', lambda _owner: True)
+    monkeypatch.setattr(recovery, '_ready', lambda _remaining: True)
+    recovery()
+    state = json.loads(journal.read_text(encoding='utf-8'))
+    assert state['status'] == 'ready' and 'cleanup_complete' not in state
+
+
 def save(path, value):
     path.write_text(json.dumps(value), encoding='utf-8')
     return path

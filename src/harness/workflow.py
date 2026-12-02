@@ -219,6 +219,7 @@ class RuntimeRecovery:
                          profile_sha256=self.digest, recoveries=state['recoveries'] + 1,
                          status='recovering', process_owner=owner, boot_id=boot_identity())
             state.pop('error_type', None)
+            state.pop('cleanup_complete', None)
             atomic_json(self.journal, state)
             deadline = time.monotonic() + self.timeout
             try:
@@ -249,8 +250,12 @@ class RuntimeRecovery:
                             break
                     time.sleep(min(self.interval, max(0, deadline - time.monotonic())))
             except BaseException as error:
-                state.update(status='failed', error_type=type(error).__name__)
+                cleaned = terminate_process_owner(owner)
+                state.update(status='failed', error_type=type(error).__name__,
+                             cleanup_complete=cleaned)
                 atomic_json(self.journal, state)
+                if not cleaned:
+                    error.add_note('Runtime recovery descendants could not be cleaned up')
                 raise
             state.update(status='ready')
             atomic_json(self.journal, state)
