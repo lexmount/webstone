@@ -37,15 +37,7 @@ class LexmountProvider(Provider):
             return True
         return False
     native_configuration_fields = Provider.native_configuration_fields + (
-        'engine', 'trace_include_steps', 'use_proxy')
-
-    def configure_proxy(self, body):
-        if 'use_proxy' not in self.config:
-            return
-        use_proxy = self.config['use_proxy']
-        if type(use_proxy) is not bool:
-            raise ValueError('Lexmount use_proxy must be boolean')
-        body['use_proxy'] = use_proxy
+        'engine', 'trace_include_steps')
 
     @staticmethod
     def native_answer_selection(selection):
@@ -130,7 +122,6 @@ class LexmountProvider(Provider):
                             'options': {'engine_preference': engine}}}
         if trace:
             body['trace'] = {'include_steps': True}
-        self.configure_proxy(body)
         return (str(self.config.get('base_url', 'https://api.lexmount.com')).rstrip('/') + '/v1/extract',
                 self.native_http_options(body, {
                     'X-API-Key': str(self.config.get('api_key', '')),
@@ -229,13 +220,11 @@ class LexmountProvider(Provider):
             extract["options"] = {"engine_preference": engine}
         if not self._native_mode:
             endpoint = f"{base_url}/v1/extract"
-            body = {"extract": extract}
-            self.configure_proxy(body)
             arguments = dict(method="POST", timeout=inner_timeout_budget(timeout),
                 max_bytes=int(self.config.get("max_bytes", 20_000_000)), headers={
                 "X-API-Key": str(self.config.get("api_key", "")),
                 "X-Project-Id": str(self.config.get("project_id", "")),
-                }, json_body=body)
+                }, json_body={"extract": extract})
         response = self.native_http_request(case, request, endpoint,
                                             native_route_ledger=native_route_ledger, **arguments)
         try:
