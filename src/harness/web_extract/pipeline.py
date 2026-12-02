@@ -1142,6 +1142,7 @@ for _name, _engine in {
     "scrapegraph-oss-json": "scrapegraph",
     "stagehand-local-json": "stagehand",
     "firecrawl-oss-json": "firecrawl",
+    "webextract-jev-json": "webextract_jev",
 }.items():
     register_method(
         _name,

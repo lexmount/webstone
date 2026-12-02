@@ -1286,10 +1286,14 @@ parsing capability, not cross-site semantic accuracy. Crawlee's single-page resu
 establishes compatibility, not complete Zyte/SWDE coverage. Only the four complete
 certified configurations receive benchmark scores.
 
-`crawl4ai-json`, `scrapegraph-oss-json`, `stagehand-local-json` and `firecrawl-oss-json` use the native
-Crawl4AI, ScrapeGraphAI, Stagehand and Firecrawl extractors. They accept the same frozen
+`crawl4ai-json`, `scrapegraph-oss-json`, `stagehand-local-json`, `firecrawl-oss-json` and
+`webextract-jev-json` use the authenticated self-hosted extraction contract (`/extract/<engine>`
+with frozen `runtime_identity` and `EXTRACTION_API_KEY`). The first four wrap native
+Crawl4AI, ScrapeGraphAI, Stagehand and Firecrawl extractors; `webextract-jev-json` targets an
+external self-hosted WebExtract-Jev service implementing the same `/health` and
+`/extract/webextract_jev` contract. They accept the same frozen
 Cloudflare page URLs and field schemas as hosted participants. They require a
-separately configured model; identify both the library and model in comparisons.
+separately configured model; identify both the extractor and model in comparisons.
 Do not label these configurations as model-free extraction.
 
 Crawl4AI uses the SDK's default XML-block output protocol. Its schema prompt asks

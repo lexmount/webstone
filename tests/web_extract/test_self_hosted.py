@@ -20,6 +20,7 @@ OPTIONS = {"endpoint": "https://extract.example", "runtime_identity": RUNTIME}
 
 @pytest.mark.parametrize("method,expected", [("crawl4ai-json", "service_capacity"),
                                              ("firecrawl-oss-json", "service_capacity"),
+                                             ("webextract-jev-json", "service_capacity"),
                                              ("firecrawl-json", None)])
 def test_service_admission_rejection_stops_only_its_self_hosted_lane(method, expected):
     from harness.web_extract.pipeline import access_blocker
@@ -112,7 +113,13 @@ def test_changed_runtime_cannot_silently_resume(monkeypatch):
 
 @pytest.mark.parametrize(
     "method",
-    ["crawl4ai-json", "scrapegraph-oss-json", "stagehand-local-json", "firecrawl-oss-json"],
+    [
+        "crawl4ai-json",
+        "scrapegraph-oss-json",
+        "stagehand-local-json",
+        "firecrawl-oss-json",
+        "webextract-jev-json",
+    ],
 )
 def test_open_source_projections_keep_missing_and_multiple_field_values(method):
     schema = {
@@ -703,3 +710,108 @@ def test_concurrent_worker_restarts_preserve_active_bytecode_and_detect_changed_
         if observer.poll() is None:
             observer.kill()
             observer.communicate(timeout=3)
+
+
+def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch):
+    from types import SimpleNamespace
+
+    from harness.web_extract import self_hosted
+
+    engine = self_hosted.ENGINES.get("webextract_jev")
+    monkeypatch.delenv("WEBEXTRACT_JEV_BACKEND_URL", raising=False)
+    assert engine.unavailable() is not None
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "   ")
+    assert engine.unavailable() is not None
+
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example/")
+    monkeypatch.setenv("WEBEXTRACT_JEV_API_KEY", "jev-backend-secret")
+    assert engine.unavailable() is None
+
+    backend = {
+        "engine": "webextract_jev",
+        "version": "WebExtract-Jev-27B-v2",
+        "model": "Qwen/Qwen3.8-27B",
+        "model_base": "http://127.0.0.1:18507",
+        "implementation_sha256": "a" * 64,
+        "environment_sha256": "b" * 64,
+        "json_keepalive": True,
+    }
+    identity = {"engine": "webextract_jev"}
+    with patch.object(
+        self_hosted,
+        "backend_identity",
+        return_value={"status": "ok", "engines": {"webextract_jev": backend}},
+    ) as attest_call:
+        self_hosted.webextract_jev_attestation(identity)
+    attest_call.assert_called_once_with(
+        "https://jev.example/health", auth_env="WEBEXTRACT_JEV_API_KEY"
+    )
+    assert identity["backend"] == backend
+    assert identity["backend_url"] == "https://jev.example"
+
+    with patch.object(self_hosted, "backend_identity", return_value={"status": "ok"}):
+        with pytest.raises(ValueError, match="attestation"):
+            self_hosted.webextract_jev_attestation({})
+
+    captured = {}
+
+    def fake_post(url, *, headers, json, timeout, allow_redirects):
+        captured.update(
+            url=url, headers=headers, json=json, timeout=timeout, allow_redirects=allow_redirects
+        )
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"success": True, "data": {"price": 19.99, "sku": "SKU-1"}},
+        )
+
+    with patch("requests.post", side_effect=fake_post):
+        data, native = self_hosted.webextract_jev_extract(
+            {
+                "url": "https://snapshots.example/case-1",
+                "schema": SCHEMA,
+                "instruction": "Extract product fields.",
+                "expected_runtime": {"backend": backend},
+            }
+        )
+    assert data == {"price": 19.99, "sku": "SKU-1"}
+    assert native["success"] is True
+    assert captured["url"] == "https://jev.example/extract/webextract_jev"
+    assert captured["headers"] == {"Authorization": "Bearer jev-backend-secret"}
+    assert captured["json"]["expected_runtime"] == backend
+    assert captured["allow_redirects"] is False
+
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example/unexpected/path")
+    with pytest.raises(ValueError, match="origin without path"):
+        self_hosted.webextract_jev_attestation({})
+
+
+def test_webextract_jev_method_routes_to_keepalive_endpoint(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setenv("EXTRACTION_API_KEY", "synthetic-secret")
+    jev_runtime = {**RUNTIME, "engine": "webextract_jev", "json_keepalive": True}
+    options = {
+        "endpoint": "https://extract.example",
+        "runtime_identity": jev_runtime,
+        "keepalive": True,
+    }
+    validate_native_options("webextract-jev-json", options)
+    body_text = '\n{"success":true,"data":{"price":"19.99","sku":"A1","availability":"InStock"}}'
+    response = SimpleNamespace(
+        status=200,
+        headers={},
+        text=lambda: body_text,
+    )
+    with patch("harness.web_extract.pipeline.request", return_value=response) as req:
+        result = provider_call(
+            "webextract-jev-json",
+            "<h1>Item</h1>",
+            "https://original.example/item",
+            "https://snapshots.example/hash/case",
+            native_options=options,
+            schema=SCHEMA,
+            prompt="Extract fields.",
+        )
+    assert req.call_args.args == ("https://extract.example/extract/webextract_jev?keepalive=true",)
+    assert req.call_args.kwargs["json_body"]["expected_runtime"] == jev_runtime
+    assert normalize("webextract-jev-json", result["response"])["sku"] == "A1"

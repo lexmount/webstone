@@ -277,6 +277,7 @@ def test_new_plan_freezes_one_url_for_every_participant(home, tmp_path):
             "scrapegraph-oss-json": "scrapegraph",
             "stagehand-local-json": "stagehand",
             "firecrawl-oss-json": "firecrawl",
+            "webextract-jev-json": "webextract_jev",
         }.items()
     }
     plan = create_plan(

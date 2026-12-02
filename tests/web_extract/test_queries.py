@@ -1739,6 +1739,7 @@ def test_grouped_source_numbers_preserve_their_complete_typed_value(tmp_path, so
         "scrapegraph-oss-json",
         "stagehand-local-json",
         "firecrawl-oss-json",
+        "webextract-jev-json",
         "browserbase-json",
     ],
 )
