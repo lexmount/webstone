@@ -230,27 +230,35 @@ def data_home() -> Path:
 
 
 def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
-            dataset=None, revision=None, unit=None, draft=False):
-    if unit is not None and unit not in benchmark_config(name=benchmark)["benchmark"].task_units:
+            dataset=None, revision=None, unit=None, draft=False, live_recheck=False,
+            page_ids=None):
+    config = benchmark_config(name=benchmark)
+    task_units = config["benchmark"].task_units
+    if page_ids is not None and not live_recheck:
+        raise ValueError("An explicit page selection requires live recheck")
+    if live_recheck and (dataset is not None or draft or not task_units):
+        raise ValueError("Live recheck requires a live query catalog")
+    if unit is not None and unit not in task_units:
         raise ValueError("Selected benchmark does not support this task unit")
-    if draft and not benchmark_config(name=benchmark)["benchmark"].task_units:
+    if draft and not task_units:
         raise ValueError("Selected benchmark does not support draft task preparation")
     if dataset is not None:
         # Registered editions are record datasets prepared by their own task adapter.
-        if (source is not None or benchmark_config(name=benchmark)["adapter"] is not None
-                or profile != PROFILE):
+        if source is not None or config["adapter"] is not None or profile != PROFILE:
             raise ValueError("Select a registered dataset or a local benchmark source")
         from harness.web_extract.dataset import prepare_registered
 
         return prepare_registered(destination, dataset, revision=revision)
     if revision is not None:
         raise ValueError("--revision requires a registered --dataset")
-    adapter = benchmark_config(name=benchmark)["adapter"]
+    adapter = config["adapter"]
     if adapter:
         if source is None:
             raise ValueError("This benchmark requires its pinned source archive")
         return adapter.prepare(destination, Path(source), **({"unit": unit} if unit else {}),
-                               **({"draft": True} if draft else {}))
+                               **({"draft": True} if draft else {}),
+                               **({"live_recheck": True, "page_ids": page_ids}
+                                  if live_recheck else {}))
     require_external_output(destination)
     contract = read_json(profile)
     pin = contract["dataset"]
@@ -313,6 +321,10 @@ def validate_dataset(home: Path, profile=None):
         if manifest["files"].get(name, {}).get("sha256") != expected:
             raise ValueError("Pinned source binding changed")
     truth = read_json(root / "dataset/ground-truth.json")
+    if any(case.get("request_input") for case in truth.values()) and (
+        manifest.get("input_mode") != "live" or "live_reference_policy" in manifest
+    ):
+        raise ValueError("Request inputs require current live URL verification")
     expected = {case_input_relative(key, case) for key, case in truth.items()}
     if len(truth) != pin["cases"] or not expected.issubset(manifest["files"]):
         raise ValueError("Incomplete extraction input population")

@@ -101,7 +101,8 @@ class LiveSourceAccessError(ValueError):
         super().__init__(f"Live source unavailable: {case_id}; {attempts[-1]}")
 
 
-def prepare(home: Path, source: Path, *, distribution=None, definition=None, benchmark="records"):
+def prepare(home: Path, source: Path, *, distribution=None, definition=None, benchmark="records",
+            live_recheck=False):
     """Materialize both field-list and typed-JSON tasks through one source boundary."""
     from harness.web_extract.dataset import benchmark_config, case_input_relative
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
@@ -116,6 +117,8 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
     mode = definition.get("input_mode")
     if mode not in {"live", "snapshot"}:
         raise ValueError("Declare live URLs or immutable hosted inputs")
+    if live_recheck and (mode != "live" or not typed):
+        raise ValueError("Live recheck requires typed live URL inputs")
     live_policy = definition.get("live_reference_policy")
     if live_policy is not None:
         if (
@@ -148,11 +151,15 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             cid = case["id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", cid):
                 raise ValueError("Unsafe case identity")
-            raw = _source_bytes(source.parent, case["input"])
             media_type = case.get("source_media_type", "text/html")
-            if digest(raw) != case["input_sha256"]:
-                kind = "HTML" if media_type == "text/html" else "document"
-                raise ValueError("Source " + kind + " differs from qualification")
+            if live_recheck:
+                raw = json_dumps({key: case[key] for key in ("url", "query", "schema")},
+                                 sort_keys=True, ensure_ascii=False).encode("utf-8")
+            else:
+                raw = _source_bytes(source.parent, case["input"])
+                if digest(raw) != case["input_sha256"]:
+                    kind = "HTML" if media_type == "text/html" else "document"
+                    raise ValueError("Source " + kind + " differs from qualification")
             if media_type != "text/html" and mode != "live":
                 raise ValueError("Native document inputs currently require original live URLs")
             references = case["values"]
@@ -174,7 +181,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             receipt = case.get("qualification")
             if (
                 not receipt
-                or receipt.get("input_sha256") != digest(raw)
+                or receipt.get("input_sha256") != case["input_sha256"]
                 or receipt.get("reference_sha256")
                 != digest(json_dumps(references, sort_keys=True, ensure_ascii=False).encode())
             ):
@@ -195,13 +202,21 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             encoding = receipt.get("encoding")
             if encoding is not None and (not isinstance(encoding, str) or not encoding.strip()):
                 raise ValueError("Captured HTTP encoding must be a nonempty charset name")
-            encoding = source_encoding(raw, encoding) if media_type == "text/html" else encoding
+            base = case["url"]
+            input_case = case
+            if live_recheck:
+                receipt = {
+                    **receipt, "input_sha256": digest(raw), "verification": "current_required"
+                }
+                input_case = {**case, "request_input": True}
+            elif media_type == "text/html":
+                encoding = source_encoding(raw, encoding)
+                base = document_base_url(
+                    html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
+                    case.get("final_url", case["url"]),
+                )
             receipt = {**receipt, "encoding": encoding}
-            base = document_base_url(
-                html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
-                case.get("final_url", case["url"]),
-            ) if media_type == "text/html" else case["url"]
-            relative = case_input_relative(cid, case)
+            relative = case_input_relative(cid, input_case)
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
@@ -215,6 +230,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
                 "source_value_counts": case.get("source_value_counts", {}),
                 **({"source_media_type": media_type, "input_path": relative}
                    if media_type != "text/html" else {}),
+                **({"request_input": True} if live_recheck else {}),
                 **({"document_base_url": base} if base != case["url"] else {}),
                 **({"query": case["query"]} if case.get("query") else {}),
                 **({"task": case["task"]} if "task" in case else {}),
@@ -267,7 +283,8 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             "selection": definition["selection"],
             "files": files,
             **({"task_unit": definition["task_unit"]} if "task_unit" in definition else {}),
-            **({"live_reference_policy": live_policy} if live_policy is not None else {}),
+            **({"live_reference_policy": live_policy}
+               if live_policy is not None and not live_recheck else {}),
         }
         execution = {
             case["id"]: case["task"]["snapshot_execution"] for case in cases
