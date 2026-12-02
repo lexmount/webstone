@@ -15,6 +15,57 @@ import pytest
 from harness import workflow
 
 
+def test_atomic_journal_syncs_directory_after_installing_new_state(tmp_path, monkeypatch):
+    import stat
+
+    journal = tmp_path / 'state.json'
+    calls = []
+    original = os.fsync
+
+    def sync(descriptor):
+        directory = stat.S_ISDIR(os.fstat(descriptor).st_mode)
+        calls.append('directory' if directory else 'file')
+        if directory:
+            assert json.loads(journal.read_text(encoding='utf-8')) == {'status': 'complete'}
+        original(descriptor)
+
+    monkeypatch.setattr(os, 'fsync', sync)
+    workflow.atomic_json(journal, {'status': 'complete'})
+    assert calls == ['file', 'directory']
+
+
+@pytest.mark.parametrize('boot', ['different', 'same', 'unknown'])
+def test_resume_after_reboot_requires_positive_boot_change(tmp_path, monkeypatch, boot):
+    original_boot = '11111111-1111-4111-8111-111111111111'
+    new_boot = '22222222-2222-4222-8222-222222222222'
+    profile = plan(tmp_path)
+    output = tmp_path / 'run'
+    monkeypatch.setattr(workflow, 'boot_identity', lambda: original_boot)
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyboardInterrupt()))
+    with pytest.raises(KeyboardInterrupt):
+        workflow.execute(profile, output)
+    monkeypatch.setattr(workflow, 'boot_identity', lambda: {
+        'different': new_boot, 'same': original_boot, 'unknown': None,
+    }[boot])
+    cleaned = []
+    monkeypatch.setattr(workflow, 'terminate_process_owner',
+                        lambda owner: cleaned.append(owner) or False)
+
+    def command(argv, *, cwd, **_kwargs):
+        save(cwd / ('calls.json' if argv[4] == 'run' else 'report.json'), {})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    if boot == 'different':
+        assert workflow.execute(profile, output)['status'] == 'complete'
+        assert cleaned == []
+    else:
+        with pytest.raises(RuntimeError, match='ownership could not be cleaned up'):
+            workflow.execute(profile, output)
+        assert len(cleaned) == 1
+
+
 @pytest.mark.parametrize('field', ['inputs', 'outputs'])
 def test_stage_cannot_touch_a_future_stage_log(tmp_path, monkeypatch, field):
     profile = plan(tmp_path)
@@ -67,7 +118,10 @@ def test_nonzero_exit_cleans_detached_descendants(tmp_path):
     assert not marker.exists()
 
 
-def test_resume_after_supervisor_sigkill_stops_previous_stage_before_retry(tmp_path):
+@pytest.mark.parametrize('target', ['stage', 'recovery'])
+def test_resume_after_supervisor_sigkill_stops_previous_command_before_retry(tmp_path, target):
+    output = tmp_path / 'run'
+    output.mkdir()
     profile = plan(tmp_path, stages=[{
         'id': 'collect', 'command': 'run', 'args': [], 'inputs': [],
         'outputs': ['calls.json'], 'timeout_seconds': 30,
@@ -82,6 +136,17 @@ with Path('resource.lock').open('a', encoding='utf-8') as resource:
         time.sleep(30)
     Path('calls.json').write_text('{}', encoding='utf-8')
 ''', encoding='utf-8')
+    if target == 'stage':
+        journal = output / 'workflow-state.json'
+        operation = f'workflow.execute(Path({str(profile)!r}), Path({str(output)!r}))'
+    else:
+        profile = save(output / 'recovery-profile.json', {
+            'schema': 'webstone_runtime_recovery/1',
+            'restart': [sys.executable, str(worker)], 'health_url': 'http://unused.test',
+            'timeout_seconds': 30, 'max_recoveries': 3,
+        })
+        journal = output / 'recovery-state.json'
+        operation = f'workflow.RuntimeRecovery(Path({str(profile)!r}), Path({str(journal)!r}))()'
     launcher = tmp_path / 'launcher.py'
     launcher.write_text(f'''import sys
 from pathlib import Path
@@ -90,9 +155,12 @@ original = workflow.run_command
 def command(argv, **kwargs):
     return original([sys.executable, {str(worker)!r}], **kwargs)
 workflow.run_command = command
-workflow.execute(Path({str(profile)!r}), Path({str(tmp_path / 'run')!r}))
+workflow.RuntimeRecovery._ready = lambda *_: True
+{operation}
 ''', encoding='utf-8')
     environment = {**os.environ, 'PYTHONPATH': str(Path(workflow.__file__).parents[1])}
+    from harness.process_ownership import owned_environment, terminate_process_owner
+    test_owner, environment = owned_environment(environment)
     process = subprocess.Popen([sys.executable, str(launcher)], env=environment)
     try:
         deadline = time.monotonic() + 10
@@ -100,28 +168,29 @@ workflow.execute(Path({str(profile)!r}), Path({str(tmp_path / 'run')!r}))
             assert process.poll() is None
             assert time.monotonic() < deadline
             time.sleep(.02)
-        state = json.loads((tmp_path / 'run/workflow-state.json').read_text(encoding='utf-8'))
-        assert state['stages']['collect']['process_owner']
+        state = json.loads(journal.read_text(encoding='utf-8'))
+        receipt = state['stages']['collect'] if target == 'stage' else state
+        assert receipt['process_owner']
         process.send_signal(signal.SIGKILL)
         process.wait(timeout=5)
         resumed = subprocess.run([sys.executable, str(launcher)], env=environment, timeout=10,
                                  capture_output=True, text=True)
         assert resumed.returncode == 0, resumed.stderr
-        resumed_state = json.loads(
-            (tmp_path / 'run/workflow-state.json').read_text(encoding='utf-8')
-        )
-        assert resumed_state['status'] == 'complete'
+        resumed_state = json.loads(journal.read_text(encoding='utf-8'))
+        assert resumed_state['status'] == ('complete' if target == 'stage' else 'ready')
+        if target == 'recovery':
+            assert resumed_state['recoveries'] == 2
     finally:
         if process.poll() is None:
             process.kill()
             process.wait()
-        journal = tmp_path / 'run/workflow-state.json'
         if journal.exists():
-            from harness.process_ownership import terminate_process_owner
-            owner = json.loads(journal.read_text(encoding='utf-8'))['stages']['collect'].get(
-                'process_owner')
+            state = json.loads(journal.read_text(encoding='utf-8'))
+            receipt = state['stages']['collect'] if target == 'stage' else state
+            owner = receipt.get('process_owner')
             if owner:
                 terminate_process_owner(owner)
+        terminate_process_owner(test_owner)
 
 
 def test_slow_http_headers_cannot_extend_health_wall_budget(tmp_path):

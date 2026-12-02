@@ -9,6 +9,23 @@ import pytest
 from harness.process_ownership import owned_environment, owned_processes, terminate_process_owner
 
 
+@pytest.mark.parametrize('value', ['11111111-1111-4111-8111-111111111111', 'invalid', None])
+def test_boot_identity_requires_a_readable_canonical_uuid(monkeypatch, value):
+    from pathlib import Path
+
+    from harness import process_ownership
+
+    monkeypatch.setattr(process_ownership.sys, 'platform', 'linux')
+
+    def read(*_args, **_kwargs):
+        if value is None:
+            raise PermissionError('boot identity unavailable')
+        return value + '\n'
+
+    monkeypatch.setattr(Path, 'read_text', read)
+    assert process_ownership.boot_identity() == (value if value and value != 'invalid' else None)
+
+
 @pytest.mark.parametrize('environment', [[], [b'WEBSTONE_PROCESS_OWNER=marked']])
 def test_darwin_distinguishes_empty_environment_from_unreadable_process(monkeypatch, environment):
     import ctypes

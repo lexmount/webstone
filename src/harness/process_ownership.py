@@ -15,10 +15,21 @@ import signal
 import subprocess
 import sys
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 
 OWNER_VARIABLE = 'WEBSTONE_PROCESS_OWNER'
+
+
+def boot_identity():
+    """Return a positively verified Linux boot ID, or no reboot evidence."""
+    if sys.platform != 'linux':
+        return None
+    try:
+        value = Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
+        return value if str(UUID(value)) == value else None
+    except (OSError, ValueError):
+        return None
 
 
 def identity_signals_available():

@@ -22,7 +22,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from harness.process_ownership import owned_environment, terminate_process_owner
+from harness.process_ownership import boot_identity, owned_environment, terminate_process_owner
 from harness.record_io import file_sha256
 from harness.safety import unlinked_path
 
@@ -40,6 +40,11 @@ def atomic_json(path: Path, value: dict) -> None:
             os.fsync(stream.fileno())
             stream.close()
             temporary.replace(path)
+            directory = os.open(path.parent, os.O_RDONLY | getattr(os, 'O_DIRECTORY', 0))
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         finally:
             temporary.unlink(missing_ok=True)
 
@@ -68,6 +73,24 @@ def command_argv(value) -> list[str]:
     ):
         raise ValueError('Command arguments must be a nonempty string array')
     return value
+
+
+def reconcile_command(receipt: dict) -> bool:
+    """Only a proven reboot can replace normal process-ownership cleanup."""
+    from uuid import UUID
+
+    previous_boot = receipt.get('boot_id')
+    current_boot = boot_identity()
+    try:
+        changed_boot = (current_boot is not None and previous_boot is not None
+                        and str(UUID(previous_boot)) == previous_boot
+                        and current_boot != previous_boot)
+    except (ValueError, TypeError, AttributeError):
+        changed_boot = False
+    if changed_boot:
+        return True
+    owner = receipt.get('process_owner')
+    return owner is not None and terminate_process_owner(owner)
 
 
 def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
@@ -183,23 +206,30 @@ class RuntimeRecovery:
                      if self.journal.exists() else {'recoveries': 0})
             if state.get('profile_sha256', self.digest) != self.digest:
                 raise ValueError('Runtime recovery profile changed during the run')
+            if state.get('status') in {'recovering', 'failed'} and not reconcile_command(state):
+                raise RuntimeError('Interrupted recovery ownership could not be cleaned up')
             if state['recoveries'] >= self.config['max_recoveries']:
                 raise RuntimeError('Runtime recovery budget exhausted')
+            owner, environment = owned_environment({**os.environ, **repository_env()})
             state.update(schema='webstone_runtime_recovery_state/1',
                          profile_sha256=self.digest, recoveries=state['recoveries'] + 1,
-                         status='recovering')
+                         status='recovering', process_owner=owner, boot_id=boot_identity())
             state.pop('error_type', None)
             atomic_json(self.journal, state)
             deadline = time.monotonic() + self.timeout
             try:
                 for attempt in range(self.restart_attempts):
+                    if attempt:
+                        owner, environment = owned_environment({**os.environ, **repository_env()})
+                        state.update(process_owner=owner, boot_id=boot_identity())
+                        atomic_json(self.journal, state)
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         raise TimeoutError('Runtime recovery deadline exceeded')
                     code = run_command(self.config['restart'], timeout=remaining,
                                        log=self.journal.with_suffix('.log'),
                                        cwd=self.profile.parent,
-                                       environment={**os.environ, **repository_env()})
+                                       environment=environment, owner=owner)
                     if code == 0:
                         break
                     if code not in self.retry_codes or attempt + 1 == self.restart_attempts:
@@ -318,8 +348,7 @@ def _execute_stages(stages, plan, output, state, journal):
         name = stage['id']
         previous = state['stages'].get(name, {})
         if previous and previous.get('status') != 'complete':
-            owner = previous.get('process_owner')
-            if owner is None or not terminate_process_owner(owner):
+            if not reconcile_command(previous):
                 raise RuntimeError(f'Interrupted stage ownership could not be cleaned up: {name}')
         inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
         if previous.get('status') == 'complete':
@@ -331,6 +360,7 @@ def _execute_stages(stages, plan, output, state, journal):
             raise ValueError(f'Interrupted stage inputs changed: {name}')
         owner, environment = owned_environment()
         receipt = dict(status='running', inputs=inputs, process_owner=owner,
+                       boot_id=boot_identity(),
                        invocations=previous.get('invocations', 0) + 1)
         state.update(status='running', active_stage=name)
         state.pop('error_type', None)

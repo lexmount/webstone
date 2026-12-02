@@ -34,6 +34,11 @@ Commands must belong to the selected track's stage registry. `{run}` expands to 
 
 The workflow locks its output, freezes the profile, bounds child processes and records stage status in `workflow-state.json`. Run the same command after an interruption: completed stages are skipped only after their declared hashes verify. The incomplete stage runs again through its existing owner, so select collection commands that support evidence-preserving resume. Changed inputs or completed artifacts cause a nonzero exit. Stage logs remain beside the state file. A service manager may restart the same command after a host reboot; no agent is required.
 
+Stages and service-restart commands save process ownership before launch. Resume stops
+surviving commands before starting another attempt. Linux receipts include the boot ID:
+a confirmed reboot clears obsolete process ownership, while missing boot information
+keeps the normal cleanup checks. Journal updates sync the file and its parent directory.
+
 For a real comparison, list admission, environment preparation, collection, scoring or acceptance validation, report, check and package stages in dependency order. Shared writable sites require sequential method stages. Use the existing reset owner before each method when the protocol requires it; never add per-task resets during resume. Credentials remain in the repository `.env` and are not embedded in the plan.
 
 Hosted Browser Trajectory Replay supports a bounded restart/readiness policy through `catalog-run --runtime-recovery`; see the [replay protocol](trajectory-replay-protocol.md#unattended-hosted-collection). Add its `--status-receipt` output to the workflow's completion artifacts. Publication additionally requires `workflow --publish` and a host-bound publication profile. Independent result review remains opt-in. An explicitly selected report profile with `independent_result_review_scope: "none"` builds from machine scores and saved errors without a reviewer; requested failure review retains its evidence-bound release gate.
