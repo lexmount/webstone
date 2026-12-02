@@ -100,8 +100,28 @@ Fetch the pinned LexBench Web Extract definitions with
 prints their full Hugging Face commit. The catalogs are in the
 `definitions/` directory of that commit under
 `~/.webstone/datasets/web-extract-queries/` or `WEBSTONE_DATASET_CACHE`.
-Use `live.json` or `frozen.json` as `--source`. Qualified preparation also
-requires the approved source files listed in the dataset's `source-inputs.json`.
+Use the public `definitions/live.json` to prepare original-URL requests:
+
+```sh
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live prepare --benchmark queries \
+  --source /absolute/dataset/definitions/live.json --unit query --live-recheck
+```
+
+Use `--unit page` for one combined request per page. Preparation uses the
+catalog alone. Preflight and collection independently check the current pages
+against the pinned references before dispatch. Collection checks them again
+afterwards. A changed answer or unavailable source blocks the declared run.
+This mode has no fallback to an archived capture. For a smaller run, pass
+`--page-id ID` for each selected page. The prepared dataset records that
+selection and the hash of the full input catalog.
+
+For live cases that need browser rendering, add `--extra headless-eval` to
+preflight and run. Install Chromium once with
+`uv run --frozen --extra headless-eval playwright install chromium`.
+
+Use `frozen.json` for snapshot execution. Snapshot preparation and the
+archived-evidence workflow require the files listed in `source-inputs.json`.
 
 A catalog records each page's explicit `url`, source task IDs, observed content
 kind, primary regions and required characteristics. Each query has its own
@@ -159,8 +179,8 @@ the snapshot mirror of an existing live task is an alternative execution scope.
 Dataset definitions and generated drafts stay outside Git.
 
 Runnable preparation omits `--draft` and requires a source-qualified catalog with
-`input_mode: "snapshot"` or `input_mode: "live"`. Each `source` names original
-`input`/`sha256`, its annotation status and,
+`input_mode: "snapshot"` or `input_mode: "live"`. With archived evidence,
+each `source` names the original `input`/`sha256`, its annotation status and,
 where applicable, separate `rendered_input`/`rendered_sha256`. Every selected
 region must be primary and cover the declared characteristics. Each answer leaf
 needs a source lexeme and scoped locator; null/no-match answers need an empty
