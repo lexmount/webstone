@@ -629,9 +629,34 @@ def webextract_jev_extract(value):
         native = response.json()
     except ValueError:
         return None, {"http_status": response.status_code, "response_text": response.text}
-    if response.status_code != 200 or native.get("success") is not True:
+    if (
+        response.status_code != 200
+        or not isinstance(native, dict)
+        or native.get("success") is not True
+    ):
         return None, {"http_status": response.status_code, "response": native}
     return native.get("data"), native
+
+
+def webextract_jev_failure(native):
+    status, errors = native.get("http_status"), []
+    body = native.get("response")
+    if isinstance(body, dict):
+        inner = body.get("native_failure")
+        if isinstance(inner, dict):
+            if inner.get("http_status") is not None:
+                status = inner["http_status"]
+            if inner.get("error"):
+                errors.append(inner["error"])
+        if status == 200 and body.get("http_status") is not None:
+            status = body["http_status"]
+        elif status is None and body.get("http_status") is not None:
+            status = body["http_status"]
+        for key in ("error", "errors", "message"):
+            value = body.get(key)
+            if value and value not in errors:
+                errors.append(value)
+    return status, errors
 
 
 def webextract_jev_attestation(identity):
@@ -713,7 +738,7 @@ ENGINES.register("webextract_jev", Engine(
     version=lambda: "external",
     extract=lambda value: webextract_jev_extract(value),
     attest=lambda identity: webextract_jev_attestation(identity),
-    failure=lambda native: firecrawl_failure(native),
+    failure=lambda native: webextract_jev_failure(native),
     unavailable=lambda: None if os.environ.get("WEBEXTRACT_JEV_BACKEND_URL", "").strip()
     else "WebExtract-Jev backend is not configured",
 ))
@@ -1067,8 +1092,9 @@ def create_app():
                         "EXTRACTION_API_KEY",
                         "WEBEXTRACT_JEV_API_KEY",
                     ):
-                        if os.environ.get(key):
-                            error = error.replace(os.environ[key], "[REDACTED]")
+                        raw = os.environ.get(key, "")
+                        for secret in dict.fromkeys(s for s in (raw, raw.strip()) if s):
+                            error = error.replace(secret, "[REDACTED]")
                     return await failed(error[-6000:])
                 payload = json.loads(completed.stdout)
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")

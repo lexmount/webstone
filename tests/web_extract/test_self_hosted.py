@@ -784,6 +784,94 @@ def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch
     with pytest.raises(ValueError, match="origin without path"):
         self_hosted.webextract_jev_attestation({})
 
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example")
+    for non_dict in (None, ["not-an-object"]):
+        with patch(
+            "requests.post",
+            return_value=SimpleNamespace(status_code=200, json=lambda v=non_dict: v),
+        ):
+            data, native = self_hosted.webextract_jev_extract(
+                {"url": "https://snapshots.example/case-1", "schema": SCHEMA}
+            )
+        assert data is None
+        assert native == {"http_status": 200, "response": non_dict}
+
+
+def test_webextract_jev_failure_preserves_nested_denial_status_and_redacts_padded_key(monkeypatch):
+    import subprocess
+
+    from fastapi.testclient import TestClient
+
+    from harness.web_extract import pipeline, self_hosted
+
+    nested_native = {
+        "http_status": 200,
+        "response": {
+            "success": False,
+            "error": "Native extraction failed",
+            "native_failure": {
+                "source": "native-extractor-error",
+                "engine": "webextract_jev",
+                "http_status": 402,
+                "error": "Payment required",
+            },
+        },
+    }
+    failure = self_hosted.native_failure("webextract_jev", nested_native)
+    assert failure["http_status"] == 402
+    assert "Payment required" in failure["error"]
+    assert (
+        pipeline.access_blocker(
+            {
+                "method": "webextract-jev-json",
+                "http_status": 200,
+                "response": {"success": False, "native_failure": failure},
+            }
+        )
+        == "quota_or_payment"
+    )
+
+    timeout_native = {
+        "http_status": 200,
+        "response": {"success": False, "http_status": 504, "error": "Worker timed out"},
+    }
+    assert self_hosted.webextract_jev_failure(timeout_native) == (504, ["Worker timed out"])
+
+    monkeypatch.setenv("EXTRACTION_API_KEY", "caller-key")
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example")
+    monkeypatch.setenv("WEBEXTRACT_JEV_API_KEY", "  padded-jev-secret  ")
+    monkeypatch.setenv("SNAPSHOT_ORIGINS", "https://snapshots.example")
+    jev_runtime = {**RUNTIME, "engine": "webextract_jev"}
+    with (
+        patch.object(self_hosted, "prepare_environment", return_value=(
+            type("Store", (), {"cleanup": lambda self: None})(),
+            {"path": "", "sha256": "", "environment_sha256": "b" * 64},
+        )),
+        patch.object(self_hosted, "runtime_identity", return_value=jev_runtime),
+        patch.object(
+            self_hosted,
+            "run_worker",
+            return_value=subprocess.CompletedProcess(
+                ["worker"], 1, "", "upstream rejected bearer padded-jev-secret token"
+            ),
+        ),
+    ):
+        with TestClient(self_hosted.create_app()) as client:
+            resp = client.post(
+                "/extract/webextract_jev",
+                headers={"Authorization": "Bearer caller-key"},
+                json={
+                    "url": "https://snapshots.example/case-1",
+                    "schema": SCHEMA,
+                    "expected_runtime": jev_runtime,
+                },
+            )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["success"] is False
+    assert "padded-jev-secret" not in body["error"]
+    assert "[REDACTED]" in body["error"]
+
 
 def test_webextract_jev_method_routes_to_keepalive_endpoint(monkeypatch):
     from types import SimpleNamespace
