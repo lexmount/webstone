@@ -242,6 +242,30 @@ def worker_environment():
 
 
 _BACKEND_AUTH_ENVS = frozenset({"WEBEXTRACT_JEV_API_KEY"})
+_BACKEND_RESPONSE_LIMIT = 1_048_576
+_BACKEND_DIAGNOSTIC_LIMIT = 6_000
+
+
+def _backend_session():
+    import requests
+
+    class BackendSession(requests.Session):
+        def get_redirect_target(self, response):
+            # Requests can drain a redirect body while preparing Response.next.
+            # This session leaves all bodies to the bounded reader.
+            return None
+
+    return BackendSession()
+
+
+def _read_backend_body(response):
+    """Read a decoded response within the byte budget, or return None if it exceeds it."""
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=8192):
+        if len(body) + len(chunk) > _BACKEND_RESPONSE_LIMIT:
+            return None
+        body.extend(chunk)
+    return body
 
 
 def backend_identity(url, *, auth_env=None):
@@ -271,8 +295,6 @@ def backend_identity(url, *, auth_env=None):
 
 def fetch_backend_identity(url, *, auth_env=None):
     """Run only inside the deadline-owned HTTP subprocess."""
-    import requests
-
     headers = {}
     if auth_env is not None:
         if auth_env not in _BACKEND_AUTH_ENVS:
@@ -280,16 +302,17 @@ def fetch_backend_identity(url, *, auth_env=None):
         token = os.environ.get(auth_env, "").strip()
         if token:
             headers["Authorization"] = "Bearer " + token
-    with requests.get(
-        url, headers=headers, timeout=5, allow_redirects=False, stream=True
-    ) as response:
+    with (
+        _backend_session() as session,
+        session.get(
+            url, headers=headers, timeout=5, allow_redirects=False, stream=True
+        ) as response,
+    ):
         if response.status_code >= 400:
             return {"status": response.status_code, "body": None}
-        raw = bytearray()
-        for chunk in response.iter_content(chunk_size=8192):
-            raw.extend(chunk)
-            if len(raw) > 1_048_576:
-                raise ValueError("Backend identity response exceeds one MiB")
+        raw = _read_backend_body(response)
+        if raw is None:
+            raise ValueError("Backend identity response exceeds one MiB")
         return {"status": response.status_code, "body": json.loads(raw)}
 
 
@@ -601,8 +624,6 @@ def _webextract_jev_backend_base():
 
 
 def webextract_jev_extract(value):
-    import requests
-
     base = _webextract_jev_backend_base()
     headers = {}
     token = os.environ.get("WEBEXTRACT_JEV_API_KEY", "").strip()
@@ -618,23 +639,38 @@ def webextract_jev_extract(value):
     expected_backend = (value.get("expected_runtime") or {}).get("backend")
     if isinstance(expected_backend, dict):
         payload["expected_runtime"] = expected_backend
-    response = requests.post(
-        base + "/extract/webextract_jev",
-        headers=headers,
-        json=payload,
-        timeout=105,
-        allow_redirects=False,
-    )
+    with (
+        _backend_session() as session,
+        session.post(
+            base + "/extract/webextract_jev",
+            headers=headers,
+            json=payload,
+            timeout=105,
+            allow_redirects=False,
+            stream=True,
+        ) as response,
+    ):
+        status = response.status_code
+        raw = _read_backend_body(response)
+    if raw is None:
+        error = f"WebExtract-Jev backend response exceeds {_BACKEND_RESPONSE_LIMIT} bytes"
+        return None, {
+            "http_status": status,
+            "response": {"error": error},
+        }
     try:
-        native = response.json()
-    except ValueError:
-        return None, {"http_status": response.status_code, "response_text": response.text}
+        native = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None, {
+            "http_status": status,
+            "response_text": raw[:_BACKEND_DIAGNOSTIC_LIMIT].decode("utf-8", "replace"),
+        }
     if (
-        response.status_code != 200
+        status != 200
         or not isinstance(native, dict)
         or native.get("success") is not True
     ):
-        return None, {"http_status": response.status_code, "response": native}
+        return None, {"http_status": status, "response": native}
     return native.get("data"), native
 
 

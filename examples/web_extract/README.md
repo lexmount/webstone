@@ -1316,6 +1316,9 @@ Cloudflare page URLs and field schemas as hosted participants. They require a
 separately configured model; identify both the extractor and model in comparisons.
 Do not label these configurations as model-free extraction.
 
+The WebExtract-Jev worker rejects backend responses larger than 1 MiB after
+decompression and retains at most 6,000 bytes of a non-JSON body for diagnostics.
+
 Crawl4AI uses the SDK's default XML-block output protocol. Its schema prompt asks
 for XML-wrapped records; forcing JSON mode can retain a `blocks`/`score` envelope
 instead of the requested fields. The runtime identity binds this protocol. Run

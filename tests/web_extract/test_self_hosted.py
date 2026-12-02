@@ -1,5 +1,7 @@
 """Hosted open-source extractors obey the same frozen-input and field contracts."""
 
+import json
+from io import BytesIO
 from unittest.mock import patch
 
 import pytest
@@ -712,9 +714,16 @@ def test_concurrent_worker_restarts_preserve_active_bytecode_and_detect_changed_
             observer.communicate(timeout=3)
 
 
-def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch):
-    from types import SimpleNamespace
+def _backend_response(status, body):
+    from requests import Response
 
+    response = Response()
+    response.status_code = status
+    response.raw = BytesIO(body)
+    return response
+
+
+def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch):
     from harness.web_extract import self_hosted
 
     engine = self_hosted.ENGINES.get("webextract_jev")
@@ -755,16 +764,13 @@ def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch
 
     captured = {}
 
-    def fake_post(url, *, headers, json, timeout, allow_redirects):
-        captured.update(
-            url=url, headers=headers, json=json, timeout=timeout, allow_redirects=allow_redirects
-        )
-        return SimpleNamespace(
-            status_code=200,
-            json=lambda: {"success": True, "data": {"price": 19.99, "sku": "SKU-1"}},
-        )
+    def fake_send(request, *, stream, timeout, **kwargs):
+        assert stream is True
+        assert timeout == 105
+        captured.update(url=request.url, headers=request.headers, payload=json.loads(request.body))
+        return _backend_response(200, b'{"success":true,"data":{"price":19.99,"sku":"SKU-1"}}')
 
-    with patch("requests.post", side_effect=fake_post):
+    with patch("requests.adapters.HTTPAdapter.send", side_effect=fake_send):
         data, native = self_hosted.webextract_jev_extract(
             {
                 "url": "https://snapshots.example/case-1",
@@ -776,9 +782,8 @@ def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch
     assert data == {"price": 19.99, "sku": "SKU-1"}
     assert native["success"] is True
     assert captured["url"] == "https://jev.example/extract/webextract_jev"
-    assert captured["headers"] == {"Authorization": "Bearer jev-backend-secret"}
-    assert captured["json"]["expected_runtime"] == backend
-    assert captured["allow_redirects"] is False
+    assert captured["headers"]["Authorization"] == "Bearer jev-backend-secret"
+    assert captured["payload"]["expected_runtime"] == backend
 
     monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example/unexpected/path")
     with pytest.raises(ValueError, match="origin without path"):
@@ -787,14 +792,55 @@ def test_webextract_jev_engine_attests_backend_and_forwards_requests(monkeypatch
     monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example")
     for non_dict in (None, ["not-an-object"]):
         with patch(
-            "requests.post",
-            return_value=SimpleNamespace(status_code=200, json=lambda v=non_dict: v),
+            "requests.adapters.HTTPAdapter.send",
+            return_value=_backend_response(200, json.dumps(non_dict).encode()),
         ):
             data, native = self_hosted.webextract_jev_extract(
                 {"url": "https://snapshots.example/case-1", "schema": SCHEMA}
             )
         assert data is None
         assert native == {"http_status": 200, "response": non_dict}
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "location"),
+    [
+        (200, b'{"success":true,"data":"' + b"x" * 20_000 + b'"}', None),
+        (502, b"Backend error: " + b"x" * 20_000, None),
+        (307, b"x" * 20_000, "https://jev.example/other"),
+    ],
+)
+def test_webextract_jev_rejects_oversized_backend_responses(monkeypatch, status, body, location):
+    from harness.web_extract import self_hosted
+
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example")
+    monkeypatch.setattr(self_hosted, "_BACKEND_RESPONSE_LIMIT", 10_000)
+    response = _backend_response(status, body)
+    if location:
+        response.headers["Location"] = location
+    with patch("requests.adapters.HTTPAdapter.send", return_value=response) as send:
+        data, native = self_hosted.webextract_jev_extract(
+            {"url": "https://snapshots.example/case-1", "schema": SCHEMA}
+        )
+    assert send.call_count == 1
+    assert response.raw.closed
+    assert data is None
+    assert self_hosted.webextract_jev_failure(native) == (
+        status, ["WebExtract-Jev backend response exceeds 10000 bytes"]
+    )
+
+
+def test_webextract_jev_bounds_non_json_diagnostics(monkeypatch):
+    from harness.web_extract import self_hosted
+
+    monkeypatch.setenv("WEBEXTRACT_JEV_BACKEND_URL", "https://jev.example")
+    body = b"Backend error: " + b"x" * 8_000
+    with patch("requests.adapters.HTTPAdapter.send", return_value=_backend_response(502, body)):
+        data, native = self_hosted.webextract_jev_extract(
+            {"url": "https://snapshots.example/case-1", "schema": SCHEMA}
+        )
+    assert data is None
+    assert native == {"http_status": 502, "response_text": body[:6000].decode()}
 
 
 def test_webextract_jev_failure_preserves_nested_denial_status_and_redacts_padded_key(monkeypatch):
