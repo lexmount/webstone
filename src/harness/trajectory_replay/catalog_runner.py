@@ -670,6 +670,7 @@ class HostedBrowserBackend:
         bound_row,
         execute_task,
         recover_runtime=None,
+        runtime_recovered: bool = False,
     ) -> None:
         self._output = output
         self._task_timeout_ms = task_timeout_ms
@@ -686,6 +687,8 @@ class HostedBrowserBackend:
                     if line.strip()]
             if rows:
                 self._previous = rows[-1]
+        if runtime_recovered:
+            self._previous = None
 
     def run(self, _engine: str, frozen: dict, _attempt: int) -> dict:
         if self._previous is not None and (
@@ -788,6 +791,11 @@ def main() -> None:
         "--status-receipt", type=Path,
         help="Write a machine-readable running, complete, interrupted or failed receipt",
     )
+    parser.add_argument(
+        '--runtime-recovered-after-task', type=int,
+        help='Confirm an operator restarted the hosted runtime after this task; '
+             'resume still verifies the pinned browser identity',
+    )
     parser.add_argument("--action-timeout-ms", type=int, default=45_000)
     parser.add_argument(
         "--navigation-wait-until", choices=("domcontentloaded", "load"),
@@ -878,6 +886,9 @@ def _execute_catalog(args: argparse.Namespace) -> None:
     if args.task_timeout_ms < 1:
         raise ValueError("task timeout must be positive")
     adapter = BROWSERS.get(args.engine)
+    runtime_recovered = False
+    if args.runtime_recovered_after_task is not None and adapter.hosted_cdp is None:
+        raise ValueError('Manual runtime recovery applies only to hosted browsers')
     recovery = None
     if args.runtime_recovery is not None:
         if adapter.hosted_cdp is None:
@@ -917,6 +928,7 @@ def _execute_catalog(args: argparse.Namespace) -> None:
                 remote_binding["runtime_metadata"] = _recover_hosted_runtime(
                     recovery, adapter, remote_endpoint, remote_headers
                 )
+                runtime_recovered = True
         except Exception as exc:
             raise RuntimeError(
                 sanitize_remote_text(str(exc), remote_endpoint, remote_headers)
@@ -1107,6 +1119,20 @@ def _execute_catalog(args: argparse.Namespace) -> None:
     engines = (args.engine,)
     if remote_endpoint is not None:
         assert remote_headers is not None and remote_binding is not None
+        if args.runtime_recovered_after_task is not None:
+            rows = [json.loads(line) for line in progress.read_text(encoding='utf-8').splitlines()
+                    if line.strip()] if progress.exists() else []
+            previous = rows[-1] if rows else {}
+            if (previous.get('task_id') != args.runtime_recovered_after_task
+                    or not (previous.get('runtime_poisoned')
+                            or previous.get('status') == 'candidate_setup_failure')):
+                raise ValueError('Manual recovery must name the last interrupted hosted task')
+            _append(args.output / 'manual-runtime-recoveries.jsonl', {
+                'task_id': args.runtime_recovered_after_task,
+                'progress_sha256': file_sha256(progress),
+                'runtime_metadata': remote_binding['runtime_metadata'],
+            })
+            runtime_recovered = True
 
         def recover_and_verify() -> None:
             assert recovery is not None
@@ -1122,6 +1148,7 @@ def _execute_catalog(args: argparse.Namespace) -> None:
             bound_row=bound_row,
             execute_task=execute_task,
             recover_runtime=recover_and_verify if recovery is not None else None,
+            runtime_recovered=runtime_recovered,
         )
         replay_attempts(pending, engines, hosted.run, max_retries=0, record=record_outcome)
         return

@@ -33,6 +33,7 @@ _VOLATILE = {
     "completed_at_unix_ms",
     "lock_wait_ms",
     "runner_revision",
+    "progress_sha256",
     "webstone_commit",
 }
 # Cohort receipts bind the executing source files; their bytes change with any edit.
@@ -327,6 +328,10 @@ def _hosted_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
     # A healthy identity probe alone cannot clear the persisted recovery requirement.
     with pytest.raises(RuntimeError, match="Recover the hosted browser"):
         _run_catalog(monkeypatch, argv)
+    # An explicit operator acknowledgement follows the verified startup identity probe.
+    original_progress = (tmp_path / 'output/progress.jsonl').read_bytes()
+    _run_catalog(monkeypatch, [*argv, '--runtime-recovered-after-task', '3'])
+    assert (tmp_path / 'output/progress.jsonl').read_bytes().startswith(original_progress)
     snapshot = _catalog_snapshot(tmp_path, _jsonl(log), capsys.readouterr().out)
     snapshot["inputs"] = snapshot["files"].pop("inputs.json")
     return snapshot

@@ -66,14 +66,13 @@ def package(
         or sum(path.stat().st_size for path in report_files) > MAX_EXPANDED_BYTES
     ):
         output.parent.mkdir(parents=True, exist_ok=True)
-        compact = output.with_name(output.stem + "-report-" + tree_sha256(report))
-        if not compact.exists():
-            with tempfile.TemporaryDirectory(
-                prefix="replay-package-", dir=output.parent
-            ) as temporary:
-                candidate = Path(temporary) / "report"
-                compact_report(report, candidate, compressed_json=True)
-                candidate.rename(compact)
+        with tempfile.TemporaryDirectory(
+            prefix="replay-package-", dir=output.parent
+        ) as temporary:
+            candidate = Path(temporary) / "report"
+            compact_report(report, candidate, compressed_json=True)
+            compact = output.with_name(output.stem + "-report-" + Path(temporary).name)
+            candidate.rename(compact)
         return package(report, evidence, output, visual_receipt, package_report=compact,
                        profile_path=profile_path, review_path=review_path,
                        attestation_path=attestation_path)

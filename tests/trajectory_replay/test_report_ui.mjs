@@ -21,8 +21,11 @@ for(const [stage,labels] of Object.entries(stages))for(const [index,lang] of ['e
   const inventory={dataset:{},querySelectorAll(){return [row]},
     addEventListener(name,callback){if(name==='click')click=callback}};
   const document={documentElement:{lang},querySelectorAll(){return []},
-    querySelector(selector){return selector==='[data-results]'?inventory:
-      selector==='#diagnosis-dialog'?dialog:null}};
+    querySelector(selector){
+      if(selector==='[data-results]')return inventory;
+      if(selector==='#diagnosis-dialog')return dialog;
+      return null;
+    }};
   const context=vm.createContext({document,location:{search:''},URLSearchParams,
     fetch:async path=>({ok:true,json:async()=>path.endsWith('results.json')?
       [{key:'method-1',task_id:1,browser:'Method',failure_stage:stage}]:

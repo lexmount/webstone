@@ -15,6 +15,35 @@ import pytest
 from harness import workflow
 
 
+@pytest.mark.parametrize('field', ['inputs', 'outputs'])
+def test_stage_cannot_touch_a_future_stage_log(tmp_path, monkeypatch, field):
+    profile = plan(tmp_path)
+    value = json.loads(profile.read_text(encoding='utf-8'))
+    value['stages'][0][field] = ['report.log']
+    save(profile, value)
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda *_args, **_kwargs: pytest.fail('must reject before dispatch'))
+    with pytest.raises(ValueError, match='generated workflow log'):
+        workflow.execute(profile, tmp_path / 'run')
+
+
+def test_owned_stdout_log_can_be_consumed_by_a_later_stage(tmp_path, monkeypatch):
+    profile = plan(tmp_path)
+    value = json.loads(profile.read_text(encoding='utf-8'))
+    value['stages'][0]['outputs'] = ['collect.log']
+    value['stages'][1]['inputs'] = ['collect.log']
+    save(profile, value)
+
+    def command(argv, *, cwd, log, **_kwargs):
+        log.write_text('collected output', encoding='utf-8')
+        if argv[4] == 'report':
+            save(cwd / 'report.json', {'complete': True})
+        return 0
+
+    monkeypatch.setattr(workflow, 'run_command', command)
+    assert workflow.execute(profile, tmp_path / 'run')['status'] == 'complete'
+
+
 @pytest.mark.parametrize('artifact', ['workflow-state.json', 'workflow-state.json.tmp',
                                     'workflow-profile.json', '.workflow.lock'])
 @pytest.mark.parametrize('field', ['inputs', 'outputs'])

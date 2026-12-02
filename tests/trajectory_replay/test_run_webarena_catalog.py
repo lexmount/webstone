@@ -84,6 +84,22 @@ def test_resumed_hosted_catalog_requires_recovery_before_dispatch(
         assert events == ['recover']
 
 
+def test_successful_startup_recovery_is_not_repeated(tmp_path, monkeypatch):
+    (tmp_path / 'progress.jsonl').write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    monkeypatch.setattr(catalog_runner, '_run_remote_with_setup_recovery',
+                        lambda **kwargs: kwargs['run_task']())
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT, headers={},
+        runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda *_: {'task_id': 2, 'status': 'pass'},
+        recover_runtime=lambda: pytest.fail('startup recovery already used the sole budget'),
+        runtime_recovered=True,
+    )
+    assert backend.run('', {'task_id': 2}, 0)['status'] == 'pass'
+
+
 @pytest.mark.parametrize('collision', ['output', 'input', 'temporary', 'unrelated'])
 def test_status_receipt_cannot_replace_inputs_or_evidence(tmp_path, monkeypatch, collision):
     import sys

@@ -197,6 +197,7 @@ def test_large_package_keeps_lossless_compact_files_for_later_publication(monkey
     (report / "data/evidence/browser-1.json").write_text('{"score":0}', encoding="utf-8")
     (report / "data/trajectory/browser-1.json").write_text('{"actions":[]}', encoding="utf-8")
     (report / "assets/app.js").write_text("window.ready=true", encoding="utf-8")
+    (report / 'assets/style.css').write_text('body{color:blue}', encoding='utf-8')
     dataset, evidence, profile = [tmp_path / name for name in (
         "dataset.json", "results.json", "profile.json"
     )]
@@ -227,8 +228,12 @@ def test_large_package_keeps_lossless_compact_files_for_later_publication(monkey
                        ("ATTESTATION", receipt)):
         monkeypatch.setattr(publisher, key, value)
     assert publisher.validate_package()["archive_sha256"] == proof["archive_sha256"]
-    packager.package(report, evidence, archive, visual,
-                     profile_path=profile, attestation_path=receipt)
+    (compact / 'assets/style.css').write_text('body{display:none}', encoding='utf-8')
+    rebuilt = packager.package(report, evidence, archive, visual,
+                                profile_path=profile, attestation_path=receipt)
+    assert (Path(rebuilt['packaged_report']) / 'assets/style.css').read_bytes() == (
+        report / 'assets/style.css'
+    ).read_bytes()
     (report / 'index.html').write_text('<p>Updated overview</p>', encoding='utf-8')
     (report / 'assets/app.js').write_text('window.ready="updated"', encoding='utf-8')
     (report / 'assets/style.css').write_text('body{color:navy}', encoding='utf-8')

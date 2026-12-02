@@ -156,9 +156,57 @@
      "task_id": 3,
      "task_timeout_ms": 1500
     }
+   ],
+   [
+    "task",
+    4,
+    1,
+    {
+     "backend": "playwright",
+     "cdp_headers": {
+      "Authorization": "Bearer private-token"
+     },
+     "endpoint": "wss://hosted.example.test/devtools?account=private-account",
+     "engine": "kitesurf",
+     "expected_runtime_metadata": {
+      "product": "Hosted/1.0"
+     },
+     "origins": [
+      "https://site-4.test"
+     ],
+     "output": "<tmp>/output",
+     "portable_action_timeout_ms": 45000,
+     "request_bridge_host_overrides": [],
+     "request_bridge_origins": [
+      "https://site-4.test"
+     ],
+     "row": {
+      "actions": [
+       {
+        "action": "evaluate",
+        "script": "task 4"
+       }
+      ],
+      "mode": "recorded",
+      "task_id": 4
+     },
+     "run_id": "output",
+     "sites": {},
+     "task_id": 4,
+     "task_timeout_ms": 1500
+    }
    ]
   ],
   "files": {
+   "manual-runtime-recoveries.jsonl": [
+    {
+     "progress_sha256": "<volatile>",
+     "runtime_metadata": {
+      "product": "Hosted/1.0"
+     },
+     "task_id": 3
+    }
+   ],
    "progress.jsonl": [
     {
      "error": "",
@@ -190,6 +238,11 @@
      "score": null,
      "status": "fail",
      "task_id": 3
+    },
+    {
+     "error": "warning from <remote-cdp-endpoint>",
+     "status": "pass",
+     "task_id": 4
     }
    ],
    "task-3/outputs.json": {},
@@ -298,6 +351,11 @@
     "score": null,
     "status": "fail",
     "task_id": 3
+   },
+   {
+    "error": "warning from <remote-cdp-endpoint>",
+    "status": "pass",
+    "task_id": 4
    }
   ],
   "stdout": [
@@ -323,6 +381,10 @@
     "score": null,
     "status": "fail",
     "task_id": 3
+   },
+   {
+    "status": "pass",
+    "task_id": 4
    }
   ]
  },

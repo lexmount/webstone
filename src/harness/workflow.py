@@ -254,7 +254,8 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
         raise ValueError('A workflow requires explicit stages')
     registry = importlib.import_module(TRACKS[plan['track']].cli).STAGES
     identifiers = set()
-    for stage in stages:
+    log_owners = {f"{stage.get('id', '')}.log": index for index, stage in enumerate(stages)}
+    for index, stage in enumerate(stages):
         name = stage.get('id', '')
         if not re.fullmatch(r'[a-z][a-z0-9_-]*', name) or name in identifiers:
             raise ValueError('Workflow stage IDs must be safe and unique')
@@ -277,6 +278,13 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
                 for path in stage[key]
             ):
                 raise ValueError('Declare relative input and output artifact lists')
+            for relative in stage[key]:
+                log_owner = log_owners.get(Path(relative).parts[0])
+                if log_owner is not None and (
+                    (key == 'outputs' and relative != f'{name}.log')
+                    or (key == 'inputs' and log_owner >= index)
+                ):
+                    raise ValueError('Stage artifacts conflict with a generated workflow log')
         if not stage['outputs']:
             raise ValueError('Each stage must declare its completion artifacts')
     if any(stage['command'] == 'publish' for stage in stages) and not publish:
