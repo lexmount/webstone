@@ -154,7 +154,7 @@ class ProviderTest(unittest.TestCase):
         mock_request.return_value = HttpResponse(
             200,
             "u",
-            {},
+            {"x-setaria-version": "build-20261202"},
             b'{"result":{"main_text":"Example","engine":"lightmount_dcl"}}',
         )
 
@@ -171,6 +171,36 @@ class ProviderTest(unittest.TestCase):
             }
         })
         self.assertNotIn("engine", mock_request.call_args.kwargs["json_body"]["extract"])
+        self.assertEqual(result.metadata["reported_version"], "build-20261202")
+        self.assertEqual(result.metadata["service_version_headers"], {
+            "x-setaria-version": "build-20261202",
+        })
+
+    @patch("harness.web_fetch.providers.lexmount.request")
+    def test_lexmount_explicit_no_proxy_is_top_level(self, mock_request) -> None:
+        mock_request.return_value = HttpResponse(
+            200, "u", {}, b'{"result":{"main_text":"Example"}}'
+        )
+        provider = LexmountProvider(
+            "lexmount", {"api_key": "x", "project_id": "p", "engine": "auto", "use_proxy": False}
+        )
+
+        provider.fetch(self.case, 45)
+
+        self.assertEqual(mock_request.call_args.kwargs["json_body"], {
+            "extract": {
+                "url": "https://example.com",
+                "options": {"engine_preference": "auto"},
+            },
+            "use_proxy": False,
+        })
+
+    def test_lexmount_rejects_non_boolean_proxy_setting(self) -> None:
+        provider = LexmountProvider(
+            "lexmount", {"api_key": "x", "project_id": "p", "use_proxy": "false"}
+        )
+        with self.assertRaisesRegex(ValueError, "use_proxy must be boolean"):
+            provider.fetch(self.case, 45)
 
     @patch("harness.web_fetch.providers.lexmount.request")
     def test_lexmount_never_uses_api_envelope_as_page_content(self, mock_request) -> None:

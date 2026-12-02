@@ -25,6 +25,7 @@ _ENGINES = {
 
 class LexmountProvider(Provider):
     capability_flags = frozenset({'malformed_envelope_is_evidence'})
+    service_version_headers = ('x-setaria-version',)
 
     def normalize_native_http_body(self, body, case):
         if 'url' in body or 'urls' in body:
@@ -36,7 +37,15 @@ class LexmountProvider(Provider):
             return True
         return False
     native_configuration_fields = Provider.native_configuration_fields + (
-        'engine', 'trace_include_steps')
+        'engine', 'trace_include_steps', 'use_proxy')
+
+    def configure_proxy(self, body):
+        if 'use_proxy' not in self.config:
+            return
+        use_proxy = self.config['use_proxy']
+        if type(use_proxy) is not bool:
+            raise ValueError('Lexmount use_proxy must be boolean')
+        body['use_proxy'] = use_proxy
 
     @staticmethod
     def native_answer_selection(selection):
@@ -121,6 +130,7 @@ class LexmountProvider(Provider):
                             'options': {'engine_preference': engine}}}
         if trace:
             body['trace'] = {'include_steps': True}
+        self.configure_proxy(body)
         return (str(self.config.get('base_url', 'https://api.lexmount.com')).rstrip('/') + '/v1/extract',
                 self.native_http_options(body, {
                     'X-API-Key': str(self.config.get('api_key', '')),
@@ -219,11 +229,13 @@ class LexmountProvider(Provider):
             extract["options"] = {"engine_preference": engine}
         if not self._native_mode:
             endpoint = f"{base_url}/v1/extract"
+            body = {"extract": extract}
+            self.configure_proxy(body)
             arguments = dict(method="POST", timeout=inner_timeout_budget(timeout),
                 max_bytes=int(self.config.get("max_bytes", 20_000_000)), headers={
                 "X-API-Key": str(self.config.get("api_key", "")),
                 "X-Project-Id": str(self.config.get("project_id", "")),
-                }, json_body={"extract": extract})
+                }, json_body=body)
         response = self.native_http_request(case, request, endpoint,
                                             native_route_ledger=native_route_ledger, **arguments)
         try:
@@ -260,6 +272,7 @@ class LexmountProvider(Provider):
             error_type=None if ok else ("authentication" if response.status == 401 else "api_error"),
             error_message=None if ok else (message or f"HTTP {response.status}"),
             metadata={
+                **self.service_version_metadata(response),
                 **({"_raw_response_b64": base64.b64encode(response.body).decode('ascii'),
                     "raw_response_sha256": hashlib.sha256(response.body).hexdigest(),
                     "raw_response_bytes": len(response.body),
