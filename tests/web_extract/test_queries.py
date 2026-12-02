@@ -835,7 +835,7 @@ def synthetic_request(method, html, source_url, fixture_url, **options):
 
 
 @pytest.mark.parametrize("unit", ["query", "page"])
-@pytest.mark.parametrize("mode", ["snapshot", "live"])
+@pytest.mark.parametrize("mode", ["snapshot", "live", "live-recheck"])
 @pytest.mark.parametrize("schema_variant", ["regular", "precise", "boolean"])
 def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
     tmp_path, monkeypatch, unit, mode, schema_variant
@@ -845,7 +845,7 @@ def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
     source = catalog(tmp_path)
     value = pipeline.read_json(source)
     value["pages"] = value["pages"][:1]
-    value["input_mode"] = mode
+    value["input_mode"] = "snapshot" if mode == "snapshot" else "live"
     pipeline.save_json(source, value)
     exact_decimal = schema_variant == "precise"
     if schema_variant == "boolean":
@@ -869,10 +869,21 @@ def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
             json.dumps(value).replace('"EXACT_NUMBER"', exact), encoding="utf-8"
         )
     home = tmp_path / "home"
-    pipeline.prepare(home, benchmark="queries", source=source, unit=unit)
-
-    raw = (tmp_path / "article.html").read_bytes()
-    if mode == "live":
+    capture = tmp_path / "article.html"
+    raw = capture.read_bytes()
+    if mode == "live-recheck":
+        capture.unlink()
+        main(["--home", str(home), "prepare", "--benchmark", "queries", "--source", str(source),
+              "--unit", unit, "--live-recheck"])
+        manifest = pipeline.validate_dataset(home)
+        requests = [name for name in manifest["files"] if name.startswith("requests/")]
+        assert len(requests) == manifest["cases"]
+        assert not any(name.startswith(("html/", "references/")) for name in manifest["files"])
+        for name in requests:
+            assert set(pipeline.read_json(home / "dataset" / name)) == {"url", "query", "schema"}
+    else:
+        pipeline.prepare(home, benchmark="queries", source=source, unit=unit)
+    if mode != "snapshot":
         monkeypatch.setattr(
             "harness.http_client.request",
             lambda url, **kwargs: SimpleNamespace(
@@ -882,7 +893,7 @@ def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
 
     def native_request(method, html, source_url, fixture_url, **options):
         assert "contact email" in options["prompt"] or "trial count" in options["prompt"]
-        if mode == "live":
+        if mode != "snapshot":
             assert html == "" and fixture_url == value["pages"][0]["url"]
             html = raw.decode()
         return synthetic_request(method, html, source_url, fixture_url, **options)
@@ -892,7 +903,7 @@ def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
         pipeline.ExtractMethod(
             name="query-synthetic",
             keys=(),
-            input="url" if mode == "live" else "html",
+            input="url" if mode != "snapshot" else "html",
             request=native_request,
             project=lambda payload, preserve: payload.get("result"),
             custom_schema=True,
@@ -1510,7 +1521,10 @@ def test_live_query_source_checks_typed_values_and_scoped_absence(tmp_path, monk
         queries.qualify_live(home, list(truth))
 
 
-def test_live_dynamic_queries_require_current_rendered_evidence(tmp_path, monkeypatch):
+@pytest.mark.parametrize("live_recheck", [False, True])
+def test_live_dynamic_queries_require_current_rendered_evidence(
+    tmp_path, monkeypatch, live_recheck
+):
     from types import SimpleNamespace
 
     from harness.web_extract import records
@@ -1522,18 +1536,23 @@ def test_live_dynamic_queries_require_current_rendered_evidence(tmp_path, monkey
     page["live_observation"] = {"selector": "#products article", "minimum": 1}
     pipeline.save_json(source, value)
     home = tmp_path / "live-dynamic"
-    queries.prepare(home, source)
+    raw_path, rendered_path = tmp_path / "static.html", tmp_path / "rendered.html"
+    raw = raw_path.read_bytes()
+    rendered = [rendered_path.read_text(encoding="utf-8")]
+    if live_recheck:
+        raw_path.unlink()
+        rendered_path.unlink()
+    queries.prepare(home, source, live_recheck=live_recheck)
     truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
     monkeypatch.setattr(
         "harness.http_client.request",
         lambda url, **kwargs: SimpleNamespace(
             status=200,
-            body=(tmp_path / "static.html").read_bytes(),
+            body=raw,
             url=url,
             headers={"content-type": "text/html"},
         ),
     )
-    rendered = [(tmp_path / "rendered.html").read_text(encoding="utf-8")]
     captures = []
 
     def observe(cases, **kwargs):
@@ -1564,8 +1583,10 @@ def test_live_dynamic_queries_require_current_rendered_evidence(tmp_path, monkey
         queries.qualify_live(home, list(truth))
 
 
-@pytest.mark.parametrize("fresh", [True, False])
-def test_live_query_access_failure_obeys_frozen_reference_age(tmp_path, monkeypatch, fresh):
+@pytest.mark.parametrize("fresh,live_recheck", [(True, False), (False, False), (True, True)])
+def test_live_query_access_failure_obeys_frozen_reference_age(
+    tmp_path, monkeypatch, fresh, live_recheck
+):
     from datetime import UTC, datetime
     from types import SimpleNamespace
 
@@ -1583,13 +1604,13 @@ def test_live_query_access_failure_obeys_frozen_reference_age(tmp_path, monkeypa
     )
     pipeline.save_json(source, value)
     home = tmp_path / "live"
-    queries.prepare(home, source)
+    queries.prepare(home, source, live_recheck=live_recheck)
     truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
     monkeypatch.setattr(
         "harness.http_client.request",
         lambda url, **kwargs: SimpleNamespace(status=403, body=b"Forbidden", url=url, headers={}),
     )
-    if not fresh:
+    if not fresh or live_recheck:
         with pytest.raises(records.LiveSourceAccessError):
             queries.qualify_live(home, list(truth))
         return
@@ -1597,6 +1618,34 @@ def test_live_query_access_failure_obeys_frozen_reference_age(tmp_path, monkeypa
     assert all(row["verification_mode"] == "independent_captured_reference" for row in rows)
     assert all(row["http_status"] == 403 for row in rows)
     assert sorted(row["reference_values_verified"] for row in rows) == [1, 2]
+
+
+
+def test_live_recheck_freezes_explicit_page_selection(tmp_path):
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value["input_mode"] = "live"
+    pipeline.save_json(source, value)
+    page = value["pages"][0]["id"]
+    home = tmp_path / "selected"
+    main(["--home", str(home), "prepare", "--benchmark", "queries", "--source", str(source),
+          "--unit", "page", "--live-recheck", "--page-id", page])
+    manifest = pipeline.validate_dataset(home)
+    assert manifest["cases"] == 1
+    assert manifest["selection"]["page_ids"] == [page]
+    versions = pipeline.read_json(home / "dataset/source-versions.json")
+    assert versions["query_catalog_sha256"] == pipeline.digest(source.read_bytes())
+
+    with pytest.raises(ValueError, match="Select distinct page IDs"):
+        queries.prepare(tmp_path / "unknown", source, live_recheck=True, page_ids=["unknown"])
+
+
+def test_live_recheck_does_not_prepare_a_snapshot(tmp_path):
+    source = catalog(tmp_path)
+    with pytest.raises(ValueError, match="requires a live query catalog"):
+        pipeline.prepare(
+            tmp_path / "snapshot", benchmark="queries", source=source, live_recheck=True
+        )
 
 
 def test_live_dynamic_catalog_requires_a_completion_condition(tmp_path):

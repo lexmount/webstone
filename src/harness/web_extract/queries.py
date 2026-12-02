@@ -994,13 +994,27 @@ def qualify_live(home, case_ids, *, timeout=30):
     return rows
 
 
-def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=False):
+def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=False,
+            live_recheck=False, page_ids=None):
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
 
     require_external_output(home)
     catalog = read_json(source)
+    catalog_sha256 = digest(source.read_bytes())
+    mode = catalog.get("input_mode")
+    if live_recheck and (draft or mode != "live"):
+        raise ValueError("Live recheck requires a live query catalog")
     compiled = compile_cases(catalog, unit, max_schema_bytes=catalog.get("max_schema_bytes"))
     by_page = {page["id"]: page for page in catalog["pages"]}
+    if page_ids is not None:
+        selected = set(page_ids)
+        if (
+            not live_recheck or not selected or len(selected) != len(page_ids)
+            or selected - by_page.keys()
+        ):
+            raise ValueError("Select distinct page IDs from the live catalog")
+        by_page = {pid: page for pid, page in by_page.items() if pid in selected}
+        compiled = [case for case in compiled if case["page_id"] in selected]
     if draft:
         if home.exists():
             raise ValueError("Use a new draft directory")
@@ -1012,16 +1026,21 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             "queries": sum(len(p["queries"]) for p in by_page.values()),
             "cases": len(compiled),
             "task_unit": unit,
-            "catalog_sha256": digest(source.read_bytes()),
+            "catalog_sha256": catalog_sha256,
             "provider_calls": 0,
         }
         save_json(home / "preparation.json", summary, exclusive=True)
         return summary
-    mode = catalog.get("input_mode")
     if mode not in {"snapshot", "live"}:
         raise ValueError("Declare snapshot inputs or original live URLs")
-    sources = {pid: qualify_page(page, source.parent) for pid, page in by_page.items()}
+    sources = {} if live_recheck else {
+        pid: qualify_page(page, source.parent) for pid, page in by_page.items()
+    }
     for page in by_page.values():
+        if live_recheck and (
+            page["source"].get("annotation_status") != "verified" or page.get("assets")
+        ):
+            raise ValueError("Live recheck requires verified annotations for original URLs")
         if mode == "live" and page["source"].get("rendered_input"):
             _live_observation(page)
         if (mode == "snapshot" and page["source"].get("rendered_input")
@@ -1050,15 +1069,17 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         reference = (
             requested[0]["answer"] if unit == "query" else {q["id"]: q["answer"] for q in requested}
         )
-        raw, encoding = sources[page["id"]]
+        source_receipt = dict(page["source"])
+        encoding = (
+            source_receipt.get("encoding", "utf-8") if live_recheck else sources[page["id"]][1]
+        )
         assets = [
             {**asset, "path": "assets/" + page.get("asset_scope", compiled_case["id"])
              + "/" + asset["name"]}
             for asset in page.get("assets", [])
         ]
-        source_receipt = dict(page["source"])
         reference_files = []
-        if page["source"].get("rendered_input"):
+        if not live_recheck and page["source"].get("rendered_input"):
             path = "references/" + compiled_case["id"] + "/rendered.html"
             reference_files.append(
                 {
@@ -1068,13 +1089,13 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                 }
             )
             source_receipt["rendered_input"] = path
-        if page["source"].get("navigation_capture"):
+        if not live_recheck and page["source"].get("navigation_capture"):
             binding = page["source"]["navigation_capture"]
             path = "references/" + compiled_case["id"] + "/navigation.json"
             reference_files.append({"path": path, "input": binding["input"],
                                     "sha256": binding["sha256"]})
             source_receipt["navigation_capture"] = {"input": path, "sha256": binding["sha256"]}
-        if "representation" in page["source"]:
+        if not live_recheck and "representation" in page["source"]:
             binding = page["source"]["representation"]
             path = "references/" + compiled_case["id"] + "/representation.json"
             reference_files.append({"path": path, "input": binding["input"],
@@ -1083,9 +1104,10 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         media_type = page["source"].get("media_type", "text/html")
         from harness.web_extract.dataset import case_input_relative
 
-        source_receipt["input"] = case_input_relative(
-            compiled_case["id"], {"source_media_type": media_type}
-        )
+        if not live_recheck:
+            source_receipt["input"] = case_input_relative(
+                compiled_case["id"], {"source_media_type": media_type}
+            )
         cases.append(
             {
                 "id": compiled_case["id"],
@@ -1093,7 +1115,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                 "domain": page["content_kind"],
                 "site": urlsplit(page["url"]).hostname,
                 "input": page["source"]["input"],
-                "input_sha256": digest(raw),
+                "input_sha256": page["source"]["sha256"],
                 **({"source_media_type": media_type} if media_type != "text/html" else {}),
                 "values": reference,
                 "schema": compiled_case["input"]["schema"],
@@ -1119,10 +1141,10 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
                         if "live_observation" in page
                         else {}
                     ),
-                    "catalog_sha256": digest(source.read_bytes()),
+                    "catalog_sha256": catalog_sha256,
                 },
                 "qualification": {
-                    "input_sha256": digest(raw),
+                    "input_sha256": page["source"]["sha256"],
                     "encoding": encoding,
                     "reference_sha256": digest(
                         json_dumps(reference, sort_keys=True, ensure_ascii=False).encode()
@@ -1151,9 +1173,13 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         "cases": cases,
         "source_versions": {
             **catalog["source_versions"],
-            "query_catalog_sha256": digest(source.read_bytes()),
+            "query_catalog_sha256": catalog_sha256,
+            **({"selected_page_ids": sorted(by_page)} if page_ids is not None else {}),
         },
-        "selection": catalog["selection"],
+        "selection": {
+            **catalog["selection"],
+            **({"page_ids": sorted(by_page)} if page_ids is not None else {}),
+        },
         "source_license": catalog["source_license"],
         "scoring": {"primary": "query_accuracy", "official_reproduction": False},
         "extraction_instructions": (
@@ -1161,7 +1187,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         ),
     }
     return records.prepare(
-        home, source, distribution=distribution, definition=definition, benchmark="queries"
+        home, source, distribution=distribution, definition=definition, benchmark="queries",
+        live_recheck=live_recheck,
     )
 
 
