@@ -330,7 +330,23 @@ def _hosted_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
         _run_catalog(monkeypatch, argv)
     # An explicit operator acknowledgement follows the verified startup identity probe.
     original_progress = (tmp_path / 'output/progress.jsonl').read_bytes()
-    _run_catalog(monkeypatch, [*argv, '--runtime-recovered-after-task', '3'])
+    original_run = catalog_runner.HostedBrowserBackend.run
+    interrupted = False
+
+    def interrupt_before_dispatch(self, engine, frozen, attempt):
+        nonlocal interrupted
+        if frozen['task_id'] == 4 and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+        return original_run(self, engine, frozen, attempt)
+
+    monkeypatch.setattr(catalog_runner.HostedBrowserBackend, 'run', interrupt_before_dispatch)
+    with pytest.raises(KeyboardInterrupt):
+        _run_catalog(monkeypatch, [*argv, '--runtime-recovered-after-task', '3'])
+    assert (tmp_path / 'output/progress.jsonl').read_bytes() == original_progress
+    assert [row[1] for row in _jsonl(log)] == [1, 2, 2, 3]
+    # Resume must reuse the durable confirmation without requiring another acknowledgement.
+    _run_catalog(monkeypatch, argv)
     assert (tmp_path / 'output/progress.jsonl').read_bytes().startswith(original_progress)
     snapshot = _catalog_snapshot(tmp_path, _jsonl(log), capsys.readouterr().out)
     snapshot["inputs"] = snapshot["files"].pop("inputs.json")

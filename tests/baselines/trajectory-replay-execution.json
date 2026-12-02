@@ -245,6 +245,14 @@
      "task_id": 4
     }
    ],
+   "runtime-confirmation.json": {
+    "progress_sha256": "<volatile>",
+    "runtime_metadata": {
+     "product": "Hosted/1.0"
+    },
+    "schema": "webstone_hosted_recovery_confirmation/1",
+    "task_id": 3
+   },
    "task-3/outputs.json": {},
    "task-3/readiness.json": [],
    "task-3/result.json": {

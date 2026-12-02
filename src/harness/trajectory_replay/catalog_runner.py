@@ -34,6 +34,7 @@ from harness.environments.webarena.topology import (
 )
 from harness.process_ownership import bind_parent_lifetime
 from harness.record_io import file_sha256
+from harness.safety import unlinked_path
 from harness.trajectory_replay.catalog_contracts import (
     RUN_SCHEMA,
     apply_action_overrides,
@@ -878,6 +879,54 @@ def _require_complete_catalog(output: Path) -> dict:
             "passed_tasks": sum(row.get("status") == "pass" for row in rows)}
 
 
+def _recovery_binding(progress: Path, metadata: dict) -> dict | None:
+    if not progress.is_file():
+        return None
+    rows = [json.loads(line) for line in progress.read_text(encoding='utf-8').splitlines()
+            if line.strip()]
+    previous = rows[-1] if rows else {}
+    if not (previous.get('runtime_poisoned')
+            or previous.get('status') == 'candidate_setup_failure'):
+        return None
+    return {'task_id': previous['task_id'], 'progress_sha256': file_sha256(progress),
+            'runtime_metadata': metadata}
+
+
+def _record_verified_recovery(output: Path, progress: Path, metadata: dict) -> None:
+    from harness.workflow import atomic_json
+
+    binding = _recovery_binding(progress, metadata)
+    if binding is not None:
+        atomic_json(output / 'runtime-confirmation.json', {
+            'schema': 'webstone_hosted_recovery_confirmation/1', **binding,
+        })
+
+
+def _has_verified_recovery(output: Path, progress: Path, metadata: dict) -> bool:
+    binding = _recovery_binding(progress, metadata)
+    if binding is None:
+        return False
+    saved = unlinked_path(output / 'runtime-confirmation.json')
+    if saved.is_file():
+        try:
+            record = json.loads(saved.read_text(encoding='utf-8'))
+            if (record.get('schema') == 'webstone_hosted_recovery_confirmation/1'
+                    and all(record.get(key) == value for key, value in binding.items())):
+                return True
+        except (ValueError, AttributeError):
+            pass
+    legacy = unlinked_path(output / 'manual-runtime-recoveries.jsonl')
+    if legacy.is_file():
+        for line in legacy.read_text(encoding='utf-8').splitlines():
+            try:
+                record = json.loads(line)
+                if all(record.get(key) == value for key, value in binding.items()):
+                    return True
+            except (ValueError, AttributeError):
+                continue
+    return False
+
+
 def _execute_catalog(args: argparse.Namespace) -> None:
     select_env_file(args.credential_env_file)
     if args.catalog is None and args.action_overrides is not None:
@@ -1121,6 +1170,8 @@ def _execute_catalog(args: argparse.Namespace) -> None:
     engines = (args.engine,)
     if remote_endpoint is not None:
         assert remote_headers is not None and remote_binding is not None
+        if runtime_recovered:
+            _record_verified_recovery(args.output, progress, remote_binding['runtime_metadata'])
         if args.runtime_recovered_after_task is not None:
             rows = [json.loads(line) for line in progress.read_text(encoding='utf-8').splitlines()
                     if line.strip()] if progress.exists() else []
@@ -1134,12 +1185,17 @@ def _execute_catalog(args: argparse.Namespace) -> None:
                 'progress_sha256': file_sha256(progress),
                 'runtime_metadata': remote_binding['runtime_metadata'],
             })
+            _record_verified_recovery(args.output, progress, remote_binding['runtime_metadata'])
             runtime_recovered = True
+        runtime_recovered = runtime_recovered or _has_verified_recovery(
+            args.output, progress, remote_binding['runtime_metadata'],
+        )
 
         def recover_and_verify() -> None:
             assert recovery is not None
-            _recover_hosted_runtime(recovery, adapter, remote_endpoint, remote_headers,
-                                    expected=remote_binding["runtime_metadata"])
+            metadata = _recover_hosted_runtime(recovery, adapter, remote_endpoint, remote_headers,
+                                                expected=remote_binding["runtime_metadata"])
+            _record_verified_recovery(args.output, progress, metadata)
 
         hosted = HostedBrowserBackend(
             output=args.output,

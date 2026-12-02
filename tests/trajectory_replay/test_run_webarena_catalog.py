@@ -1595,3 +1595,36 @@ def test_unauthenticated_remote_failure_hides_the_deployment_endpoint(monkeypatc
     assert "connection closed" in result["error"]
     assert endpoint not in result["error"]
     assert endpoint not in (tmp_path / "task-0" / "result.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_confirmed_recovery_resumes_only_its_verified_progress_and_runtime(tmp_path, legacy):
+    progress = tmp_path / 'progress.jsonl'
+    progress.write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    catalog_runner._record_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    confirmation = tmp_path / 'runtime-confirmation.json'
+    record = json.loads(confirmation.read_text(encoding='utf-8'))
+    if legacy:
+        (tmp_path / 'manual-runtime-recoveries.jsonl').write_text(
+            json.dumps(record) + '\n', encoding='utf-8',
+        )
+        confirmation.unlink()
+    assert catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    assert not catalog_runner._has_verified_recovery(
+        tmp_path, progress, {**_REMOTE_RUNTIME, 'product': 'different'},
+    )
+    original = progress.read_bytes()
+    progress.write_bytes(original + original)
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    progress.write_bytes(original)
+    target = tmp_path / ('manual-runtime-recoveries.jsonl' if legacy
+                         else 'runtime-confirmation.json')
+    target.write_text(json.dumps({**record, 'task_id': 2}), encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    target.write_text('{broken', encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    progress.write_text(json.dumps({'task_id': 1, 'status': 'pass'}), encoding='utf-8')
+    target.write_text(json.dumps(record), encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
