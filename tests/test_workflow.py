@@ -95,6 +95,30 @@ def test_owned_stdout_log_can_be_consumed_by_a_later_stage(tmp_path, monkeypatch
     assert workflow.execute(profile, tmp_path / 'run')['status'] == 'complete'
 
 
+@pytest.mark.parametrize(('first_inputs', 'first_outputs', 'later_outputs'), [
+    (['calls.json'], ['calls.json'], ['report.json']),
+    (['calls'], ['calls/report'], ['report.json']),
+    (['calls/results.json'], ['calls'], ['report.json']),
+    ([], ['calls.json'], ['calls.json']),
+    ([], ['calls'], ['calls/report']),
+    ([], ['calls/results.json'], ['calls']),
+    (['seed.json'], ['calls.json'], ['seed.json']),
+])
+def test_workflow_rejects_writes_over_checkpointed_artifacts_before_calls(
+    tmp_path, monkeypatch, first_inputs, first_outputs, later_outputs,
+):
+    profile = plan(tmp_path)
+    value = json.loads(profile.read_text(encoding='utf-8'))
+    value['stages'][0].update(inputs=first_inputs, outputs=first_outputs)
+    value['stages'][1]['inputs'] = []
+    value['stages'][1]['outputs'] = later_outputs
+    save(profile, value)
+    monkeypatch.setattr(workflow, 'run_command',
+                        lambda *_args, **_kwargs: pytest.fail('overlapping plan dispatched'))
+    with pytest.raises(ValueError, match='overlap immutable'):
+        workflow.execute(profile, tmp_path / 'run')
+
+
 @pytest.mark.parametrize('artifact', ['workflow-state.json', 'workflow-state.json.tmp',
                                     'workflow-profile.json', '.workflow.lock'])
 @pytest.mark.parametrize('field', ['inputs', 'outputs'])
@@ -856,19 +880,31 @@ def test_undeclared_restart_error_is_never_replayed(tmp_path, monkeypatch):
 
 
 def test_safe_preflight_retries_do_not_restart_the_recovery_deadline(tmp_path, monkeypatch):
-    import time
+    from types import SimpleNamespace
 
     monkeypatch.setattr('harness.runtime_env.repository_env', lambda: {})
+    clock = [0.0]
     calls = []
-    monkeypatch.setattr(workflow, 'run_command', lambda *a, **kw: calls.append(a) or 75)
+
+    def restart(*_args, **kwargs):
+        calls.append(kwargs['timeout'])
+        clock[0] += .02
+        return 75
+
+    def sleep(seconds):
+        clock[0] += seconds
+
+    monkeypatch.setattr(workflow, 'time', SimpleNamespace(
+        monotonic=lambda: clock[0], sleep=sleep,
+    ))
+    monkeypatch.setattr(workflow, 'run_command', restart)
     profile = save(tmp_path / 'recovery.json', {
         'schema': 'webstone_runtime_recovery/1', 'restart': ['restart-browser'],
         'health_url': 'http://127.0.0.1:1/health', 'timeout_seconds': .05,
         'readiness_interval_seconds': .01, 'max_recoveries': 1,
         'restart_retry_exit_codes': [75], 'restart_max_attempts': 1000,
     })
-    started = time.monotonic()
     with pytest.raises(TimeoutError, match='recovery deadline'):
         workflow.RuntimeRecovery(profile, tmp_path / 'state.json')()
-    assert time.monotonic() - started < .5
-    assert 1 < len(calls) < 20
+    assert calls == pytest.approx([.05, .02])
+    assert clock[0] == pytest.approx(.05)

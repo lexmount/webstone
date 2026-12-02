@@ -307,6 +307,7 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
         raise ValueError('A workflow requires explicit stages')
     registry = importlib.import_module(TRACKS[plan['track']].cli).STAGES
     identifiers = set()
+    checkpointed = []
     log_owners = {f"{stage.get('id', '')}.log": index for index, stage in enumerate(stages)}
     for index, stage in enumerate(stages):
         name = stage.get('id', '')
@@ -340,6 +341,13 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
                     raise ValueError('Stage artifacts conflict with a generated workflow log')
         if not stage['outputs']:
             raise ValueError('Each stage must declare its completion artifacts')
+        checkpointed.extend(Path(path) for path in stage['inputs'])
+        for relative in stage['outputs']:
+            output_path = Path(relative)
+            if any(output_path == path or output_path in path.parents
+                   or path in output_path.parents for path in checkpointed):
+                raise ValueError('Workflow outputs overlap immutable inputs or earlier outputs')
+        checkpointed.extend(Path(path) for path in stage['outputs'])
     if any('publish' in stage['command'].split('-') for stage in stages) and not publish:
         raise ValueError('Publishing requires the explicit --publish option')
     output = unlinked_path(output).resolve()

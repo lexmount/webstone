@@ -39,6 +39,9 @@ surviving commands before starting another attempt. Linux receipts include the b
 a confirmed reboot clears obsolete process ownership, while missing boot information
 keeps the normal cleanup checks. Journal updates sync the file and its parent directory.
 
+A stage's outputs must not contain, replace or sit inside an input or an earlier output.
+Later stages may read earlier outputs. Invalid path overlaps are rejected before any calls.
+
 For a real comparison, list admission, environment preparation, collection, scoring or acceptance validation, report, check and package stages in dependency order. Shared writable sites require sequential method stages. Use the existing reset owner before each method when the protocol requires it; never add per-task resets during resume. Credentials remain in the repository `.env` and are not embedded in the plan.
 
 Hosted Browser Trajectory Replay supports a bounded restart/readiness policy through `catalog-run --runtime-recovery`; see the [replay protocol](trajectory-replay-protocol.md#unattended-hosted-collection). Add its `--status-receipt` output to the workflow's completion artifacts. Publication additionally requires `workflow --publish` and a host-bound publication profile. Independent result review remains opt-in. An explicitly selected report profile with `independent_result_review_scope: "none"` builds from machine scores and saved errors without a reviewer; requested failure review retains its evidence-bound release gate.
