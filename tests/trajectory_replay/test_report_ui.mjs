@@ -38,3 +38,22 @@ for(const [stage,labels] of Object.entries(stages))for(const [index,lang] of ['e
   assert.equal(dialog.dataset.loaded,'true');
 }
 console.log('PASS: diagnosis dialogs show task and execution failures in both languages');
+
+// Sorting controls retain structured labels and the failure denominator.
+{
+  const label={textContent:'Candidate'};
+  const total={textContent:'3 / 812',dataset:{failureTotal:'3'}};
+  const header={textContent:'Candidate 3 / 812',childNodes:[label,total],
+    replaceChildren(...nodes){this.childNodes=nodes},setAttribute(){}};
+  const body={rows:[{cells:[{dataset:{},textContent:'1'}]},
+                   {cells:[{dataset:{},textContent:'2'}]}],append(){}};
+  const table={tHead:{rows:[{cells:[header]}]},tBodies:[body],dataset:{},matches(){return true}};
+  const document={documentElement:{lang:'en'},
+    querySelectorAll(selector){return selector==='.table-scroll>table'?[table]:[]},
+    querySelector(){return null},createElement(){return {childNodes:[],
+      append(...nodes){this.childNodes.push(...nodes)},setAttribute(){},addEventListener(){}}}};
+  vm.runInContext(script,vm.createContext({document,location:{search:''},URLSearchParams}));
+  assert.deepEqual(header.childNodes[0].childNodes,[label,total]);
+  assert.equal(header.childNodes[0].childNodes[1].dataset.failureTotal,'3');
+}
+console.log('PASS: sortable headers retain method labels and failure totals');

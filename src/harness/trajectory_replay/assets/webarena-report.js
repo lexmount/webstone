@@ -51,6 +51,7 @@ const enhanceTables=()=>{
       const button=document.createElement('button');
       button.type='button';button.className='table-sort';button.textContent=header.textContent.trim();
       button.setAttribute('aria-label',(zh?'按此列排序：':'Sort by column: ')+button.textContent);
+      button.append(...header.childNodes);
       header.replaceChildren(button);
       button.addEventListener('click',()=>{
         direction=sortColumn===column&&direction==='ascending'?'descending':'ascending';
