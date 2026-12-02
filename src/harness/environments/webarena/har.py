@@ -524,7 +524,7 @@ class CdpHarRecorder:
     def _drain_playwright_documents(self, boundary: tuple[int, ...]) -> set[int]:
         eligible = {
             key for key in boundary
-            if self._playwright_requests[key].get("__resource_type") == "Document"
+            if self._requires_finalization(self._playwright_requests[key])
         }
         pending = eligible.difference(self._playwright_finished, self._playwright_failures)
         admitted = set(boundary)
@@ -554,7 +554,7 @@ class CdpHarRecorder:
 
     def _stop_playwright(self, context: Any, path: Path) -> None:
         if self._payload is None:
-            # Match CDP's bounded drain for already-dispatched navigations.
+            # Match CDP's bounded drain for dispatched navigations and writes.
             # Future requests cannot enlarge this finalization boundary.
             boundary = tuple(self._playwright_request_order)
             admitted = self._drain_playwright_documents(boundary)
@@ -691,16 +691,22 @@ class CdpHarRecorder:
         return {
             key
             for key, request in self._requests.items()
-            if request.get("__resource_type") == "Document"
+            if self._requires_finalization(request)
             and key not in self._finished
             and key not in self._failed
         }
 
+    @staticmethod
+    def _requires_finalization(request: dict[str, Any]) -> bool:
+        return request.get("__resource_type") == "Document" or str(
+            request.get("method", "GET")
+        ).upper() not in {"GET", "HEAD", "OPTIONS"}
+
     def _drain_documents(self, eligible: set[tuple[int, str]]) -> None:
-        """Bound finalization to navigations observed at the protocol barrier.
+        """Bound finalization to navigations and writes already dispatched.
 
         This deliberately excludes future timer-created requests and unfinished
-        subresources. Short Playwright event-loop pumps stop as soon as every
+        read-only subresources. Short Playwright event-loop pumps stop as soon as every
         eligible CDP request emits loadingFinished or loadingFailed; they do not
         depend on a top-level load event and therefore also cover iframes.
         """
