@@ -102,7 +102,7 @@ class WebMainBenchReportTests(unittest.TestCase):
                           {'status': 'passed'}, include_english=True,
                           variant='webmainbench-sample')
             for prefix in ('', 'en/'):
-                page = BeautifulSoup((output / prefix / 'analysis/index.html').read_text(),
+                page = BeautifulSoup((output / prefix / 'analysis/index.html').read_text(encoding="utf-8"),
                                      'html.parser')
                 rows = page.select('.wmb-slice-table tbody tr')
                 self.assertEqual(len(rows), len(PROVIDERS))

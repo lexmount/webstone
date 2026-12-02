@@ -108,26 +108,26 @@ class WebMainBenchScoringCorrectionTests(unittest.TestCase):
             source = root / "source.jsonl"
             records = cases + [{"track_id": str(index), "groundtruth_content": "prose", "meta": {}}
                                for index in range(543)]
-            source.write_text("".join(json.dumps(row) + "\n" for row in records))
+            source.write_text("".join(json.dumps(row) + "\n" for row in records), encoding="utf-8")
             artifact = root / "failure.md"
-            artifact.write_text("ignored failure body")
+            artifact.write_text("ignored failure body", encoding="utf-8")
             rows = [{"provider": "test", "track_id": case["track_id"], "ok": False,
                      "elapsed_ms": 1, "attempt_id": case["track_id"], "artifact_path": artifact.name,
                      "output_sha256": file_sha256(artifact), "meta": case["meta"]} for case in cases]
             raw = "".join(json.dumps(row) + "\n" for row in rows)
-            (root / "results.jsonl").write_text(raw)
+            (root / "results.jsonl").write_text(raw, encoding="utf-8")
             args = ["score", "--evidence", str(root), "--dataset", str(source),
                     "--expected-dataset-sha256", file_sha256(source), "--scorer-repo", str(root),
                     "--expected-scorer-commit", "a" * 40, "--revision", "test"]
             with patch("sys.argv", args), patch("harness.web_fetch.webmainbench_scoring.official_calculator", return_value=scorer):
                 main()
-            summary = json.loads((root / "score-summary-test.json").read_text())
+            summary = json.loads((root / "score-summary-test.json").read_text(encoding="utf-8"))
             self.assertEqual(summary["official_aggregate"]["denominators"]["formula_edit"], 1)
             self.assertEqual(summary["official_aggregate"]["scores"]["formula_edit"], 0.0)
-            scored = [json.loads(line) for line in (root / "scored-results-test.jsonl").read_text().splitlines()]
+            scored = [json.loads(line) for line in (root / "scored-results-test.jsonl").read_text(encoding="utf-8").splitlines()]
             self.assertTrue(scored[0]["metrics"]["formula_edit"]["success"])
             self.assertEqual(scored[1]["metrics"]["formula_edit"]["details"]["availability"], "reference_error")
-            self.assertEqual((root / "results.jsonl").read_text(), raw)
+            self.assertEqual((root / "results.jsonl").read_text(encoding="utf-8"), raw)
 
     def test_failure_is_zero_inside_reference_population(self):
         old = {
