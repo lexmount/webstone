@@ -1,6 +1,7 @@
 """Browser controls for wide failure inventories and scrolling labels."""
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -24,7 +25,8 @@ def test_scrolling_failure_types_does_not_pin_body_labels_to_the_top():
     html = '<style>' + css + '</style>' + failure_category_matrix(methods, rows, 'en')
     with engine.sync_playwright() as playwright:
         browser = playwright.chromium.launch(
-            executable_path=binary, headless=True, args=['--single-process'],
+            executable_path=binary, headless=True,
+            args=['--single-process'] if sys.platform == 'darwin' else [],
         )
         try:
             page = browser.new_page(viewport={'width': 1440, 'height': 1000})
