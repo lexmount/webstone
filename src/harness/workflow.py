@@ -7,11 +7,13 @@ import fcntl
 import importlib
 import json
 import math
+import multiprocessing
 import os
 import re
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
@@ -28,13 +30,18 @@ from harness.safety import unlinked_path
 def atomic_json(path: Path, value: dict) -> None:
     path = unlinked_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = unlinked_path(path.with_suffix(path.suffix + '.tmp'))
-    with temporary.open('w', encoding='utf-8') as stream:
-        json.dump(value, stream, indent=2, allow_nan=False)
-        stream.write('\n')
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(path)
+    with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent,
+                                     prefix=path.name + '.', suffix='.tmp', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(value, stream, indent=2, allow_nan=False)
+            stream.write('\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+            stream.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
 
 
 @contextmanager
@@ -64,9 +71,13 @@ def command_argv(value) -> list[str]:
 
 
 def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
-                environment: dict | None = None) -> int:
+                environment: dict | None = None, owner: str | None = None) -> int:
     """Bound a trusted command and clean up its descendants on interruption."""
-    owner, environment = owned_environment(environment)
+    if owner is None:
+        owner, environment = owned_environment(environment)
+    elif (environment is None
+          or owner not in environment.get('WEBSTONE_PROCESS_OWNER', '').split(',')):
+        raise ValueError('Command owner must be present in its environment')
     with unlinked_path(log).open('ab') as stream:
         process = subprocess.Popen(command_argv(argv), cwd=cwd, env=environment,
                                    stdout=stream, stderr=stream, start_new_session=True)
@@ -75,7 +86,10 @@ def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
             prior = signal.getsignal(signal.SIGTERM)
             signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
         try:
-            return process.wait(timeout=timeout)
+            code = process.wait(timeout=timeout)
+            if code and not terminate_process_owner(owner):
+                raise RuntimeError('Command descendants could not be cleaned up')
+            return code
         except BaseException:
             if process.poll() is None:
                 try:
@@ -93,6 +107,18 @@ def run_command(argv: list[str], *, timeout: float, log: Path, cwd: Path,
         finally:
             if prior is not None:
                 signal.signal(signal.SIGTERM, prior)
+
+
+def _health_request(url: str, timeout: float, connection) -> None:
+    try:
+        with urllib.request.urlopen(url, timeout=timeout) as response:
+            connection.send(response.status)
+    except urllib.error.HTTPError as error:
+        connection.send(error.code)
+    except (OSError, TimeoutError):
+        connection.send(None)
+    finally:
+        connection.close()
 
 
 class RuntimeRecovery:
@@ -126,16 +152,28 @@ class RuntimeRecovery:
         self.journal = unlinked_path(journal)
 
     def _ready(self, remaining: float) -> bool:
+        budget = min(5, remaining)
+        context = multiprocessing.get_context('spawn')
+        receiver, sender = context.Pipe(duplex=False)
+        worker = context.Process(target=_health_request,
+                                 args=(self.config['health_url'], budget, sender))
         try:
-            with urllib.request.urlopen(self.config['health_url'],
-                                        timeout=min(5, remaining)) as response:
-                return response.status == 200
-        except urllib.error.HTTPError as error:
-            if error.code in {401, 403}:
+            worker.start()
+            sender.close()
+            try:
+                status = receiver.recv() if receiver.poll(budget) else None
+            except EOFError:
+                status = None
+            if status in {401, 403}:
                 raise RuntimeError('Runtime health authorization failed') from None
-            return False
-        except (OSError, TimeoutError):
-            return False
+            return status == 200
+        finally:
+            if worker.pid is not None:
+                if worker.is_alive():
+                    worker.kill()
+                worker.join()
+            receiver.close()
+            sender.close()
 
     def __call__(self, *, verify=None) -> None:
         from harness.runtime_env import repository_env
@@ -232,6 +270,10 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
                 not isinstance(path, str) or not path or Path(path) == Path('.')
                 or Path(path).is_absolute()
                 or '..' in Path(path).parts
+                or Path(path).parts[0] in {
+                    'workflow-state.json', 'workflow-state.json.tmp',
+                    'workflow-profile.json', '.workflow.lock',
+                }
                 for path in stage[key]
             ):
                 raise ValueError('Declare relative input and output artifact lists')
@@ -266,8 +308,12 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
 def _execute_stages(stages, plan, output, state, journal):
     for stage in stages:
         name = stage['id']
-        inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
         previous = state['stages'].get(name, {})
+        if previous and previous.get('status') != 'complete':
+            owner = previous.get('process_owner')
+            if owner is None or not terminate_process_owner(owner):
+                raise RuntimeError(f'Interrupted stage ownership could not be cleaned up: {name}')
+        inputs = {path: _artifact_sha256(output, path) for path in stage['inputs']}
         if previous.get('status') == 'complete':
             outputs = {path: _artifact_sha256(output, path) for path in stage['outputs']}
             if previous['inputs'] != inputs or previous['outputs'] != outputs:
@@ -275,7 +321,8 @@ def _execute_stages(stages, plan, output, state, journal):
             continue
         if previous and previous.get('inputs') != inputs:
             raise ValueError(f'Interrupted stage inputs changed: {name}')
-        receipt = dict(status='running', inputs=inputs,
+        owner, environment = owned_environment()
+        receipt = dict(status='running', inputs=inputs, process_owner=owner,
                        invocations=previous.get('invocations', 0) + 1)
         state.update(status='running', active_stage=name)
         state.pop('error_type', None)
@@ -285,7 +332,8 @@ def _execute_stages(stages, plan, output, state, journal):
         try:
             code = run_command([sys.executable, '-m', 'harness.cli', plan['track'],
                                 stage['command'], *args], timeout=stage['timeout_seconds'],
-                               log=output / f'{name}.log', cwd=output)
+                               log=output / f'{name}.log', cwd=output,
+                               owner=owner, environment=environment)
             if code:
                 raise RuntimeError(f'Workflow stage {name} exited {code}')
             receipt.update(status='complete', outputs={

@@ -2,14 +2,123 @@
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
 from harness import workflow
+
+
+@pytest.mark.parametrize('artifact', ['workflow-state.json', 'workflow-state.json.tmp',
+                                    'workflow-profile.json', '.workflow.lock'])
+@pytest.mark.parametrize('field', ['inputs', 'outputs'])
+def test_workflow_control_files_are_not_stage_artifacts(tmp_path, artifact, field):
+    stage = {'id': 'collect', 'command': 'run', 'args': [], 'inputs': [],
+             'outputs': ['calls.json'], 'timeout_seconds': 10}
+    stage[field] = [artifact]
+    with pytest.raises(ValueError, match='artifact lists'):
+        workflow.execute(plan(tmp_path, stages=[stage]), tmp_path / 'run')
+
+
+def test_nonzero_exit_cleans_detached_descendants(tmp_path):
+    marker = tmp_path / 'late-write'
+    child = f"import time; from pathlib import Path; time.sleep(1); Path({str(marker)!r}).touch()"
+    parent = ('import subprocess,sys; '
+              f'subprocess.Popen([sys.executable,"-c",{child!r}],start_new_session=True); '
+              'sys.exit(23)')
+    assert workflow.run_command([sys.executable, '-c', parent], timeout=10,
+                                log=tmp_path / 'command.log', cwd=tmp_path) == 23
+    time.sleep(1.1)
+    assert not marker.exists()
+
+
+def test_resume_after_supervisor_sigkill_stops_previous_stage_before_retry(tmp_path):
+    profile = plan(tmp_path, stages=[{
+        'id': 'collect', 'command': 'run', 'args': [], 'inputs': [],
+        'outputs': ['calls.json'], 'timeout_seconds': 30,
+    }])
+    worker = tmp_path / 'worker.py'
+    worker.write_text('''import fcntl, time
+from pathlib import Path
+with Path('resource.lock').open('a') as resource:
+    fcntl.flock(resource, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if not Path('started').exists():
+        Path('started').touch()
+        time.sleep(30)
+    Path('calls.json').write_text('{}')
+''', encoding='utf-8')
+    launcher = tmp_path / 'launcher.py'
+    launcher.write_text(f'''import sys
+from pathlib import Path
+from harness import workflow
+original = workflow.run_command
+def command(argv, **kwargs):
+    return original([sys.executable, {str(worker)!r}], **kwargs)
+workflow.run_command = command
+workflow.execute(Path({str(profile)!r}), Path({str(tmp_path / 'run')!r}))
+''', encoding='utf-8')
+    environment = {**os.environ, 'PYTHONPATH': str(Path(workflow.__file__).parents[1])}
+    process = subprocess.Popen([sys.executable, str(launcher)], env=environment)
+    try:
+        deadline = time.monotonic() + 10
+        while not (tmp_path / 'run/started').exists():
+            assert process.poll() is None
+            assert time.monotonic() < deadline
+            time.sleep(.02)
+        state = json.loads((tmp_path / 'run/workflow-state.json').read_text())
+        assert state['stages']['collect']['process_owner']
+        process.send_signal(signal.SIGKILL)
+        process.wait(timeout=5)
+        resumed = subprocess.run([sys.executable, str(launcher)], env=environment, timeout=10,
+                                 capture_output=True, text=True)
+        assert resumed.returncode == 0, resumed.stderr
+        resumed_state = json.loads((tmp_path / 'run/workflow-state.json').read_text())
+        assert resumed_state['status'] == 'complete'
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        journal = tmp_path / 'run/workflow-state.json'
+        if journal.exists():
+            from harness.process_ownership import terminate_process_owner
+            owner = json.loads(journal.read_text())['stages']['collect'].get('process_owner')
+            if owner:
+                terminate_process_owner(owner)
+
+
+def test_slow_http_headers_cannot_extend_health_wall_budget(tmp_path):
+    class SlowHeaders(BaseHTTPRequestHandler):
+        def do_GET(self):
+            try:
+                self.wfile.write(b'HTTP/1.1 200 OK\r\n')
+                for _ in range(20):
+                    self.wfile.write(b'X-Slow: still-active\r\n')
+                    self.wfile.flush()
+                    time.sleep(.05)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+        def log_message(self, *_args):
+            pass
+
+    server = ThreadingHTTPServer(('127.0.0.1', 0), SlowHeaders)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        recovery = workflow.RuntimeRecovery.__new__(workflow.RuntimeRecovery)
+        recovery.config = {'health_url': f'http://127.0.0.1:{server.server_port}'}
+        started = time.monotonic()
+        assert not recovery._ready(.3)
+        assert time.monotonic() - started < .8
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def save(path, value):
@@ -50,7 +159,8 @@ def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage
     output = tmp_path / 'run'
     with pytest.raises(RuntimeError, match='report exited 1'):
         workflow.execute(profile, output)
-    assert json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))['status'] == 'failed'
+    state = json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))
+    assert state['status'] == 'failed'
     assert workflow.execute(profile, output)['status'] == 'complete'
     assert invoked == ['run', 'report', 'report']
     workflow.execute(profile, output)
@@ -58,7 +168,8 @@ def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage
     save(output / 'calls.json', {'calls': [99]})
     with pytest.raises(ValueError, match='artifacts changed'):
         workflow.execute(profile, output)
-    assert json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))['status'] == 'failed'
+    state = json.loads((output / 'workflow-state.json').read_text(encoding="utf-8"))
+    assert state['status'] == 'failed'
     assert invoked == ['run', 'report', 'report']
 
 
@@ -82,7 +193,9 @@ def test_resume_verifies_report_assets_beyond_the_manifest(tmp_path, monkeypatch
     def command(_argv, *, cwd, **_kwargs):
         invocations.append('report')
         (cwd / 'site/assets').mkdir(parents=True)
-        (cwd / 'site/index.html').write_text('<script src="assets/app.js"></script>', encoding="utf-8")
+        (cwd / 'site/index.html').write_text(
+            '<script src="assets/app.js"></script>', encoding="utf-8"
+        )
         (cwd / 'site/assets/app.js').write_text('const answer = 42;', encoding="utf-8")
         return 0
 
@@ -209,7 +322,8 @@ def test_restart_waits_for_real_http_readiness_without_restarting_again(tmp_path
         assert requests == ['/health'] * 4
         assert probes == ['cdp', 'cdp']
         assert marker.read_text(encoding="utf-8") == 'restart\n'
-        assert json.loads((tmp_path / 'recovery-state.json').read_text(encoding="utf-8"))['status'] == 'ready'
+        state = json.loads((tmp_path / 'recovery-state.json').read_text(encoding="utf-8"))
+        assert state['status'] == 'ready'
     finally:
         server.shutdown()
         server.server_close()
@@ -235,7 +349,8 @@ def test_real_public_workflow_collects_scores_reports_and_resumes_without_agents
     result = subprocess.run(argv, cwd=tmp_path, env=environment,
                             capture_output=True, text=True, timeout=90)
     assert result.returncode == 0, result.stdout + result.stderr
-    rows = [json.loads(line) for line in (output / 'calls/results.jsonl').read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in
+            (output / 'calls/results.jsonl').read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2 and {row['ok'] for row in rows} == {True, False}
     report = json.loads((output / 'calls/report/reliability.json').read_text(encoding="utf-8"))
     assert report['complete'] and report['expected_calls'] == 2

@@ -105,6 +105,8 @@ def check_preview(status: int, body: bytes) -> None:
 
 
 def track() -> BoundTrack:
+    review = (selected_review_path(json.loads(PROFILE.read_text(encoding="utf-8")), REVIEW)
+              if PROFILE is not None else REVIEW)
     return BoundTrack(
         label="replay",
         default_title="Browser Trajectory Replay",
@@ -114,7 +116,7 @@ def track() -> BoundTrack:
         receipt=RECEIPT,
         operation_journal=OPERATION_JOURNAL,
         binding_journal=BINDING_JOURNAL,
-        inputs=tuple(path for path in (ATTESTATION, PROFILE, REVIEW) if path is not None),
+        inputs=tuple(path for path in (ATTESTATION, PROFILE, review) if path is not None),
         operation_prefix="trajectory-replay-",
         operation_schema="lex_webarena_replay_artifact_operation/1",
         binding_schema="lex_webarena_replay_publication_binding/2",

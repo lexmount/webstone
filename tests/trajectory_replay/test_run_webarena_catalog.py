@@ -53,6 +53,68 @@ _REMOTE_ENDPOINT = (
 )
 
 
+@pytest.mark.parametrize('recovery_succeeds', [True, False])
+def test_resumed_hosted_catalog_requires_recovery_before_dispatch(
+    tmp_path, monkeypatch, recovery_succeeds,
+):
+    (tmp_path / 'progress.jsonl').write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    events = []
+
+    def recover():
+        events.append('recover')
+        if not recovery_succeeds:
+            raise RuntimeError('restart failed')
+
+    monkeypatch.setattr(catalog_runner, '_run_remote_with_setup_recovery',
+                        lambda **kwargs: kwargs['run_task']())
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT, headers={},
+        runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda *_: events.append('dispatch') or {'task_id': 2, 'status': 'pass'},
+        recover_runtime=recover,
+    )
+    if recovery_succeeds:
+        assert backend.run('', {'task_id': 2}, 0)['status'] == 'pass'
+        assert events == ['recover', 'dispatch']
+    else:
+        with pytest.raises(RuntimeError, match='restart failed'):
+            backend.run('', {'task_id': 2}, 0)
+        assert events == ['recover']
+
+
+@pytest.mark.parametrize('collision', ['output', 'input', 'temporary', 'unrelated'])
+def test_status_receipt_cannot_replace_inputs_or_evidence(tmp_path, monkeypatch, collision):
+    import sys
+
+    source = tmp_path / 'site-map.json'
+    source.write_text('{"original":true}', encoding='utf-8')
+    output = tmp_path / 'run'
+    output.mkdir()
+    receipt = tmp_path / 'status.json'
+    if collision == 'output':
+        receipt = output / 'inputs.json'
+        receipt.write_text('original', encoding='utf-8')
+    elif collision == 'input':
+        receipt = source
+    elif collision == 'temporary':
+        source = receipt.with_suffix('.json.tmp')
+        source.write_text('original', encoding='utf-8')
+    else:
+        receipt.write_text('{"unrelated":true}', encoding='utf-8')
+    before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
+    monkeypatch.setattr(sys, 'argv', ['catalog-run', '--site-map', str(source),
+        '--site-reset-receipt', str(tmp_path / 'reset.json'),
+        '--environment-profile', str(tmp_path / 'environment.json'),
+        '--output', str(output), '--status-receipt', str(receipt)])
+    monkeypatch.setattr(catalog_runner, '_execute_catalog',
+                        lambda *_: pytest.fail('must reject before collection'))
+    with pytest.raises(SystemExit):
+        catalog_runner.main()
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
 @pytest.mark.parametrize("failure", [
     {"status": "candidate_setup_failure", "error": "service unavailable"},
     {"status": "fail", "runtime_poisoned": True, "error": "watchdog expired"},

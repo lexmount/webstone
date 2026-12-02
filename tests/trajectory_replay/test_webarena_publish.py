@@ -32,6 +32,26 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_implicit_review_is_guarded_during_publication(monkeypatch, tmp_path):
+    import zipfile
+
+    from harness.reporting.publication import snapshot_publication
+
+    monkeypatch.chdir(tmp_path)
+    review = Path('research/trajectory-replay-failure-review.json')
+    review.parent.mkdir()
+    review.write_text('{"review":"original"}', encoding='utf-8')
+    monkeypatch.setattr(publisher, 'REVIEW', None)
+    publisher.PROFILE.write_text('{}', encoding='utf-8')
+    archive = tmp_path / 'archive.zip'
+    with zipfile.ZipFile(archive, 'w') as bundle:
+        bundle.writestr('index.html', 'report')
+    with snapshot_publication(archive, inputs=publisher.track().inputs) as release:
+        review.write_text('{"review":"changed during upload"}', encoding='utf-8')
+        with pytest.raises(ValueError, match='changed'):
+            release.check()
+
+
 def test_public_share_must_be_same_origin_and_supported_share_route() -> None:
     base = "https://reports.example"
     assert public_share_context(base, base + "/v/token") == (
@@ -209,6 +229,23 @@ def test_large_package_keeps_lossless_compact_files_for_later_publication(monkey
     assert publisher.validate_package()["archive_sha256"] == proof["archive_sha256"]
     packager.package(report, evidence, archive, visual,
                      profile_path=profile, attestation_path=receipt)
+    (report / 'index.html').write_text('<p>Updated overview</p>', encoding='utf-8')
+    (report / 'assets/app.js').write_text('window.ready="updated"', encoding='utf-8')
+    (report / 'assets/style.css').write_text('body{color:navy}', encoding='utf-8')
+    (report / 'result/browser-1.html').write_text(
+        '<p>' + 'Updated detail\n' * 4_000 + '</p>', encoding='utf-8'
+    )
+    updated = packager.package(report, evidence, archive, visual,
+                               profile_path=profile, attestation_path=receipt)
+    assert updated['packaged_report'] != str(compact)
+    assert compact.is_dir()
+    latest = Path(updated['packaged_report'])
+    assert (latest / 'index.html').read_bytes() == (report / 'index.html').read_bytes()
+    assert (latest / 'assets/app.js').read_bytes().endswith(
+        (report / 'assets/app.js').read_bytes()
+    )
+    assert (latest / 'assets/style.css').read_bytes() == (report / 'assets/style.css').read_bytes()
+    assert publisher.validate_package()['archive_sha256'] == updated['archive_sha256']
     before = archive.read_bytes(), receipt.read_bytes()
     monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 1)
     with pytest.raises(ValueError, match="expanded byte limit"):

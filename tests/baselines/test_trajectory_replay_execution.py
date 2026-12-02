@@ -324,8 +324,9 @@ def _hosted_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
         _run_catalog(monkeypatch, argv)
     assert [row[1] for row in _jsonl(log)] == [1, 2, 2, 3]
     assert [row["task_id"] for row in _jsonl(tmp_path / "output/progress.jsonl")] == [1, 2, 3]
-    # A caller recovers the remote service, then resumes without replaying task 3.
-    _run_catalog(monkeypatch, argv)
+    # A healthy identity probe alone cannot clear the persisted recovery requirement.
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        _run_catalog(monkeypatch, argv)
     snapshot = _catalog_snapshot(tmp_path, _jsonl(log), capsys.readouterr().out)
     snapshot["inputs"] = snapshot["files"].pop("inputs.json")
     return snapshot

@@ -66,7 +66,7 @@ def package(
         or sum(path.stat().st_size for path in report_files) > MAX_EXPANDED_BYTES
     ):
         output.parent.mkdir(parents=True, exist_ok=True)
-        compact = output.with_name(output.stem + "-report")
+        compact = output.with_name(output.stem + "-report-" + tree_sha256(report))
         if not compact.exists():
             with tempfile.TemporaryDirectory(
                 prefix="replay-package-", dir=output.parent

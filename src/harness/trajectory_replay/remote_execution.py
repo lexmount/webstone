@@ -651,9 +651,12 @@ def run_replay_task(
             publish_deadline(task_dir, f"action {index} ({action['action']})",
                              bounded_call(action)["timeout_ms"])
             diagnostics = {}
-            result_status, result = _execute_replay_call(
-                tool, bounded_call(action), diagnostics=diagnostics
-            )
+            try:
+                result_status, result = _execute_replay_call(
+                    tool, bounded_call(action), diagnostics=diagnostics
+                )
+            finally:
+                clear_action_deadline()
             dispatched = _click_was_dispatched_before_navigation_timeout(
                 action, result_status, result
             )

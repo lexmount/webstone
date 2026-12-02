@@ -680,6 +680,12 @@ class HostedBrowserBackend:
         self._execute_task = execute_task
         self._previous: dict | None = None
         self._recover_runtime = recover_runtime
+        progress = output / "progress.jsonl"
+        if progress.is_file():
+            rows = [json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+            if rows:
+                self._previous = rows[-1]
 
     def run(self, _engine: str, frozen: dict, _attempt: int) -> dict:
         if self._previous is not None and (
@@ -818,6 +824,25 @@ def main() -> None:
         return
     from harness.workflow import atomic_json
 
+    receipt = args.status_receipt.resolve()
+    temporary = receipt.with_suffix(receipt.suffix + '.tmp')
+    output = args.output.resolve()
+    selected = [path.resolve() for key, path in vars(args).items()
+                if isinstance(path, Path) and key not in {'status_receipt', 'output'}]
+    for target in (receipt, temporary):
+        if (target == output or output in target.parents
+                or any(target == path or target in path.parents or path in target.parents
+                       or (target.exists() and path.exists() and target.samefile(path))
+                       for path in selected)):
+            parser.error('--status-receipt must be separate from run artifacts and inputs')
+    if receipt.exists():
+        try:
+            previous_status = json.loads(receipt.read_text(encoding='utf-8'))
+        except (ValueError, OSError):
+            parser.error('--status-receipt may replace only a catalog status receipt')
+        if (not isinstance(previous_status, dict)
+                or previous_status.get('schema') != 'webstone_catalog_status/1'):
+            parser.error('--status-receipt may replace only a catalog status receipt')
     status = {"schema": "webstone_catalog_status/1", "status": "running"}
     atomic_json(args.status_receipt, status)
     try:

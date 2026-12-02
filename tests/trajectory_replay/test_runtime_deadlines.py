@@ -11,6 +11,38 @@ from harness.trajectory_replay.public_webarena.executor import execute_steps
 from harness.trajectory_replay.runtime_deadline import deadline_path, publish_deadline
 
 
+def test_completed_nonportable_action_does_not_timeout_following_readiness(tmp_path, monkeypatch):
+    from harness.trajectory_replay import remote_execution
+    from tests.baselines.test_trajectory_replay_execution import _remote_task
+
+    original = remote_execution.run_replay_task
+
+    def task(**kwargs):
+        actions = kwargs['row']['actions']
+        kwargs['row'] = {**kwargs['row'], 'actions': [
+            {**actions[0], 'timeout_ms': 80}, {**actions[0], 'timeout_ms': 80},
+        ], 'readiness': [{'before_action': 2, 'input': {'action': 'wait', 'timeout_ms': 500}}]}
+        call = remote_execution._execute_replay_call
+
+        def execute(tool, action, **options):
+            if action['action'] == 'wait':
+                time.sleep(.15)
+                return 'success', 'ready'
+            return call(tool, action, **options)
+
+        remote_execution._execute_replay_call = execute
+        return original(**kwargs)
+
+    monkeypatch.setattr(remote_execution, 'run_replay_task', task)
+    task_dir = tmp_path / 'remote/task-7'
+    outcome = _run_remote_with_setup_recovery(
+        task_id=7, task_dir=task_dir, row={'task_id': 7, 'actions': []},
+        task_timeout_ms=2000, runtime_metadata={}, remote_endpoint='http://browser.invalid',
+        remote_headers={}, run_task=lambda: _remote_task(tmp_path, monkeypatch, 'pass')['outcome'],
+    )
+    assert outcome['status'] == 'pass', outcome
+
+
 def run_hosted(task_dir, callback, actions):
     return _run_remote_with_setup_recovery(
         task_id=1, task_dir=task_dir, row={"task_id": 1, "actions": actions},
