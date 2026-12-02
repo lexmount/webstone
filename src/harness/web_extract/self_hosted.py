@@ -241,38 +241,78 @@ def worker_environment():
     }
 
 
-def backend_identity(url):
+_BACKEND_AUTH_ENVS = frozenset({"WEBEXTRACT_JEV_API_KEY"})
+_BACKEND_RESPONSE_LIMIT = 1_048_576
+_BACKEND_DIAGNOSTIC_LIMIT = 6_000
+
+
+def _backend_session():
+    import requests
+
+    class BackendSession(requests.Session):
+        def get_redirect_target(self, response):
+            # Requests can drain a redirect body while preparing Response.next.
+            # This session leaves all bodies to the bounded reader.
+            return None
+
+    return BackendSession()
+
+
+def _read_backend_body(response):
+    """Read a decoded response within the byte budget, or return None if it exceeds it."""
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=8192):
+        if len(body) + len(chunk) > _BACKEND_RESPONSE_LIMIT:
+            return None
+        body.extend(chunk)
+    return body
+
+
+def backend_identity(url, *, auth_env=None):
     """Bound DNS, response delivery and JSON parsing even in an ASGI thread."""
     import requests
 
+    command = [sys.executable, "-m", "harness.web_extract.self_hosted", "--backend-identity", url]
+    if auth_env is not None:
+        if auth_env not in _BACKEND_AUTH_ENVS:
+            raise ValueError("Unsupported backend auth environment variable")
+        command.extend(["--backend-auth-env", auth_env])
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "harness.web_extract.self_hosted", "--backend-identity", url],
+            command,
             capture_output=True, text=True, timeout=IDENTITY_TIMEOUT_SECONDS,
             env=worker_environment(),
         )
     except subprocess.TimeoutExpired as exc:
-        raise requests.Timeout("Firecrawl identity deadline exceeded") from exc
+        raise requests.Timeout("Backend identity deadline exceeded") from exc
     if completed.returncode:
-        raise requests.ConnectionError("Firecrawl identity request failed")
+        raise requests.ConnectionError("Backend identity request failed")
     envelope = json.loads(completed.stdout)
     if envelope["status"] >= 400:
-        raise requests.HTTPError("Firecrawl identity returned HTTP " + str(envelope["status"]))
+        raise requests.HTTPError("Backend identity returned HTTP " + str(envelope["status"]))
     return envelope["body"]
 
 
-def fetch_backend_identity(url):
+def fetch_backend_identity(url, *, auth_env=None):
     """Run only inside the deadline-owned HTTP subprocess."""
-    import requests
-
-    with requests.get(url, timeout=5, allow_redirects=False, stream=True) as response:
+    headers = {}
+    if auth_env is not None:
+        if auth_env not in _BACKEND_AUTH_ENVS:
+            raise ValueError("Unsupported backend auth environment variable")
+        token = os.environ.get(auth_env, "").strip()
+        if token:
+            headers["Authorization"] = "Bearer " + token
+    with (
+        _backend_session() as session,
+        session.get(
+            url, headers=headers, timeout=5, allow_redirects=False, stream=True
+        ) as response,
+    ):
         if response.status_code >= 400:
             return {"status": response.status_code, "body": None}
-        raw = bytearray()
-        for chunk in response.iter_content(chunk_size=8192):
-            raw.extend(chunk)
-            if len(raw) > 1_048_576:
-                raise ValueError("Firecrawl identity response exceeds one MiB")
+        raw = _read_backend_body(response)
+        if raw is None:
+            raise ValueError("Backend identity response exceeds one MiB")
         return {"status": response.status_code, "body": json.loads(raw)}
 
 
@@ -567,6 +607,113 @@ def firecrawl_attestation(identity):
     identity["identity_url"] = os.environ["FIRECRAWL_IDENTITY_URL"]
 
 
+def _webextract_jev_backend_base():
+    raw = os.environ.get("WEBEXTRACT_JEV_BACKEND_URL", "").strip()
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("", "/")
+    ):
+        raise ValueError("WebExtract-Jev backend URL must be an HTTP/HTTPS origin without path")
+    return raw.rstrip("/")
+
+
+def webextract_jev_extract(value):
+    base = _webextract_jev_backend_base()
+    headers = {}
+    token = os.environ.get("WEBEXTRACT_JEV_API_KEY", "").strip()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    payload = {
+        "url": value["url"],
+        "schema": value["schema"],
+        "instruction": value.get(
+            "instruction", "Extract the fields defined by the schema from the main record."
+        ),
+    }
+    expected_backend = (value.get("expected_runtime") or {}).get("backend")
+    if isinstance(expected_backend, dict):
+        payload["expected_runtime"] = expected_backend
+    with (
+        _backend_session() as session,
+        session.post(
+            base + "/extract/webextract_jev",
+            headers=headers,
+            json=payload,
+            timeout=105,
+            allow_redirects=False,
+            stream=True,
+        ) as response,
+    ):
+        status = response.status_code
+        raw = _read_backend_body(response)
+    if raw is None:
+        error = f"WebExtract-Jev backend response exceeds {_BACKEND_RESPONSE_LIMIT} bytes"
+        return None, {
+            "http_status": status,
+            "response": {"error": error},
+        }
+    try:
+        native = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None, {
+            "http_status": status,
+            "response_text": raw[:_BACKEND_DIAGNOSTIC_LIMIT].decode("utf-8", "replace"),
+        }
+    if (
+        status != 200
+        or not isinstance(native, dict)
+        or native.get("success") is not True
+    ):
+        return None, {"http_status": status, "response": native}
+    return native.get("data"), native
+
+
+def webextract_jev_failure(native):
+    status, errors = native.get("http_status"), []
+    body = native.get("response")
+    if isinstance(body, dict):
+        inner = body.get("native_failure")
+        if isinstance(inner, dict):
+            if inner.get("http_status") is not None:
+                status = inner["http_status"]
+            if inner.get("error"):
+                errors.append(inner["error"])
+        if status == 200 and body.get("http_status") is not None:
+            status = body["http_status"]
+        elif status is None and body.get("http_status") is not None:
+            status = body["http_status"]
+        for key in ("error", "errors", "message"):
+            value = body.get(key)
+            if value and value not in errors:
+                errors.append(value)
+    return status, errors
+
+
+def webextract_jev_attestation(identity):
+    base = _webextract_jev_backend_base()
+    health = backend_identity(base + "/health", auth_env="WEBEXTRACT_JEV_API_KEY")
+    engines = health.get("engines") if isinstance(health, dict) else None
+    backend = engines.get("webextract_jev") if isinstance(engines, dict) else None
+    if not isinstance(backend, dict) or backend.get("engine") != "webextract_jev":
+        raise ValueError("Incomplete WebExtract-Jev backend attestation")
+    if any(
+        not isinstance(backend.get(key), str) or not backend[key]
+        for key in ("version", "model", "model_base")
+    ) or any(
+        not isinstance(backend.get(key), str) or len(backend[key]) != 64
+        for key in ("implementation_sha256", "environment_sha256")
+    ):
+        raise ValueError("Incomplete WebExtract-Jev backend attestation")
+    identity["backend"] = backend
+    identity["backend_url"] = base
+
+
 def firecrawl_failure(native):
     status, errors = native.get("http_status"), []
     body = native.get("response", {})
@@ -622,6 +769,14 @@ ENGINES.register("firecrawl", Engine(
     failure=lambda native: firecrawl_failure(native),
     unavailable=lambda: None if os.environ.get("FIRECRAWL_BACKEND_URL")
     else "Firecrawl backend is not configured",
+))
+ENGINES.register("webextract_jev", Engine(
+    version=lambda: "external",
+    extract=lambda value: webextract_jev_extract(value),
+    attest=lambda identity: webextract_jev_attestation(identity),
+    failure=lambda native: webextract_jev_failure(native),
+    unavailable=lambda: None if os.environ.get("WEBEXTRACT_JEV_BACKEND_URL", "").strip()
+    else "WebExtract-Jev backend is not configured",
 ))
 
 
@@ -968,9 +1123,14 @@ def create_app():
                     raise subprocess.TimeoutExpired("native-supervisor", 110)
                 if completed.returncode:
                     error = completed.stderr
-                    for key in ("EXTRACTION_MODEL_API_KEY", "EXTRACTION_API_KEY"):
-                        if os.environ.get(key):
-                            error = error.replace(os.environ[key], "[REDACTED]")
+                    for key in (
+                        "EXTRACTION_MODEL_API_KEY",
+                        "EXTRACTION_API_KEY",
+                        "WEBEXTRACT_JEV_API_KEY",
+                    ):
+                        raw = os.environ.get(key, "")
+                        for secret in dict.fromkeys(s for s in (raw, raw.strip()) if s):
+                            error = error.replace(secret, "[REDACTED]")
                     return await failed(error[-6000:])
                 payload = json.loads(completed.stdout)
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
@@ -1024,6 +1184,11 @@ if __name__ == "__main__":
         sys.exit(supervise(sys.argv[4:], timeout=float(sys.argv[2]), parent_pid=int(sys.argv[3])))
     elif sys.argv[1:2] == ["--backend-identity"]:
         signal.alarm(IDENTITY_TIMEOUT_SECONDS)
-        print(json.dumps(fetch_backend_identity(sys.argv[2])))
+        auth_env = (
+            sys.argv[4]
+            if len(sys.argv) >= 5 and sys.argv[3] == "--backend-auth-env"
+            else None
+        )
+        print(json.dumps(fetch_backend_identity(sys.argv[2], auth_env=auth_env)))
     else:
         print(json.dumps(worker(json.load(sys.stdin)), default=str))
