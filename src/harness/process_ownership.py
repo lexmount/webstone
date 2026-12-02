@@ -204,7 +204,7 @@ def _darwin_environment(pid):
             return None
         offset = end + 1
     values = [value for value in raw[offset:].split(b'\0') if value]
-    return values or None
+    return values
 
 
 def _marked_environment(environment, owner):

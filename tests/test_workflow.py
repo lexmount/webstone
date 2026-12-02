@@ -46,12 +46,12 @@ def test_resume_after_supervisor_sigkill_stops_previous_stage_before_retry(tmp_p
     worker = tmp_path / 'worker.py'
     worker.write_text('''import fcntl, time
 from pathlib import Path
-with Path('resource.lock').open('a') as resource:
+with Path('resource.lock').open('a', encoding='utf-8') as resource:
     fcntl.flock(resource, fcntl.LOCK_EX | fcntl.LOCK_NB)
     if not Path('started').exists():
         Path('started').touch()
         time.sleep(30)
-    Path('calls.json').write_text('{}')
+    Path('calls.json').write_text('{}', encoding='utf-8')
 ''', encoding='utf-8')
     launcher = tmp_path / 'launcher.py'
     launcher.write_text(f'''import sys
@@ -71,14 +71,16 @@ workflow.execute(Path({str(profile)!r}), Path({str(tmp_path / 'run')!r}))
             assert process.poll() is None
             assert time.monotonic() < deadline
             time.sleep(.02)
-        state = json.loads((tmp_path / 'run/workflow-state.json').read_text())
+        state = json.loads((tmp_path / 'run/workflow-state.json').read_text(encoding='utf-8'))
         assert state['stages']['collect']['process_owner']
         process.send_signal(signal.SIGKILL)
         process.wait(timeout=5)
         resumed = subprocess.run([sys.executable, str(launcher)], env=environment, timeout=10,
                                  capture_output=True, text=True)
         assert resumed.returncode == 0, resumed.stderr
-        resumed_state = json.loads((tmp_path / 'run/workflow-state.json').read_text())
+        resumed_state = json.loads(
+            (tmp_path / 'run/workflow-state.json').read_text(encoding='utf-8')
+        )
         assert resumed_state['status'] == 'complete'
     finally:
         if process.poll() is None:
@@ -87,7 +89,8 @@ workflow.execute(Path({str(profile)!r}), Path({str(tmp_path / 'run')!r}))
         journal = tmp_path / 'run/workflow-state.json'
         if journal.exists():
             from harness.process_ownership import terminate_process_owner
-            owner = json.loads(journal.read_text())['stages']['collect'].get('process_owner')
+            owner = json.loads(journal.read_text(encoding='utf-8'))['stages']['collect'].get(
+                'process_owner')
             if owner:
                 terminate_process_owner(owner)
 
