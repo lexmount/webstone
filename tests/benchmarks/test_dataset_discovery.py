@@ -48,9 +48,11 @@ def test_web_extract_query_card_keeps_live_execution_separate_from_author_audit(
         [{"id": "one", "url": "https://source.example/", "query": "Extract the title"}],
     ).build(tmp_path)
     body = " ".join((tmp_path / "README.md").read_text(encoding="utf-8").split())
+    assert "sends the original URL, query and JSON Schema" in body
     assert "without opening the page before or after the provider call" in body
     assert "saves an uncertified diagnostic measurement" in body
     assert "harness.web_extract.queries.qualify_live" in body
+    assert "harness.web_extract.records.qualify_live" in body
     assert "this audit is not part of normal execution" in body
 
 
