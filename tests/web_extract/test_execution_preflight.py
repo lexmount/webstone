@@ -8,9 +8,46 @@ from harness.web_extract.certification import create_plan, execution_preflight, 
 from harness.web_extract.example import create
 from harness.web_extract.pipeline import load_run, read_json
 from tests.web_extract.snapshot_inputs import bind_inputs, serve_input
-from tests.web_extract.test_execution_boundaries import accepted, collection_context
+from tests.web_extract.test_execution_boundaries import accepted, collection_context, make_live
 
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
+
+
+def test_live_run_is_a_resumable_measurement_without_source_fetches(tmp_path):
+    home = create(tmp_path / "example")
+    make_live(home)
+    plan, target = tmp_path / "plan.json", tmp_path / "run"
+    with patch("harness.web_extract.certification.validate_dataset"):
+        create_plan(home, ["firecrawl-json"], plan)
+
+    def score(home, run_dir):
+        value = {"scores": {"firecrawl-json": {}}}
+        from harness.web_extract.pipeline import save_json
+        save_json(run_dir / "scores.json", value)
+        return value
+
+    with (
+        collection_context(),
+        patch("harness.web_extract.certification.validate_dataset"),
+        patch("harness.web_extract.pipeline.provider_call", side_effect=accepted) as calls,
+        patch("harness.web_extract.certification.score_run", side_effect=score),
+        patch("harness.web_extract.queries.qualify_live") as query_audit,
+        patch("harness.web_extract.records.qualify_live") as record_audit,
+        patch("harness.http_client.request") as source_request,
+        patch.dict("os.environ", {"FIRECRAWL_API_KEY": "synthetic"}),
+    ):
+        run(home, plan, "firecrawl-json", target)
+        assert calls.call_count == 3
+        run(home, plan, "firecrawl-json", target)
+        assert calls.call_count == 3
+    query_audit.assert_not_called()
+    record_audit.assert_not_called()
+    source_request.assert_not_called()
+    assert not (target / "certificate.json").exists()
+    measurement = read_json(target / "measurement.json")
+    assert measurement["schema"] == "web-extract-live-measurement/1"
+    assert measurement["certified"] is False
+    assert measurement["reference_validation"] == "frozen_dataset_only"
 
 
 @pytest.mark.parametrize("limit", [1, 2])
