@@ -298,6 +298,70 @@ def test_schema_declared_sensitive_field_in_applicable_conditional_survives_call
     assert retained["normalized_fields"] == fields
 
 
+def test_dynamic_reference_uses_outer_dynamic_anchor_scope():
+    from harness.web_extract import pipeline
+    from harness.web_extract.query_contract import Validator
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": "https://example.test/root",
+        "$dynamicAnchor": "node",
+        "type": "object",
+        "properties": {
+            "test_api_key": {"type": "string"},
+            "child": {"$ref": "#/$defs/inner"},
+        },
+        "unevaluatedProperties": False,
+        "$defs": {
+            "inner": {
+                "$id": "inner",
+                "$dynamicAnchor": "node",
+                "type": "object",
+                "properties": {
+                    "next": {"$dynamicRef": "#node"},
+                    "password": {"type": "string"},
+                },
+                "unevaluatedProperties": False,
+            }
+        },
+    }
+    valid = {"child": {"next": {"test_api_key": "special-key"}}}
+    static_only = {"child": {"next": {"password": "must-not-leak"}}}
+
+    assert Validator(schema).is_valid(valid)
+    assert not Validator(schema).is_valid(static_only)
+    assert pipeline._redact_declared_output(valid, schema) == valid
+    assert pipeline._redact_declared_output(static_only, schema) == {
+        "child": {"next": {"password": "[REDACTED]"}}
+    }
+
+
+def test_recursion_guard_distinguishes_dynamic_resolver_scopes():
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$id": "https://example.test/root",
+        "$dynamicAnchor": "node",
+        "$defs": {
+            "inner": {
+                "$id": "inner",
+                "$dynamicAnchor": "node",
+                "$dynamicRef": "#node",
+                "unevaluatedProperties": {
+                    "properties": {"password": {"type": "string"}}
+                },
+            }
+        },
+        "allOf": [{"$ref": "#/$defs/inner"}],
+        "properties": {"details": {}},
+    }
+    value = {"details": {"password": "must-not-leak"}}
+
+    assert pipeline._redact_declared_output(value, schema) == {
+        "details": {"password": "[REDACTED]"}
+    }
+
+
 def test_sensitive_field_from_inactive_conditional_branch_stays_redacted():
     from harness.web_extract import pipeline
 
@@ -431,6 +495,45 @@ def test_parent_unevaluated_declaration_does_not_override_child_evaluation(schem
         if isinstance(value, dict)
         else [{"test_api_key": "[REDACTED]"}]
     )
+    assert pipeline._redact_declared_output(value, schema) == expected
+
+
+@pytest.mark.parametrize(
+    ("base", "exception", "value", "expected"),
+    [
+        (
+            {"properties": {"details": {}}},
+            {
+                "unevaluatedProperties": {
+                    "properties": {"password": {"type": "string"}}
+                }
+            },
+            {"details": {"password": "must-not-leak"}},
+            {"details": {"password": "[REDACTED]"}},
+        ),
+        (
+            {"items": {}},
+            {
+                "unevaluatedItems": {
+                    "properties": {"password": {"type": "string"}}
+                }
+            },
+            [{"password": "must-not-leak"}],
+            [{"password": "[REDACTED]"}],
+        ),
+    ],
+)
+def test_repeated_reference_uses_path_local_recursion_guard(base, exception, value, expected):
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$defs": {"base": base},
+        "allOf": [
+            {"$ref": "#/$defs/base"},
+            {"$ref": "#/$defs/base", **exception},
+        ],
+    }
+
     assert pipeline._redact_declared_output(value, schema) == expected
 
 

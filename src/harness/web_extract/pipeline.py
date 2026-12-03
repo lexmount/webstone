@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
-from urllib.parse import quote, quote_plus, unquote, urlsplit
+from urllib.parse import quote, quote_plus, urlsplit
 
 from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
@@ -443,74 +443,72 @@ def _redact_credential_values(value):
     return redact(value)
 
 
-def _local_schema_reference(reference, resource):
-    if not isinstance(reference, str) or not reference.startswith("#"):
-        return None
-    fragment = unquote(reference[1:])
-    if not fragment:
-        return resource
-    if fragment.startswith("/"):
-        target = resource
-        try:
-            for part in fragment[1:].split("/"):
-                part = part.replace("~1", "/").replace("~0", "~")
-                target = target[int(part)] if isinstance(target, list) else target[part]
-        except (KeyError, IndexError, TypeError, ValueError):
-            return None
-        return target
-    from harness.web_extract.query_contract import schema_scopes
+def _schema_resolver(schema, resolver):
+    """Enter a direct child resource without changing reference history."""
+    if not isinstance(schema, dict) or "$id" not in schema:
+        return resolver
+    from referencing.jsonschema import DRAFT202012
 
-    return next(
-        (
-            candidate
-            for candidate, owner in schema_scopes(resource)
-            if owner is resource
-            and isinstance(candidate, dict)
-            and fragment in {candidate.get("$anchor"), candidate.get("$dynamicAnchor")}
-        ),
-        None,
-    )
+    return resolver.in_subresource(DRAFT202012.create_resource(schema))
 
 
-def _schema_matches(schema, resource, instance):
+def _schema_matches(schema, resolver, instance):
     from harness.web_extract.query_contract import Validator
 
-    return Validator(resource).evolve(schema=schema).is_valid(instance)
+    return Validator(
+        schema, _resolver=_schema_resolver(schema, resolver)
+    ).is_valid(instance)
 
 
-def _declared_child_contexts(schema, resource, instance, child, seen=None):
+def _resolver_identity(resolver):
+    """Describe the effective dynamic scope without unbounded cycle history."""
+    scope = [uri for uri, _registry in resolver.dynamic_scope()]
+    unique = tuple(reversed(tuple(dict.fromkeys(reversed(scope)))))
+    return resolver._base_uri, unique
+
+
+def _declared_child_contexts(schema, resolver, instance, child, seen=None):
     """Return the active schemas that evaluate one object field or array item."""
     if not isinstance(schema, dict):
         return [], False
-    if resource is None or "$id" in schema:
-        resource = schema
     seen = set() if seen is None else seen
-    identity = (id(schema), id(resource), child)
+    identity = (id(schema), _resolver_identity(resolver), child)
     if identity in seen:
         return [], False
     seen.add(identity)
     contexts = []
     evaluated = False
 
-    def include(candidate):
+    def include(candidate, candidate_resolver=None):
         nonlocal evaluated
         nested, applied = _declared_child_contexts(
-            candidate, resource, instance, child, seen
+            candidate,
+            candidate_resolver or _schema_resolver(candidate, resolver),
+            instance,
+            child,
+            seen.copy(),
         )
         contexts.extend(nested)
         evaluated = evaluated or applied
 
     for reference_keyword in ("$ref", "$dynamicRef"):
-        target = _local_schema_reference(schema.get(reference_keyword), resource)
-        if isinstance(target, dict):
-            include(target)
+        reference = schema.get(reference_keyword)
+        if isinstance(reference, str):
+            from referencing import exceptions as referencing_exceptions
+
+            try:
+                resolved = resolver.lookup(reference)
+            except referencing_exceptions.Unresolvable:
+                continue
+            if isinstance(resolved.contents, dict):
+                include(resolved.contents, resolved.resolver)
     for candidate in schema.get("allOf", []):
         include(candidate)
     for keyword in ("anyOf", "oneOf"):
         matches = [
             candidate
             for candidate in schema.get(keyword, [])
-            if _schema_matches(candidate, resource, instance)
+            if _schema_matches(candidate, resolver, instance)
         ]
         if keyword == "anyOf" or len(matches) == 1:
             for candidate in matches:
@@ -521,7 +519,7 @@ def _declared_child_contexts(schema, resource, instance, child, seen=None):
                 include(candidate)
     if "if" in schema:
         condition = schema["if"]
-        matches = _schema_matches(condition, resource, instance)
+        matches = _schema_matches(condition, resolver, instance)
         if matches:
             include(condition)
         branch = "then" if matches else "else"
@@ -532,46 +530,48 @@ def _declared_child_contexts(schema, resource, instance, child, seen=None):
         directly_evaluated = False
         properties = schema.get("properties", {})
         if child in properties:
-            contexts.append((properties[child], resource))
+            contexts.append(
+                (properties[child], _schema_resolver(properties[child], resolver))
+            )
             directly_evaluated = True
         for pattern, candidate in schema.get("patternProperties", {}).items():
             if re.search(pattern, child):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
                 directly_evaluated = True
         if not directly_evaluated and "additionalProperties" in schema:
             candidate = schema["additionalProperties"]
             if isinstance(candidate, dict):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
             directly_evaluated = True
         evaluated = evaluated or directly_evaluated
         if not evaluated and "unevaluatedProperties" in schema:
             candidate = schema["unevaluatedProperties"]
             if isinstance(candidate, dict):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
             evaluated = True
     elif isinstance(instance, list) and isinstance(child, int):
         directly_evaluated = False
         prefix = schema.get("prefixItems", [])
         if child < len(prefix):
-            contexts.append((prefix[child], resource))
+            contexts.append((prefix[child], _schema_resolver(prefix[child], resolver)))
             directly_evaluated = True
         elif "items" in schema:
             candidate = schema["items"]
             if isinstance(candidate, dict):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
             directly_evaluated = True
         candidate = schema.get("contains")
         if isinstance(candidate, (dict, bool)) and _schema_matches(
-            candidate, resource, instance[child]
+            candidate, resolver, instance[child]
         ):
             if isinstance(candidate, dict):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
             directly_evaluated = True
         evaluated = evaluated or directly_evaluated
         if not evaluated and "unevaluatedItems" in schema:
             candidate = schema["unevaluatedItems"]
             if isinstance(candidate, dict):
-                contexts.append((candidate, resource))
+                contexts.append((candidate, _schema_resolver(candidate, resolver)))
             evaluated = True
     return contexts, evaluated
 
@@ -582,9 +582,9 @@ def _redact_declared_contexts(value, contexts):
         for key, item in value.items():
             declared = [
                 context
-                for schema, resource in contexts
+                for schema, resolver in contexts
                 for context in _declared_child_contexts(
-                    schema, resource, value, key
+                    schema, resolver, value, key
                 )[0]
             ]
             if declared:
@@ -599,9 +599,9 @@ def _redact_declared_contexts(value, contexts):
         for index, item in enumerate(value):
             schemas = [
                 context
-                for schema, resource in contexts
+                for schema, resolver in contexts
                 for context in _declared_child_contexts(
-                    schema, resource, value, index
+                    schema, resolver, value, index
                 )[0]
             ]
             result.append(_redact_declared_contexts(item, schemas) if schemas else redact(item))
@@ -611,7 +611,9 @@ def _redact_declared_contexts(value, contexts):
 
 def _redact_declared_output(value, schema):
     """Preserve explicitly declared result keys while still removing real credentials."""
-    return _redact_declared_contexts(value, [(schema, schema)])
+    from harness.web_extract.query_contract import Validator
+
+    return _redact_declared_contexts(value, [(schema, Validator(schema)._resolver)])
 
 
 def _redact_response_path(value, path, schema):
