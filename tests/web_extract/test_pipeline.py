@@ -326,6 +326,70 @@ def test_sensitive_field_from_inactive_conditional_branch_stays_redacted():
     ) == {"kind": "private", "test_api_key": "[REDACTED]"}
 
 
+@pytest.mark.parametrize("container", ["dependent", "contains"])
+def test_schema_declared_sensitive_field_in_dependent_or_contained_value_survives_call_redaction(
+    monkeypatch, container
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic-provider-key")
+    declared = {
+        "type": "object",
+        "properties": {"test_api_key": {"type": "string"}},
+        "required": ["test_api_key"],
+        "additionalProperties": False,
+    }
+    if container == "dependent":
+        fields = {"details": {"kind": "public", "test_api_key": "special-key"}}
+        child = {
+            "properties": {"kind": {"const": "public"}},
+            "required": ["kind"],
+            "dependentSchemas": {
+                "kind": {
+                    "properties": {"test_api_key": {"type": "string"}},
+                    "required": ["test_api_key"],
+                }
+            },
+        }
+    else:
+        fields = {"details": [{"test_api_key": "special-key"}]}
+        child = {
+            "type": "array",
+            "contains": declared,
+            "minContains": 1,
+            "maxContains": 1,
+            "minItems": 1,
+            "maxItems": 1,
+        }
+    schema = {
+        "type": "object",
+        "properties": {"details": child},
+        "required": ["details"],
+        "additionalProperties": False,
+    }
+    raw = json.dumps({"statusCode": 200, "content": fields}, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        "browserbase-json",
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record(
+        {**row, "method": "browserbase-json", "normalized_fields": fields}
+    )
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',

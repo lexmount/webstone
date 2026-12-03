@@ -472,6 +472,12 @@ def _local_schema_reference(reference, resource):
     )
 
 
+def _schema_matches(schema, resource, instance):
+    from harness.web_extract.query_contract import Validator
+
+    return Validator(resource).evolve(schema=schema).is_valid(instance)
+
+
 def _schema_contexts(schema, resource=None, seen=None, instance=None):
     """Expand the local references and composition branches that can declare output fields."""
     if not isinstance(schema, dict):
@@ -491,11 +497,13 @@ def _schema_contexts(schema, resource=None, seen=None, instance=None):
     for keyword in ("allOf", "anyOf", "oneOf"):
         for child in schema.get(keyword, []):
             yield from _schema_contexts(child, resource, seen, instance)
+    if isinstance(instance, dict):
+        for key, child in schema.get("dependentSchemas", {}).items():
+            if key in instance:
+                yield from _schema_contexts(child, resource, seen, instance)
     if "if" in schema:
-        from harness.web_extract.query_contract import Validator
-
         condition = schema["if"]
-        matches = Validator(resource).evolve(schema=condition).is_valid(instance)
+        matches = _schema_matches(condition, resource, instance)
         branch = "then" if matches else "else"
         if branch in schema:
             yield from _schema_contexts(schema[branch], resource, seen, instance)
@@ -532,6 +540,11 @@ def _redact_declared_contexts(value, contexts):
                     schemas.append((prefix[index], resource))
                 elif isinstance(schema.get("items"), dict):
                     schemas.append((schema["items"], resource))
+                contains = schema.get("contains")
+                if isinstance(contains, (dict, bool)) and _schema_matches(
+                    contains, resource, item
+                ):
+                    schemas.append((contains, resource))
             result.append(_redact_declared_contexts(item, schemas) if schemas else redact(item))
         return result
     return _redact_credential_values(value)
