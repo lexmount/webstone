@@ -710,6 +710,18 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
         "--output", str(tmp_path / "replacement-cli-output.json"),
     ])
 
+    for index, observed_at in enumerate(("unknown", "2026-12-04T00:00:00")):
+        receipt["cases"][0]["proposed_replacement"]["observed_at"] = observed_at
+        pipeline.save_json(receipt_path, receipt)
+        with pytest.raises(ValueError, match="Invalid replacement source receipt"):
+            queries.source_inventory(
+                "synthetic", "pages", tmp_path / f"replacement-time-{index}.json",
+                catalog=source, replacement_inventory=receipt_path,
+            )
+    receipt["cases"][0]["proposed_replacement"]["observed_at"] = (
+        "2026-12-04T00:00:00+00:00"
+    )
+
     receipt["cases"][0]["proposed_replacement"]["replacement_url"] += "/wrong"
     pipeline.save_json(receipt_path, receipt)
     with pytest.raises(ValueError, match="source task URL"):

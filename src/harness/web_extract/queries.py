@@ -1273,6 +1273,13 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
             replacement = row.get("proposed_replacement")
             if replacement is None:
                 continue
+            observed_at = replacement.get("observed_at")
+            try:
+                observed = datetime.fromisoformat(
+                    observed_at.replace("Z", "+00:00")
+                )
+            except (AttributeError, ValueError):
+                observed = None
             source_id = row.get("source_task_id")
             if (
                 source_id in replacements
@@ -1285,8 +1292,8 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                 or not replacement["replacement_id"].strip()
                 or not isinstance(replacement.get("replacement_url"), str)
                 or not replacement["replacement_url"].startswith(("http://", "https://"))
-                or not isinstance(replacement.get("observed_at"), str)
-                or not replacement["observed_at"].strip()
+                or observed is None
+                or observed.tzinfo is None
                 or not any(
                     isinstance(replacement.get(key), str)
                     and re.fullmatch(r"[0-9a-f]{64}", replacement[key])
