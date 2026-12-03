@@ -24,8 +24,8 @@ def build_parser(prog=None):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--home", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
-    # The certified collection owner parses its own arguments, including --help.
-    sub.add_parser("run", help="Run a certified cohort", add_help=False)
+    # The frozen collection owner parses its own arguments, including --help.
+    sub.add_parser("run", help="Run a frozen cohort", add_help=False)
     p = sub.add_parser("model-compare", help="Collect a frozen model-only streaming diagnostic")
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)

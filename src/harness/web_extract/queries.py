@@ -815,7 +815,7 @@ def _observe_live(cases, *, timeout):
             "--timeout-ms",
             str(int(timeout * 1000)),
             "--attempts",
-            "1",
+            "2",
             "--workers",
             str(min(4, len(cases))),
         ]
@@ -965,6 +965,7 @@ def qualify_live(home, case_ids, *, timeout=30):
             source_check=support,
             captured_source_check=captured_support,
             source_responses=source_responses,
+            source_groups={cid: selected[cid]["task"]["page_id"] for cid in case_ids},
         )
     except records.LiveSourceAccessError as error:
         reference = selected.get(error.case_id)
