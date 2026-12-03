@@ -112,8 +112,9 @@ Use `--unit page` for one combined request per page. Preparation uses the
 catalog alone. Preflight and collection send the catalog's original URL, query
 and schema without fetching the page themselves. They score responses against
 the frozen dataset references and save live runs as diagnostic measurements,
-not source-qualified certificates. Run the explicit live qualification command
-when authoring or revising references; it is not an execution prerequisite.
+not source-qualified certificates. When authoring or revising references, call
+`harness.web_extract.queries.qualify_live` from Python; it is not an execution
+prerequisite.
 For a smaller run, pass `--page-id ID` for each selected page. The prepared
 dataset records that selection and the hash of the full input catalog.
 
@@ -1126,9 +1127,10 @@ Webstone itself does not open the page before or after each method call. A live
 run produces a hash-bound diagnostic measurement and can be scored, resumed and
 reported, but is not a source-qualified certificate.
 
-Reference authors can run the explicit live qualification workflow separately.
-That audit checks whether current pages still support their frozen answers and
-records access failures without making provider calls.
+Reference authors can call `harness.web_extract.queries.qualify_live` for query
+datasets or `harness.web_extract.records.qualify_live` for record datasets from
+Python. This separate, on-demand audit checks whether current pages still support
+their frozen answers and records access failures without making provider calls.
 
 Saved HTML used by an authoring audit is private source evidence.
 An optional `live_reference_policy.maximum_observation_age_seconds` (at most
