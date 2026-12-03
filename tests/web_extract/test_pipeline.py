@@ -131,7 +131,7 @@ def test_browserbase_rejects_2020_only_keywords_before_network(monkeypatch):
     monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
     with (
         patch("harness.web_extract.pipeline.request") as send,
-        pytest.raises(ValueError, match="unsupported newer keywords: prefixItems"),
+        pytest.raises(ValueError, match="cannot preserve schema keywords: prefixItems"),
     ):
         pipeline.provider_call(
             "browserbase-json", "input", "https://source", "https://snapshot",
@@ -178,7 +178,7 @@ def test_browserbase_rejects_ref_sibling_constraints_before_network(monkeypatch)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
     with (
         patch("harness.web_extract.pipeline.request") as send,
-        pytest.raises(ValueError, match="ref with sibling constraints"),
+        pytest.raises(ValueError, match=r"schema keywords: \$ref"),
     ):
         pipeline.provider_call(
             "browserbase-json", "input", "https://source", "https://snapshot",
