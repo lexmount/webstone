@@ -798,10 +798,11 @@ def _browserbase_request(
     }
     if isinstance(dialect, str) and dialect.rstrip("#") in current_dialects:
         unsupported = {
-            "$anchor", "$defs", "$dynamicAnchor", "$dynamicRef", "$recursiveAnchor",
-            "$recursiveRef", "$vocabulary", "contentSchema", "dependentRequired",
-            "dependentSchemas", "maxContains", "minContains", "prefixItems",
-            "unevaluatedItems", "unevaluatedProperties",
+            "$anchor", "$defs", "$dynamicAnchor", "$dynamicRef", "$id",
+            "$recursiveAnchor", "$recursiveRef", "$vocabulary", "additionalItems",
+            "contentSchema", "dependencies", "dependentRequired", "dependentSchemas",
+            "maxContains", "minContains", "prefixItems", "unevaluatedItems",
+            "unevaluatedProperties",
         }
 
         schema_maps = {"definitions", "patternProperties", "properties"}
@@ -811,8 +812,8 @@ def _browserbase_request(
             "items", "not", "propertyNames", "then",
         }
         reference_annotations = {
-            "$comment", "$id", "$ref", "$schema", "default", "deprecated",
-            "description", "examples", "readOnly", "title", "writeOnly",
+            "$comment", "$ref", "$schema", "default", "deprecated", "description",
+            "examples", "readOnly", "title", "writeOnly",
         }
 
         def newer_keywords(value):

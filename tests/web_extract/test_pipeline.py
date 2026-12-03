@@ -187,6 +187,44 @@ def test_browserbase_rejects_ref_sibling_constraints_before_network(monkeypatch)
     send.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "schema, error",
+    [
+        (
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "dependencies": {"a": ["b"]},
+            },
+            "dependencies",
+        ),
+        (
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$id": "child/",
+                "$ref": "target.json",
+            },
+            r"\$id",
+        ),
+    ],
+)
+def test_browserbase_rejects_dialect_semantic_changes_before_network(
+    monkeypatch, schema, error,
+):
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match=error),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
 def test_schema_dialect_adaptation_is_browserbase_only(monkeypatch):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline
