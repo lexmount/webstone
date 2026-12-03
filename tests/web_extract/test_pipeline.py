@@ -326,6 +326,114 @@ def test_sensitive_field_from_inactive_conditional_branch_stays_redacted():
     ) == {"kind": "private", "test_api_key": "[REDACTED]"}
 
 
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_sensitive_field_from_inactive_composition_branch_stays_redacted(keyword):
+    from harness.web_extract import pipeline
+
+    schema = {
+        keyword: [
+            {
+                "properties": {
+                    "kind": {"const": "public"},
+                    "password": {"type": "string"},
+                }
+            },
+            {"properties": {"kind": {"const": "private"}}},
+        ]
+    }
+
+    assert pipeline._redact_declared_output(
+        {"kind": "private", "password": "must-not-leak"}, schema
+    ) == {"kind": "private", "password": "[REDACTED]"}
+
+
+def test_matching_if_schema_can_declare_sensitive_result_field():
+    from harness.web_extract import pipeline
+
+    schema = {
+        "if": {
+            "properties": {"test_api_key": {"type": "string"}},
+            "required": ["test_api_key"],
+        },
+        "then": {},
+        "unevaluatedProperties": False,
+    }
+    fields = {"test_api_key": "special-key"}
+
+    assert pipeline._redact_declared_output(fields, schema) == fields
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        (
+            {
+                "allOf": [
+                    {"properties": {"details": {}}},
+                    {
+                        "unevaluatedProperties": {
+                            "properties": {"test_api_key": {"type": "string"}}
+                        }
+                    },
+                ]
+            },
+            {"details": {"test_api_key": "special-key"}},
+        ),
+        (
+            {
+                "allOf": [
+                    {"items": {}},
+                    {
+                        "unevaluatedItems": {
+                            "properties": {"test_api_key": {"type": "string"}}
+                        }
+                    },
+                ]
+            },
+            [{"test_api_key": "special-key"}],
+        ),
+    ],
+)
+def test_unevaluated_declarations_keep_their_composition_scope(schema, value):
+    from harness.web_extract import pipeline
+
+    assert pipeline._redact_declared_output(value, schema) == value
+
+
+@pytest.mark.parametrize(
+    ("schema", "value"),
+    [
+        (
+            {
+                "allOf": [{"properties": {"details": {}}}],
+                "unevaluatedProperties": {
+                    "properties": {"test_api_key": {"type": "string"}}
+                },
+            },
+            {"details": {"test_api_key": "must-not-leak"}},
+        ),
+        (
+            {
+                "allOf": [{"items": {}}],
+                "unevaluatedItems": {
+                    "properties": {"test_api_key": {"type": "string"}}
+                },
+            },
+            [{"test_api_key": "must-not-leak"}],
+        ),
+    ],
+)
+def test_parent_unevaluated_declaration_does_not_override_child_evaluation(schema, value):
+    from harness.web_extract import pipeline
+
+    expected = (
+        {"details": {"test_api_key": "[REDACTED]"}}
+        if isinstance(value, dict)
+        else [{"test_api_key": "[REDACTED]"}]
+    )
+    assert pipeline._redact_declared_output(value, schema) == expected
+
+
 @pytest.mark.parametrize("container", ["dependent", "contains"])
 def test_schema_declared_sensitive_field_in_dependent_or_contained_value_survives_call_redaction(
     monkeypatch, container

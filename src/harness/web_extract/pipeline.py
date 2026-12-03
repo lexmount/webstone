@@ -478,91 +478,132 @@ def _schema_matches(schema, resource, instance):
     return Validator(resource).evolve(schema=schema).is_valid(instance)
 
 
-def _schema_contexts(schema, resource=None, seen=None, instance=None):
-    """Expand the local references and composition branches that can declare output fields."""
+def _declared_child_contexts(schema, resource, instance, child, seen=None):
+    """Return the active schemas that evaluate one object field or array item."""
     if not isinstance(schema, dict):
-        return
+        return [], False
     if resource is None or "$id" in schema:
         resource = schema
     seen = set() if seen is None else seen
-    identity = (id(schema), id(resource))
+    identity = (id(schema), id(resource), child)
     if identity in seen:
-        return
+        return [], False
     seen.add(identity)
-    yield schema, resource
+    contexts = []
+    evaluated = False
+
+    def include(candidate):
+        nonlocal evaluated
+        nested, applied = _declared_child_contexts(
+            candidate, resource, instance, child, seen
+        )
+        contexts.extend(nested)
+        evaluated = evaluated or applied
+
     for reference_keyword in ("$ref", "$dynamicRef"):
         target = _local_schema_reference(schema.get(reference_keyword), resource)
         if isinstance(target, dict):
-            yield from _schema_contexts(target, resource, seen, instance)
-    for keyword in ("allOf", "anyOf", "oneOf"):
-        for child in schema.get(keyword, []):
-            yield from _schema_contexts(child, resource, seen, instance)
+            include(target)
+    for candidate in schema.get("allOf", []):
+        include(candidate)
+    for keyword in ("anyOf", "oneOf"):
+        matches = [
+            candidate
+            for candidate in schema.get(keyword, [])
+            if _schema_matches(candidate, resource, instance)
+        ]
+        if keyword == "anyOf" or len(matches) == 1:
+            for candidate in matches:
+                include(candidate)
     if isinstance(instance, dict):
-        for key, child in schema.get("dependentSchemas", {}).items():
+        for key, candidate in schema.get("dependentSchemas", {}).items():
             if key in instance:
-                yield from _schema_contexts(child, resource, seen, instance)
+                include(candidate)
     if "if" in schema:
         condition = schema["if"]
         matches = _schema_matches(condition, resource, instance)
+        if matches:
+            include(condition)
         branch = "then" if matches else "else"
         if branch in schema:
-            yield from _schema_contexts(schema[branch], resource, seen, instance)
+            include(schema[branch])
+
+    if isinstance(instance, dict) and isinstance(child, str):
+        directly_evaluated = False
+        properties = schema.get("properties", {})
+        if child in properties:
+            contexts.append((properties[child], resource))
+            directly_evaluated = True
+        for pattern, candidate in schema.get("patternProperties", {}).items():
+            if re.search(pattern, child):
+                contexts.append((candidate, resource))
+                directly_evaluated = True
+        if not directly_evaluated and "additionalProperties" in schema:
+            candidate = schema["additionalProperties"]
+            if isinstance(candidate, dict):
+                contexts.append((candidate, resource))
+            directly_evaluated = True
+        evaluated = evaluated or directly_evaluated
+        if not evaluated and "unevaluatedProperties" in schema:
+            candidate = schema["unevaluatedProperties"]
+            if isinstance(candidate, dict):
+                contexts.append((candidate, resource))
+            evaluated = True
+    elif isinstance(instance, list) and isinstance(child, int):
+        directly_evaluated = False
+        prefix = schema.get("prefixItems", [])
+        if child < len(prefix):
+            contexts.append((prefix[child], resource))
+            directly_evaluated = True
+        elif "items" in schema:
+            candidate = schema["items"]
+            if isinstance(candidate, dict):
+                contexts.append((candidate, resource))
+            directly_evaluated = True
+        candidate = schema.get("contains")
+        if isinstance(candidate, (dict, bool)) and _schema_matches(
+            candidate, resource, instance[child]
+        ):
+            if isinstance(candidate, dict):
+                contexts.append((candidate, resource))
+            directly_evaluated = True
+        evaluated = evaluated or directly_evaluated
+        if not evaluated and "unevaluatedItems" in schema:
+            candidate = schema["unevaluatedItems"]
+            if isinstance(candidate, dict):
+                contexts.append((candidate, resource))
+            evaluated = True
+    return contexts, evaluated
 
 
 def _redact_declared_contexts(value, contexts):
-    expanded = [
-        context
-        for schema, resource in contexts
-        for context in _schema_contexts(schema, resource, instance=value)
-    ]
     if isinstance(value, dict):
-        properties = {}
-        for schema, resource in expanded:
-            for key, child in schema.get("properties", {}).items():
-                properties.setdefault(key, []).append((child, resource))
-            patterns = schema.get("patternProperties", {})
-            for key in value:
-                matched = key in schema.get("properties", {})
-                for pattern, child in patterns.items():
-                    if re.search(pattern, key):
-                        properties.setdefault(key, []).append((child, resource))
-                        matched = True
-                additional = schema.get("additionalProperties")
-                if not matched and isinstance(additional, dict):
-                    properties.setdefault(key, []).append((additional, resource))
-        for key in value:
-            if key not in properties:
-                for schema, resource in expanded:
-                    unevaluated = schema.get("unevaluatedProperties")
-                    if isinstance(unevaluated, dict):
-                        properties.setdefault(key, []).append((unevaluated, resource))
-        return {
-            key: (
-                _redact_declared_contexts(item, properties[key])
-                if key in properties
-                else "[REDACTED]"
-                if _sensitive_key(key)
-                else redact(item)
-            )
-            for key, item in value.items()
-        }
+        result = {}
+        for key, item in value.items():
+            declared = [
+                context
+                for schema, resource in contexts
+                for context in _declared_child_contexts(
+                    schema, resource, value, key
+                )[0]
+            ]
+            if declared:
+                result[key] = _redact_declared_contexts(item, declared)
+            elif _sensitive_key(key):
+                result[key] = "[REDACTED]"
+            else:
+                result[key] = redact(item)
+        return result
     if isinstance(value, list):
         result = []
         for index, item in enumerate(value):
-            schemas = []
-            for schema, resource in expanded:
-                prefix = schema.get("prefixItems", [])
-                if index < len(prefix):
-                    schemas.append((prefix[index], resource))
-                elif isinstance(schema.get("items"), dict):
-                    schemas.append((schema["items"], resource))
-                contains = schema.get("contains")
-                if isinstance(contains, (dict, bool)) and _schema_matches(
-                    contains, resource, item
-                ):
-                    schemas.append((contains, resource))
-                if not schemas and isinstance(schema.get("unevaluatedItems"), dict):
-                    schemas.append((schema["unevaluatedItems"], resource))
+            schemas = [
+                context
+                for schema, resource in contexts
+                for context in _declared_child_contexts(
+                    schema, resource, value, index
+                )[0]
+            ]
             result.append(_redact_declared_contexts(item, schemas) if schemas else redact(item))
         return result
     return _redact_credential_values(value)
