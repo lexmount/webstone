@@ -797,50 +797,50 @@ def _browserbase_request(
         "http://json-schema.org/draft/2020-12/schema",
     }
     if isinstance(dialect, str) and dialect.rstrip("#") in current_dialects:
-        unsupported = {
-            "$anchor", "$defs", "$dynamicAnchor", "$dynamicRef", "$id",
-            "$recursiveAnchor", "$recursiveRef", "$vocabulary", "additionalItems",
-            "contentSchema", "dependencies", "dependentRequired", "dependentSchemas",
-            "maxContains", "minContains", "prefixItems", "unevaluatedItems",
-            "unevaluatedProperties",
+        compatible = {
+            "$comment", "$schema", "additionalProperties", "allOf", "anyOf", "const",
+            "contains", "default", "deprecated", "description", "else", "enum",
+            "examples", "exclusiveMaximum", "exclusiveMinimum", "if", "items",
+            "maxItems", "maxLength", "maxProperties", "maximum", "minItems",
+            "minLength", "minProperties", "minimum", "multipleOf", "not", "oneOf",
+            "pattern", "patternProperties", "properties", "propertyNames", "readOnly",
+            "required", "then", "title", "type", "uniqueItems", "writeOnly",
         }
-
-        schema_maps = {"definitions", "patternProperties", "properties"}
+        schema_maps = {"patternProperties", "properties"}
         schema_lists = {"allOf", "anyOf", "oneOf"}
         schema_values = {
-            "additionalItems", "additionalProperties", "contains", "else", "if",
-            "items", "not", "propertyNames", "then",
-        }
-        reference_annotations = {
-            "$comment", "$ref", "$schema", "default", "deprecated", "description",
-            "examples", "readOnly", "title", "writeOnly",
+            "additionalProperties", "contains", "else", "if", "items", "not",
+            "propertyNames", "then",
         }
 
-        def newer_keywords(value):
-            if not isinstance(value, dict):
+        def incompatible_keywords(value):
+            if isinstance(value, bool):
                 return
-            yield from unsupported & value.keys()
-            if "$ref" in value:
-                siblings = set(value) - reference_annotations
-                if siblings:
-                    yield "$ref with sibling constraints"
+            if not isinstance(value, dict):
+                yield "non-object subschema"
+                return
+            yield from set(value) - compatible
             for keyword in schema_maps & value.keys():
                 children = value[keyword]
                 if isinstance(children, dict):
                     for child in children.values():
-                        yield from newer_keywords(child)
+                        yield from incompatible_keywords(child)
+                else:
+                    yield keyword
             for keyword in schema_lists & value.keys():
                 children = value[keyword]
                 if isinstance(children, list):
                     for child in children:
-                        yield from newer_keywords(child)
+                        yield from incompatible_keywords(child)
+                else:
+                    yield keyword
             for keyword in schema_values & value.keys():
-                yield from newer_keywords(value[keyword])
+                yield from incompatible_keywords(value[keyword])
 
-        found = sorted(set(newer_keywords(browserbase_schema)))
+        found = sorted(set(incompatible_keywords(browserbase_schema)))
         if found:
             raise ValueError(
-                "Browserbase accepts Draft-07 schemas; unsupported newer keywords: "
+                "Browserbase Draft-07 conversion cannot preserve schema keywords: "
                 + ", ".join(found)
             )
         del browserbase_schema["$schema"]
