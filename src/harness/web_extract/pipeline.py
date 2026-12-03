@@ -725,12 +725,66 @@ def _browserbase_request(
 ):
     if not fixture_url:
         return {"state": "input_blocked", "error": "A frozen HTTPS snapshot URL is required"}
+    browserbase_schema = copy.deepcopy(schema or SCHEMA)
+    dialect = browserbase_schema.get("$schema")
+    current_dialects = {
+        "https://json-schema.org/draft/2020-12/schema",
+        "http://json-schema.org/draft/2020-12/schema",
+    }
+    if isinstance(dialect, str) and dialect.rstrip("#") in current_dialects:
+        compatible = {
+            "$comment", "$schema", "additionalProperties", "allOf", "anyOf", "const",
+            "contains", "default", "deprecated", "description", "else", "enum",
+            "examples", "exclusiveMaximum", "exclusiveMinimum", "if", "items",
+            "maxItems", "maxLength", "maxProperties", "maximum", "minItems",
+            "minLength", "minProperties", "minimum", "multipleOf", "not", "oneOf",
+            "pattern", "patternProperties", "properties", "propertyNames", "readOnly",
+            "required", "then", "title", "type", "uniqueItems", "writeOnly",
+        }
+        schema_maps = {"patternProperties", "properties"}
+        schema_lists = {"allOf", "anyOf", "oneOf"}
+        schema_values = {
+            "additionalProperties", "contains", "else", "if", "items", "not",
+            "propertyNames", "then",
+        }
+
+        def incompatible_keywords(value):
+            if isinstance(value, bool):
+                return
+            if not isinstance(value, dict):
+                yield "non-object subschema"
+                return
+            yield from set(value) - compatible
+            for keyword in schema_maps & value.keys():
+                children = value[keyword]
+                if isinstance(children, dict):
+                    for child in children.values():
+                        yield from incompatible_keywords(child)
+                else:
+                    yield keyword
+            for keyword in schema_lists & value.keys():
+                children = value[keyword]
+                if isinstance(children, list):
+                    for child in children:
+                        yield from incompatible_keywords(child)
+                else:
+                    yield keyword
+            for keyword in schema_values & value.keys():
+                yield from incompatible_keywords(value[keyword])
+
+        found = sorted(set(incompatible_keywords(browserbase_schema)))
+        if found:
+            raise ValueError(
+                "Browserbase Draft-07 conversion cannot preserve schema keywords: "
+                + ", ".join(found)
+            )
+        del browserbase_schema["$schema"]
     url = "https://api.browserbase.com/v1/fetch"
     headers = {"X-BB-API-Key": os.environ["BROWSERBASE_API_KEY"]}
     body = {
         "url": fixture_url,
         "format": "json",
-        "schema": schema or SCHEMA,
+        "schema": browserbase_schema,
         "proxies": False,
         "allowRedirects": True,
     }
