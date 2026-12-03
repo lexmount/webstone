@@ -1192,7 +1192,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
     )
 
 
-def source_inventory(dataset, population, output, *, catalog=None):
+def source_inventory(dataset, population, output, *, catalog=None, replacement_inventory=None):
     """Keep every locked source task; source labels are hints, never qualified gold."""
     from harness.benchmarks.data import binding, definition_path
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
@@ -1206,6 +1206,8 @@ def source_inventory(dataset, population, output, *, catalog=None):
     tasks = read_json(path)["cases"]
     if len(tasks) != descriptor["count"] or len({t["id"] for t in tasks}) != len(tasks):
         raise ValueError("Source task population is incomplete or duplicated")
+    task_ids = {task["id"] for task in tasks}
+    task_urls = {task["id"]: task["url"] for task in tasks}
     urls = defaultdict(list)
     for task in tasks:
         urls[task["url"]].append(task["id"])
@@ -1242,6 +1244,57 @@ def source_inventory(dataset, population, output, *, catalog=None):
             for t in tasks
         ],
     }
+    replacements = {}
+    replacement_inventory_sha256 = None
+    if replacement_inventory is not None:
+        receipt_path = Path(replacement_inventory)
+        receipt = read_json(receipt_path)
+        expected_source = result["source"]
+        receipt_source = receipt.get("source", {})
+        if (
+            receipt.get("schema") not in {
+                "web-extract-source-inventory/1",
+                "web-extract-original-source-inventory/1",
+            }
+            or not isinstance(receipt_source, dict)
+            or any(
+                receipt_source.get(key) != expected_source[key]
+                for key in (
+                    "dataset", "population", "repository", "tasks_sha256"
+                )
+            )
+            or not isinstance(receipt_source.get("revision"), str)
+            or not re.fullmatch(r"[0-9a-f]{40}", receipt_source["revision"])
+            or not isinstance(receipt.get("cases"), list)
+        ):
+            raise ValueError("Replacement inventory does not match the locked source population")
+        replacement_inventory_sha256 = digest(receipt_path.read_bytes())
+        for row in receipt["cases"]:
+            replacement = row.get("proposed_replacement")
+            if replacement is None:
+                continue
+            source_id = row.get("source_task_id")
+            if (
+                source_id in replacements
+                or source_id not in task_ids
+                or not isinstance(replacement, dict)
+                or replacement.get("original_id") != source_id
+                or replacement.get("original_url") != row.get("url")
+                or replacement.get("original_url") != task_urls.get(source_id)
+                or not isinstance(replacement.get("replacement_id"), str)
+                or not replacement["replacement_id"].strip()
+                or not isinstance(replacement.get("replacement_url"), str)
+                or not replacement["replacement_url"].startswith(("http://", "https://"))
+                or not isinstance(replacement.get("observed_at"), str)
+                or not replacement["observed_at"].strip()
+                or not any(
+                    isinstance(replacement.get(key), str)
+                    and re.fullmatch(r"[0-9a-f]{64}", replacement[key])
+                    for key in ("capture_sha256", "source_sha256")
+                )
+            ):
+                raise ValueError("Invalid replacement source receipt")
+            replacements[source_id] = replacement
     if catalog is not None:
         catalogs = [catalog] if isinstance(catalog, (str, Path)) else list(catalog)
         if not catalogs:
@@ -1256,7 +1309,14 @@ def source_inventory(dataset, population, output, *, catalog=None):
                              "pages": len(authored["pages"])})
             for page in authored["pages"]:
                 for source_id in page["source_task_ids"]:
-                    if source_id not in cases or cases[source_id]["url"] != page["url"]:
+                    replacement = replacements.get(source_id)
+                    replacement_matches = replacement is not None and (
+                        replacement["replacement_id"] == page["id"]
+                        and replacement["replacement_url"] == page["url"]
+                    )
+                    if source_id not in cases or (
+                        cases[source_id]["url"] != page["url"] and not replacement_matches
+                    ):
                         raise ValueError(
                             "Authored page does not match its original source task URL"
                         )
@@ -1265,8 +1325,19 @@ def source_inventory(dataset, population, output, *, catalog=None):
                             "Group the same source page before assigning authored queries"
                         )
                     cases[source_id].update(
-                        state="draft_annotated", page_id=page["id"], catalog_sha256=identity,
+                        state=(
+                            "draft_annotated_replacement"
+                            if replacement_matches else "draft_annotated"
+                        ),
+                        page_id=page["id"], catalog_sha256=identity,
                         queries=[q["id"] for q in page["queries"]],
+                        **(
+                            {
+                                "replacement_url": page["url"],
+                                "replacement_inventory_sha256": replacement_inventory_sha256,
+                            }
+                            if replacement_matches else {}
+                        ),
                     )
                 query_count += len(page["queries"])
         if len(bindings) == 1:
@@ -1275,5 +1346,7 @@ def source_inventory(dataset, population, output, *, catalog=None):
             result["catalogs"] = bindings
         result["summary"]["authored_source_tasks"] = sum(bool(c["queries"]) for c in cases.values())
         result["summary"]["authored_queries"] = query_count
+        if replacement_inventory_sha256 is not None:
+            result["replacement_inventory_sha256"] = replacement_inventory_sha256
     save_json(output, result, exclusive=True)
     return result["summary"]
