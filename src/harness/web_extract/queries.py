@@ -995,7 +995,7 @@ def qualify_live(home, case_ids, *, timeout=30):
 
 
 def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=False,
-            live_recheck=False, page_ids=None):
+            live_recheck=False, page_ids=None, case_ids=None):
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
 
     require_external_output(home)
@@ -1006,6 +1006,8 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         raise ValueError("Live recheck requires a live query catalog")
     compiled = compile_cases(catalog, unit, max_schema_bytes=catalog.get("max_schema_bytes"))
     by_page = {page["id"]: page for page in catalog["pages"]}
+    if page_ids is not None and case_ids is not None:
+        raise ValueError("Select pages or exact cases, not both")
     if page_ids is not None:
         selected = set(page_ids)
         if (
@@ -1015,6 +1017,37 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             raise ValueError("Select distinct page IDs from the live catalog")
         by_page = {pid: page for pid, page in by_page.items() if pid in selected}
         compiled = [case for case in compiled if case["page_id"] in selected]
+    case_selection = None
+    if case_ids is not None:
+        if not live_recheck:
+            raise ValueError("An exact case selection requires live recheck")
+        selection_path = Path(case_ids)
+        try:
+            selection_bytes = selection_path.read_bytes()
+            selected_ids = json.loads(selection_bytes)
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError("Case selection must be a readable JSON array") from error
+        if (
+            not isinstance(selected_ids, list)
+            or not selected_ids
+            or any(not isinstance(case_id, str) or not case_id for case_id in selected_ids)
+            or len(set(selected_ids)) != len(selected_ids)
+        ):
+            raise ValueError("Case selection must contain distinct nonempty string IDs")
+        available = {case["id"] for case in compiled}
+        if set(selected_ids) - available:
+            raise ValueError("Select case IDs compiled for the requested task unit")
+        selected = set(selected_ids)
+        compiled = [case for case in compiled if case["id"] in selected]
+        selected_pages = {case["page_id"] for case in compiled}
+        by_page = {pid: page for pid, page in by_page.items() if pid in selected_pages}
+        canonical = ("\n".join(sorted(selected)) + "\n").encode()
+        case_selection = {
+            "input_sha256": digest(selection_bytes),
+            "case_ids_sha256": digest(canonical),
+            "case_count": len(selected),
+            "task_unit": unit,
+        }
     if draft:
         if home.exists():
             raise ValueError("Use a new draft directory")
@@ -1175,10 +1208,17 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             **catalog["source_versions"],
             "query_catalog_sha256": catalog_sha256,
             **({"selected_page_ids": sorted(by_page)} if page_ids is not None else {}),
+            **({"case_selection": case_selection} if case_selection is not None else {}),
         },
         "selection": {
             **catalog["selection"],
             **({"page_ids": sorted(by_page)} if page_ids is not None else {}),
+            **(
+                {"case_ids": sorted(case["id"] for case in compiled),
+                 "case_selection": case_selection}
+                if case_selection is not None
+                else {}
+            ),
         },
         "source_license": catalog["source_license"],
         "scoring": {"primary": "query_accuracy", "official_reproduction": False},

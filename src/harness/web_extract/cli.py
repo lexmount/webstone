@@ -57,8 +57,15 @@ def build_parser(prog=None):
                               help="Validate and export a query catalog for inspection")
     prepare_mode.add_argument("--live-recheck", action="store_true",
                               help="Prepare live queries for current-source verification")
-    p.add_argument("--page-id", action="append", dest="page_ids", metavar="ID",
-                   help="Select an explicit subset of a live recheck catalog; repeat for each page")
+    selection = p.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--page-id", action="append", dest="page_ids", metavar="ID",
+        help="Select an explicit subset of a live recheck catalog; repeat for each page",
+    )
+    selection.add_argument(
+        "--case-ids", type=Path,
+        help="JSON array selecting exact compiled case IDs from a live recheck catalog",
+    )
     p.add_argument("--dataset", help="Registered Hugging Face dataset; see datasets")
     p.add_argument("--revision", help="Full dataset commit recorded by pin-dataset")
     sub.add_parser("datasets", help="List registered datasets, editions and populations")
@@ -322,7 +329,8 @@ def main(argv=None, *, prog=None):
     elif args.command == "prepare":
         prepared = prepare(args.home, benchmark=args.benchmark, source=args.source,
                            dataset=args.dataset, revision=args.revision, unit=args.unit,
-                           draft=args.draft, live_recheck=args.live_recheck, page_ids=args.page_ids)
+                           draft=args.draft, live_recheck=args.live_recheck,
+                           page_ids=args.page_ids, case_ids=args.case_ids)
         print({"state": prepared.get("state", "prepared"), "cases": prepared["cases"]})
     elif args.command == "source-inventory":
         from harness.web_extract.queries import source_inventory

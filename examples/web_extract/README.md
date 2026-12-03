@@ -116,6 +116,14 @@ This mode has no fallback to an archived capture. For a smaller run, pass
 `--page-id ID` for each selected page. The prepared dataset records that
 selection and the hash of the full input catalog.
 
+To select exact compiled requests without including other queries from the same
+page, write their case IDs as a nonempty JSON array and pass
+`--case-ids /absolute/path/case-ids.json`. Case and page selection are mutually
+exclusive and apply only to `--live-recheck`. Preparation rejects duplicate,
+unknown or wrong-unit IDs as a whole. The prepared dataset records the sorted IDs,
+the hash of the selection file bytes and a canonical case-ID hash; the plan binds
+the same exact population.
+
 For live cases that need browser rendering, add `--extra headless-eval` to
 preflight and run. Install Chromium once with
 `uv run --frozen --extra headless-eval playwright install chromium`.

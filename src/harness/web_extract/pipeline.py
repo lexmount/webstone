@@ -231,11 +231,13 @@ def data_home() -> Path:
 
 def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
             dataset=None, revision=None, unit=None, draft=False, live_recheck=False,
-            page_ids=None):
+            page_ids=None, case_ids=None):
     config = benchmark_config(name=benchmark)
     task_units = config["benchmark"].task_units
-    if page_ids is not None and not live_recheck:
-        raise ValueError("An explicit page selection requires live recheck")
+    if page_ids is not None and case_ids is not None:
+        raise ValueError("Select pages or exact cases, not both")
+    if (page_ids is not None or case_ids is not None) and not live_recheck:
+        raise ValueError("An explicit page or case selection requires live recheck")
     if live_recheck and (dataset is not None or draft or not task_units):
         raise ValueError("Live recheck requires a live query catalog")
     if unit is not None and unit not in task_units:
@@ -257,7 +259,8 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
             raise ValueError("This benchmark requires its pinned source archive")
         return adapter.prepare(destination, Path(source), **({"unit": unit} if unit else {}),
                                **({"draft": True} if draft else {}),
-                               **({"live_recheck": True, "page_ids": page_ids}
+                               **({"live_recheck": True, "page_ids": page_ids,
+                                   "case_ids": case_ids}
                                   if live_recheck else {}))
     require_external_output(destination)
     contract = read_json(profile)
@@ -278,6 +281,65 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
 def selected_profile(home):
     """Resolve only registered dataset adapters; old Zyte homes retain their identity."""
     return benchmark_config(home)["profile"]
+
+
+def _validate_case_selection(manifest, contract, source_versions, truth):
+    """Close a new exact-selection receipt over the materialized population."""
+    selection = manifest.get("selection")
+    manifest_receipt = (
+        selection.get("case_selection") if isinstance(selection, dict) else None
+    )
+    source_receipt = (
+        source_versions.get("case_selection") if isinstance(source_versions, dict) else None
+    )
+    profile_versions = contract.get("source_versions")
+    profile_receipt = (
+        profile_versions.get("case_selection")
+        if isinstance(profile_versions, dict)
+        else None
+    )
+    receipts = (manifest_receipt, source_receipt, profile_receipt)
+    if not any(receipt is not None for receipt in receipts):
+        return
+    if not all(isinstance(receipt, dict) for receipt in receipts) or not (
+        manifest_receipt == source_receipt == profile_receipt
+    ):
+        raise ValueError("Exact case selection receipts differ")
+    expected_keys = {"input_sha256", "case_ids_sha256", "case_count", "task_unit"}
+    input_sha256 = manifest_receipt.get("input_sha256")
+    if (
+        set(manifest_receipt) != expected_keys
+        or not isinstance(input_sha256, str)
+        or not re.fullmatch(r"[0-9a-f]{64}", input_sha256)
+    ):
+        raise ValueError("Exact case selection receipt is incomplete")
+    selected = selection.get("case_ids")
+    expected_ids = sorted(truth)
+    if selected != expected_ids:
+        raise ValueError("Exact case selection differs from the materialized population")
+    if (
+        type(manifest_receipt["case_count"]) is not int
+        or manifest_receipt["case_count"] != len(truth)
+        or manifest_receipt["case_count"] != manifest["cases"]
+    ):
+        raise ValueError("Exact case selection count differs")
+    task_unit = manifest_receipt["task_unit"]
+    truth_units = {
+        case.get("task", {}).get("unit")
+        if isinstance(case, dict) and isinstance(case.get("task"), dict)
+        else None
+        for case in truth.values()
+    }
+    if (
+        not isinstance(task_unit, str)
+        or not task_unit
+        or task_unit != manifest.get("task_unit")
+        or truth_units != {task_unit}
+    ):
+        raise ValueError("Exact case selection task unit differs")
+    case_ids_sha256 = digest(("\n".join(expected_ids) + "\n").encode())
+    if manifest_receipt["case_ids_sha256"] != case_ids_sha256:
+        raise ValueError("Exact case selection hash differs")
 
 
 def validate_dataset(home: Path, profile=None):
@@ -321,6 +383,9 @@ def validate_dataset(home: Path, profile=None):
         if manifest["files"].get(name, {}).get("sha256") != expected:
             raise ValueError("Pinned source binding changed")
     truth = read_json(root / "dataset/ground-truth.json")
+    _validate_case_selection(
+        manifest, contract, read_json(root / "source-versions.json"), truth
+    )
     if any(case.get("request_input") for case in truth.values()) and (
         manifest.get("input_mode") != "live" or "live_reference_policy" in manifest
     ):
