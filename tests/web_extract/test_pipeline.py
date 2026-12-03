@@ -140,6 +140,53 @@ def test_browserbase_rejects_2020_only_keywords_before_network(monkeypatch):
     send.assert_not_called()
 
 
+def test_browserbase_does_not_treat_property_or_literal_names_as_keywords(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "minContains": {
+                "type": "object",
+                "const": {"prefixItems": "literal data"},
+            },
+        },
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    pipeline.provider_call(
+        "browserbase-json", "input", "https://source", "https://snapshot",
+        schema=schema,
+    )
+
+
+def test_browserbase_rejects_ref_sibling_constraints_before_network(monkeypatch):
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "base": {"type": "integer"},
+            "value": {"$ref": "#/properties/base", "minimum": 0},
+        },
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match="ref with sibling constraints"),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
 def test_schema_dialect_adaptation_is_browserbase_only(monkeypatch):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline
