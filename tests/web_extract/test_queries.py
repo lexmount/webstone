@@ -631,6 +631,94 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
         queries.source_inventory("synthetic", "pages", tmp_path / "bad.json", catalog=source)
 
 
+def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_path, monkeypatch):
+    from harness.benchmarks import data
+
+    source = catalog(tmp_path)
+    authored = pipeline.read_json(source)
+    for page in authored["pages"]:
+        page["source_task_ids"] = [page["id"]]
+    original = authored["pages"][0]
+    original_id, original_url = original["id"], original["url"]
+    original["id"] = original_id + "--replacement"
+    original["url"] = "https://replacement.example/page"
+    pipeline.save_json(source, authored)
+    tasks = {
+        "cases": [
+            {"id": original_id, "url": original_url, "track": "web"},
+            {
+                "id": authored["pages"][1]["id"],
+                "url": authored["pages"][1]["url"],
+                "track": "web",
+            },
+        ]
+    }
+    task_path = tmp_path / "replacement-tasks.json"
+    pipeline.save_json(task_path, tasks)
+    selected = {
+        "repository": "example/source",
+        "revision": "a" * 40,
+        "datasets": {
+            "pages": {
+                "path": "replacement-tasks.json",
+                "count": 2,
+                "sha256": pipeline.digest(task_path.read_bytes()),
+            }
+        },
+    }
+    monkeypatch.setattr(data, "binding", lambda _: selected)
+    monkeypatch.setattr(data, "definition_path", lambda *args: task_path)
+    receipt = {
+        "schema": "web-extract-source-inventory/1",
+        "source": {
+            "dataset": "synthetic",
+            "population": "pages",
+            "repository": "example/source",
+            "revision": "a" * 40,
+            "tasks_sha256": selected["datasets"]["pages"]["sha256"],
+        },
+        "cases": [{
+            "source_task_id": original_id,
+            "url": original_url,
+            "proposed_replacement": {
+                "original_id": original_id,
+                "original_url": original_url,
+                "replacement_id": original["id"],
+                "replacement_url": original["url"],
+                "capture_sha256": "b" * 64,
+                "observed_at": "2026-12-04T00:00:00+00:00",
+            },
+        }],
+    }
+    receipt_path = tmp_path / "replacement-inventory.json"
+    pipeline.save_json(receipt_path, receipt)
+    output = tmp_path / "replacement-output.json"
+    summary = queries.source_inventory(
+        "synthetic", "pages", output, catalog=source,
+        replacement_inventory=receipt_path,
+    )
+    assert summary["authored_source_tasks"] == 2
+    row = next(
+        item for item in pipeline.read_json(output)["cases"]
+        if item["source_task_id"] == original_id
+    )
+    assert row["state"] == "draft_annotated_replacement"
+    assert row["replacement_url"] == original["url"]
+    main([
+        "source-inventory", "--dataset", "synthetic", "--population", "pages",
+        "--catalog", str(source), "--replacement-inventory", str(receipt_path),
+        "--output", str(tmp_path / "replacement-cli-output.json"),
+    ])
+
+    receipt["cases"][0]["proposed_replacement"]["replacement_url"] += "/wrong"
+    pipeline.save_json(receipt_path, receipt)
+    with pytest.raises(ValueError, match="source task URL"):
+        queries.source_inventory(
+            "synthetic", "pages", tmp_path / "replacement-bad.json", catalog=source,
+            replacement_inventory=receipt_path,
+        )
+
+
 @pytest.mark.parametrize("static_rows,expected,embedded", [
     ([['A', 'Grace'], ['B', 'Ada']], [['A', 'Ada'], ['B', 'Grace']], False),
     ([['A', 'Ada'], ['B', 'Grace']], [['A', 'Ada'], ['B', 'Grace']], True),

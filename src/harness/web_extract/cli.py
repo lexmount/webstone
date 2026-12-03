@@ -75,6 +75,10 @@ def build_parser(prog=None):
     p.add_argument("--population", required=True)
     p.add_argument("--catalog", type=Path, action="append",
                    help="Bind disjoint authored catalogs to original source IDs; repeat for scopes")
+    p.add_argument(
+        "--replacement-inventory", type=Path,
+        help="Existing source inventory with exact, evidence-bound replacement receipts",
+    )
     p.add_argument("--output", type=Path, required=True)
     sub.add_parser("reproduce")
     for command in ("snapshots-build", "snapshots-verify"):
@@ -335,7 +339,10 @@ def main(argv=None, *, prog=None):
     elif args.command == "source-inventory":
         from harness.web_extract.queries import source_inventory
 
-        print(source_inventory(args.dataset, args.population, args.output, catalog=args.catalog))
+        print(source_inventory(
+            args.dataset, args.population, args.output, catalog=args.catalog,
+            replacement_inventory=args.replacement_inventory,
+        ))
     elif args.command == "reproduce":
         print(reproduce(args.home))
     elif args.command == "plan":
