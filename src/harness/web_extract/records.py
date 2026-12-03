@@ -419,7 +419,7 @@ def score(truth, predictions, **options):
 
 
 def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None,
-                 source_responses=None):
+                 source_responses=None, source_groups=None):
     """Check declared original values on the current source, independently of answers."""
     import time
     from collections import defaultdict
@@ -438,6 +438,11 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     source_responses = {} if source_responses is None else source_responses
     if not isinstance(source_responses, dict) or set(source_responses) - set(case_ids):
         raise ValueError("Preacquired source responses must name selected cases")
+    source_groups = ({cid: cid for cid in case_ids}
+                     if source_groups is None else source_groups)
+    if (not isinstance(source_groups, dict) or set(source_groups) != set(case_ids)
+            or any(not isinstance(group, str) or not group for group in source_groups.values())):
+        raise ValueError("Source groups must name every selected case")
 
     def value_count(value):
         if isinstance(value, dict):
@@ -487,19 +492,13 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
             "source_attempts": attempts,
         }
 
-    def one(cid):
-        reference = truth[cid]
+    def acquire(url):
         attempts = []
-        if cid in source_responses:
-            response = source_responses[cid]
-            if response is None:
-                return unavailable(cid, [{"source_observation_unavailable": True}])
-            attempts.append({"http_status": response.status,
-                             "route": "browser_navigation_response"})
-        for index in range(0 if cid in source_responses else 3):
+        response = None
+        for index in range(3):
             try:
                 response = request(
-                    reference["url"],
+                    url,
                     timeout=timeout,
                     max_bytes=8_000_000,
                     headers={"User-Agent": "Mozilla/5.0 (compatible; benchmark-source-check/1.0)"},
@@ -507,7 +506,7 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
             except (OSError, IncompleteRead) as error:
                 attempts.append({"error": type(error).__name__})
                 if index == 2:
-                    return unavailable(cid, attempts)
+                    return None, attempts
                 delay = 2 ** (index + 1)
             else:
                 attempts.append({"http_status": response.status})
@@ -516,6 +515,21 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
                 retry_after = getattr(response, "headers", {}).get("retry-after", "")
                 delay = min(30, int(retry_after)) if retry_after.isdigit() else 2 ** (index + 1)
             time.sleep(delay)
+        return response, attempts
+
+    def one(cid, acquired=None):
+        reference = truth[cid]
+        if cid in source_responses:
+            response = source_responses[cid]
+            if response is None:
+                return unavailable(cid, [{"source_observation_unavailable": True}])
+            attempts = [{"http_status": response.status,
+                         "route": "browser_navigation_response"}]
+        else:
+            response, attempts = acquire(reference["url"]) if acquired is None else acquired
+            attempts = list(attempts)
+            if response is None:
+                return unavailable(cid, attempts)
         if response.status != 200:
             return unavailable(cid, attempts)
         native = reference.get("source_media_type", "text/html") != "text/html"
@@ -559,17 +573,29 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
             "source_attempts": attempts,
         }
 
-    # One request at a time per origin prevents validation itself triggering rate limits.
-    origins = defaultdict(list)
+    # One current response validates every case explicitly authored from that source page.
+    sources = {}
     for cid in case_ids:
-        origins[urlsplit(truth[cid]["url"]).netloc].append(cid)
+        url = truth[cid]["url"]
+        source = sources.setdefault(source_groups[cid], {"url": url, "case_ids": []})
+        if source["url"] != url:
+            raise ValueError("A source group must use one URL")
+        source["case_ids"].append(cid)
+    # Keep distinct pages serial within an origin so validation itself does not trigger limits.
+    origins = defaultdict(list)
+    for source in sources.values():
+        origins[urlsplit(source["url"]).netloc].append(source)
 
-    def origin_cases(ids):
+    def origin_cases(sources):
         rows = []
-        for index, cid in enumerate(ids):
-            if index and cid not in source_responses:
+        for index, source in enumerate(sources):
+            url, ids = source["url"], source["case_ids"]
+            pending = [cid for cid in ids if cid not in source_responses]
+            if index and pending:
                 time.sleep(1)
-            rows.append(one(cid))
+            acquired = acquire(url) if pending else None
+            for cid in ids:
+                rows.append(one(cid, acquired if cid in pending else None))
         return rows
 
     with ThreadPoolExecutor(max_workers=4) as pool:
