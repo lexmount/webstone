@@ -429,6 +429,64 @@ def test_transient_source_failure_can_recover_without_retrying_provider_calls(
     assert receipt[0]["source_attempts"] == [{"http_status": 503}, {"http_status": 200}]
 
 
+def test_live_source_fetch_is_shared_by_cases_in_the_same_source_group(tmp_path, monkeypatch):
+    source = definition(tmp_path)
+    model = pipeline.read_json(source)
+    first = model["cases"][0]
+    raw = Path(first["input"]).read_bytes().replace(b"Ada", b"Ada Grace")
+    Path(first["input"]).write_bytes(raw)
+    first["input_sha256"] = pipeline.digest(raw)
+    first["qualification"]["input_sha256"] = pipeline.digest(raw)
+    second = json.loads(json.dumps(first))
+    second["id"] = "two"
+    second["values"] = {"name": ["Grace"]}
+    second["qualification"]["reference_sha256"] = pipeline.digest(
+        json.dumps(second["values"], sort_keys=True, ensure_ascii=False).encode()
+    )
+    model["cases"].append(second)
+    pipeline.save_json(source, model)
+    home = tmp_path / "home"
+    records.prepare(home, source)
+    calls = []
+
+    def current(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status=200, body=raw, url=url, headers={})
+
+    monkeypatch.setattr("harness.http_client.request", current)
+    groups = {"one": "profile-page", "two": "profile-page"}
+    rows = records.qualify_live(home, ["one", "two"], source_groups=groups)
+    assert [row["case_id"] for row in rows] == ["one", "two"]
+    assert calls == [first["url"]]
+
+    calls.clear()
+    raw = raw.replace(b" Grace", b"")
+    with pytest.raises(ValueError, match="Live reference no longer supported: two"):
+        records.qualify_live(home, ["one", "two"], source_groups=groups)
+    assert calls == [first["url"]]
+
+
+def test_live_source_group_rejects_cases_with_different_urls(tmp_path, monkeypatch):
+    source = definition(tmp_path)
+    model = pipeline.read_json(source)
+    second = json.loads(json.dumps(model["cases"][0]))
+    second.update(id="two", url="https://source.example/person/2")
+    model["cases"].append(second)
+    pipeline.save_json(source, model)
+    home = tmp_path / "home"
+    records.prepare(home, source)
+    monkeypatch.setattr(
+        "harness.http_client.request",
+        lambda *args, **kwargs: pytest.fail("Invalid source groups must fail before acquisition"),
+    )
+    with pytest.raises(ValueError, match="source group must use one URL"):
+        records.qualify_live(
+            home,
+            ["one", "two"],
+            source_groups={"one": "profile-page", "two": "profile-page"},
+        )
+
+
 def test_incomplete_source_download_can_recover(tmp_path, monkeypatch):
     from http.client import IncompleteRead
 

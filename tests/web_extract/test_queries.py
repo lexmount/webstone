@@ -1502,15 +1502,19 @@ def test_live_query_source_checks_typed_values_and_scoped_absence(tmp_path, monk
     truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
     raw = (tmp_path / "article.html").read_bytes()
     current = [raw]
-    monkeypatch.setattr(
-        "harness.http_client.request",
-        lambda url, **kwargs: SimpleNamespace(
+    calls = []
+
+    def source_request(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(
             status=200, body=current[0], url=url, headers={"content-type": "text/html"}
-        ),
-    )
+        )
+
+    monkeypatch.setattr("harness.http_client.request", source_request)
     checked = queries.qualify_live(home, list(truth))
     assert {row["case_id"] for row in checked} == set(truth)
     assert all(row["observed_html_sha256"] == pipeline.digest(raw) for row in checked)
+    assert calls == [next(iter(truth.values()))["url"]]
     current[0] = raw.replace(b">40<", b">41<")
     with pytest.raises(ValueError, match="Live reference no longer supported"):
         queries.qualify_live(home, list(truth))
