@@ -405,7 +405,10 @@ def record_field_results(reference, row, *, text_matching="literal", unavailable
     return result
 
 
-def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
+def record_statistics(
+    truth, rows, *, certified, scorer, reference_policy=None,
+    score_complete_uncertified=False,
+):
     """Summarize one declared method without scoring an incomplete population."""
     import math
     import statistics
@@ -416,6 +419,7 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
         raise ValueError("Record report requires one selected result per declared case")
     population_complete = set(by_case) == set(truth)
     complete = certified and population_complete
+    scoreable = population_complete and (certified or score_complete_uncertified)
     durations = sorted(
         row["elapsed_seconds"] for row in rows if row.get("elapsed_seconds") is not None
     )
@@ -466,7 +470,7 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
             )
             for case_id in truth
         }
-        if population_complete
+        if scoreable
         else None
     )
     return {
@@ -478,7 +482,7 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
         "schema_invalid": sum(row.get("schema_valid") is False for row in rows),
         "scores": (
             scorer(truth, predictions, **(reference_policy or {}))
-            if population_complete
+            if scoreable
             else None
         ),
         "latency": latency,
