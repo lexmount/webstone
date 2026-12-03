@@ -104,6 +104,19 @@ def test_native_lexmount_never_scores_error_envelope_as_text(status, payload):
         title=result.title, final_url=result.final_url, request_url=case.url)
 
 
+@pytest.mark.parametrize('malformed', [True, 42, ['text']])
+def test_native_lexmount_rejects_malformed_result_types(malformed):
+    case = EvalCase(id='sample', name='Sample', category='test',
+                    url='https://example.com', expected_any=[])
+    raw = json.dumps({'result': malformed}).encode()
+    with patch('harness.web_fetch.providers.lexmount.request',
+               return_value=HttpResponse(200, case.url, {}, raw)):
+        result = provider().fetch(case, 30)
+    assert not result.ok
+    assert result.content == ''
+    assert result.error_type == 'api_error'
+
+
 def test_native_lexmount_rejects_unrecognized_engine_before_call():
     instance = provider()
     instance.config['engine'] = 'invented-done'

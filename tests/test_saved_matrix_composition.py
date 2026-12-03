@@ -714,6 +714,32 @@ def test_extension_audit_keeps_method_links_in_unranked_tables(tmp_path, unranke
     assert [c.get_text() for c in rows[1].find_all('td')][4:6] == ['44', '33']
 
 
+def test_extension_audit_aligns_optional_price_column(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import _extended_home
+    output, _, _, _ = _published_extension(tmp_path)
+    base = BeautifulSoup((tmp_path/'base/index.html').read_text(encoding='utf-8'), 'html.parser')
+    extra = BeautifulSoup((tmp_path/'extra/index.html').read_text(encoding='utf-8'), 'html.parser')
+    table = extra.select_one('#ranking-overall')
+    heading = extra.new_tag('th')
+    heading.string = '参考价格'
+    table.thead.tr.append(heading)
+    for row in table.tbody.find_all('tr', recursive=False):
+        cell = extra.new_tag('td', attrs={'data-sort': '-1'})
+        cell.string = '$0.39–$0.51/千次'
+        row.append(cell)
+    result = BeautifulSoup(_extended_home(str(base), str(extra),
+        json.loads((output/'matrix.json').read_bytes()),
+        json.loads((output/'additional/matrix.json').read_bytes()),
+        json.loads((output/'extension-methods.json').read_bytes()),
+        'Different scoring editions.'), 'html.parser')
+    rows = result.select('#ranking-overall tbody tr')
+    assert result.select_one('#ranking-overall thead th:last-child').get_text(strip=True) == '参考价格'
+    assert [row.find_all('td')[-1].get_text(strip=True) for row in rows] == [
+        '未记录', '$0.39–$0.51/千次',
+    ]
+
+
 def test_extension_audit_shows_escaped_comparison_note(tmp_path):
     from harness.web_fetch.report_saved_composition import refresh_published_extension
     from bs4 import BeautifulSoup

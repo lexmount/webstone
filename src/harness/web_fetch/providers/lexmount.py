@@ -254,7 +254,8 @@ class LexmountProvider(Provider):
         result = returned_result if isinstance(returned_result, dict) else {}
         metadata = payload.get("metadata")
         metadata = metadata if isinstance(metadata, dict) else {}
-        ok = 200 <= response.status < 300 and bool(returned_result)
+        ok = (200 <= response.status < 300
+              and isinstance(returned_result, (dict, str)) and bool(returned_result))
         main_text = result.get("main_text")
         # The API envelope is call evidence, not page content.  Falling back to
         # response JSON here can turn an empty extraction or an error message

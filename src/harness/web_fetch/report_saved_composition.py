@@ -94,14 +94,29 @@ def _extended_home(base, addition, base_model, added_model, overview, note, *, r
                 longer, shorter = ((source, target) if len(source_headers) > len(target_headers)
                                    else (target, source))
                 headers = longer.thead.tr.find_all('th', recursive=False)
-                if abs(len(source_headers) - len(target_headers)) != 1 or not re.match(
-                        r'^(审查结果|Review coverage)', headers[-1].get_text(strip=True)):
+                price_labels = {_text('extension_price_column'), '参考价格', 'Price', 'Reference price'}
+                price_index = next((index for index, header in enumerate(headers)
+                                    if header.get_text(strip=True) in price_labels), None)
+                shorter_labels = {header.get_text(strip=True)
+                                  for header in shorter.thead.tr.find_all('th', recursive=False)}
+                missing_price = (price_index is not None
+                                 and headers[price_index].get_text(strip=True) not in shorter_labels)
+                if abs(len(source_headers) - len(target_headers)) != 1:
                     raise ValueError('Incompatible overall comparison metrics')
-                shorter.thead.tr.append(deepcopy(headers[-1]))
-                for row in shorter.tbody.find_all('tr', recursive=False):
-                    cell = old.new_tag('td', attrs={'data-sort': '-1'})
-                    cell.string = _text('extension_unrecorded')
-                    row.append(cell)
+                if missing_price:
+                    shorter.thead.tr.insert(price_index, deepcopy(headers[price_index]))
+                    for row in shorter.tbody.find_all('tr', recursive=False):
+                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
+                        cell.string = _text('extension_unrecorded')
+                        row.insert(price_index, cell)
+                elif re.match(r'^(审查结果|Review coverage)', headers[-1].get_text(strip=True)):
+                    shorter.thead.tr.append(deepcopy(headers[-1]))
+                    for row in shorter.tbody.find_all('tr', recursive=False):
+                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
+                        cell.string = _text('extension_unrecorded')
+                        row.append(cell)
+                else:
+                    raise ValueError('Incompatible overall comparison metrics')
                 source_headers = source.thead.tr.find_all('th', recursive=False)
             if len(source_headers) != len(target.thead.tr.find_all('th', recursive=False)):
                 raise ValueError('Incompatible overall comparison metrics')
