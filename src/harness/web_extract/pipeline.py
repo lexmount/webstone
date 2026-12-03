@@ -804,14 +804,37 @@ def _browserbase_request(
             "unevaluatedItems", "unevaluatedProperties",
         }
 
+        schema_maps = {"definitions", "patternProperties", "properties"}
+        schema_lists = {"allOf", "anyOf", "oneOf"}
+        schema_values = {
+            "additionalItems", "additionalProperties", "contains", "else", "if",
+            "items", "not", "propertyNames", "then",
+        }
+        reference_annotations = {
+            "$comment", "$id", "$ref", "$schema", "default", "deprecated",
+            "description", "examples", "readOnly", "title", "writeOnly",
+        }
+
         def newer_keywords(value):
-            if isinstance(value, dict):
-                yield from unsupported & value.keys()
-                for item in value.values():
-                    yield from newer_keywords(item)
-            elif isinstance(value, list):
-                for item in value:
-                    yield from newer_keywords(item)
+            if not isinstance(value, dict):
+                return
+            yield from unsupported & value.keys()
+            if "$ref" in value:
+                siblings = set(value) - reference_annotations
+                if siblings:
+                    yield "$ref with sibling constraints"
+            for keyword in schema_maps & value.keys():
+                children = value[keyword]
+                if isinstance(children, dict):
+                    for child in children.values():
+                        yield from newer_keywords(child)
+            for keyword in schema_lists & value.keys():
+                children = value[keyword]
+                if isinstance(children, list):
+                    for child in children:
+                        yield from newer_keywords(child)
+            for keyword in schema_values & value.keys():
+                yield from newer_keywords(value[keyword])
 
         found = sorted(set(newer_keywords(browserbase_schema)))
         if found:
