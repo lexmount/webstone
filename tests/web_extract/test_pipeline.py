@@ -1,4 +1,5 @@
 
+import copy
 import hashlib
 import json
 import os
@@ -90,6 +91,75 @@ def test_native_instruction_delivery_preserves_boolean_property_semantics(monkey
     assert validator.is_valid({"value":123})
     assert not validator.is_valid({"value":123,"blocked":"invented"})
     assert schema["properties"] == {"value":True,"blocked":False}
+
+
+def test_browserbase_omits_compatible_2020_dialect_without_mutating_schema(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"value": {"type": "string"}},
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+    original = copy.deepcopy(schema)
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    with patch("harness.web_extract.pipeline.request", wraps=pipeline.request) as send:
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    sent = send.call_args.kwargs["json_body"]["schema"]
+    assert "$schema" not in sent
+    assert sent == {key: value for key, value in original.items() if key != "$schema"}
+    assert schema == original
+
+
+def test_browserbase_rejects_2020_only_keywords_before_network(monkeypatch):
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "prefixItems": [{"type": "string"}],
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match="unsupported newer keywords: prefixItems"),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
+def test_schema_dialect_adaptation_is_browserbase_only(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"value": {"type": "string"}},
+    }
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    with patch("harness.web_extract.pipeline.request", wraps=pipeline.request) as send:
+        pipeline.provider_call(
+            "firecrawl-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    sent = send.call_args.kwargs["json_body"]["formats"][0]["schema"]
+    assert sent["$schema"] == schema["$schema"]
 
 
 class PipelineScenarios(unittest.TestCase):
