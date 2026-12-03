@@ -414,7 +414,8 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
     by_case = {row["case_id"]: row for row in rows}
     if len(by_case) != len(rows) or set(by_case) - set(truth):
         raise ValueError("Record report requires one selected result per declared case")
-    complete = certified and set(by_case) == set(truth)
+    population_complete = set(by_case) == set(truth)
+    complete = certified and population_complete
     durations = sorted(
         row["elapsed_seconds"] for row in rows if row.get("elapsed_seconds") is not None
     )
@@ -465,7 +466,7 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
             )
             for case_id in truth
         }
-        if complete
+        if population_complete
         else None
     )
     return {
@@ -475,7 +476,11 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
         "certified": complete,
         "structured": sum(row.get("compatibility") == "structured_output" for row in rows),
         "schema_invalid": sum(row.get("schema_valid") is False for row in rows),
-        "scores": scorer(truth, predictions, **(reference_policy or {})) if complete else None,
+        "scores": (
+            scorer(truth, predictions, **(reference_policy or {}))
+            if population_complete
+            else None
+        ),
         "latency": latency,
         "field_outcomes": dict(field_counts),
         "failure_stages": dict(failures),

@@ -364,21 +364,16 @@ def test_list_query_preserves_all_requested_records_without_single_record_instru
     assert result["scores"]["browserbase-json"]["value_micro"]["f1"] == 1
 
 
-def test_live_source_drift_stops_certification_without_replacing_saved_calls(tmp_path, monkeypatch):
+def test_live_source_drift_is_not_polled_during_method_execution(tmp_path, monkeypatch):
     home = prepared(tmp_path)
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
-    state = {"called": False}
-
     def source(url, **kwargs):
-        return SimpleNamespace(
-            status=200, url=url, body=b"<h1>Removed</h1>" if state["called"] else b"<h1>Ada</h1>"
-        )
+        pytest.fail("method execution opened the source page")
 
     monkeypatch.setattr("harness.http_client.request", source)
 
     def call(url, **kwargs):
-        state["called"] = True
         return SimpleNamespace(
             status=200,
             headers={},
@@ -389,10 +384,10 @@ def test_live_source_drift_stops_certification_without_replacing_saved_calls(tmp
     plan = tmp_path / "plan.json"
     certification.create_plan(home, ["browserbase-json"], plan)
     run = tmp_path / "run"
-    with pytest.raises(ValueError, match="no longer supported"):
-        certification.run(home, plan, "browserbase-json", run)
+    certification.run(home, plan, "browserbase-json", run)
     assert list((run / "calls").glob("*.json"))
     assert not (run / "certificate.json").exists()
+    assert pipeline.read_json(run / "measurement.json")["certified"] is False
 
 
 @pytest.mark.parametrize("status", [200, 429, 503])
@@ -616,7 +611,7 @@ def test_recent_capture_uses_its_redirect_and_document_base_during_a_block(tmp_p
 
 
 @pytest.mark.parametrize("status", [429, None])
-def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_calls(
+def test_live_measurement_ignores_source_access_and_resumes_without_repeating_calls(
     tmp_path, monkeypatch, status
 ):
     from datetime import datetime
@@ -633,7 +628,10 @@ def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_cal
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
 
+    source_calls = []
+
     def blocked(url, **kwargs):
+        source_calls.append(url)
         if status is None:
             raise OSError("Temporary network failure")
         return SimpleNamespace(status=status, body=b"", url=url)
@@ -653,16 +651,11 @@ def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_cal
     plan, run = tmp_path / "plan.json", tmp_path / "run"
     certification.create_plan(home, ["browserbase-json"], plan)
     certification.run(home, plan, "browserbase-json", run)
-    (run / "manifest.json").unlink()
-    (run / "certificate.json").unlink()
-    (run / "scores.json").unlink()
-    after = pipeline.read_json(run / "remote-fixture-after.json")
-    for row in after:
-        row.pop("http_status", None)
-    pipeline.save_json(run / "remote-fixture-after.json", after)
     result = certification.run(home, plan, "browserbase-json", run)
     assert result["cases"] == 1 and len(calls) == 1
-    assert pipeline.read_json(run / "remote-fixture-after.json") == after
+    assert source_calls == []
+    assert not (run / "remote-fixture-after.json").exists()
+    assert pipeline.read_json(run / "measurement.json")["certified"] is False
 
 
 @pytest.mark.parametrize(
@@ -925,7 +918,7 @@ def test_report_combines_disjoint_certified_scopes_without_repeating_calls(
             data = pipeline.read_json(run / file)
             data["dataset_manifest_sha256"] = "0" * 64
             pipeline.save_json(run / file, data)
-        (run / "certificate.json").unlink()
+        (run / "measurement.json").unlink()
     elif change == "scorer":
         original_score = records.score
 
@@ -981,16 +974,16 @@ def test_report_combines_disjoint_certified_scopes_without_repeating_calls(
         scores = pipeline.read_json(run / "scores.json")
         scores["scores"]["browserbase-json"]["value_micro"]["f1"] = 0
         pipeline.save_json(run / "scores.json", scores)
-        cert = pipeline.read_json(run / "certificate.json")
+        cert = pipeline.read_json(run / "measurement.json")
         cert["scores_sha256"] = pipeline.digest((run / "scores.json").read_bytes())
-        pipeline.save_json(run / "certificate.json", cert)
+        pipeline.save_json(run / "measurement.json", cert)
         original_scores.pop(run / "scores.json")
     if change in {None, "stronger-policy", "budget"}:
         result = report.record_cohort_inputs(home, model, profile=home / "profile.json")
         assert set(result["methods"]["browserbase-json"]["results"]) == {"one", "two"}
         assert {row["case_id"] for row in result["native_rows"]} == {"one", "two"}
         assert all("field_results" not in row for row in result["native_rows"])
-        assert result["methods"]["browserbase-json"]["statistics"]["certified"]
+        assert not result["methods"]["browserbase-json"]["statistics"]["certified"]
         assert (
             result["methods"]["browserbase-json"]["statistics"]["scores"]["value_micro"]["f1"] == 1
         )

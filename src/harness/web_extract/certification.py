@@ -1,4 +1,4 @@
-"""Freeze complete archived-page cohorts before calls and certify after collection."""
+"""Freeze complete cohorts before calls; certify snapshots and measure live URLs."""
 
 import argparse
 import math
@@ -253,6 +253,7 @@ def create_plan(
         )
     if live:
         plan["input_mode"] = "live"
+        plan["reference_validation"] = "frozen_dataset_only"
         for method, participant in plan["participants"].items():
             participant["input"] = "url"
             if METHODS.get(method).input != "url":
@@ -363,9 +364,10 @@ def run(
             raise ValueError("Frozen extraction instructions differ from the dataset")
     if records and plan.get("schema") != "archived-extraction-full-cohort/1":
         raise ValueError("Frozen plan schema differs from the selected record benchmark")
-    # A completed cohort verifies its certificate chain and the execution copies stored
+    # A completed cohort verifies its completion receipt and the execution copies stored
     # with its run; only a collection still to come must run the code its plan pinned.
-    completed = (run_dir / "certificate.json").exists()
+    completion = run_dir / ("measurement.json" if live else "certificate.json")
+    completed = completion.exists()
     if not completed:
         if plan.get("dataset_registry_sha256", registry_sha256()) != registry_sha256():
             raise ValueError("Frozen benchmark registry changed")
@@ -376,6 +378,8 @@ def run(
     validate_dataset(home)
     if live != (input_mode(home) == "live"):
         raise ValueError("Frozen input mode differs from the selected dataset")
+    if live and plan.get("reference_validation") != "frozen_dataset_only":
+        raise ValueError("Live collection must use frozen-dataset reference validation")
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     case_hash = digest(("\n".join(sorted(truth)) + "\n").encode())
     if plan.get("dataset_manifest_sha256") != digest((home / "dataset/manifest.json").read_bytes()):
@@ -390,14 +394,14 @@ def run(
     if sample_case_ids is None and not completed:
         verify_execution_assessment(plan, method)
     if sample_case_ids is not None and completed:
-        raise ValueError("A preflight must not reuse a certified full cohort directory")
+        raise ValueError("A preflight must not reuse a completed full cohort directory")
     if completed:
         if read_json(binding).get("fixture_base") != fixture_base:
-            raise ValueError("Certified resume inputs changed: fixture_base")
+            raise ValueError("Completed resume inputs changed: fixture_base")
         contract, rows = load_run(run_dir)
         # The collection's own contract names the code it ran, as in the report build.
         verify_execution_assessment(plan, method, execution_sources=contract)
-        certificate = read_json(run_dir / "certificate.json")
+        certificate = read_json(completion)
         for field, path in (
             ("profile_sha256", profile),
             ("manifest_sha256", run_dir / "manifest.json"),
@@ -424,6 +428,7 @@ def run(
             (Path(__file__).parents[1] / "benchmark_execution.py").read_bytes()
         ),
         "fixture_base": fixture_base,
+        **({"reference_validation": "frozen_dataset_only"} if live else {}),
     }
     if sample_case_ids is not None:
         precall["stage"] = "execution_preflight"
@@ -444,7 +449,7 @@ def run(
         ) or any((run_dir / "calls").glob("*")):
             raise ValueError("Cannot recover initialization with unbound dispatch evidence")
         if original != precall:
-            raise ValueError("Certified resume inputs changed")
+            raise ValueError("Completed resume inputs changed")
     else:
         save_json(binding, precall, exclusive=True)
     pacing = (
@@ -490,7 +495,7 @@ def run(
         or contract["pipeline_sha256"] != precall["pipeline_sha256"]
         or contract.get("execution_scheduler_sha256") != precall["execution_scheduler_sha256"]
     ):
-        raise ValueError("Certified implementation or plan changed")
+        raise ValueError("Frozen implementation or plan changed")
     if sample_case_ids is None:
         verify_execution_assessment(plan, method)
     if sample_case_ids is not None:
@@ -498,10 +503,14 @@ def run(
             raise ValueError("Execution preflight is incomplete")
         return {"run": str(source), "cases": len(rows), "diagnostic": True}
     if set(contract["case_ids"]) != set(truth) or len(rows) != len(truth):
-        raise ValueError("Certified cohort is incomplete")
+        raise ValueError("Full cohort is incomplete")
     result = score_run(home, source)
     certificate = {
-        "schema": "archived-extraction-certificate/1",
+        "schema": (
+            "web-extract-live-measurement/1"
+            if live
+            else "archived-extraction-certificate/1"
+        ),
         "method": method,
         "case_count": len(rows),
         "precall_sha256": digest(binding.read_bytes()),
@@ -510,8 +519,13 @@ def run(
         "scores_sha256": digest((source / "scores.json").read_bytes()),
         "dataset_manifest_sha256": precall["dataset_manifest_sha256"],
         "review_scope": "machine scoring only; no independent result review",
+        **(
+            {"certified": False, "reference_validation": "frozen_dataset_only"}
+            if live
+            else {"certified": True}
+        ),
     }
-    save_json(source / "certificate.json", certificate)
+    save_json(source / ("measurement.json" if live else "certificate.json"), certificate)
     return {"run": str(source), "cases": len(rows), "scores": result["scores"]}
 
 

@@ -109,12 +109,13 @@ uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
 ```
 
 Use `--unit page` for one combined request per page. Preparation uses the
-catalog alone. Preflight and collection independently check the current pages
-against the pinned references before dispatch. Collection checks them again
-afterwards. A changed answer or unavailable source blocks the declared run.
-This mode has no fallback to an archived capture. For a smaller run, pass
-`--page-id ID` for each selected page. The prepared dataset records that
-selection and the hash of the full input catalog.
+catalog alone. Preflight and collection send the catalog's original URL, query
+and schema without fetching the page themselves. They score responses against
+the frozen dataset references and save live runs as diagnostic measurements,
+not source-qualified certificates. Run the explicit live qualification command
+when authoring or revising references; it is not an execution prerequisite.
+For a smaller run, pass `--page-id ID` for each selected page. The prepared
+dataset records that selection and the hash of the full input catalog.
 
 To select exact compiled requests without including other queries from the same
 page, write their case IDs as a nonempty JSON array and pass
@@ -1126,11 +1127,18 @@ The definition declares `input_mode: snapshot` or `input_mode: live`:
 | Mode | URL sent to the native API | Source validation |
 | --- | --- | --- |
 | `snapshot` | The immutable hosted page URL selected by `host` | HF revision and the complete HTML/resource inventory before and after collection |
-| `live` | The original website URL in the task | Original reference values checked on the source before and after collection |
+| `live` | The original website URL in the task | Frozen dataset references; no source fetch during method execution |
 
-Live cohorts reject snapshot bindings. Saved HTML is private source evidence;
-providers still visit the original site. Unavailable pages or references that no
-longer appear stop certification, while completed provider calls remain saved.
+Live cohorts reject snapshot bindings. Providers visit the original site, while
+Webstone itself does not open the page before or after each method call. A live
+run produces a hash-bound diagnostic measurement and can be scored, resumed and
+reported, but is not a source-qualified certificate.
+
+Reference authors can run the explicit live qualification workflow separately.
+That audit checks whether current pages still support their frozen answers and
+records access failures without making provider calls.
+
+Saved HTML used by an authoring audit is private source evidence.
 An optional `live_reference_policy.maximum_observation_age_seconds` (at most
 86,400 seconds) permits a previously captured independent source when a fresh
 access attempt fails. Each case then freezes `qualification.source_url` and a
@@ -1142,13 +1150,13 @@ legacy detection as a fallback. Reference checks and HTML uploads use this same 
 A successfully observed page with unsupported
 reference values still stops certification. Access failure alone does not
 establish that the question or answer is invalid.
-Live cohorts resume through their original certified run. The archived repair
+Live cohorts resume through their original diagnostic measurement. The archived repair
 entry point rejects live inputs so a retry cannot substitute a hosted page or
 HTML upload for the original URL. Explicit HTTP-200 challenge pages count as
 access failures and follow the same bounded capture policy; a changed source
 page with missing answers still fails reference qualification.
 
-Source checks run at most four origins concurrently, with serial requests and a
+Explicit source audits run at most four origins concurrently, with serial requests and a
 one-second pause within each origin. They do not contribute to provider latency.
 Transient network errors and HTTP 408/429/5xx responses allow up to three source
 checks, with bounded backoff recorded in the receipt. Missing reference values do
