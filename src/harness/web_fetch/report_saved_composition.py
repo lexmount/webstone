@@ -89,7 +89,7 @@ def _extended_home(base, addition, base_model, added_model, overview, note, *, r
         target.thead.tr.find(['th', 'td']).string = _text('extension_index')
         if identifier == 'ranking-overall':
             price_labels = {_text('extension_price_column'), '参考价格', 'Price', 'Reference price'}
-            def optional_kind(header):
+            def optional_kind(header, price_labels=price_labels):
                 label = re.sub(r'\s*[↕↑↓]\s*$', '', header.get_text(' ', strip=True))
                 if label in price_labels:
                     return 'price'
