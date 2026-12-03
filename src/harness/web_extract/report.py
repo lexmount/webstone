@@ -585,13 +585,24 @@ def cohort_source(source, selection, home, truth):
     ):
         raise ValueError("Full cohort plan, population or execution binding differs")
     verify_execution_snapshot(source, contract)
-    completion = next((source / name for name in (
-        "certificate.json", "measurement.json"
-    ) if (source / name).exists()), None)
+    certificate = source / "certificate.json"
+    measurement = source / "measurement.json"
+    if certificate.exists() and measurement.exists():
+        raise ValueError("Run has conflicting completion receipts")
+    live_diagnostic = contract["kind"] == "full_live_extraction_diagnostic"
+    completion = (
+        measurement
+        if measurement.exists()
+        else certificate
+        if certificate.exists()
+        else None
+    )
     if completion is not None:
+        if live_diagnostic != (completion == measurement):
+            raise ValueError("Completion receipt conflicts with the execution contract")
         contract, rows = load_run(source)
         receipt = read_json(completion)
-        certified = completion.name == "certificate.json"
+        certified = not live_diagnostic
         if certified != receipt.get("certified", certified):
             raise ValueError("Completion receipt certification status differs")
         if not certified and (
@@ -4819,12 +4830,18 @@ def record_cohort_inputs(home, model, *, profile):
         if method not in methods or method in seen:
             raise ValueError("Unexpected or duplicated report participant")
         seen.add(method)
+        diagnostic_measurement = all(
+            not part["receipt"]["certified"]
+            and part["receipt"].get("measurement_sha256")
+            for part in receipts
+        )
         stats = record_statistics(
             truth,
             rows,
             certified=all(part["receipt"]["certified"] for part in receipts),
             scorer=adapter.score,
             reference_policy=result["reference_policy"],
+            score_complete_uncertified=diagnostic_measurement,
         )
         result["methods"][method] = {"statistics": stats, "results": {}}
         result["sources"][method] = receipts[0] if len(receipts) == 1 else {"segments": receipts}
@@ -5285,6 +5302,10 @@ def _assemble_record(output, content, *, home, run, language, profile):
                 certified=stats[method]["certified"],
                 scorer=adapter.score,
                 reference_policy=data["reference_policy"],
+                score_complete_uncertified=(
+                    not stats[method]["certified"]
+                    and stats[method]["scores"] is not None
+                ),
             )
             != stats[method]
         ):
@@ -6194,6 +6215,10 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             certified=method in manifest["complete_methods"],
             scorer=adapter.score,
             reference_policy=manifest.get("reference_policy"),
+            score_complete_uncertified=(
+                method not in manifest["complete_methods"]
+                and metrics[method]["scores"] is not None
+            ),
         )
         if recomputed != metrics[method]:
             raise ValueError("Record report metrics do not reproduce: " + method)

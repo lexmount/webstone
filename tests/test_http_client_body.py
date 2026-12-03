@@ -1,8 +1,8 @@
 """Public HTTP transport preserves binary uploads and existing JSON requests."""
 
 import json
-from decimal import Decimal
 import threading
+from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock
 
@@ -80,6 +80,12 @@ def test_unicode_url_path_is_encoded_without_reencoding_existing_escapes(endpoin
         b"/upload/%E7%AE%A1%E7%90%86%E8%80%85/"
         b"%E4%B8%8A%E6%B5%B7?q=%E4%B8%AD%E6%96%87"
     )
+
+
+def test_empty_query_delimiter_reaches_the_server_unchanged(endpoint):
+    url, received = endpoint
+    assert http_client.request(url + "/resource?").status == 200
+    assert received[0][1] == b"/upload/resource?"
 
 
 @pytest.mark.parametrize(

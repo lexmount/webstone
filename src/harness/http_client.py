@@ -62,7 +62,7 @@ def _request_url(url: str) -> str:
         ) + host
         if parsed.port is not None:
             authority += f":{parsed.port}"
-    return urlunsplit(
+    encoded = urlunsplit(
         (
             parsed.scheme,
             authority,
@@ -71,6 +71,10 @@ def _request_url(url: str) -> str:
             quote(parsed.fragment, safe="/?:@!$&'()*+,;=-._~%[]"),
         )
     )
+    if not parsed.query and url.split("#", 1)[0].endswith("?"):
+        head, separator, fragment = encoded.partition("#")
+        encoded = head + "?" + (separator + fragment if separator else "")
+    return encoded
 
 
 def inner_timeout_budget(outer_timeout: float, *, native_default: bool = False) -> float:
@@ -107,7 +111,10 @@ def request(
     req = urllib.request.Request(
         _request_url(url), data=data, headers=final_headers, method=method
     )
-    emit("http_request_started", url=url, method=method, headers=final_headers, json_body=json_body, timeout=timeout)
+    emit(
+        "http_request_started", url=url, method=method, headers=final_headers,
+        json_body=json_body, timeout=timeout,
+    )
     started = time.monotonic()
     phase = "connect_or_headers"
     response = None

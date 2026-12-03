@@ -390,6 +390,37 @@ def test_live_source_drift_is_not_polled_during_method_execution(tmp_path, monke
     assert pipeline.read_json(run / "measurement.json")["certified"] is False
 
 
+def test_live_diagnostic_cannot_be_promoted_by_renaming_its_receipt(tmp_path, monkeypatch):
+    home = prepared(tmp_path)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: SimpleNamespace(
+            status=200,
+            headers={},
+            text=lambda: json.dumps({"statusCode": 200, "content": {"name": ["Ada"]}}),
+        ),
+    )
+    plan, run = tmp_path / "plan.json", tmp_path / "run"
+    certification.create_plan(home, ["browserbase-json"], plan)
+    certification.run(home, plan, "browserbase-json", run)
+    selection = {
+        "plan": str(plan),
+        "plan_sha256": pipeline.digest(plan.read_bytes()),
+    }
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    measurement = run / "measurement.json"
+    certificate = run / "certificate.json"
+    certificate.write_bytes(measurement.read_bytes())
+    with pytest.raises(ValueError, match="conflicting completion"):
+        report.cohort_source(run, selection, home, truth)
+    measurement.unlink()
+    with pytest.raises(ValueError, match="conflicts with the execution contract"):
+        report.cohort_source(run, selection, home, truth)
+
+
 @pytest.mark.parametrize("status", [200, 429, 503])
 def test_empty_or_unavailable_live_source_cannot_qualify(tmp_path, monkeypatch, status):
     home = prepared(tmp_path)
