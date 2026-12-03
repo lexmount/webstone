@@ -1226,7 +1226,7 @@ def _project(value, paths):
 
 
 def _public_spec(spec):
-    result = {k: deepcopy(spec[k]) for k in ('title', 'limitations', 'presentation', 'combined_ranking', 'scope_notes', 'ranking', 'report_families', 'retain_source_reviews', 'frozen_sources', 'retain_source_task_contracts') if k in spec}
+    result = {k: deepcopy(spec[k]) for k in ('title', 'limitations', 'presentation', 'combined_ranking', 'scope_notes', 'ranking', 'provider_labels', 'report_families', 'retain_source_reviews', 'frozen_sources', 'retain_source_task_contracts') if k in spec}
     if spec.get('native_policy_registry'):
         result['native_policy_registry'] = True
     return result
@@ -1304,6 +1304,15 @@ def composition_model(output, spec, snapshots):
         rows.extend(projected)
     if not rows:
         raise ValueError('Saved composition requires reports')
+    label_overrides = spec.get('provider_labels', {})
+    available = {provider['id'] for provider in providers}
+    if (not isinstance(label_overrides, dict) or not set(label_overrides) <= available
+            or any(not isinstance(label, str) or not label.strip()
+                   for label in label_overrides.values())):
+        raise ValueError('Saved composition provider labels must name selected methods')
+    for provider in providers:
+        if provider['id'] in label_overrides:
+            provider['label'] = label_overrides[provider['id']]
     result = dict(title=spec['title'], providers=providers, suites=suites, rows=rows,
                   totals=_totals(rows), limitations=spec.get('limitations', []),
                   presentation=spec.get('presentation', 'audit'),
