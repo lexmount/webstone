@@ -185,6 +185,147 @@ def test_schema_declared_nested_composed_fields_survive_call_redaction(monkeypat
     assert retained["normalized_fields"] == fields
 
 
+@pytest.mark.parametrize("reference_keyword", ["$ref", "$dynamicRef"])
+def test_schema_declared_sensitive_field_behind_local_reference_survives_call_redaction(
+    monkeypatch, reference_keyword
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic-provider-key")
+    fields = {"details": {"test_api_key": "special-key"}}
+    schema = {
+        "$defs": {
+            "details": {
+                "$dynamicAnchor": "details",
+                "type": "object",
+                "properties": {"test_api_key": {"type": "string"}},
+                "required": ["test_api_key"],
+                "additionalProperties": False,
+            }
+        },
+        "type": "object",
+        "properties": {
+            "details": {reference_keyword: "#details"},
+        },
+        "required": ["details"],
+        "additionalProperties": False,
+    }
+    raw = json.dumps({"statusCode": 200, "content": fields}, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        "browserbase-json",
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record(
+        {**row, "method": "browserbase-json", "normalized_fields": fields}
+    )
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+
+
+@pytest.mark.parametrize(
+    ("kind", "branch", "field"),
+    [("public", "then", "test_api_key"), ("private", "else", "cookie_persistence")],
+)
+def test_schema_declared_sensitive_field_in_applicable_conditional_survives_call_redaction(
+    monkeypatch, kind, branch, field
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic-provider-key")
+    details = {"kind": kind, field: "special-value"}
+    fields = {"details": details}
+    branch_schema = {
+        "type": "object",
+        "properties": {"kind": {"const": kind}, field: {"type": "string"}},
+        "required": ["kind", field],
+        "additionalProperties": False,
+    }
+    other_kind = "private" if kind == "public" else "public"
+    other_field = "cookie_persistence" if field == "test_api_key" else "test_api_key"
+    other_schema = {
+        "type": "object",
+        "properties": {"kind": {"const": other_kind}, other_field: {"type": "string"}},
+        "required": ["kind", other_field],
+        "additionalProperties": False,
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "details": {
+                "if": {
+                    "type": "object",
+                    "properties": {"kind": {"const": "public"}},
+                    "required": ["kind"],
+                },
+                branch: branch_schema,
+                ("else" if branch == "then" else "then"): other_schema,
+            }
+        },
+        "required": ["details"],
+        "additionalProperties": False,
+    }
+    raw = json.dumps({"statusCode": 200, "content": fields}, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        "browserbase-json",
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record(
+        {**row, "method": "browserbase-json", "normalized_fields": fields}
+    )
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+
+
+def test_sensitive_field_from_inactive_conditional_branch_stays_redacted():
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$defs": {"public": {"properties": {"kind": {"const": "public"}}}},
+        "if": {"$ref": "#/$defs/public"},
+        "then": {
+            "type": "object",
+            "properties": {
+                "kind": {"const": "public"},
+                "test_api_key": {"type": "string"},
+            },
+            "required": ["kind", "test_api_key"],
+            "additionalProperties": False,
+        },
+        "else": {
+            "type": "object",
+            "properties": {"kind": {"const": "private"}},
+            "required": ["kind"],
+            "additionalProperties": True,
+        },
+    }
+
+    assert pipeline._redact_declared_output(
+        {"kind": "private", "test_api_key": "must-not-leak"}, schema
+    ) == {"kind": "private", "test_api_key": "[REDACTED]"}
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',

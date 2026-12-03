@@ -472,7 +472,7 @@ def _local_schema_reference(reference, resource):
     )
 
 
-def _schema_contexts(schema, resource=None, seen=None):
+def _schema_contexts(schema, resource=None, seen=None, instance=None):
     """Expand the local references and composition branches that can declare output fields."""
     if not isinstance(schema, dict):
         return
@@ -484,19 +484,28 @@ def _schema_contexts(schema, resource=None, seen=None):
         return
     seen.add(identity)
     yield schema, resource
-    target = _local_schema_reference(schema.get("$ref"), resource)
-    if isinstance(target, dict):
-        yield from _schema_contexts(target, resource, seen)
+    for reference_keyword in ("$ref", "$dynamicRef"):
+        target = _local_schema_reference(schema.get(reference_keyword), resource)
+        if isinstance(target, dict):
+            yield from _schema_contexts(target, resource, seen, instance)
     for keyword in ("allOf", "anyOf", "oneOf"):
         for child in schema.get(keyword, []):
-            yield from _schema_contexts(child, resource, seen)
+            yield from _schema_contexts(child, resource, seen, instance)
+    if "if" in schema:
+        from harness.web_extract.query_contract import Validator
+
+        condition = schema["if"]
+        matches = Validator(resource).evolve(schema=condition).is_valid(instance)
+        branch = "then" if matches else "else"
+        if branch in schema:
+            yield from _schema_contexts(schema[branch], resource, seen, instance)
 
 
 def _redact_declared_contexts(value, contexts):
     expanded = [
         context
         for schema, resource in contexts
-        for context in _schema_contexts(schema, resource)
+        for context in _schema_contexts(schema, resource, instance=value)
     ]
     if isinstance(value, dict):
         properties = {}
