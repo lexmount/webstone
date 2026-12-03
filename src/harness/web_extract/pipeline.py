@@ -383,8 +383,12 @@ def validate_dataset(home: Path, profile=None):
         if manifest["files"].get(name, {}).get("sha256") != expected:
             raise ValueError("Pinned source binding changed")
     truth = read_json(root / "dataset/ground-truth.json")
+    source_versions_path = root / "source-versions.json"
     _validate_case_selection(
-        manifest, contract, read_json(root / "source-versions.json"), truth
+        manifest,
+        contract,
+        read_json(source_versions_path) if source_versions_path.is_file() else {},
+        truth,
     )
     if any(case.get("request_input") for case in truth.values()) and (
         manifest.get("input_mode") != "live" or "live_reference_policy" in manifest
