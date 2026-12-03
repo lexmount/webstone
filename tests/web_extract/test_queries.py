@@ -3632,7 +3632,8 @@ def test_source_population_pointer_uses_json_pointer_escaping(tmp_path, key):
 
 @pytest.mark.parametrize('unit', ['query', 'page'])
 @pytest.mark.parametrize('group', [
-    'complete-primitive-array', 'numeric-field-association', 'literal-field-text'])
+    'casefold-field-text', 'complete-primitive-array', 'numeric-field-association',
+    'literal-field-text'])
 def test_registered_answer_controls_use_the_public_query_scorer(unit, group):
     from pathlib import Path
 

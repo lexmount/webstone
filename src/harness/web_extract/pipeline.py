@@ -503,8 +503,79 @@ def _sensitive_key(key):
     )
 
 
-def redact_json_text(text):
+def _redact_credential_values(value):
+    """Remove configured credential values without treating result field names as secrets."""
+    if isinstance(value, dict):
+        return {k: _redact_credential_values(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_redact_credential_values(item) for item in value]
+    return redact(value)
+
+
+def _redact_declared_output(value, schema):
+    """Preserve explicitly declared result keys while still removing real credentials."""
+    if isinstance(value, dict):
+        properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+        return {
+            key: (
+                _redact_declared_output(item, properties[key])
+                if key in properties
+                else "[REDACTED]"
+                if _sensitive_key(key)
+                else redact(item)
+            )
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        items = schema.get("items", {}) if isinstance(schema, dict) else {}
+        return [_redact_declared_output(item, items) for item in value]
+    return _redact_credential_values(value)
+
+
+def _redact_response_path(value, path, schema):
+    """Apply the schema exception only at one method-declared result path."""
+    if not path:
+        return _redact_declared_output(value, schema)
+    head, *tail = path
+    if isinstance(head, str) and isinstance(value, dict) and head in value:
+        return {
+            key: _redact_response_path(item, tail, schema)
+            if key == head
+            else "[REDACTED]"
+            if _sensitive_key(key)
+            else redact(item)
+            for key, item in value.items()
+        }
+    if isinstance(head, int) and isinstance(value, list) and 0 <= head < len(value):
+        return [
+            _redact_response_path(item, tail, schema) if index == head else redact(item)
+            for index, item in enumerate(value)
+        ]
+    return redact(value)
+
+
+def _redact_provider_response(method, value, schema):
+    spec = METHODS.get(method)
+    if not isinstance(value, dict) or not spec.result_path or spec.project(value, True) is None:
+        return redact(value)
+    return _redact_response_path(value, spec.result_path, schema)
+
+
+def redact_json_text(text, *, method=None, schema=None):
     """Redact JSON value spans without reserializing unrelated numeric lexemes."""
+    if method is not None and schema is not None:
+        try:
+            from harness.web_extract.query_contract import strict_json
+
+            value = strict_json(text)
+        except (TypeError, ValueError):
+            pass
+        else:
+            return json_dumps(
+                _redact_provider_response(method, value, schema),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
     decoder = json.JSONDecoder()
     parts, cursor = [], 0
     for token in re.finditer(r'"(?:\\.|[^"\\])*"', text):
@@ -576,6 +647,23 @@ def redact(value):
                         value = value.replace(representation, "[REDACTED]")
 
     return value
+
+
+def redact_call_record(row):
+    """Redact one retained call without corrupting its schema-declared result."""
+    safe = redact(row)
+    request_receipt = row.get("request")
+    schema = request_receipt.get("schema") if isinstance(request_receipt, dict) else None
+    method = row.get("method")
+    if isinstance(schema, dict) and method in METHODS:
+        safe["request"]["schema"] = _redact_credential_values(schema)
+        if "response" in row:
+            safe["response"] = _redact_provider_response(method, row["response"], schema)
+        if "normalized_fields" in row:
+            safe["normalized_fields"] = _redact_declared_output(row["normalized_fields"], schema)
+    if "physical_attempts" in row:
+        safe["physical_attempts"] = [redact_call_record(item) for item in row["physical_attempts"]]
+    return safe
 
 
 def total_deadline(function):
@@ -682,6 +770,8 @@ class ExtractMethod:
     request_settings: dict = dataclasses.field(default_factory=dict)
     # Credentials sent as HTTP Basic user names also appear base64-encoded.
     basic_auth_keys: tuple[str, ...] = ()
+    # JSON path to the schema-declared output inside the native response envelope.
+    result_path: tuple[str | int, ...] = ()
     # Projection regression controls run before a reprojection: population kind
     # ("product" for the fixed product schema, "record" for adapter records) ->
     # ``control(method_name)``, which raises when this method's projection regressed.
@@ -1287,6 +1377,7 @@ for _name, _engine in {
         options=("endpoint", "runtime_identity", "keepalive"),
         request=_self_hosted_request,
         project=_self_hosted_project,
+        result_path=("data",),
         deployment=SELF_HOSTED,
         engine=_engine,
         task_prompt_location="instruction",
@@ -1300,6 +1391,7 @@ register_method(
     request=_firecrawl_parse_request,
     task_prompt_location="options.formats[0].prompt",
     project=_firecrawl_project,
+    result_path=("data", "json"),
     usage=_firecrawl_parse_usage,
 )
 register_method(
@@ -1310,6 +1402,7 @@ register_method(
     request=_firecrawl_json_request,
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
+    result_path=("data", "json"),
 )
 def _record_projection_control(method):
     for fields in (
@@ -1329,6 +1422,7 @@ register_method(
     request=_cloudflare_request,
     task_prompt_location="prompt",
     project=lambda payload, preserve_native_types: payload.get("result"),
+    result_path=("result",),
     projection_controls={"record": _record_projection_control},
 )
 register_method(
@@ -1341,6 +1435,7 @@ register_method(
     description_limit=300,
     request=_zyte_custom_request,
     project=_zyte_custom_project,
+    result_path=("customAttributes", "values"),
     usage=_zyte_custom_usage,
     basic_auth_keys=("ZYTE_API_KEY",),
 )
@@ -1373,6 +1468,7 @@ register_method(
     options=("input_route",),
     request=_scrapegraph_request,
     project=lambda payload, preserve_native_types: payload.get("json"),
+    result_path=("json",),
 )
 def _stock_projection_control(method):
     for native, expected in (
@@ -1403,6 +1499,7 @@ register_method(
     custom_schema=True,
     request=_oxylabs_request,
     project=_oxylabs_project,
+    result_path=("results", 0, "json"),
 )
 register_method(
     "browserbase-json",
@@ -1411,6 +1508,7 @@ register_method(
     custom_schema=True,
     request=_browserbase_request,
     project=_browserbase_project,
+    result_path=("content",),
     request_settings={"follow_redirects": True},
 )
 
@@ -1551,8 +1649,10 @@ def provider_call(
         "state": "response_received",
         "http_status": response.status,
         "elapsed_seconds": time.monotonic() - started,
-        "response": redact(payload),
-        "response_text": redact_json_text(response.text()),
+        "response": _redact_provider_response(method, payload, schema or SCHEMA),
+        "response_text": redact_json_text(
+            response.text(), method=method, schema=schema or SCHEMA
+        ),
         "provider_usage": {
             **{
                 k: v
@@ -2231,7 +2331,7 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        save_json(path, redact(row), exclusive=True)
+        save_json(path, redact_call_record(row), exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}
         with journal.open("a", encoding="utf-8") as checkpoint:
             checkpoint.write(json_dumps(entry) + "\n")

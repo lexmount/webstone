@@ -91980,6 +91980,108 @@
     ]
   },
   "web_extract": {
+    "casefold-field-text": [
+      {
+        "id": "semantic-terms-allow-capitalization-variants",
+        "root_cause": "A task asking for named technical concepts without requesting source capitalization must accept capitalization-only variants under an explicit task-scoped policy.",
+        "query": {
+          "id": "semantic-terms",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ingredients": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ingredients"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "ingredients": [
+              "Fluid grids",
+              "flexible images",
+              "media queries"
+            ]
+          },
+          "equality": {
+            "paths": {
+              "/ingredients/0": {
+                "text": "casefold"
+              },
+              "/ingredients/1": {
+                "text": "casefold"
+              },
+              "/ingredients/2": {
+                "text": "casefold"
+              }
+            }
+          }
+        },
+        "prediction": {
+          "ingredients": [
+            "fluid grids",
+            "Flexible Images",
+            "MEDIA QUERIES"
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "semantic-terms-reject-different-concept",
+        "root_cause": "Task-scoped casefold equality must not turn a different technical concept into an accepted answer.",
+        "query": {
+          "id": "semantic-terms",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "ingredients": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "ingredients"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "ingredients": [
+              "Fluid grids",
+              "flexible images",
+              "media queries"
+            ]
+          },
+          "equality": {
+            "paths": {
+              "/ingredients/0": {
+                "text": "casefold"
+              },
+              "/ingredients/1": {
+                "text": "casefold"
+              },
+              "/ingredients/2": {
+                "text": "casefold"
+              }
+            }
+          }
+        },
+        "prediction": {
+          "ingredients": [
+            "fluid grids",
+            "fixed images",
+            "media queries"
+          ]
+        },
+        "expected": false
+      }
+    ],
     "complete-primitive-array": [
       {
         "id": "complete-list-all-nine",

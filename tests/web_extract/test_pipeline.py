@@ -26,6 +26,108 @@ from harness.web_extract.report import _check_rendered_report, check, image_widt
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize(
+    "method,envelope",
+    [
+        ("firecrawl-json", lambda fields: {"success": True, "data": {"json": fields}}),
+        ("browserbase-json", lambda fields: {"statusCode": 200, "content": fields}),
+    ],
+)
+def test_schema_declared_sensitive_field_names_survive_call_redaction(
+    tmp_path, monkeypatch, method, envelope
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    key = pipeline.METHODS.get(method).keys[0]
+    monkeypatch.setenv(key, "synthetic-provider-key")
+    fields = {
+        "masked_token_range": "0% - 5%",
+        "live_mode_secret_key_prefix": "sk_live_",
+        "cookie_persistence": "http.cookiejar",
+        "test_api_key": "special-key",
+    }
+    schema = {
+        "type": "object",
+        "properties": {name: {"type": "string"} for name in fields},
+        "required": list(fields),
+        "additionalProperties": False,
+    }
+    raw = json.dumps(envelope(fields), separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        method,
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    call = {**row, "method": method, "normalized_fields": fields}
+    retained = pipeline.redact_call_record({**call, "physical_attempts": [call]})
+    path = tmp_path / (method + ".json")
+    pipeline.save_json(path, retained)
+    retained = pipeline.read_json(path)
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+    assert retained["physical_attempts"][0]["normalized_fields"] == fields
+    assert retained["request"]["schema"]["properties"]["test_api_key"] == {"type": "string"}
+
+
+@pytest.mark.parametrize(
+    "method,envelope",
+    [
+        ("firecrawl-json", lambda fields: {"success": True, "data": {"json": fields}}),
+        ("browserbase-json", lambda fields: {"statusCode": 200, "content": fields}),
+    ],
+)
+def test_schema_exception_does_not_expose_real_or_undeclared_credentials(
+    monkeypatch, method, envelope
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    secret = "actual-environment-secret"
+    key = pipeline.METHODS.get(method).keys[0]
+    monkeypatch.setenv(key, secret)
+    schema = {
+        "type": "object",
+        "properties": {"test_api_key": {"type": "string"}},
+        "required": ["test_api_key"],
+        "additionalProperties": False,
+    }
+    payload = envelope({"test_api_key": secret, "password": "generated-password"})
+    payload["api_key"] = "provider-metadata-key"
+    raw = json.dumps(payload, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        method,
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record({**row, "method": method})
+
+    assert secret not in json.dumps(retained)
+    assert "generated-password" not in json.dumps(retained)
+    assert "provider-metadata-key" not in json.dumps(retained)
+    assert queries.scored_prediction(retained, {}) == {
+        "test_api_key": "[REDACTED]",
+        "password": "[REDACTED]",
+    }
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',
