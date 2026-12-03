@@ -390,6 +390,50 @@ def test_schema_declared_sensitive_field_in_dependent_or_contained_value_survive
     assert retained["normalized_fields"] == fields
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        {"patternProperties": {"^test_": {"type": "string"}}},
+        {"additionalProperties": {"type": "string"}},
+        {"unevaluatedProperties": {"type": "string"}},
+    ],
+)
+def test_schema_declared_sensitive_pattern_or_extra_field_survives_call_redaction(
+    monkeypatch, declaration
+):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic-provider-key")
+    fields = {"details": {"test_api_key": "special-key"}}
+    schema = {
+        "type": "object",
+        "properties": {"details": declaration},
+        "required": ["details"],
+        "additionalProperties": False,
+    }
+    raw = json.dumps({"statusCode": 200, "content": fields}, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        "browserbase-json",
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record(
+        {**row, "method": "browserbase-json", "normalized_fields": fields}
+    )
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',

@@ -520,6 +520,22 @@ def _redact_declared_contexts(value, contexts):
         for schema, resource in expanded:
             for key, child in schema.get("properties", {}).items():
                 properties.setdefault(key, []).append((child, resource))
+            patterns = schema.get("patternProperties", {})
+            for key in value:
+                matched = key in schema.get("properties", {})
+                for pattern, child in patterns.items():
+                    if re.search(pattern, key):
+                        properties.setdefault(key, []).append((child, resource))
+                        matched = True
+                additional = schema.get("additionalProperties")
+                if not matched and isinstance(additional, dict):
+                    properties.setdefault(key, []).append((additional, resource))
+        for key in value:
+            if key not in properties:
+                for schema, resource in expanded:
+                    unevaluated = schema.get("unevaluatedProperties")
+                    if isinstance(unevaluated, dict):
+                        properties.setdefault(key, []).append((unevaluated, resource))
         return {
             key: (
                 _redact_declared_contexts(item, properties[key])
@@ -545,6 +561,8 @@ def _redact_declared_contexts(value, contexts):
                     contains, resource, item
                 ):
                     schemas.append((contains, resource))
+                if not schemas and isinstance(schema.get("unevaluatedItems"), dict):
+                    schemas.append((schema["unevaluatedItems"], resource))
             result.append(_redact_declared_contexts(item, schemas) if schemas else redact(item))
         return result
     return _redact_credential_values(value)
