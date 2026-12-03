@@ -715,14 +715,18 @@ def test_extension_audit_keeps_method_links_in_unranked_tables(tmp_path, unranke
 
 
 def test_extension_audit_aligns_optional_price_column(tmp_path):
+    import re
+
     from bs4 import BeautifulSoup
+    from harness.web_fetch.report import table as render_table
     from harness.web_fetch.report_saved_composition import _extended_home
-    output, _, _, _ = _published_extension(tmp_path)
+    output, _, _, _ = _published_extension(tmp_path, reviewed=[True, False])
     base = BeautifulSoup((tmp_path/'base/index.html').read_text(encoding='utf-8'), 'html.parser')
     extra = BeautifulSoup((tmp_path/'extra/index.html').read_text(encoding='utf-8'), 'html.parser')
     table = extra.select_one('#ranking-overall')
-    heading = extra.new_tag('th')
-    heading.string = '参考价格'
+    rendered = BeautifulSoup(render_table(['方法', '参考价格'], [('', '<td>方法</td><td>$1</td>')],
+        'price-fixture', sortable=True, include_index=False), 'html.parser')
+    heading = rendered.select('thead th')[-1]
     table.thead.tr.append(heading)
     for row in table.tbody.find_all('tr', recursive=False):
         cell = extra.new_tag('td', attrs={'data-sort': '-1'})
@@ -734,9 +738,11 @@ def test_extension_audit_aligns_optional_price_column(tmp_path):
         json.loads((output/'extension-methods.json').read_bytes()),
         'Different scoring editions.'), 'html.parser')
     rows = result.select('#ranking-overall tbody tr')
-    assert result.select_one('#ranking-overall thead th:last-child').get_text(strip=True) == '参考价格'
-    assert [row.find_all('td')[-1].get_text(strip=True) for row in rows] == [
-        '未记录', '$0.39–$0.51/千次',
+    headers = [re.sub(r'\s*[↕↑↓]\s*$', '', cell.get_text(' ', strip=True))
+               for cell in result.select('#ranking-overall thead th')]
+    assert headers[-2:] == ['参考价格', '审查结果']
+    assert [[cell.get_text(strip=True) for cell in row.find_all('td')[-2:]] for row in rows] == [
+        ['未记录', 'Reviewed'], ['$0.39–$0.51/千次', '未记录'],
     ]
 
 

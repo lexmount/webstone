@@ -88,36 +88,35 @@ def _extended_home(base, addition, base_model, added_model, overview, note, *, r
         target['data-row-index'] = 'false'
         target.thead.tr.find(['th', 'td']).string = _text('extension_index')
         if identifier == 'ranking-overall':
-            target_headers = target.thead.tr.find_all('th', recursive=False)
+            price_labels = {_text('extension_price_column'), '参考价格', 'Price', 'Reference price'}
+            def optional_kind(header):
+                label = re.sub(r'\s*[↕↑↓]\s*$', '', header.get_text(' ', strip=True))
+                if label in price_labels:
+                    return 'price'
+                if re.match(r'^(审查结果|Review coverage)$', label):
+                    return 'review'
+                return None
+            def optional_index(table, kind):
+                return next((index for index, header in enumerate(
+                    table.thead.tr.find_all('th', recursive=False))
+                    if optional_kind(header) == kind), None)
+            for kind in ('price', 'review'):
+                target_index, source_index = optional_index(target, kind), optional_index(source, kind)
+                if target_index is None and source_index is not None:
+                    header = source.thead.tr.find_all('th', recursive=False)[source_index]
+                    target.thead.tr.insert(source_index, deepcopy(header))
+                    for row in target.tbody.find_all('tr', recursive=False):
+                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
+                        cell.string = _text('extension_unrecorded')
+                        row.insert(source_index, cell)
+                elif source_index is None and target_index is not None:
+                    header = target.thead.tr.find_all('th', recursive=False)[target_index]
+                    source.thead.tr.insert(target_index, deepcopy(header))
+                    for row in source.tbody.find_all('tr', recursive=False):
+                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
+                        cell.string = _text('extension_unrecorded')
+                        row.insert(target_index, cell)
             source_headers = source.thead.tr.find_all('th', recursive=False)
-            if len(source_headers) != len(target_headers):
-                longer, shorter = ((source, target) if len(source_headers) > len(target_headers)
-                                   else (target, source))
-                headers = longer.thead.tr.find_all('th', recursive=False)
-                price_labels = {_text('extension_price_column'), '参考价格', 'Price', 'Reference price'}
-                price_index = next((index for index, header in enumerate(headers)
-                                    if header.get_text(strip=True) in price_labels), None)
-                shorter_labels = {header.get_text(strip=True)
-                                  for header in shorter.thead.tr.find_all('th', recursive=False)}
-                missing_price = (price_index is not None
-                                 and headers[price_index].get_text(strip=True) not in shorter_labels)
-                if abs(len(source_headers) - len(target_headers)) != 1:
-                    raise ValueError('Incompatible overall comparison metrics')
-                if missing_price:
-                    shorter.thead.tr.insert(price_index, deepcopy(headers[price_index]))
-                    for row in shorter.tbody.find_all('tr', recursive=False):
-                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
-                        cell.string = _text('extension_unrecorded')
-                        row.insert(price_index, cell)
-                elif re.match(r'^(审查结果|Review coverage)', headers[-1].get_text(strip=True)):
-                    shorter.thead.tr.append(deepcopy(headers[-1]))
-                    for row in shorter.tbody.find_all('tr', recursive=False):
-                        cell = old.new_tag('td', attrs={'data-sort': '-1'})
-                        cell.string = _text('extension_unrecorded')
-                        row.append(cell)
-                else:
-                    raise ValueError('Incompatible overall comparison metrics')
-                source_headers = source.thead.tr.find_all('th', recursive=False)
             if len(source_headers) != len(target.thead.tr.find_all('th', recursive=False)):
                 raise ValueError('Incompatible overall comparison metrics')
         for index, row in enumerate(old_rows, 1):
