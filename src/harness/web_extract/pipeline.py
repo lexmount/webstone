@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
-from urllib.parse import quote, quote_plus, urlsplit
+from urllib.parse import quote, quote_plus, unquote, urlsplit
 
 from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
@@ -443,13 +443,69 @@ def _redact_credential_values(value):
     return redact(value)
 
 
-def _redact_declared_output(value, schema):
-    """Preserve explicitly declared result keys while still removing real credentials."""
+def _local_schema_reference(reference, resource):
+    if not isinstance(reference, str) or not reference.startswith("#"):
+        return None
+    fragment = unquote(reference[1:])
+    if not fragment:
+        return resource
+    if fragment.startswith("/"):
+        target = resource
+        try:
+            for part in fragment[1:].split("/"):
+                part = part.replace("~1", "/").replace("~0", "~")
+                target = target[int(part)] if isinstance(target, list) else target[part]
+        except (KeyError, IndexError, TypeError, ValueError):
+            return None
+        return target
+    from harness.web_extract.query_contract import schema_scopes
+
+    return next(
+        (
+            candidate
+            for candidate, owner in schema_scopes(resource)
+            if owner is resource
+            and isinstance(candidate, dict)
+            and fragment in {candidate.get("$anchor"), candidate.get("$dynamicAnchor")}
+        ),
+        None,
+    )
+
+
+def _schema_contexts(schema, resource=None, seen=None):
+    """Expand the local references and composition branches that can declare output fields."""
+    if not isinstance(schema, dict):
+        return
+    if resource is None or "$id" in schema:
+        resource = schema
+    seen = set() if seen is None else seen
+    identity = (id(schema), id(resource))
+    if identity in seen:
+        return
+    seen.add(identity)
+    yield schema, resource
+    target = _local_schema_reference(schema.get("$ref"), resource)
+    if isinstance(target, dict):
+        yield from _schema_contexts(target, resource, seen)
+    for keyword in ("allOf", "anyOf", "oneOf"):
+        for child in schema.get(keyword, []):
+            yield from _schema_contexts(child, resource, seen)
+
+
+def _redact_declared_contexts(value, contexts):
+    expanded = [
+        context
+        for schema, resource in contexts
+        for context in _schema_contexts(schema, resource)
+    ]
     if isinstance(value, dict):
-        properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
+        properties = {}
+        for schema, resource in expanded:
+            for key, child in schema.get("properties", {}).items():
+                properties.setdefault(key, []).append((child, resource))
         return {
             key: (
-                _redact_declared_output(item, properties[key])
+                _redact_declared_contexts(item, properties[key])
                 if key in properties
                 else "[REDACTED]"
                 if _sensitive_key(key)
@@ -458,9 +514,23 @@ def _redact_declared_output(value, schema):
             for key, item in value.items()
         }
     if isinstance(value, list):
-        items = schema.get("items", {}) if isinstance(schema, dict) else {}
-        return [_redact_declared_output(item, items) for item in value]
+        result = []
+        for index, item in enumerate(value):
+            schemas = []
+            for schema, resource in expanded:
+                prefix = schema.get("prefixItems", [])
+                if index < len(prefix):
+                    schemas.append((prefix[index], resource))
+                elif isinstance(schema.get("items"), dict):
+                    schemas.append((schema["items"], resource))
+            result.append(_redact_declared_contexts(item, schemas) if schemas else redact(item))
+        return result
     return _redact_credential_values(value)
+
+
+def _redact_declared_output(value, schema):
+    """Preserve explicitly declared result keys while still removing real credentials."""
+    return _redact_declared_contexts(value, [(schema, schema)])
 
 
 def _redact_response_path(value, path, schema):

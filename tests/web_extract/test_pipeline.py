@@ -127,6 +127,64 @@ def test_schema_exception_does_not_expose_real_or_undeclared_credentials(
     }
 
 
+def test_schema_declared_nested_composed_fields_survive_call_redaction(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline, queries
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic-provider-key")
+    fields = {
+        "details": {"cookie_persistence": "http.cookiejar"},
+        "steps": [{"test_api_key": "special-key"}],
+    }
+    schema = {
+        "$defs": {
+            "details": {
+                "type": "object",
+                "properties": {"cookie_persistence": {"type": "string"}},
+                "required": ["cookie_persistence"],
+                "additionalProperties": False,
+            },
+            "step": {
+                "type": "object",
+                "properties": {"test_api_key": {"type": "string"}},
+                "required": ["test_api_key"],
+                "additionalProperties": False,
+            },
+        },
+        "type": "object",
+        "properties": {
+            "details": {"allOf": [{"$ref": "#/$defs/details"}]},
+            "steps": {
+                "type": "array",
+                "prefixItems": [{"$ref": "#/$defs/step"}],
+                "items": False,
+            },
+        },
+        "required": ["details", "steps"],
+        "additionalProperties": False,
+    }
+    raw = json.dumps({"statusCode": 200, "content": fields}, separators=(",", ":"))
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: HttpResponse(200, "url", {}, raw.encode()),
+    )
+
+    row = pipeline.provider_call(
+        "browserbase-json",
+        "input",
+        "https://source.example",
+        "https://snapshot.example",
+        schema=schema,
+    )
+    retained = pipeline.redact_call_record(
+        {**row, "method": "browserbase-json", "normalized_fields": fields}
+    )
+
+    assert queries.scored_prediction(retained, {}) == fields
+    assert retained["normalized_fields"] == fields
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',
