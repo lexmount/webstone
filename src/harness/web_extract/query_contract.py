@@ -110,9 +110,10 @@ def canonical(value, policy=None, path=""):
         return ("number", number)
     if isinstance(value, str):
         mode = overrides.get("text", policy.get("text", "whitespace"))
-        if mode not in {"literal", "whitespace"}:
+        if mode not in {"casefold", "literal", "whitespace"}:
             raise ValueError("Unsupported text equality policy")
-        return ("string", " ".join(value.split()) if mode == "whitespace" else value)
+        normalized = " ".join(value.split()) if mode in {"casefold", "whitespace"} else value
+        return ("string", normalized.casefold() if mode == "casefold" else normalized)
     if isinstance(value, dict):
         return (
             "object",

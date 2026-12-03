@@ -404,7 +404,9 @@ supplied by this adapter; query results must not be rendered as field-list score
 
 Acceptance is deterministic: strict native JSON, schema validity and exact
 typed-answer equality under declared normalization. Whitespace normalization is
-the default for text; identifiers can select literal matching. Arrays retain
+the default for text; identifiers can select literal matching, and an individual
+semantic text field can explicitly select whitespace-normalized Unicode casefold
+matching when capitalization is not part of the requested fact. Arrays retain
 order unless their JSON Pointer explicitly selects unordered comparison; either
 mode retains record relationships and duplicate multiplicity. All requested
 object keys are required and extra keys rejected. Scalar absence is `null`, no
