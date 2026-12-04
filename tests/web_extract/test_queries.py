@@ -685,7 +685,7 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
                 "original_url": original_url,
                 "replacement_id": original["id"],
                 "replacement_url": original["url"],
-                "capture_sha256": "b" * 64,
+                "source_sha256": original["source"]["sha256"],
                 "observed_at": "2026-12-04T00:00:00+00:00",
             },
         }],
@@ -709,6 +709,27 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
         "--catalog", str(source), "--replacement-inventory", str(receipt_path),
         "--output", str(tmp_path / "replacement-cli-output.json"),
     ])
+
+    for hash_field in ("source_sha256", "capture_sha256"):
+        bound = copy.deepcopy(receipt)
+        replacement = bound["cases"][0]["proposed_replacement"]
+        replacement.pop("source_sha256")
+        replacement[hash_field] = original["source"]["sha256"]
+        pipeline.save_json(receipt_path, bound)
+        accepted = queries.source_inventory(
+            "synthetic", "pages", tmp_path / f"replacement-bound-{hash_field}.json",
+            catalog=source, replacement_inventory=receipt_path,
+        )
+        assert accepted["authored_source_tasks"] == 2
+        replacement[hash_field] = "0" * 64
+        pipeline.save_json(receipt_path, bound)
+        rejected_output = tmp_path / f"replacement-mismatch-{hash_field}.json"
+        with pytest.raises(ValueError, match="does not match authored evidence"):
+            queries.source_inventory(
+                "synthetic", "pages", rejected_output, catalog=source,
+                replacement_inventory=receipt_path,
+            )
+        assert not rejected_output.exists()
 
     malformed_receipts = [None, [], {**receipt, "schema": []}]
     malformed_receipts.extend({**receipt, "cases": [row]} for row in (None, [], "row"))

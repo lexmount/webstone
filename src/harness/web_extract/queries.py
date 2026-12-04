@@ -1327,6 +1327,24 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                         replacement["replacement_id"] == page["id"]
                         and replacement["replacement_url"] == page["url"]
                     )
+                    if replacement_matches:
+                        source = page["source"]
+                        if not isinstance(source, dict) or not isinstance(
+                            source.get("sha256"), str
+                        ):
+                            raise ValueError("Replacement page requires source evidence")
+                        capture_hashes = [source["sha256"], source.get("rendered_sha256")]
+                        capture = source.get("navigation_capture")
+                        if isinstance(capture, dict):
+                            capture_hashes.append(capture.get("sha256"))
+                        if (
+                            "source_sha256" in replacement
+                            and replacement["source_sha256"] != source["sha256"]
+                        ) or (
+                            "capture_sha256" in replacement
+                            and replacement["capture_sha256"] not in capture_hashes
+                        ):
+                            raise ValueError("Replacement receipt does not match authored evidence")
                     if source_id not in cases or (
                         cases[source_id]["url"] != page["url"] and not replacement_matches
                     ):
