@@ -710,6 +710,25 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
         "--output", str(tmp_path / "replacement-cli-output.json"),
     ])
 
+    malformed_receipts = [None, [], {**receipt, "schema": []}]
+    malformed_receipts.extend({**receipt, "cases": [row]} for row in (None, [], "row"))
+    for replacement in ([], "replacement", 1):
+        malformed = copy.deepcopy(receipt)
+        malformed["cases"][0]["proposed_replacement"] = replacement
+        malformed_receipts.append(malformed)
+    malformed = copy.deepcopy(receipt)
+    malformed["cases"][0]["source_task_id"] = []
+    malformed_receipts.append(malformed)
+    for index, malformed in enumerate(malformed_receipts):
+        pipeline.save_json(receipt_path, malformed)
+        rejected_output = tmp_path / f"replacement-malformed-{index}.json"
+        with pytest.raises(ValueError, match="Replacement inventory|Invalid replacement source receipt"):
+            queries.source_inventory(
+                "synthetic", "pages", rejected_output, catalog=source,
+                replacement_inventory=receipt_path,
+            )
+        assert not rejected_output.exists()
+
     for index, observed_at in enumerate(("unknown", "2026-12-04T00:00:00")):
         receipt["cases"][0]["proposed_replacement"]["observed_at"] = observed_at
         pipeline.save_json(receipt_path, receipt)

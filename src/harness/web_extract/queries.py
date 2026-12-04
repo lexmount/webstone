@@ -1249,13 +1249,15 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
     if replacement_inventory is not None:
         receipt_path = Path(replacement_inventory)
         receipt = read_json(receipt_path)
+        if not isinstance(receipt, dict):
+            raise ValueError("Replacement inventory must be an object")
         expected_source = result["source"]
         receipt_source = receipt.get("source", {})
         if (
-            receipt.get("schema") not in {
+            receipt.get("schema") not in (
                 "web-extract-source-inventory/1",
                 "web-extract-original-source-inventory/1",
-            }
+            )
             or not isinstance(receipt_source, dict)
             or any(
                 receipt_source.get(key) != expected_source[key]
@@ -1270,9 +1272,13 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
             raise ValueError("Replacement inventory does not match the locked source population")
         replacement_inventory_sha256 = digest(receipt_path.read_bytes())
         for row in receipt["cases"]:
+            if not isinstance(row, dict):
+                raise ValueError("Invalid replacement source receipt")
             replacement = row.get("proposed_replacement")
             if replacement is None:
                 continue
+            if not isinstance(replacement, dict):
+                raise ValueError("Invalid replacement source receipt")
             observed_at = replacement.get("observed_at")
             try:
                 observed = datetime.fromisoformat(
@@ -1282,9 +1288,9 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                 observed = None
             source_id = row.get("source_task_id")
             if (
-                source_id in replacements
+                not isinstance(source_id, str)
+                or source_id in replacements
                 or source_id not in task_ids
-                or not isinstance(replacement, dict)
                 or replacement.get("original_id") != source_id
                 or replacement.get("original_url") != row.get("url")
                 or replacement.get("original_url") != task_urls.get(source_id)
