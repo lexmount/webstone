@@ -100,6 +100,7 @@
         "product",
         "product-progress",
         "record-cohort",
+        "query-diagnostic",
         "suite"
       ],
       "release_check": "uv run --frozen python -m harness.web_extract.cli --home /absolute/benchmark-home check /absolute/report --release --visual-receipt /absolute/visual-receipt.json --profile /absolute/report-profile.json",
