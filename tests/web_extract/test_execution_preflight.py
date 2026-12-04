@@ -187,7 +187,7 @@ def test_preflight_resume_retains_time_spent_before_interruption(tmp_path):
     assert read_json(diagnostic / "execution-preflight.json")["wall_seconds"] >= 100
 
 
-@pytest.mark.parametrize("changed", ["pipeline.py", "benchmark_execution.py"])
+@pytest.mark.parametrize("changed", ["pipeline.py", "benchmark_execution.py", "http_client.py"])
 def test_preflight_cannot_authorize_a_changed_collector_but_frozen_evidence_stays_readable(
     tmp_path, monkeypatch, changed
 ):
@@ -227,6 +227,11 @@ def test_preflight_cannot_authorize_a_changed_collector_but_frozen_evidence_stay
                 "benchmark_execution.py",
                 owner.parents[1] / "benchmark_execution.py",
                 replacement.parent / "benchmark_execution.py",
+            ),
+            (
+                "http_client.py",
+                owner.parents[1] / "http_client.py",
+                replacement.parent / "http_client.py",
             ),
         ):
             destination.write_bytes(

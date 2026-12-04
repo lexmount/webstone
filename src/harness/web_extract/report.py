@@ -580,6 +580,7 @@ def cohort_source(source, selection, home, truth):
         or precall["method"] not in plan["participants"]
         or precall["dataset_manifest_sha256"] != contract["dataset_manifest_sha256"]
         or precall["pipeline_sha256"] != contract["pipeline_sha256"]
+        or precall.get("http_transport_sha256") != contract.get("http_transport_sha256")
         or contract["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
     ):

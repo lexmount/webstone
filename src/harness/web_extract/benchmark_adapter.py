@@ -69,13 +69,13 @@ class ExtractBenchmarkAdapter:
             return module.score(truth, predictions, **reference_policy)
         return pipeline.evaluate_predictions(truth, predictions, self._upstream)
 
-    def prediction(self, row, reference):
+    def prediction(self, row, reference, *, native_query_projection=False):
         """A typed-JSON adapter may validate native framing before projecting its answer."""
         if row.get("http_status") != 200:
             return None if self.benchmark.reference_format == "json" else {}
         if self.benchmark.reference_format == "json":
             module = benchmark_config(self.home)["adapter"]
-            return module.scored_prediction(row, reference)
+            return module.scored_prediction(row, reference, native_result=native_query_projection)
         return row.get("normalized_fields") or {}
 
     def populations(self) -> list[dict[str, Any]]:
