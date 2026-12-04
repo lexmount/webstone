@@ -740,6 +740,16 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
     malformed = copy.deepcopy(receipt)
     malformed["cases"][0]["source_task_id"] = []
     malformed_receipts.append(malformed)
+    for hash_field, invalid in (
+        ("capture_sha256", None), ("capture_sha256", []), ("source_sha256", None)
+    ):
+        malformed = copy.deepcopy(receipt)
+        malformed["cases"][0]["proposed_replacement"][hash_field] = invalid
+        if hash_field == "source_sha256":
+            malformed["cases"][0]["proposed_replacement"]["capture_sha256"] = (
+                original["source"]["sha256"]
+            )
+        malformed_receipts.append(malformed)
     for index, malformed in enumerate(malformed_receipts):
         pipeline.save_json(receipt_path, malformed)
         rejected_output = tmp_path / f"replacement-malformed-{index}.json"

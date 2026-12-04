@@ -1300,9 +1300,12 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                 or not replacement["replacement_url"].startswith(("http://", "https://"))
                 or observed is None
                 or observed.tzinfo is None
-                or not any(
-                    isinstance(replacement.get(key), str)
-                    and re.fullmatch(r"[0-9a-f]{64}", replacement[key])
+                or not any(key in replacement for key in ("capture_sha256", "source_sha256"))
+                or any(
+                    key in replacement and not (
+                        isinstance(replacement[key], str)
+                        and re.fullmatch(r"[0-9a-f]{64}", replacement[key])
+                    )
                     for key in ("capture_sha256", "source_sha256")
                 )
             ):
@@ -1337,6 +1340,9 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                         capture = source.get("navigation_capture")
                         if isinstance(capture, dict):
                             capture_hashes.append(capture.get("sha256"))
+                        capture_hashes = [
+                            value for value in capture_hashes if isinstance(value, str)
+                        ]
                         if (
                             "source_sha256" in replacement
                             and replacement["source_sha256"] != source["sha256"]
