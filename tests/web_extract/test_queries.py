@@ -722,7 +722,9 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
     for index, malformed in enumerate(malformed_receipts):
         pipeline.save_json(receipt_path, malformed)
         rejected_output = tmp_path / f"replacement-malformed-{index}.json"
-        with pytest.raises(ValueError, match="Replacement inventory|Invalid replacement source receipt"):
+        with pytest.raises(
+            ValueError, match="Replacement inventory|Invalid replacement source receipt"
+        ):
             queries.source_inventory(
                 "synthetic", "pages", rejected_output, catalog=source,
                 replacement_inventory=receipt_path,
