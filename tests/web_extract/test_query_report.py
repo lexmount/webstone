@@ -34,3 +34,22 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
         ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
     ]
     assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == ["50.00%"]
+
+
+def test_revision_shows_frozen_and_recalculated_acceptance():
+    matrix = {
+        "cases": {"one": {}, "two": {}},
+        "methods": {
+            "corrected": {
+                "results": {"one": {"accepted": True}, "two": {"accepted": False}},
+                "revision": {"previous_accepted": 0, "changed_cases": ["one"]},
+            },
+            "unrevised": {},
+        },
+    }
+    labels = {"corrected": "Corrected", "unrevised": "Unrevised"}
+    document = BeautifulSoup(query_report.revision_table(matrix, labels), "html.parser")
+    rows = document.select("[data-query-revision] tbody tr")
+    assert [[cell.get_text(strip=True) for cell in row.select("td")] for row in rows] == [
+        ["Corrected", "0 / 2 (0.00%)", "1 / 2 (50.00%)", "one"],
+    ]
