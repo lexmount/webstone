@@ -92536,6 +92536,76 @@
     ],
     "literal-field-text": [
       {
+        "id": "verbatim-list-accept-source-punctuation",
+        "root_cause": "A verbatim list reference must preserve the source punctuation. Editorially merging sentences or replacing dash sequences creates a wrong reference even if the meaning appears similar.",
+        "query": {
+          "id": "verbatim-punctuation-list",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": [
+              "Keep the first sentence. Keep the second sentence.",
+              "One-- and only one --choice."
+            ]
+          }
+        },
+        "prediction": {
+          "value": [
+            "Keep the first sentence. Keep the second sentence.",
+            "One-- and only one --choice."
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "verbatim-list-reject-editorial-punctuation",
+        "root_cause": "Do not accept a punctuation rewrite when the task explicitly requests the exact displayed list. Fix the source-bound reference rather than loosening equality.",
+        "query": {
+          "id": "verbatim-punctuation-list",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": [
+              "Keep the first sentence. Keep the second sentence.",
+              "One-- and only one --choice."
+            ]
+          }
+        },
+        "prediction": {
+          "value": [
+            "Keep the first sentence, keep the second sentence.",
+            "One-and only one-choice."
+          ]
+        },
+        "expected": false
+      },
+      {
         "id": "literal-copy-preserves-qualifier-and-case",
         "query": {
           "id": "literal-fields",
