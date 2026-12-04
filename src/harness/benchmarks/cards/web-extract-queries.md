@@ -15,9 +15,10 @@ acquisition contracts; a frozen mirror of a live page is an alternate input,
 not an additional independent page. The source inventory retains original tasks
 without qualified questions and their failure dispositions.
 
-This proposal is unreleased. It has no selected edition or release tag. Pin its
-full pull-request commit when inspecting annotations; merging a proposal and
-selecting a benchmark edition are separate maintainer decisions.
+`manifest.json` identifies the default catalog and any assigned dataset version.
+[VERSIONING.md](VERSIONING.md) records version history and comparison rules. Pin
+the full dataset commit for reproduction. A versioned pull request proposes a
+release; its release tag is created after review and merge.
 
 ## Inputs and source access
 
