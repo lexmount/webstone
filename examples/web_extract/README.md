@@ -739,6 +739,14 @@ uv run --frozen python -m harness.web_extract.cli score /absolute/data/runs/fire
 
 The comparison includes complete native extraction APIs.
 
+Select `--methods lexmount-jev-json` to measure the Lexmount gateway's Jev JSON
+mode. Set `LEXMOUNT_API_KEY` and `LEXMOUNT_PROJECT_ID` in the checkout's `.env`.
+The adapter posts to `https://api.lexmount.com/v1/extract` with
+`extract.format: json` and `extract.options.engine_preference: auto`. It sends
+the case schema and task query through `extract.options.schema` and
+`extract.options.instruction`, and scores the returned `result`. For live
+cohorts, leave out `--snapshots` and use the prepared live input directory.
+
 The candidate plan fixes the sample's configuration. `preflight` selects frozen
 cases across domains, uses the same caller and scheduler as the full run, and
 keeps its calls outside the measured cohort. New CLI plans require the bound
