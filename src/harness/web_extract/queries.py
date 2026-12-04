@@ -1274,6 +1274,9 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
         for row in receipt["cases"]:
             if not isinstance(row, dict):
                 raise ValueError("Invalid replacement source receipt")
+            source_id = row.get("source_task_id")
+            if not isinstance(source_id, str) or source_id not in task_ids:
+                raise ValueError("Invalid replacement source receipt")
             replacement = row.get("proposed_replacement")
             if replacement is None:
                 continue
@@ -1286,11 +1289,8 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                 )
             except (AttributeError, ValueError):
                 observed = None
-            source_id = row.get("source_task_id")
             if (
-                not isinstance(source_id, str)
-                or source_id in replacements
-                or source_id not in task_ids
+                source_id in replacements
                 or replacement.get("original_id") != source_id
                 or replacement.get("original_url") != row.get("url")
                 or replacement.get("original_url") != task_urls.get(source_id)

@@ -750,6 +750,13 @@ def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_pat
                 original["source"]["sha256"]
             )
         malformed_receipts.append(malformed)
+    for row in (
+        {"source_task_id": []},
+        {"source_task_id": "unknown", "proposed_replacement": None},
+    ):
+        malformed = copy.deepcopy(receipt)
+        malformed["cases"].append(row)
+        malformed_receipts.append(malformed)
     for index, malformed in enumerate(malformed_receipts):
         pipeline.save_json(receipt_path, malformed)
         rejected_output = tmp_path / f"replacement-malformed-{index}.json"
