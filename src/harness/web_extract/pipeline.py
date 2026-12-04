@@ -1267,6 +1267,40 @@ def _self_hosted_request(
     )
 
 
+_LEXMOUNT_JEV_FORMAT = "json"
+_LEXMOUNT_JEV_ENGINE = "auto"
+_LEXMOUNT_JEV_MAX_TIMEOUT_MS = 60_000
+
+
+def _lexmount_jev_request(
+    method, html, source_url, fixture_url, *, timeout, home, native_options,
+    schema=None, prompt=None,
+):
+    if not fixture_url:
+        raise ValueError("Lexmount Jev requires a benchmark input URL")
+    return (
+        "https://api.lexmount.com/v1/extract",
+        {
+            "X-API-Key": os.environ["LEXMOUNT_API_KEY"],
+            "X-Project-Id": os.environ["LEXMOUNT_PROJECT_ID"],
+        },
+        {
+            "extract": {
+                "url": fixture_url,
+                "format": _LEXMOUNT_JEV_FORMAT,
+                "options": {
+                    "engine_preference": _LEXMOUNT_JEV_ENGINE,
+                    "timeout_ms": min(_LEXMOUNT_JEV_MAX_TIMEOUT_MS, max(1, int(timeout * 1000))),
+                    "schema": schema if schema is not None else SCHEMA,
+                    "instruction": prompt or (
+                        method.schema_prompt if schema is not None else PRODUCT.instructions
+                    ),
+                },
+            },
+        },
+    )
+
+
 def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
 
@@ -1403,6 +1437,22 @@ register_method(
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
     result_path=("data", "json"),
+)
+register_method(
+    "lexmount-jev-json",
+    keys=("LEXMOUNT_API_KEY", "LEXMOUNT_PROJECT_ID"),
+    input="url",
+    custom_schema=True,
+    schema_prompt="Extract the fields defined by the schema from the main record.",
+    task_prompt_location="extract.options.instruction",
+    request=_lexmount_jev_request,
+    project=lambda payload, preserve_native_types: payload.get("result"),
+    result_path=("result",),
+    request_settings={
+        "format": _LEXMOUNT_JEV_FORMAT,
+        "engine_preference": _LEXMOUNT_JEV_ENGINE,
+        "max_server_timeout_ms": _LEXMOUNT_JEV_MAX_TIMEOUT_MS,
+    },
 )
 def _record_projection_control(method):
     for fields in (
