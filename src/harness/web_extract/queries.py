@@ -32,9 +32,9 @@ def exported_evaluator():
     return scoring_sources()[0].read_bytes()
 
 
-def scored_prediction(row, reference):
+def scored_prediction(row, reference, *, native_result=False):
     """Read native JSON before any lossy stored projection; no answer-dependent filtering."""
-    from harness.web_extract.pipeline import normalize
+    from harness.web_extract.pipeline import METHODS, normalize
 
     try:
         payload = (
@@ -44,7 +44,50 @@ def scored_prediction(row, reference):
         )
     except (ValueError, TypeError):
         return None
+    if native_result:
+        if not isinstance(payload, dict) or payload.get("success") is False:
+            return None
+        path = METHODS.get(row["method"]).result_path
+        if not path:
+            return None
+        for key in path:
+            if isinstance(key, str) and isinstance(payload, dict):
+                payload = payload.get(key)
+            elif isinstance(key, int) and isinstance(payload, list) and 0 <= key < len(payload):
+                payload = payload[key]
+            else:
+                return None
+        return payload if isinstance(payload, dict) else None
     return normalize(row["method"], payload, preserve_native_types=True)
+
+
+def query_projection_controls(home):
+    """Check a native answer, an adjacent wrong answer, and an API denial."""
+    from harness.web_extract.pipeline import read_json, score_rows
+
+    registry = Path(__file__).resolve().parents[1] / "benchmarks/scoring-regressions.json"
+    controls = read_json(registry)["web_extract"]["native-query-result-projection"]
+    schema = {
+        "type": "object", "properties": {"answer": {"type": "string"}},
+        "required": ["answer"], "additionalProperties": False,
+    }
+    method = "browserbase-json"
+    truth, rows = {}, []
+    for control in controls:
+        cid = control["id"]
+        truth[cid] = {"task": {"unit": "query", "page_id": cid, "queries": [{
+            "id": cid, "schema": schema, "answer": {"answer": "expected"},
+        }]}}
+        rows.append({
+            "case_id": cid, "method": method, "http_status": control["api_status"],
+            "response": {"statusCode": control["source_status"], "content": control["content"]},
+        })
+    scored = score_rows(home, truth, rows, [method], native_query_projection=True)
+    observed = {row["case_id"]: row["accepted"] for row in scored[method]["queries"]}
+    expected = {control["id"]: control["expected"] for control in controls}
+    if len(controls) != len(expected) or set(expected.values()) != {True, False} or observed != expected:
+        raise ValueError("Native query result projection failed paired controls")
+    return list(expected)
 
 
 def probe_cases(truth):

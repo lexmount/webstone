@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import math
 import time
@@ -114,6 +116,8 @@ def request(
     emit(
         "http_request_started", url=url, method=method, headers=final_headers,
         json_body=json_body, timeout=timeout,
+        body_sha256=hashlib.sha256(data).hexdigest() if data is not None else None,
+        body_bytes=len(data) if data is not None else 0,
     )
     started = time.monotonic()
     phase = "connect_or_headers"
@@ -131,12 +135,24 @@ def request(
         body = response.read(max_bytes + 1)
         if len(body) > max_bytes:
             raise ValueError(f"response exceeded max_bytes={max_bytes}")
+        length = response.headers.get("Content-Length", "").strip()
+        if (
+            method.upper() != "HEAD"
+            and response.status >= 200
+            and response.status not in {204, 304}
+            and not response.headers.get("Transfer-Encoding")
+            and length.isascii()
+            and length.isdecimal()
+            and len(body) < int(length)
+        ):
+            raise http.client.IncompleteRead(body, int(length) - len(body))
         emit(
             "http_response_received",
             status=response.status,
             url=response.geturl(),
             headers=dict(response.headers.items()),
             body_bytes=len(body),
+            body_sha256=hashlib.sha256(body).hexdigest(),
             body=body.decode("utf-8", "replace"),
         )
         return HttpResponse(
