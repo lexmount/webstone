@@ -1652,6 +1652,50 @@ def test_live_recheck_does_not_prepare_a_snapshot(tmp_path):
         )
 
 
+@pytest.mark.parametrize("requested", [None, "a" * 40])
+def test_live_query_cli_records_locked_edition(tmp_path, monkeypatch, requested):
+    from harness.benchmarks import data
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value.update(input_mode="live", pages=value["pages"][:1])
+    pipeline.save_json(source, value)
+    source_hash = pipeline.digest(source.read_bytes())
+    revision = requested or "b" * 40
+    default = "live" if requested else "live-reassessment"
+
+    def binding(track, selected_revision):
+        assert (track, selected_revision) == ("web-extract-queries", requested)
+        return {
+            "repository": "Lexmount/LexBench-Web-Extract",
+            "revision": revision,
+            "archive": {"sha256": "c" * 64},
+            "default_dataset": default,
+            "datasets": {default: {"path": f"{default}.json", "sha256": source_hash}},
+        }
+
+    def definition_path(track, relative, selected_revision):
+        assert (track, relative, selected_revision) == (
+            "web-extract-queries", f"{default}.json", revision
+        )
+        return source
+
+    monkeypatch.setattr(data, "binding", binding)
+    monkeypatch.setattr(data, "definition_path", definition_path)
+    home = tmp_path / "prepared"
+    arguments = ["--home", str(home), "prepare", "--benchmark", "queries", "--live-recheck"]
+    if requested:
+        arguments.extend(["--revision", requested])
+    main(arguments)
+
+    manifest = pipeline.validate_dataset(home)
+    assert manifest["cases"] == sum(len(page["queries"]) for page in value["pages"])
+    assert manifest["task_unit"] == "query"
+    view = pipeline.read_json(home / "profile.json")["source_distribution"]
+    assert view["revision"] == revision
+    assert view["definition_sha256"] == source_hash
+
+
 def test_live_dynamic_catalog_requires_a_completion_condition(tmp_path):
     source = catalog(tmp_path)
     value = pipeline.read_json(source)

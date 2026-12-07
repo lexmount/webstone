@@ -48,7 +48,8 @@ def build_parser(prog=None):
     p = sub.add_parser("prepare")
     p.add_argument("--benchmark", choices=BENCHMARKS.names(),
                    help="Registered benchmark; defaults to the single-schema product benchmark")
-    p.add_argument("--source", type=Path)
+    p.add_argument("--source", type=Path,
+                   help="Local source; live queries default to the pinned catalog when omitted")
     p.add_argument("--unit", choices=sorted({unit for _, item in BENCHMARKS.items()
                                             for unit in item.task_units}),
                    help="Compile the selected benchmark as one request per query or per page")
@@ -60,7 +61,8 @@ def build_parser(prog=None):
     p.add_argument("--page-id", action="append", dest="page_ids", metavar="ID",
                    help="Select an explicit subset of a live recheck catalog; repeat for each page")
     p.add_argument("--dataset", help="Registered Hugging Face dataset; see datasets")
-    p.add_argument("--revision", help="Full dataset commit recorded by pin-dataset")
+    p.add_argument("--revision",
+                   help="Full locked commit for a registered dataset or pinned live queries")
     sub.add_parser("datasets", help="List registered datasets, editions and populations")
     p = sub.add_parser("source-inventory",
                        help="Inventory a locked source population for query authoring")
