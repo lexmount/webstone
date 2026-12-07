@@ -1635,6 +1635,37 @@ def test_non_object_native_response_is_checkpointed_and_not_replayed(tmp_path, p
         call.assert_not_called()
 
 
+def test_quotation_validation_failure_is_retained_without_stopping_or_retrying(tmp_path):
+    home = create(tmp_path / 'quotation-failure')
+    run = home / 'runs/quotation-failure'
+    method = 'crawl4ai-json'
+    options = {'endpoint': 'https://extract.example', 'runtime_identity': {
+        'engine': 'crawl4ai', 'version': 'synthetic', 'model': 'synthetic',
+        'model_base': 'https://model.example', 'implementation_sha256': 'a' * 64,
+        'environment_sha256': 'b' * 64,
+    }}
+    failure = {'success': False, 'error':
+               'Extract quotation marks. ValidationError: set_item_not_hashable'}
+    success = {'success': True, 'data': {'sku': 'value'}}
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call', side_effect=[
+                {'http_status': 200, 'response': failure},
+                {'http_status': 200, 'response': success},
+                {'http_status': 200, 'response': success},
+            ]) as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        assert call.call_count == 3
+    rows = load_run(run)[1]
+    assert rows[0]['response'] == failure
+    assert rows[0]['access_denial'] is None
+    assert rows[0]['normalized_fields'] is None
+    assert not (run / 'access-blocked.json').exists()
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call') as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        call.assert_not_called()
+
+
 # Account denials pause collection; target-page, extraction and ambiguous 403 errors do not, even
 # when their text mentions accounts, keys, plans or credits. Each row is one distinct wording rule.
 @pytest.mark.parametrize(
@@ -1644,6 +1675,13 @@ def test_non_object_native_response_is_checkpointed_and_not_replayed(tmp_path, p
         (403, {"success": False, "error": "Download failed: forbidden"}, None),
         (429, {"success": False, "error": "Target page mentions credits"}, None),
         (200, {"success": False, "error": "session expired"}, None),
+        (200, {"success": False, "error": "ValidationError after extracting quotation marks"}, None),
+        (200, {"success": False, "error": "Failed to extract quotations"}, None),
+        (200, {"success": False, "error": "Failed to extract an aliquota field"}, None),
+        (200, {"success": False, "error": "Quota exceeded"}, "quota_or_permission"),
+        (429, {"error": "insufficient_quota"}, "quota_or_permission"),
+        (429, {"error": "quota_exceeded"}, "quota_or_permission"),
+        (429, {"error": "Account quotas exhausted"}, "quota_or_permission"),
         (
             200,
             {"success": False, "error": "page could not load",

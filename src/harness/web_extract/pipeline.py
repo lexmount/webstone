@@ -1703,7 +1703,7 @@ def access_blocker(row):
     ):
         return "permission"
     if re.search(
-        r"quota|(?:insufficient|not enough|out of|exhausted|no remaining) credits?|"
+        r"(?<![a-z])quotas?(?![a-z])|(?:insufficient|not enough|out of|exhausted|no remaining) credits?|"
         r"credits? (?:exhausted|depleted|limit)|account balance|insufficient balance|"
         r"credit balance (?:is )?too low|free plan|usage period|"
         r"subscription (?:expired|required|limit)|payment (?:required|failed)|account.*expired",
