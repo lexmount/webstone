@@ -13,7 +13,7 @@ from harness.http_client import HttpResponse
 from harness.record_io import bytes_sha256 as digest
 from harness.web_extract.certification import run as certified_run
 from harness.web_extract.example import create
-from harness.web_extract.pipeline import access_blocker, load_run, probe, save_json
+from harness.web_extract.pipeline import access_blocker, load_run, probe, read_json, save_json
 
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
@@ -130,6 +130,38 @@ def accepted(*args, **kwargs):
         "http_status": 200,
         "response": {"result": {"sku": "value"}},
     }
+
+
+def make_live(home):
+    """Switch the synthetic fixture to original-URL execution without changing its cases."""
+    manifest = read_json(home / "dataset/manifest.json")
+    manifest["input_mode"] = "live"
+    save_json(home / "dataset/manifest.json", manifest)
+
+
+def test_live_collection_never_fetches_sources_and_writes_no_source_receipts(tmp_path):
+    home = create(tmp_path / "example")
+    make_live(home)
+    target = home / "runs/live"
+    with (
+        collection_context(),
+        patch("harness.web_extract.pipeline.provider_call", side_effect=accepted) as call,
+        patch("harness.web_extract.queries.qualify_live") as query_audit,
+        patch("harness.web_extract.records.qualify_live") as record_audit,
+        patch("harness.http_client.request") as source_request,
+        patch.dict("os.environ", {"FIRECRAWL_API_KEY": "synthetic"}),
+    ):
+        probe(home, ["firecrawl-json"], full=True, run_dir=target)
+    assert call.call_count == 3
+    query_audit.assert_not_called()
+    record_audit.assert_not_called()
+    source_request.assert_not_called()
+    contract = read_json(target / "contract.json")
+    assert contract["kind"] == "full_live_extraction_diagnostic"
+    assert contract["reference_validation"] == "frozen_dataset_only"
+    assert "remote_fixture_before" not in contract
+    assert not (target / "remote-fixture-after.json").exists()
+    assert "remote_fixture_after_sha256" not in read_json(target / "manifest.json")
 
 
 @pytest.mark.parametrize("budget", [0, True, 24])

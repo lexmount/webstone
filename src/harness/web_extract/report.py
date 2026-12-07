@@ -548,7 +548,7 @@ def verify_page_intros(source, model, manifest):
 
 
 def cohort_source(source, selection, home, truth):
-    """Validate a complete certified run or an immutable journal checkpoint."""
+    """Validate a complete frozen run or an immutable journal checkpoint."""
     from harness.web_extract.dataset import benchmark_config
 
     adapter = benchmark_config(home)["adapter"]
@@ -571,7 +571,9 @@ def cohort_source(source, selection, home, truth):
         or contract["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
         or set(contract["case_ids"]) != set(truth)
-        or contract["kind"] != "full_archived_extraction"
+        or contract["kind"] not in {
+            "full_archived_extraction", "full_live_extraction_diagnostic"
+        }
         or plan["case_count"] != len(truth)
         or plan["case_ids_sha256"] != digest(("\n".join(sorted(truth)) + "\n").encode())
         or contract["methods"] != [precall["method"]]
@@ -584,23 +586,45 @@ def cohort_source(source, selection, home, truth):
         raise ValueError("Full cohort plan, population or execution binding differs")
     verify_execution_snapshot(source, contract)
     certificate = source / "certificate.json"
-    if certificate.exists():
+    measurement = source / "measurement.json"
+    if certificate.exists() and measurement.exists():
+        raise ValueError("Run has conflicting completion receipts")
+    live_diagnostic = contract["kind"] == "full_live_extraction_diagnostic"
+    completion = (
+        measurement
+        if measurement.exists()
+        else certificate
+        if certificate.exists()
+        else None
+    )
+    if completion is not None:
+        if live_diagnostic != (completion == measurement):
+            raise ValueError("Completion receipt conflicts with the execution contract")
         contract, rows = load_run(source)
-        cert = read_json(certificate)
+        receipt = read_json(completion)
+        certified = not live_diagnostic
+        if certified != receipt.get("certified", certified):
+            raise ValueError("Completion receipt certification status differs")
+        if not certified and (
+            receipt.get("schema") != "web-extract-live-measurement/1"
+            or receipt.get("reference_validation") != "frozen_dataset_only"
+            or contract.get("kind") != "full_live_extraction_diagnostic"
+        ):
+            raise ValueError("Live diagnostic measurement contract differs")
         for name, key in [
             ("manifest.json", "manifest_sha256"),
             ("scores.json", "scores_sha256"),
             ("certification-precall.json", "precall_sha256"),
         ]:
-            if digest((source / name).read_bytes()) != cert[key]:
-                raise ValueError("Certified evidence changed")
+            if digest((source / name).read_bytes()) != receipt[key]:
+                raise ValueError("Completed evidence changed")
         if (
-            cert["profile_sha256"] != selection["plan_sha256"]
-            or cert["case_count"] != len(truth)
-            or cert.get("method") != precall["method"]
-            or cert.get("dataset_manifest_sha256") != contract["dataset_manifest_sha256"]
+            receipt["profile_sha256"] != selection["plan_sha256"]
+            or receipt["case_count"] != len(truth)
+            or receipt.get("method") != precall["method"]
+            or receipt.get("dataset_manifest_sha256") != contract["dataset_manifest_sha256"]
         ):
-            raise ValueError("Certificate population, profile, method or dataset differs")
+            raise ValueError("Completion population, profile, method or dataset differs")
         saved = read_json(source / "scores.json")
         # Recompute through the original scoring boundary, without provider calls.
         import tempfile
@@ -661,9 +685,10 @@ def cohort_source(source, selection, home, truth):
             contract,
             rows,
             {
-                "certified": True,
+                "certified": certified,
                 "scores": saved["scores"],
-                "certificate_sha256": digest(certificate.read_bytes()),
+                ("certificate_sha256" if certified else "measurement_sha256"):
+                    digest(completion.read_bytes()),
                 "repair": repair_binding,
                 "assessment": {"artifact_id": assessment_path.name, "sha256": assessment["sha256"]}
                 if assessment
@@ -4805,12 +4830,18 @@ def record_cohort_inputs(home, model, *, profile):
         if method not in methods or method in seen:
             raise ValueError("Unexpected or duplicated report participant")
         seen.add(method)
+        diagnostic_measurement = all(
+            not part["receipt"]["certified"]
+            and part["receipt"].get("measurement_sha256")
+            for part in receipts
+        )
         stats = record_statistics(
             truth,
             rows,
             certified=all(part["receipt"]["certified"] for part in receipts),
             scorer=adapter.score,
             reference_policy=result["reference_policy"],
+            score_complete_uncertified=diagnostic_measurement,
         )
         result["methods"][method] = {"statistics": stats, "results": {}}
         result["sources"][method] = receipts[0] if len(receipts) == 1 else {"segments": receipts}
@@ -5271,6 +5302,10 @@ def _assemble_record(output, content, *, home, run, language, profile):
                 certified=stats[method]["certified"],
                 scorer=adapter.score,
                 reference_policy=data["reference_policy"],
+                score_complete_uncertified=(
+                    not stats[method]["certified"]
+                    and stats[method]["scores"] is not None
+                ),
             )
             != stats[method]
         ):
@@ -6180,6 +6215,10 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             certified=method in manifest["complete_methods"],
             scorer=adapter.score,
             reference_policy=manifest.get("reference_policy"),
+            score_complete_uncertified=(
+                method not in manifest["complete_methods"]
+                and metrics[method]["scores"] is not None
+            ),
         )
         if recomputed != metrics[method]:
             raise ValueError("Record report metrics do not reproduce: " + method)

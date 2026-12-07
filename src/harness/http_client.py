@@ -8,6 +8,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from email.message import Message
 from typing import Any
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from harness.call_diagnostics import emit
 from harness.record_io import json_dumps
@@ -47,6 +48,35 @@ class NoRedirectHandler(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def _request_url(url: str) -> str:
+    """Encode an HTTP IRI for urllib without changing existing URL escapes."""
+    parsed = urlsplit(url)
+    authority = parsed.netloc
+    if not authority.isascii():
+        host = parsed.hostname.encode("idna").decode("ascii")
+        if ":" in host:
+            host = f"[{host}]"
+        userinfo = parsed.netloc.rsplit("@", 1)[0] if "@" in parsed.netloc else ""
+        authority = (
+            (quote(userinfo, safe=":!$&'()*+,;=%-._~") + "@") if userinfo else ""
+        ) + host
+        if parsed.port is not None:
+            authority += f":{parsed.port}"
+    encoded = urlunsplit(
+        (
+            parsed.scheme,
+            authority,
+            quote(parsed.path, safe="/:@!$&'()*+,;=-._~%"),
+            quote(parsed.query, safe="/?:@!$&'()*+,;=-._~%[]"),
+            quote(parsed.fragment, safe="/?:@!$&'()*+,;=-._~%[]"),
+        )
+    )
+    if not parsed.query and url.split("#", 1)[0].endswith("?"):
+        head, separator, fragment = encoded.partition("#")
+        encoded = head + "?" + (separator + fragment if separator else "")
+    return encoded
+
+
 def inner_timeout_budget(outer_timeout: float, *, native_default: bool = False) -> float:
     """Keep ordinary calls inside the deadline; native cohorts use the full budget."""
     if not math.isfinite(outer_timeout) or outer_timeout <= 0:
@@ -78,8 +108,13 @@ def request(
     if json_body is not None:
         data = json_dumps(json_body).encode("utf-8")
         final_headers.setdefault("Content-Type", "application/json")
-    req = urllib.request.Request(url, data=data, headers=final_headers, method=method)
-    emit("http_request_started", url=url, method=method, headers=final_headers, json_body=json_body, timeout=timeout)
+    req = urllib.request.Request(
+        _request_url(url), data=data, headers=final_headers, method=method
+    )
+    emit(
+        "http_request_started", url=url, method=method, headers=final_headers,
+        json_body=json_body, timeout=timeout,
+    )
     started = time.monotonic()
     phase = "connect_or_headers"
     response = None
