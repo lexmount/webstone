@@ -35,6 +35,14 @@ See the proposal's input inventory and usage instructions for the available
 request modes and required external files. A failed or unavailable live URL
 does not become a successful retrieval because a frozen capture exists.
 
+For the public live workflow, Webstone sends the original URL, query and JSON
+Schema to the selected extraction method without opening the page before or
+after the provider call. It scores the response against the frozen dataset
+reference and saves an uncertified diagnostic measurement. Reference authors
+may separately call `harness.web_extract.queries.qualify_live` for query datasets
+or `harness.web_extract.records.qualify_live` for record datasets from Python as
+an optional, on-demand source audit; this audit is not part of normal execution.
+
 ## Acceptance
 
 Answers must be valid JSON and satisfy the supplied schema before content

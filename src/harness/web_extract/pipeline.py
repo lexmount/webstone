@@ -2296,11 +2296,6 @@ def _probe_unlocked(
         def one(case_id):
             return qualify_fixture(home, fixture_base, case_id, suffix=fixture_suffix)
 
-        if source_mode == "live":
-            adapter = benchmark_config(home)["adapter"]
-            if not hasattr(adapter, "qualify_live"):
-                raise ValueError("The selected adapter cannot qualify live references")
-            return adapter.qualify_live(home, case_ids)
         if not fixture_base:
             return []
         if snapshot_manifest is not None:
@@ -2316,11 +2311,14 @@ def _probe_unlocked(
     run = Path(run_dir)
     continuing = (run / "contract.json").exists()
     run.mkdir(parents=True, exist_ok=True)
-    remote_before = verify_remote()
+    live = source_mode == "live"
+    remote_before = None if live else verify_remote()
     requested = {
         "schema_version": 1,
         "kind": "execution_preflight"
         if sample_case_ids is not None
+        else "full_live_extraction_diagnostic"
+        if full and live
         else "full_archived_extraction"
         if full
         else ("input_size_boundary_only" if largest else "input_compatibility_only"),
@@ -2348,10 +2346,11 @@ def _probe_unlocked(
         "schema": read_json(home / "dataset/schemas.json")
         if benchmark_config(home)["adapter"] is not None
         else SCHEMA,
-        "remote_fixture_before": remote_before,
+        **({} if live else {"remote_fixture_before": remote_before}),
     }
-    if source_mode == "live":
+    if live:
         requested["input_mode"] = "live"
+        requested["reference_validation"] = "frozen_dataset_only"
 
     if execution_policy is not None:
         requested["execution_policy"] = execution_policy
@@ -2383,6 +2382,8 @@ def _probe_unlocked(
             raise ValueError("Resume dataset snapshot manifest changed")
         if contract.get("input_mode") != requested.get("input_mode"):
             raise ValueError("Resume input mode changed")
+        if contract.get("reference_validation") != requested.get("reference_validation"):
+            raise ValueError("Resume reference validation changed")
         if contract.get("extraction_instructions") != requested.get("extraction_instructions"):
             raise ValueError("Resume extraction instructions changed")
         if contract.get("native_options") != requested.get("native_options"):
@@ -2455,9 +2456,9 @@ def _probe_unlocked(
         native_options=native_options,
     )
     validate_dataset(home)
-    receipt = verify_remote()
+    receipt = None if live else verify_remote()
     after = run / "remote-fixture-after.json"
-    if after.exists():
+    if not live and after.exists():
         old = read_json(after)
 
         def identity(items):
@@ -2475,7 +2476,7 @@ def _probe_unlocked(
 
         if identity(old) != identity(receipt):
             raise ValueError("Existing final fixture receipt differs")
-    else:
+    elif not live:
         save_json(after, receipt, exclusive=True)
     save_json(
         run / "manifest.json",
@@ -2484,7 +2485,11 @@ def _probe_unlocked(
             "contract_sha256": digest((run / "contract.json").read_bytes()),
             "calls": records,
             "physical_calls": physical,
-            "remote_fixture_after_sha256": digest((run / "remote-fixture-after.json").read_bytes()),
+            **(
+                {}
+                if live
+                else {"remote_fixture_after_sha256": digest(after.read_bytes())}
+            ),
         },
         exclusive=True,
     )
@@ -2669,7 +2674,10 @@ def score_run(
             raise ValueError("Source reference revisions require a registered record adapter")
         all_truth, reference_policy = adapter.load_reference_revision(home, reference_revision)
     truth = {key: all_truth[key] for key in contract["case_ids"]}
-    if contract["kind"] == "full_archived_extraction" and set(truth) != set(all_truth):
+    if contract["kind"] in {
+        "full_archived_extraction",
+        "full_live_extraction_diagnostic",
+    } and set(truth) != set(all_truth):
         raise ValueError("Full-cohort scoring requires all frozen cases")
     original_rows = rows
     if reproject:
