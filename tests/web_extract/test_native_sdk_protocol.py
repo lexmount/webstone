@@ -99,5 +99,6 @@ class NativeExtractionProtocolTests(unittest.TestCase):
         self.assertEqual(native["usage"]["completion_tokens"], 8192)
 
     def test_error_named_metadata_does_not_discard_a_real_record(self):
-        data, _ = self.extract([{"capacity": "25 seats", "tags": ["error"], "content": "record"}])
-        self.assertEqual(data, {"capacity": "25 seats"})
+        record = {"capacity": "25 seats", "tags": ["error"], "content": "record"}
+        data, _ = self.extract([record])
+        self.assertEqual(data, record)
