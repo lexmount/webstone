@@ -92,6 +92,7 @@ def test_lossless_model_resolves_local_references_and_keeps_native_json_types():
               'required': ['values'], 'additionalProperties': False}
     model = extraction_model(schema)
     value = {'values': [False, 0, None, 1.25]}
+    assert model.model_json_schema() == schema
     assert model.model_validate(value).model_dump(mode='json') == value
     with pytest.raises(ValidationError):
         model.model_validate({'values': ['0']})

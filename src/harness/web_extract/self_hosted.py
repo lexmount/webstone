@@ -379,7 +379,7 @@ def extraction_model(schema):
 
     class ExtractionRecord(RootModel[dict]):
         @classmethod
-        def __get_pydantic_json_schema__(cls, core_schema, handler):
+        def model_json_schema(cls, *args, **kwargs):
             return copy.deepcopy(schema)
 
         @model_validator(mode="before")

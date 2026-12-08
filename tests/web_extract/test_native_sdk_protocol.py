@@ -139,3 +139,13 @@ class NativeStagehandSchemaTests(unittest.TestCase):
             extraction_model(schema), page=SimpleNamespace(page_id='synthetic-page')))
         self.assertEqual(result.data.model_dump(mode='json'), answer)
         self.assertEqual(observed, [schema])
+        referenced = {
+            'type': 'object', '$defs': {'record': schema['properties']['records']['items']},
+            'properties': {'records': {'type': 'array', 'uniqueItems': True,
+                                      'items': {'$ref': '#/$defs/record'}}},
+            'required': ['records'], 'additionalProperties': False,
+        }
+        second = asyncio.run(sdk.extract('Copy the records in displayed order.',
+            extraction_model(referenced), page=SimpleNamespace(page_id='synthetic-page')))
+        self.assertEqual(second.data.model_dump(mode='json'), answer)
+        self.assertEqual(observed[-1], referenced)
