@@ -1,0 +1,235 @@
+"""Native subagent delivery boundaries through a real stdio protocol transport."""
+
+import hashlib
+import json
+import os
+import sys
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+from harness.web_extract import codex, pipeline
+
+FAKE = r'''
+import json, os, sys
+from pathlib import Path
+scenario = os.getenv("WEBSTONE_FAKE_SCENARIO", "completed")
+model = "gpt-6-luna"
+def send(m):
+ print(json.dumps(m), flush=True)
+def event(method, **params):
+ send({"method":method,"params":params})
+for line in sys.stdin:
+ m=json.loads(line); method=m.get("method"); p=m.get("params",{})
+ if method=="initialize": result={}
+ elif method=="thread/start":
+  target=Path.cwd()/"parent.jsonl"
+  args={"fork_turns":"all" if scenario=="inherited" else "none",
+        "model":model,"reasoning_effort":"low","message":"synthetic"}
+  call={"type":"response_item","payload":{
+   "type":"function_call","name":"spawn_agent","arguments":json.dumps(args)}}
+  target.write_text(json.dumps(call)+"\n")
+  result={"thread":{"id":"parent","path":str(target)}}
+ elif method=="turn/start":
+  event("turn/started",threadId="child",turn={"id":"child-turn"})
+  event("thread/tokenUsage/updated",threadId="parent",tokenUsage={"total":{"totalTokens":99999}})
+  event("thread/tokenUsage/updated",threadId="child",tokenUsage={"total":{"totalTokens":123}})
+  event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"commentary","text":'{"wrong":1}'})
+  if scenario != "timeout":
+   text='not JSON' if scenario=="invalid" else '{"value":"ok"}'
+   if scenario=="precise": text='{"value":1.0000000000000001}'
+   event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
+   if scenario=="duplicate":
+    event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
+   status="failed" if scenario=="failed" else "completed"
+   event("turn/completed",threadId="child",turn={"id":"child-turn","status":status,"durationMs":7})
+  result={"turn":{"id":"parent-turn"}}
+ elif method=="turn/interrupt":
+  if p["threadId"]=="child":
+   event("turn/completed",threadId="child",turn={"id":"child-turn","status":"interrupted"})
+  result={}
+ elif method=="thread/read":
+  target=Path.cwd()/"child.jsonl"
+  parent="wrong-parent" if scenario=="wrong-parent" else "parent"
+  meta={"source":{"subagent":{"thread_spawn":{"parent_thread_id":parent,"depth":1}}}}
+  context={"model":model,"effort":"high" if scenario=="wrong-effort" else "low"}
+  records=[{"type":"session_meta","payload":meta}, {"type":"turn_context","payload":context}]
+  ledger={"thread_id":"child","response_id":"response-1", "usage":{
+   "total_tokens":124 if scenario=="bad-ledger" else 123}}
+  records.append({"type":"token_usage_record","payload":ledger})
+  target.write_text("".join(json.dumps(r)+"\n" for r in records))
+  result={"thread":{"path":str(target)}}
+ else:
+  if "id" not in m: continue
+  result={}
+ send({"id":m["id"],"result":result})
+'''
+
+
+@pytest.fixture
+def native_cli(tmp_path, monkeypatch):
+    cli = tmp_path / "codex"
+    cli.write_text(f"#!{sys.executable}\n" + FAKE)
+    cli.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path) + ":" + os.environ["PATH"])
+    return {"runtime_identity": {"version": "synthetic", "cli_sha256": hashlib.sha256(
+        cli.read_bytes()).hexdigest()}}
+
+
+def call(options, timeout=1):
+    return pipeline.provider_call(
+        "codex-subagent-json", "DO NOT SEND THIS HTML", "https://source.example",
+        schema={"type": "object", "properties": {"value": {"type": "string"}}},
+        prompt="shared instruction", task_prompt="original query", native_options=options,
+        timeout=timeout,
+    )
+
+
+def test_native_final_is_captured_once_without_child_followup(native_cli):
+    row = call(native_cli)
+    assert row["error"] is None
+    assert row["response_text"] == '{"value":"ok"}'
+    assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert len(row["codex"]["model_usage_records"]) == 1
+    assert row["elapsed_seconds"] < row["codex"]["operation_seconds"]
+    assert row["codex"]["native_source"]["subagent"]["thread_spawn"]["depth"] == 1
+    assert "description" not in row["request"]["schema"]["properties"]["value"]
+    assert "Query: original query" in row["request"]["subagent_prompt"]
+    messages = [e["message"] for e in row["codex"]["protocol"] if e["direction"] == "client"]
+    assert not any("DO NOT SEND THIS HTML" in json.dumps(m) for m in messages)
+    assert [m["method"] for m in messages if m.get("params", {}).get("threadId") == "child"] == [
+        "thread/read"]
+    from harness.web_extract.queries import scored_prediction
+    assert scored_prediction({"method": "codex-subagent-json", **row}, {}) == {"value": "ok"}
+
+
+@pytest.mark.parametrize("scenario", [
+    "duplicate", "failed", "wrong-parent", "wrong-effort", "bad-ledger", "inherited",
+])
+def test_incomplete_or_unverified_delivery_cannot_be_scored(native_cli, monkeypatch, scenario):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", scenario)
+    row = call(native_cli)
+    assert row["state"] == "call_error"
+    assert row["response"] is None
+    assert "response_text" not in row
+
+
+def test_invalid_json_is_retained_without_repair(native_cli, monkeypatch):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "invalid")
+    row = call(native_cli)
+    assert row["response_text"] == "not JSON"
+    assert row["response"] is None
+    assert row["codex"]["final_message_count"] == 1
+
+
+def test_timeout_only_interrupts_unfinished_child(native_cli, monkeypatch):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "timeout")
+    row = call(native_cli, timeout=0.05)
+    assert row["codex"]["timed_out"]
+    assert row["codex"]["child_interrupt_requests"] == 1
+    assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert row["elapsed_seconds"] >= 0.05
+    assert "response_text" not in row
+
+
+def test_cli_identity_drift_fails_before_launch(native_cli):
+    native_cli["runtime_identity"]["cli_sha256"] = "0" * 64
+    with patch.object(codex, "AppServer") as launch, pytest.raises(ValueError, match="identity"):
+        call(native_cli)
+    launch.assert_not_called()
+
+
+def test_registered_transport_sources_are_verified_offline(tmp_path):
+    hashes = pipeline.method_sources(["codex-subagent-json"])
+    target = tmp_path / "execution/codex.py"
+    target.parent.mkdir()
+    target.write_bytes(Path(codex.__file__).read_bytes())
+    contract = {"method_sources": hashes}
+    pipeline.verify_execution_snapshot(tmp_path, contract)
+    target.write_text("changed")
+    with pytest.raises(ValueError, match="method source"):
+        pipeline.verify_execution_snapshot(tmp_path, contract)
+
+
+@pytest.mark.usefixtures("stubbed_serial_collection")
+@pytest.mark.parametrize("cleanup_failed", [False, True])
+def test_existing_query_pipeline_plans_resumes_and_scores_codex(
+    tmp_path, monkeypatch, native_cli, cleanup_failed,
+):
+    from harness.web_extract import queries
+    from harness.web_extract.certification import create_plan, run
+    from tests.web_extract.test_queries import catalog
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value["pages"] = value["pages"][:1]
+    value["input_mode"] = "live"
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit="query", live_recheck=True)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    plan = tmp_path / "plan.json"
+    create_plan(home, ["codex-subagent-json"], plan,
+                native_options={"codex-subagent-json": native_cli})
+    target = tmp_path / "measured"
+    if cleanup_failed:
+        close = codex.AppServer.close
+
+        def unconfirmed_cleanup(server):
+            stderr = close(server)
+            server.cleanup_error = "Synthetic cleanup uncertainty"
+            return stderr
+
+        monkeypatch.setattr(codex.AppServer, "close", unconfirmed_cleanup)
+        with pytest.raises(RuntimeError, match="stopped admission"):
+            run(home, plan, "codex-subagent-json", target)
+        saved = list((target / "calls").glob("*.json"))
+        assert len(saved) == 1  # The unfinished matrix must not dispatch the second query.
+        row = pipeline.read_json(saved[0])
+        assert row["stop_admission"] is True
+        assert row["provider_usage"]["total"]["totalTokens"] == 123
+        assert row["response"] is None
+        return
+    run(home, plan, "codex-subagent-json", target)
+    contract, rows = pipeline.load_run(target)
+    assert contract["method_sources"] == pipeline.method_sources(["codex-subagent-json"])
+    assert contract["extraction_instruction_delivery"] == "standalone-query-and-schema/1"
+    assert len(rows) == 2
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    for row in rows:
+        assert row["request"]["standalone_prompt"] == truth[row["case_id"]]["query"]
+        assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert (target / "scores.json").is_file()
+    assert pipeline.read_json(target / "scores.json")["scores"]["codex-subagent-json"][
+        "query_accuracy"]["rate"] == 0  # A valid but wrong answer is not repaired.
+    with patch.object(codex, "AppServer") as launch:
+        run(home, plan, "codex-subagent-json", target)
+    launch.assert_not_called()
+
+
+@pytest.mark.parametrize("answer", [{}, {"success": False, "value": "valid answer"}])
+def test_raw_answer_fields_are_not_interpreted_as_transport_flags(answer):
+    assert pipeline.normalize("codex-subagent-json", answer, preserve_native_types=True) == answer
+
+
+def test_instruction_channel_metadata_handles_mixed_methods():
+    assert pipeline.instruction_delivery(["firecrawl-json"]) == pipeline.RECORD_INSTRUCTION_DELIVERY
+    assert pipeline.instruction_delivery(["codex-subagent-json", "firecrawl-json"]) == {
+        "codex-subagent-json": "standalone-query-and-schema/1",
+        "firecrawl-json": pipeline.RECORD_INSTRUCTION_DELIVERY,
+    }
+
+
+def test_native_schema_and_answer_reuse_exact_decimal_encoding(native_cli, monkeypatch):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "precise")
+    exact = Decimal("1.0000000000000001")
+    row = pipeline.provider_call(
+        "codex-subagent-json", "", "https://source.example",
+        schema={"type": "object", "properties": {"value": {"const": exact}}},
+        task_prompt="Extract the number", native_options=native_cli,
+    )
+    assert row["error"] is None
+    assert '"const": 1.0000000000000001' in row["request"]["subagent_prompt"]
+    assert row["response"]["value"] == exact

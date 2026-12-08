@@ -35,6 +35,7 @@ from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
 from harness.runtime_env import load_runtime_env
+from harness.web_extract import codex as codex_transport
 from harness.web_extract.call_records import validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
@@ -537,7 +538,10 @@ def total_deadline(function):
         previous = signal.getsignal(signal.SIGALRM)
         started = time.monotonic()
         signal.signal(signal.SIGALRM, expired)
-        old_timer = signal.setitimer(signal.ITIMER_REAL, timeout)
+        key = args[0] if args else kwargs.get("method")
+        overhead = (METHODS.get(key).lifecycle_timeout_seconds
+                    if isinstance(key, str) and key in METHODS else 0)
+        old_timer = signal.setitimer(signal.ITIMER_REAL, timeout + overhead)
         try:
             return function(*args, timeout=timeout, **kwargs)
         finally:
@@ -558,6 +562,8 @@ def validate_native_options(method, native_options):
     spec = METHODS.get(method)
     if set(native_options) - set(spec.options):
         raise ValueError("Unsupported native extraction option")
+    if spec.validate_options:
+        spec.validate_options(native_options)
     if spec.self_hosted:
         identity = native_options.get("runtime_identity")
         if not native_options.get("endpoint") or not isinstance(identity, dict):
@@ -639,6 +645,12 @@ class ExtractMethod:
     # Native channel for an explicit case query; fixed field-list cohorts keep
     # their existing schema-description-only instruction protocol.
     task_prompt_location: str | None = None
+    response_is_answer: bool = False
+    instructions_in_schema: bool = True
+    prerequisites: Callable[[], list[str]] | None = None
+    validate_options: Callable[[dict], None] | None = None
+    implementation_files: tuple[str, ...] = ()
+    lifecycle_timeout_seconds: float = 0
 
     @property
     def self_hosted(self):
@@ -672,7 +684,9 @@ class ExtractMethod:
         }
 
     def validate(self):
-        return [key for key in self.keys if not os.getenv(key)]
+        return [key for key in self.keys if not os.getenv(key)] + (
+            self.prerequisites() if self.prerequisites else []
+        )
 
 
 SELF_HOSTED = "self-hosted-open-source"
@@ -681,6 +695,28 @@ METHODS: Registry[ExtractMethod] = Registry("Web Extract method")
 
 def register_method(name, **settings):
     return METHODS.register(name, ExtractMethod(name=name, **settings))
+
+
+def method_sources(methods):
+    """Bind transport modules alongside the shared collector, including resume checks."""
+    return {
+        name: digest(Path(__file__).with_name(name).read_bytes())
+        for method in methods for name in METHODS.get(method).implementation_files
+    }
+
+
+register_method(
+    "codex-subagent-json", keys=(), input="url", custom_schema=True,
+    requires_custom_schema=True, task_prompt_location="subagent.prompt",
+    response_is_answer=True, instructions_in_schema=False, request=codex_transport.request,
+    project=lambda payload, preserve: payload,
+    options=("model", "reasoning_effort", "runtime_identity"),
+    prerequisites=codex_transport.prerequisites,
+    validate_options=codex_transport.validate_options,
+    implementation_files=("codex.py",),
+    lifecycle_timeout_seconds=codex_transport.SETUP_SECONDS + codex_transport.CLEANUP_SECONDS + 10,
+    engine="codex-native-subagent",
+)
 
 
 def _mapping(value):
@@ -1365,6 +1401,14 @@ register_method(
 
 RECORD_INSTRUCTION_DELIVERY = "schema-property-descriptions/1"
 
+
+def instruction_delivery(methods):
+    """Describe the actual native instruction channel without changing historical contracts."""
+    channels = {method: RECORD_INSTRUCTION_DELIVERY if METHODS.get(method).instructions_in_schema
+                else "standalone-query-and-schema/1" for method in methods}
+    unique = set(channels.values())
+    return next(iter(unique)) if len(unique) == 1 else channels
+
 RECORD_INSTRUCTIONS = (
     "Extract all requested attributes of the main record. Copy text values "
     "exactly, including units and punctuation. Return an empty array for "
@@ -1457,12 +1501,13 @@ def provider_call(
             prompt = task_prompt
     native_prompt = (
         task_prompt if task_prompt is not None and spec.task_prompt_location
-        else spec.schema_prompt
+        else prompt if not spec.instructions_in_schema else spec.schema_prompt
     )
     if schema is not None:
         if not spec.custom_schema:
             raise ValueError("Selected native interface does not support arbitrary schemas")
-    schema = instruction_schema(schema, prompt)
+    if spec.instructions_in_schema:
+        schema = instruction_schema(schema, prompt)
     validate_instruction_schema(method, schema)
     prepared = spec.request(
         spec,
@@ -1532,13 +1577,12 @@ def provider_call(
 
 def normalize(method: str, payload: dict, *, schema=None, preserve_native_types=False):
     """Map exposed fields only. Never infer answers from labels or source URLs."""
-    if not isinstance(payload, dict) or payload.get("success") is False:
+    spec = METHODS.get(method) if method in METHODS else None
+    if not isinstance(payload, dict) or spec is None:
         return None
-    item = (
-        METHODS.get(method).project(payload, preserve_native_types)
-        if method in METHODS
-        else None
-    )
+    if payload.get("success") is False and not spec.response_is_answer:
+        return None
+    item = spec.project(payload, preserve_native_types)
     return normalize_extracted_fields(
         item, schema=schema, preserve_native_types=preserve_native_types
     )
@@ -2090,7 +2134,8 @@ def collect_calls(
             schema_options = {
                 "schema": adapter.task_schema(home, truth[case_id]),
                 "prompt": instructions,
-                **({"task_prompt": instructions} if truth[case_id].get("query") else {}),
+                **({"task_prompt": instructions if METHODS.get(method).instructions_in_schema
+                   else truth[case_id]["query"]} if truth[case_id].get("query") else {}),
             }
         row = {
             "method": method,
@@ -2198,6 +2243,8 @@ def collect_calls(
             flush=True,
         )
         blocker = row["access_denial"]
+        if row.get("stop_admission"):
+            blocked.append(RuntimeError("Native execution stopped admission; calls retained"))
         if blocker:
             save_json(
                 run / "access-blocked.json",
@@ -2413,7 +2460,7 @@ def _probe_unlocked(
 
         requested.update(task_bindings(home))
         requested["extraction_instructions"] = record_instructions(home)
-        requested["extraction_instruction_delivery"] = RECORD_INSTRUCTION_DELIVERY
+        requested["extraction_instruction_delivery"] = instruction_delivery(methods)
     if benchmark_config(home)["adapter"] is not None or maximum_physical_calls is not None:
         matrix_size = len(case_ids) * len(methods)
         maximum = matrix_size + 20 if maximum_physical_calls is None else maximum_physical_calls
@@ -2430,8 +2477,12 @@ def _probe_unlocked(
     # The run keeps copies of the code it ran; later verification reads these copies.
     requested["pipeline_snapshot"] = "execution/pipeline.py"
     requested["dataset_registry_snapshot"] = "execution/dataset.py"
+    if sources := method_sources(methods):
+        requested["method_sources"] = sources
     if continuing:
         contract = read_json(run / "contract.json")
+        if contract.get("method_sources", {}) != requested.get("method_sources", {}):
+            raise ValueError("Resume native method implementation changed")
         if contract.get("snapshot_manifest") != requested.get("snapshot_manifest"):
             raise ValueError("Resume dataset snapshot manifest changed")
         if contract.get("input_mode") != requested.get("input_mode"):
@@ -2495,6 +2546,16 @@ def _probe_unlocked(
                     output.write(raw)
                     output.flush()
                     os.fsync(output.fileno())
+        for name, expected in contract.get("method_sources", {}).items():
+            target = run / "execution" / name
+            require_external_output(target)
+            raw = Path(__file__).with_name(name).read_bytes()
+            if digest(raw) != expected:
+                raise ValueError("Native method changed during initialization")
+            if target.exists() and target.read_bytes() != raw:
+                raise ValueError("Frozen native method source changed")
+            if not target.exists():
+                target.write_bytes(raw)
         save_json(run / "contract.json", contract, exclusive=True)
     records, physical = collect_calls(
         home,
@@ -2551,6 +2612,13 @@ def _probe_unlocked(
 
 
 def verify_execution_snapshot(run, contract):
+    for name, expected in contract.get("method_sources", {}).items():
+        if Path(name).name != name:
+            raise ValueError("Unsafe native method snapshot path")
+        target = run / "execution" / name
+        if (target.is_symlink() or unsafe_parents(target) or not target.is_file()
+                or digest(target.read_bytes()) != expected):
+            raise ValueError("Frozen native method source changed")
     for field, identity in (
         ("pipeline_snapshot", "pipeline_sha256"),
         ("execution_scheduler_snapshot", "execution_scheduler_sha256"),

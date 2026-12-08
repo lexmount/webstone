@@ -21,6 +21,7 @@ from harness.web_extract.pipeline import (
     digest,
     instruction_schema,
     load_run,
+    method_sources,
     probe,
     read_json,
     record_instructions,
@@ -92,6 +93,7 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
         owner = Path(__file__)
         execution_sources = {
             "pipeline_sha256": digest(owner.with_name("pipeline.py").read_bytes()),
+            "method_sources": method_sources([method]),
             "execution_scheduler_sha256": digest(
                 (owner.parents[1] / "benchmark_execution.py").read_bytes()
             ),
@@ -101,6 +103,8 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
         for key in ("pipeline_sha256", "execution_scheduler_sha256")
     ):
         raise ValueError("Execution preflight implementation differs from the collection")
+    if contract.get("method_sources", {}) != execution_sources.get("method_sources", {}):
+        raise ValueError("Execution preflight native method implementation changed")
     if (
         contract["kind"] != "execution_preflight"
         or contract["methods"] != [method]

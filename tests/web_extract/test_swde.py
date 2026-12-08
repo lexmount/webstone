@@ -1435,6 +1435,7 @@ def test_partial_labels_need_field_role_adjudication_not_suffix_matching():
 def test_custom_schema_projection_retains_fields_and_invalid_types(method):
     value = {"author": ["Ada"], "year": "invalid scalar", "extra": 123}
     payload = {
+        "codex-subagent-json": value,
         "crawl4ai-json": {"success": True, "data": value},
         "scrapegraph-oss-json": {"success": True, "data": value},
         "stagehand-local-json": {"success": True, "data": value},

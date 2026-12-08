@@ -1346,3 +1346,84 @@ The [deployment guide](../../deploy/web-extract/README.md) owns service startup,
 credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
+
+## Codex native subagent participant
+
+`codex-subagent-json` uses the installed Codex CLI App Server and a real native
+subagent for every query. It reuses this track's `prepare`, `plan`, `preflight`,
+`run`, `score` and resume owners. It supplies the selected URL, original query and
+original schema; it does not fetch the page or supply extraction code. The child
+chooses its retrieval tools and may write its own code. No submission MCP tool is
+added. The final reply must contain only JSON.
+
+Install and authenticate Codex separately using its official CLI instructions:
+[Codex CLI](https://developers.openai.com/codex/cli/). Authentication uses the
+installed CLI's normal credentials. No additional extraction service key is
+required. Use a Codex configuration without third-party extraction MCP servers;
+this participant disables apps, plugins, memories, skill instructions and the
+known computer-use/node-repl MCP integrations. Core instructions, native tool
+definitions and applicable personal `AGENTS.md` rules still come from Codex.
+
+Freeze the installed executable identity in an external options file. Replace the
+identity fields below with `codex --version` and the SHA-256 of the executable
+resolved by `command -v codex`; the adapter rejects changed executable bytes.
+
+```json
+{
+  "codex-subagent-json": {
+    "model": "gpt-6-luna",
+    "reasoning_effort": "low",
+    "runtime_identity": {
+      "version": "EXACT_CODEX_VERSION",
+      "cli_sha256": "EXECUTABLE_SHA256"
+    }
+  }
+}
+```
+
+For an already prepared live-query data home:
+
+```sh
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live plan --methods codex-subagent-json \
+  --native-options /absolute/codex-options.json --concurrency 1 \
+  --execution-purpose latency --serial-reason 'Isolated Codex model-account lane' \
+  --output /absolute/codex-plan.json
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live preflight --profile /absolute/codex-plan.json \
+  --method codex-subagent-json --run-dir /absolute/codex-preflight \
+  --assessment-output /absolute/codex-assessment.json --sample-size 2
+```
+
+Bind that assessment into the final plan using `plan --execution-assessment
+/absolute/codex-assessment.json`, retaining the same options and execution policy.
+Use `run --profile /absolute/final-plan.json --method codex-subagent-json
+--run-dir /absolute/codex-run` with the same `--home`. Resume with that exact
+command. The existing owner saves each call and scores the completed collection;
+`score /absolute/codex-run` can score saved answers again without model calls.
+Frozen-page cohorts use the existing snapshot binding instead of live URLs.
+
+Each call starts a cold App Server and dispatcher in a temporary directory, then
+spawns one child with `fork_turns="none"`. The dispatcher does no extraction.
+A fresh dispatcher prevents previous answers accumulating in later dispatch
+contexts. This lifecycle differs from the earlier experiment's shared dispatcher;
+its startup and operation times are retained separately.
+
+Primary `elapsed_seconds` covers the child's start through completion, including
+its retrieval, reasoning and final JSON generation. The child has 120 seconds;
+startup/dispatch has a separate 90-second bound, followed by bounded interruption
+and process cleanup. `codex.operation_seconds`, `setup_seconds` and
+`cleanup_seconds` retain the excluded stages. Missing child timing is unavailable,
+not zero. `provider_usage` contains only native child token totals; the protocol
+receipt retains parent events separately without adding their usage to that field.
+The source receipt verifies native parent/depth, actual child model and reasoning
+effort, and retains the child's per-response token ledger when exposed by the CLI.
+The adapter source is frozen and checked alongside the shared collector on resume.
+
+The controller accepts exactly one `final_answer` and the matching child's
+`completed` event. It never sends the answer or a saved acknowledgement back to
+the child. Only an unfinished child is interrupted on timeout; successful children
+end naturally. Invalid JSON and schema/content failures are saved for the existing
+scorer, with no model repair or quality retry. Cleanup failure stops further
+admission after retaining the call. Evidence remains outside Git, and this
+integration does not import or reclassify earlier experiment results.
