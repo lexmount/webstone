@@ -380,17 +380,25 @@ def graph(value):
         max_retries=0,
         timeout=100,
     )
-    response = requests.get(
-        value["url"],
-        headers={"User-Agent": "Mozilla/5.0 Webstone-Snapshot/1.0"},
-        timeout=30,
-        allow_redirects=False,
-    )
-    if response.status_code != 200:
-        raise ValueError(f"Snapshot returned HTTP {response.status_code}")
+    input_mode = os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
+    if input_mode not in {"html", "url"}:
+        raise ValueError("SCRAPEGRAPH_INPUT_MODE must be html or url")
+    source = value["url"]
+    evidence = {"input_url": source}
+    if input_mode == "html":
+        response = requests.get(
+            value["url"],
+            headers={"User-Agent": "Mozilla/5.0 Webstone-Snapshot/1.0"},
+            timeout=30,
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise ValueError(f"Snapshot returned HTTP {response.status_code}")
+        source = response.content.decode("utf-8")
+        evidence = {"input_html_sha256": hashlib.sha256(response.content).hexdigest()}
     extractor = SmartScraperGraph(
         prompt=value.get("instruction", "Extract the requested fields of the main record."),
-        source=response.content.decode("utf-8"),
+        source=source,
         schema=create_model(value["schema"]),
         config={
             "llm": {
@@ -414,7 +422,7 @@ def graph(value):
     return result, {
         "answer": result,
         "execution": extractor.get_execution_info(),
-        "input_html_sha256": hashlib.sha256(response.content).hexdigest(),
+        **evidence,
     }
 
 
@@ -755,7 +763,9 @@ ENGINES.register("crawl4ai", Engine(
 ENGINES.register("scrapegraph", Engine(
     version=lambda: importlib.metadata.version("scrapegraphai"),
     extract=lambda value: graph(value),
-    identity=lambda identity: identity.update(native_input="html"),
+    identity=lambda identity: identity.update(
+        native_input=os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
+    ),
 ))
 ENGINES.register("stagehand", Engine(
     version=lambda: importlib.metadata.version("stagehand"),

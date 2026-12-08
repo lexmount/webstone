@@ -579,7 +579,8 @@ def validate_native_options(method, native_options):
     if native_options.get("input_route", "html") not in ("html", "url"):
         raise ValueError("Native input route must be html or url")
     for key in (
-        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive"
+        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender",
+        "keepalive", "run_js"
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
@@ -855,7 +856,7 @@ def _oxylabs_request(
         "url": fixture_url,
         "output": ["json"],
         "json": {"schema": schema or SCHEMA},
-        "run_js": False,
+        "run_js": native_options.get("run_js", False),
     }
     return "https://webapi.oxylabs.io/v1/scrape", headers, body
 
@@ -1347,6 +1348,7 @@ register_method(
 register_method(
     "oxylabs-json",
     keys=("OXYLABS_API_KEY",),
+    options=("run_js",),
     input="url",
     custom_schema=True,
     request=_oxylabs_request,

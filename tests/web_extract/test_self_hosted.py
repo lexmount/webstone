@@ -949,3 +949,32 @@ def test_webextract_jev_method_routes_to_keepalive_endpoint(monkeypatch):
     assert req.call_args.args == ("https://extract.example/extract/webextract_jev?keepalive=true",)
     assert req.call_args.kwargs["json_body"]["expected_runtime"] == jev_runtime
     assert normalize("webextract-jev-json", result["response"])["sku"] == "A1"
+
+
+def test_graph_native_url_uses_sdk_loader_without_external_fetch(monkeypatch):
+    import sys
+    from types import ModuleType
+    from unittest.mock import Mock, patch
+
+    from harness.web_extract.self_hosted import graph
+
+    for key, value in {"EXTRACTION_MODEL": "model", "EXTRACTION_MODEL_API_KEY": "key",
+                       "EXTRACTION_MODEL_BASE": "https://model.example",
+                       "SCRAPEGRAPH_INPUT_MODE": "url"}.items():
+        monkeypatch.setenv(key, value)
+    modules = {name: ModuleType(name) for name in (
+        "json_schema_to_pydantic", "langchain_openai", "scrapegraphai", "scrapegraphai.graphs")}
+    modules["json_schema_to_pydantic"].create_model = lambda schema: schema
+    modules["langchain_openai"].ChatOpenAI = Mock()
+    constructor = Mock()
+    constructor.return_value.run.return_value = {"price": 12}
+    constructor.return_value.get_execution_info.return_value = []
+    modules["scrapegraphai.graphs"].SmartScraperGraph = constructor
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    request = {"url": "https://example.com/item", "schema": SCHEMA}
+    with patch("requests.get", side_effect=AssertionError("External fetching is forbidden")):
+        data, native = graph(request)
+    assert constructor.call_args.kwargs["source"] == request["url"]
+    assert data == {"price": 12}
+    assert native["input_url"] == request["url"]

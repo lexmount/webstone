@@ -1346,3 +1346,16 @@ The [deployment guide](../../deploy/web-extract/README.md) owns service startup,
 credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
+
+### Native URL extraction settings
+
+For live-page cohorts, set `SCRAPEGRAPH_INPUT_MODE=url` on the existing self-hosted
+service to let `SmartScraperGraph` receive the original URL and use its own loader.
+The default `html` preserves historical frozen-upload cohorts. Runtime identity
+records the selected native input mode; freeze a new configuration before calls.
+The URL mode does not fetch or rewrite page content outside the SDK.
+
+Oxylabs JSON accepts the native Boolean option `run_js` through the per-method
+native-options file. Set it to `true` to enable the provider's JavaScript rendering;
+the default remains `false` for historical compatibility. A changed configuration
+requires its own complete declared cohort; retain prior calls and scores.
