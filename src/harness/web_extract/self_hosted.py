@@ -358,9 +358,39 @@ async def crawl(value):
     return data, {"extracted_content": native, "usage": vars(strategy.total_usage)}
 
 
+def extraction_model(schema):
+    """Expose the original JSON Schema through a native, lossless Pydantic model."""
+    import copy
+
+    from jsonschema import ValidationError
+    from jsonschema.validators import validator_for
+    from pydantic import RootModel, model_validator
+
+    validator_type = validator_for(schema)
+    validator_type.check_schema(schema)
+    validator = validator_type(schema)
+
+    class ExtractionRecord(RootModel[dict]):
+        @classmethod
+        def __get_pydantic_json_schema__(cls, core_schema, handler):
+            return copy.deepcopy(schema)
+
+        @model_validator(mode="before")
+        @classmethod
+        def validate_record(cls, value):
+            if isinstance(value, cls):
+                value = value.root
+            try:
+                validator.validate(value)
+            except ValidationError as error:
+                raise ValueError(error.message) from error
+            return value
+
+    return ExtractionRecord
+
+
 def graph(value):
     import requests
-    from json_schema_to_pydantic import create_model
     from langchain_openai import ChatOpenAI
     from scrapegraphai.graphs import SmartScraperGraph
 
@@ -384,7 +414,7 @@ def graph(value):
     extractor = SmartScraperGraph(
         prompt=value.get("instruction", "Extract the requested fields of the main record."),
         source=response.content.decode("utf-8"),
-        schema=create_model(value["schema"]),
+        schema=extraction_model(value["schema"]),
         config={
             "llm": {
                 "model_instance": model,
@@ -413,7 +443,6 @@ def graph(value):
 
 async def stagehand_extract(value):
     phase_started = time.monotonic()
-    from json_schema_to_pydantic import create_model
     from openai import AsyncOpenAI
     from stagehand import (
         LLMStructuredGenerateParams,
@@ -500,7 +529,7 @@ async def stagehand_extract(value):
                 phase_started = time.monotonic()
                 result = await extractor.extract(
                     value.get("instruction", "Extract the fields of the main record."),
-                    create_model(value["schema"]),
+                    extraction_model(value["schema"]),
                 )
                 timings["extraction_seconds"] = time.monotonic() - phase_started
                 return result.data.model_dump(mode="json"), {
