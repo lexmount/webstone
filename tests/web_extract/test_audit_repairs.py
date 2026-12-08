@@ -246,7 +246,14 @@ def test_collector_checkpoints_private_native_answers_without_redaction(
 
     home = create(tmp_path / "example")
     run = home / "runs/private-native"
+    from decimal import Decimal
+
     payload = {
+        "precision": {
+            "secretValue": "precision-server-secret",
+            "trailing": Decimal("1.00"),
+            "precise": Decimal("1.0000000000000000001"),
+        },
         "result": {
             "price": "1",
             "sku": "public",
@@ -257,7 +264,7 @@ def test_collector_checkpoints_private_native_answers_without_redaction(
         "sessionToken": "opaque-server-issued-value",
         "secretValue": "another-server-issued-value",
     }
-    raw = json.dumps(payload)
+    raw = pipeline.json_dumps(payload)
     with (
         collection_context(),
         patch.object(
@@ -301,6 +308,12 @@ def test_collector_checkpoints_private_native_answers_without_redaction(
         )
         assert b"opaque-server-issued-value" not in public
         assert b"another-server-issued-value" not in public
+        assert b"precision-server-secret" not in public
+        from harness.record_io import parse_utf8_json
+
+        precision = parse_utf8_json(public, preserve_decimal=True)["response"]["precision"]
+        assert precision["trailing"] == Decimal("1.00")
+        assert precision["precise"] == Decimal("1.0000000000000000001")
         assert b"Public documentation value" in public
 
 
@@ -462,6 +475,13 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     for entry in manifest["calls"]:
         path = run / entry["path"]
         row = pipeline.read_json(path)
+        from decimal import Decimal
+
+        row["response"]["precision"] = {
+            "secretValue": secret,
+            "trailing": Decimal("1.00"),
+            "precise": Decimal("1.0000000000000000001"),
+        }
         row["response"][credential_container or "message"] = (
             secret
             if credential_container in {"sessionToken", "secretValue"}
@@ -477,10 +497,10 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
             }
         )
         raw_stream = (
-            '{"sessionToken":"' + secret + '","host":"/Users/private-host/cases/raw"}\n{'
+            '{"sessionToken":"' + secret + '","host":"/Users/fixture/cases/raw"}\n{'
         ).encode()
         row["response"]["native"] = {"raw_session_b64": base64.b64encode(raw_stream).decode()}
-        row["response_text"] = json.dumps(row["response"])
+        row["response_text"] = pipeline.json_dumps(row["response"])
         row["publication_redactions"] = pipeline.capture_public_redactions(row)
         pipeline.save_json(path, row)
         originals[path] = path.read_bytes()
@@ -509,6 +529,9 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     assert any(
         b"[REDACTED]" in path.read_bytes() for path in (output / "public-evidence").glob("*.json")
     )
+    for path in (output / "public-evidence").glob("synthetic-*.json"):
+        assert b'"precise":1.0000000000000000001' in path.read_bytes().replace(b" ", b"")
+        assert b"publication_redactions" not in path.read_bytes()
 
 
 def test_codex_adapter_timeout_retains_partial_native_records(tmp_path, monkeypatch):
@@ -700,6 +723,9 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
         assert row["response"]["native"]["cause_type"] == "OSError"
         assert row["response"]["native"]["cause"] == "Synthetic pipe read failure"
         assert row["provider_usage"] == {}
+    from harness.web_extract.call_records import validate_calls
+
+    assert validate_calls([row]) == [row]
     assert len((run / "calls.journal.jsonl").read_text(encoding="utf-8").splitlines()) == 1
 
 
@@ -724,7 +750,7 @@ def test_mixed_case_password_projection_and_risk_detection():
 def test_truncated_diagnostic_blob_is_private_and_withheld_from_public_view():
     from harness.reporting.publication_privacy import project_evidence_view, publication_risk
 
-    stream = b'{"passWord":"opaque-server-key","cwd":"/Users/private-host/run"}\n{"partial":'
+    stream = b'{"passWord":"opaque-server-key","cwd":"/Users/fixture/run"}\n{"partial":'
     encoded = base64.b64encode(stream).decode()
     raw = json.dumps({"raw_stdout_b64": encoded}).encode()
     assert publication_risk(raw)
@@ -764,3 +790,80 @@ def test_post_execution_identity_failure_keeps_answer_and_stops_new_calls(
     assert row["response"]["native"]["final_answer"] == answer
     assert row["response"]["native"]["secondary_errors"][0]["stage"] == "executable_verification"
     assert row["provider_usage"] == {"input_tokens": 7}
+
+
+def test_cookie_subtree_receipts_remain_private(tmp_path, monkeypatch):
+    from harness.web_extract.report import project_evidence_view
+
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "active-credential")
+    row = {
+        "method": "native",
+        "case_id": "synthetic",
+        "response": {
+            "cookies": [
+                {"name": "session", "value": "opaque-server-secret", "note": "active-credential"}
+            ]
+        },
+    }
+    row["publication_redactions"] = pipeline.capture_public_redactions(row)
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "rotated-credential")
+    public, _ = project_evidence_view(
+        "public-evidence/cookie.json",
+        pipeline.json_dumps(row).encode(),
+        role="native_response",
+        content_format="json",
+    )
+    assert b"opaque-server-secret" not in public and b"active-credential" not in public
+    assert "publication_redactions" not in json.loads(public)
+
+
+def test_relative_codex_executable_is_resolved_before_workspace_change(tmp_path, monkeypatch):
+    from harness.codex_runtime import CodexRuntime, NativeResult
+
+    options = native_options(tmp_path)
+    options["executable"] = "./synthetic-codex"
+    monkeypatch.chdir(tmp_path)
+
+    def execute(runtime, *args, **kwargs):
+        assert Path(runtime.cli).is_absolute()
+        return NativeResult(True, "{}")
+
+    with patch.object(CodexRuntime, "fetch", execute):
+        row = pipeline.provider_call(
+            "codex-json",
+            "",
+            "https://source.example/",
+            "https://source.example/",
+            schema={"type": "object", "properties": {}},
+            native_options=options,
+        )
+    assert row["request"]["runtime"]["executable"] == str(tmp_path / "synthetic-codex")
+
+
+def test_ordinary_fetch_and_workspace_failures_stop_collection(
+    tmp_path, monkeypatch, stubbed_serial_collection
+):
+    from harness.web_extract.call_records import validate_calls
+
+    home = native_query_home(tmp_path)
+    options = native_options(tmp_path)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    run = home / "runs/ordinary-failure"
+    with (
+        patch(
+            "harness.codex_runtime.CodexRuntime.fetch", side_effect=OSError("spawn failed")
+        ) as fetch,
+        patch("tempfile.TemporaryDirectory.cleanup", side_effect=OSError("workspace failed")),
+    ):
+        with pytest.raises(RuntimeError, match="Execution validation failed"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        with pytest.raises(RuntimeError, match="Retained execution is blocked"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        assert fetch.call_count == 1
+    paths = list((run / "calls").glob("*.json"))
+    assert len(paths) == 1
+    row = pipeline.read_json(paths[0])
+    assert row["execution_blocked"] and row["error"] == "spawn failed"
+    assert row["response"]["native"]["exception_type"] == "OSError"
+    assert row["response"]["native"]["secondary_errors"][0]["stage"] == "workspace_cleanup"
+    assert validate_calls([row]) == [row]

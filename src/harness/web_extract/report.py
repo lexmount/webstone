@@ -11,6 +11,7 @@ import struct
 import zipfile
 from collections import Counter
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from html import escape as esc
 from pathlib import Path
@@ -21,7 +22,7 @@ from bs4 import BeautifulSoup, Comment
 from harness.adapters import Registry
 from harness.distribution import repository_root
 from harness.env_file import local_setting
-from harness.record_io import canonical_json_sha256
+from harness.record_io import canonical_json_sha256, json_dumps, parse_utf8_json
 from harness.report_languages import resolve_report_language
 from harness.reporting import charts, explorer, shell
 from harness.reporting.links import LinkIndex
@@ -1032,7 +1033,7 @@ def verify_cohort_authorities(source, home, model, manifest, *, profile):
         raise ValueError("Completion audit certified population differs from frozen inputs")
     view, _ = project_evidence_view(
         "public-evidence/sources.json" if records else "public-evidence/metadata.json",
-        json.dumps(expected, ensure_ascii=False).encode(),
+        json_dumps(expected, ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
@@ -1083,7 +1084,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             references.append(("original-reference.json", truth))
         for relative, reference in references:
             raw = (
-                json.dumps(reference, ensure_ascii=False).encode()
+                json_dumps(reference, ensure_ascii=False).encode()
                 if relative == "reference.json"
                 else (home / "dataset/dataset/ground-truth.json").read_bytes()
             )
@@ -1123,7 +1124,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             method, cid = row["method"], row["case_id"]
             key = method + ":" + cid
             native_hash = digest(
-                json.dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
             )
             if key in seen or (
                 reviewed
@@ -1173,7 +1174,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
                     expected_row = {**expected_row, "review": reviewed[key]}
             view, _ = project_evidence_view(
                 "public-evidence/native-row.json",
-                json.dumps(redact_account_endpoint(expected_row), ensure_ascii=False).encode(),
+                json_dumps(redact_account_endpoint(expected_row), ensure_ascii=False).encode(),
                 role="native_response",
                 content_format="json",
                 host_names=publication_host_names(),
@@ -1338,7 +1339,7 @@ def completion_bundle(methods, rows, *, records, complete_methods, excluded_fiel
         "complete_methods": list(complete_methods),
         "excluded_fields": excluded_fields,
         "source_sha256": digest(
-            json.dumps(
+            json_dumps(
                 sorted(rows, key=lambda r: (r["method"], r["case_id"])),
                 sort_keys=True,
                 ensure_ascii=False,
@@ -1860,7 +1861,7 @@ def usage_table(methods, rows, lang, labels=None):
                 if not math.isfinite(total):
                     raise ValueError("Nonfinite usage")
             except (TypeError, ValueError):
-                usages.append(unit + ": " + esc(json.dumps(values, ensure_ascii=False)))
+                usages.append(unit + ": " + esc(json_dumps(values, ensure_ascii=False)))
             else:
                 label = (
                     message("usage_unit_" + unit, lang)
@@ -2120,7 +2121,7 @@ def displayed_values(value, language, *, reference=False):
         '<ul class="field-values">'
         + "".join(
             "<li>"
-            + esc(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+            + esc(item if isinstance(item, str) else json_dumps(item, ensure_ascii=False))
             + "</li>"
             for item in values
         )
@@ -2427,8 +2428,8 @@ def audit_explanation(audit, rows, methods, labels, lang, *, reference_view, cor
             [
                 f'<a href="source-{r["case_id"]}.html"><code>{r["case_id"][:12]}</code></a>',
                 FIELD_LABELS[r["field"]][0 if zh else 1],
-                esc(json.dumps(r["original"], ensure_ascii=False)),
-                esc(json.dumps(r["accepted"], ensure_ascii=False)),
+                esc(json_dumps(r["original"], ensure_ascii=False)),
+                esc(json_dumps(r["accepted"], ensure_ascii=False)),
                 esc(r["reason"]),
             ]
             for r in audit["reference_changes"]
@@ -2859,7 +2860,7 @@ def method_examples(output, binding, language="zh"):
                             else message("example_empty", language)
                         )
                     if isinstance(value, dict):
-                        return json.dumps(value, ensure_ascii=False)
+                        return json_dumps(value, ensure_ascii=False)
                     return str(value)
 
                 requested_fields = entry.get("requested_fields", list(values))
@@ -2912,7 +2913,7 @@ def method_examples(output, binding, language="zh"):
                     + "</p></div></div><details><summary>"
                     + message("examples_record", language)
                     + "</summary><pre>"
-                    + esc(json.dumps(record, ensure_ascii=False, indent=2))
+                    + esc(json_dumps(record, ensure_ascii=False, indent=2))
                     + "</pre></details></details>"
                 )
                 link = (
@@ -3295,9 +3296,9 @@ def _assemble_product(output, content, *, home, run, language, profile):
         ):
             raise ValueError("Certified report observations must cover every case")
         for record in records:
-            r = json.loads(json.dumps(record))
+            r = deepcopy(record)
             r["source_logical_sha256"] = digest(
-                json.dumps(record, sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(record, sort_keys=True, ensure_ascii=False).encode()
             )
             r["review_execution_sha256"] = execution_identity(record)
             r["run_id"] = source.name
@@ -3360,7 +3361,7 @@ def _assemble_product(output, content, *, home, run, language, profile):
             if row["review"].get("execution_sha256") != row["review_execution_sha256"]:
                 raise ValueError("Review belongs to a different current execution")
             if row["review"]["native_response_sha256"] != digest(
-                json.dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
             ):
                 raise ValueError("Review belongs to a different native response")
     output.mkdir(parents=True, exist_ok=True)
@@ -3379,7 +3380,7 @@ def _assemble_product(output, content, *, home, run, language, profile):
     public_receipts, public_rows = [input_profile], []
     for key, bucket in buckets.items():
         name = f"public-evidence/{key}.json"
-        raw = json.dumps(bucket, ensure_ascii=False, indent=2, allow_nan=False).encode()
+        raw = json_dumps(bucket, ensure_ascii=False, indent=2, allow_nan=False).encode()
         public, receipt = project_evidence_view(
             name,
             raw,
@@ -3387,7 +3388,7 @@ def _assemble_product(output, content, *, home, run, language, profile):
             content_format="json",
             host_names=publication_host_names(),
         )
-        projected = json.loads(public)
+        projected = parse_utf8_json(public, preserve_decimal=True)
         before = list(bucket.values()) if cohort else [bucket]
         after = list(projected.values()) if cohort else [projected]
         for original, view in zip(before, after, strict=True):
@@ -3435,7 +3436,7 @@ def _assemble_product(output, content, *, home, run, language, profile):
     )
     public_bindings, metadata_receipt = project_evidence_view(
         "public-evidence/metadata.json",
-        json.dumps(bindings, ensure_ascii=False).encode(),
+        json_dumps(bindings, ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
@@ -3653,7 +3654,7 @@ def _product_pages(evidence, lang, write):
                 f'<a href="source-{cid}.html"><code>{cid}</code></a>',
                 f'<a href="{esc(gt["url"], quote=True)}">{esc(urlsplit(gt["url"]).netloc)}</a>',
                 f'<a href="{url}">HTML.gz</a>',
-                f"<details><summary>{lab[19]}</summary><pre>{esc(json.dumps(ref, ensure_ascii=False, indent=2))}</pre></details>",
+                f"<details><summary>{lab[19]}</summary><pre>{esc(json_dumps(ref, ensure_ascii=False, indent=2))}</pre></details>",
             ]
         )
         raw_html = (home / "dataset/html" / (cid + ".html")).read_text(encoding="utf-8")
@@ -3675,7 +3676,7 @@ def _product_pages(evidence, lang, write):
                 )
             )
             + "<pre data-source-reference>"
-            + esc(json.dumps(ref, ensure_ascii=False, indent=2))
+            + esc(json_dumps(ref, ensure_ascii=False, indent=2))
             + "</pre>"
         )
         image = model.get("source_screenshots", {}).get(cid)
@@ -3714,7 +3715,7 @@ def _product_pages(evidence, lang, write):
                     [
                         FIELD_LABELS[field][0 if lang == "zh" else 1],
                         esc(
-                            json.dumps(
+                            json_dumps(
                                 audit["audited_reference"][cid].get(field, []),
                                 ensure_ascii=False,
                             )
@@ -3753,7 +3754,7 @@ def _product_pages(evidence, lang, write):
                     '<span class="field-'
                     + outcome
                     + '">'
-                    + esc(json.dumps(result["actual"], ensure_ascii=False))
+                    + esc(json_dumps(result["actual"], ensure_ascii=False))
                     + "</span><br><small>"
                     + OUTCOMES[outcome][0 if lang == "zh" else 1]
                     + "</small>"
@@ -3774,7 +3775,7 @@ def _product_pages(evidence, lang, write):
             + (message("source_and_annotations_a71c1ae7", lang))
             + "</a></p>"
         )
-        case_body += "<pre>" + esc(json.dumps(ref, ensure_ascii=False, indent=2)) + "</pre>"
+        case_body += "<pre>" + esc(json_dumps(ref, ensure_ascii=False, indent=2)) + "</pre>"
         case_body += (
             table(
                 [
@@ -5147,7 +5148,7 @@ def record_segment_configurations(sources, labels, language):
             rows.append([
                 esc(labels[method]) + " · " + str(index),
                 str(segment["case_count"]),
-                "<pre>" + esc(json.dumps({
+                "<pre>" + esc(json_dumps({
                     "native_options": contract.get("native_options", {}),
                     "participant": segment["participant"],
                 }, ensure_ascii=False, sort_keys=True)) + "</pre>",
@@ -5269,7 +5270,7 @@ def _assemble_record(output, content, *, home, run, language, profile):
             bucket[cid] = redact_account_endpoint(row)
         raw, receipt = project_evidence_view(
             "public-evidence/" + method + ".json",
-            json.dumps(bucket, ensure_ascii=False).encode(),
+            json_dumps(bucket, ensure_ascii=False).encode(),
             role="native_response",
             content_format="json",
             host_names=publication_host_names(),
@@ -5282,7 +5283,7 @@ def _assemble_record(output, content, *, home, run, language, profile):
         public_receipts.append(receipt)
     reference_raw, reference_receipt = project_evidence_view(
         "public-evidence/reference.json",
-        json.dumps(data["scoring_cases"], ensure_ascii=False).encode(),
+        json_dumps(data["scoring_cases"], ensure_ascii=False).encode(),
         role="scored_answer",
         content_format="json",
         host_names=publication_host_names(),
@@ -5350,7 +5351,7 @@ def _assemble_record(output, content, *, home, run, language, profile):
     save_json(output / "data/completion-metrics.json", completion)
     source_raw, source_receipt = project_evidence_view(
         "public-evidence/sources.json",
-        json.dumps(data["sources"], ensure_ascii=False).encode(),
+        json_dumps(data["sources"], ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
@@ -5435,7 +5436,7 @@ def _record_pages(evidence, language, writer):
         writer(language, route, heading, body)
 
     def value(value):
-        return esc(json.dumps(value, ensure_ascii=False))
+        return esc(json_dumps(value, ensure_ascii=False))
 
     def score(method, *keys):
         current = stats[method]["scores"] if method in compared else None
@@ -5811,7 +5812,7 @@ def _record_pages(evidence, language, writer):
                     + esc(ref["site"])
                     + '"'
                     + ' data-field-outcomes="'
-                    + esc(json.dumps({field: "pending" for field in schema["properties"]}))
+                    + esc(json_dumps({field: "pending" for field in schema["properties"]}))
                     + '"'
                     + ' data-search="'
                     + esc(cid + " " + ref["site"])
@@ -5896,7 +5897,7 @@ def _record_pages(evidence, language, writer):
                     + "</summary>"
                     + '<pre data-kind="error">'
                     + esc(
-                        row["native_error"] or json.dumps(row.get("response"), ensure_ascii=False)
+                        row["native_error"] or json_dumps(row.get("response"), ensure_ascii=False)
                     )
                     + "</pre></details></section>"
                 )
@@ -5939,7 +5940,7 @@ def _record_pages(evidence, language, writer):
                 + '"'
                 + ' data-field-outcomes="'
                 + esc(
-                    json.dumps(
+                    json_dumps(
                         {field: result["status"] for field, result in row["field_results"].items()},
                         ensure_ascii=False,
                     )

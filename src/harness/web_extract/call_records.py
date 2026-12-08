@@ -18,8 +18,8 @@ CALL_RECORD = RecordSchema(
     {"state": TEXT},
     optional={"http_status": (int, type(None)), "elapsed_seconds": (*NUMBER, type(None)),
               "compatibility": TEXT, "normalized_fields": (dict, type(None)),
-              "error": (str, type(None)), "transport": TEXT, "cleanup_unresolved": bool,
-              "execution_blocked": bool},
+              "error": (str, type(None)), "transport": TEXT, "cleanup_unresolved": (bool,),
+              "execution_blocked": (bool,)},
 )
 
 

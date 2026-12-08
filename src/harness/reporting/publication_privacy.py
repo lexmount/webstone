@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Lock
 from urllib.parse import unquote_plus, urlsplit
 
-from harness.record_io import file_sha256, json_dumps
+from harness.record_io import file_sha256, json_dumps, parse_utf8_json
 from harness.reporting.privacy import WEB_FETCH_RETAINED_DIAGNOSTIC, WEB_FETCH_USER_SEGMENT
 from lexbench_webfetch.paths import contained_path
 
@@ -560,6 +560,8 @@ def _scan_publication_risk(data):
     def inspect(value, *, secret=False):
         if isinstance(value, dict):
             for key, item in value.items():
+                if key == 'publication_redactions' and item:
+                    return 'private publication recipe'
                 if re.fullmatch(EXECUTION_ADDRESS_FIELD, key.encode('utf-8')) and _internal_execution_address(item):
                     return 'internal execution address'
                 risk = _plain_publication_risk(key.encode('utf-8'))
@@ -806,6 +808,17 @@ def require_host_metadata_projection(source, binding):
     return receipt
 
 
+def redaction_key(value):
+    """Use the evidence reader's lossless numeric form for container lookup."""
+    if isinstance(value, str):
+        raw = b'text\0' + value.encode('utf-8')
+    else:
+        encoded = json_dumps(value, ensure_ascii=False).encode('utf-8')
+        canonical = parse_utf8_json(encoded, preserve_decimal=True)
+        raw = b'container\0' + json_dumps(canonical, ensure_ascii=False).encode('utf-8')
+    return hashlib.sha256(raw).hexdigest()
+
+
 def capture_text_redactions(value, project_text, *, project_value=None):
     """Bind public text replacements while collection credentials are available.
 
@@ -815,9 +828,9 @@ def capture_text_redactions(value, project_text, *, project_value=None):
     """
     replacements = {}
 
-    def remember(original, public):
+    def remember(original, public, *, container=None):
         if original != public:
-            replacements[hashlib.sha256(original.encode()).hexdigest()] = public
+            replacements[redaction_key(original if container is None else container)] = public
 
     def inspect(node):
         if isinstance(node, str):
@@ -844,7 +857,8 @@ def capture_text_redactions(value, project_text, *, project_value=None):
         # Parent receipts must include every descendant projection.
         if project_value:
             public = project_value(public)
-        remember(json_dumps(node, ensure_ascii=False), json_dumps(public, ensure_ascii=False))
+        remember(json_dumps(node, ensure_ascii=False), json_dumps(public, ensure_ascii=False),
+                 container=node)
         return public, True
 
     inspect(value)
@@ -891,7 +905,7 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
 
     def text_view(value):
         before = value
-        identity = hashlib.sha256(value.encode()).hexdigest()
+        identity = redaction_key(value)
         if identity in captured_text:
             value = captured_text[identity]
             counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
@@ -915,9 +929,9 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
 
     def node_view(value):
         if isinstance(value, (dict, list)):
-            identity = hashlib.sha256(json_dumps(value, ensure_ascii=False).encode()).hexdigest()
+            identity = redaction_key(value)
             if identity in captured_text:
-                revised = json.loads(captured_text[identity])
+                revised = parse_utf8_json(captured_text[identity].encode(), preserve_decimal=True)
                 if not isinstance(revised, type(value)):
                     raise ValueError('Captured container redaction changed its outer type')
                 value = revised
@@ -925,6 +939,9 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
         if isinstance(value, dict):
             result = {}
             for key, item in value.items():
+                if key == 'publication_redactions':
+                    counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
+                    continue
                 public_key = text_view(key)
                 if public_key in result:
                     raise ValueError('Public view would merge distinct native fields')
@@ -968,13 +985,13 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
         for raw_line in io.BytesIO(data):
             line = raw_line.decode('utf-8')
             try:
-                document = json.loads(line)
+                document = parse_utf8_json(line.encode(), preserve_decimal=True)
             except ValueError:
                 lines.append(text_view(line))
             else:
                 public = node_view(document)
                 ending = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
-                lines.append(json.dumps(public, ensure_ascii=False)+ending if public != document else line)
+                lines.append(json_dumps(public, ensure_ascii=False)+ending if public != document else line)
         projected = ''.join(lines).encode('utf-8')
         encoding = 'utf-8-text'
     elif content_format == 'text':
@@ -982,7 +999,7 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
         encoding = 'utf-8-text'
     else:
         try:
-            native = json.loads(text)
+            native = parse_utf8_json(data, preserve_decimal=True)
         except ValueError as error:
             if content_format == 'json':
                 raise ValueError('Declared JSON public evidence is not JSON') from error
@@ -990,7 +1007,7 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
             encoding = 'utf-8-text'
         else:
             public = node_view(native)
-            projected = (json.dumps(public, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            projected = (json_dumps(public, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
                          if public != native else data)
             encoding = 'json'
     risk = publication_file_risk(name, projected)
@@ -1225,7 +1242,7 @@ def _project_json(name, data):
     """Project decoded values so header text cannot consume JSON delimiters."""
     lines = data.splitlines(keepends=True) if name.endswith('.jsonl') else [data]
     try:
-        documents = [json.loads(line) if line.strip() else None for line in lines]
+        documents = [parse_utf8_json(line, preserve_decimal=True) if line.strip() else None for line in lines]
     except (ValueError, UnicodeError):
         return None
     replacements = 0
@@ -1236,6 +1253,10 @@ def _project_json(name, data):
         if isinstance(value, dict):
             result = {}
             for key, child in value.items():
+                if key == 'publication_redactions':
+                    replacements += 1
+                    kinds.add('credential')
+                    continue
                 public_key = project(key)
                 if public_key in result:
                     raise ValueError('Public projection would merge distinct JSON keys')
@@ -1269,7 +1290,7 @@ def _project_json(name, data):
             output.append(raw)
         else:
             ending = b'\r\n' if raw.endswith(b'\r\n') else b'\n' if raw.endswith(b'\n') else b''
-            output.append(json.dumps(revised, ensure_ascii=True).encode()+ending)
+            output.append(json_dumps(revised, ensure_ascii=True).encode()+ending)
     projected = b''.join(output)
     if projected == data:
         return data, None

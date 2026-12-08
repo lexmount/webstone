@@ -546,8 +546,10 @@ def redact(value, *, answer_fields=frozenset()):
 def capture_public_redactions(row):
     """Retain the collector's key and active-value policy without changing originals."""
     fields = answer_fields((row.get("request") or {}).get("schema"))
+    original = {key: value for key, value in row.items()
+                if key not in {"publication_redactions", "physical_attempts", "superseded_result"}}
     return capture_text_redactions(
-        row, lambda text: redact_json_text(text, answer_fields=fields),
+        original, lambda text: redact_json_text(text, answer_fields=fields),
         project_value=lambda value: redact(value, answer_fields=fields))
 
 
@@ -1173,6 +1175,7 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     cli = shutil.which(executable)
     if not cli:
         raise ValueError("Codex CLI executable is unavailable")
+    cli = os.path.abspath(cli)
     if schema is None:
         raise ValueError("Codex extraction requires an explicit task schema")
     expected_hash = native_options.get("cli_sha256")
@@ -1192,6 +1195,7 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     provider = CodexRuntime(method.name, config)
     started = time.monotonic()
     cleanup_error = None
+    fetch_error = None
     secondary_errors = []
 
     def secondary(stage, error):
@@ -1201,16 +1205,19 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     try:
         result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
                                 timeout, extraction=schema)
-    except ProcessCleanupError as error:
+    except Exception as error:
+        fetch_error = str(error)
         result = getattr(error, "result", None) or NativeResult(
             False, "", metadata={"diagnostics_unavailable":
-                                "Cleanup failed before native diagnostics were attached",
+                                "Native call failed before diagnostics were attached",
                                 "cause_type": type(error.__cause__).__name__,
                                 "cause": str(error.__cause__) if error.__cause__ else None})
         result.ok = False
+        result.metadata.setdefault("exception_type", type(error).__name__)
         # Keep the primary call error and record cleanup separately.
         result.error_message = result.error_message or str(error)
-        cleanup_error = str(error)
+        if isinstance(error, ProcessCleanupError):
+            cleanup_error = str(error)
     finally:
         try:
             provider.work.cleanup()
@@ -1245,8 +1252,11 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     except ValueError:
         data = None
     payload = {"success": result.ok and isinstance(data, dict), "data": data, "native": native}
-    return {"state": "call_error" if cleanup_error or secondary_errors else "response_received",
+    state = ("call_error" if fetch_error or cleanup_error or secondary_errors
+             else "response_received")
+    return {"state": state,
             "transport": "process", "http_status": None,
+            **({"error": fetch_error} if fetch_error else {}),
             **({"cleanup_unresolved": True, "error": cleanup_error} if cleanup_error else {}),
             **({"execution_blocked": True, "error": cleanup_error or native["error"]}
                if secondary_errors else {}),
