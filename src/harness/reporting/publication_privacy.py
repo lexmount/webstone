@@ -228,7 +228,20 @@ EMBEDDED_URL = re.compile(r"(?i)\b(?:https?|wss?)://[^\s<>\"'\\\x00]+")
 def credential_key(key):
     """Recognize ordinary and camelCase credential field names alike."""
     normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
-    return bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), normalized, re.I))
+    pattern = SENSITIVE_KEY.decode('ascii')
+    return bool(re.fullmatch(pattern, key, re.I)
+                or re.fullmatch(pattern, normalized, re.I))
+
+
+def encoded_diagnostic_key(key):
+    return bool(re.fullmatch(r"raw_[a-z0-9_]+_b64", key, re.I))
+
+
+def withheld_diagnostic(value):
+    """Identify the encoded original without exposing or decoding its bytes."""
+    raw = value.encode('utf-8')
+    return ('[ENCODED_DIAGNOSTIC_OMITTED sha256=' + hashlib.sha256(raw).hexdigest()
+            + ' bytes=' + str(len(raw)) + ']')
 
 
 QUERY_SENSITIVE_KEY = re.compile(
@@ -552,6 +565,9 @@ def _scan_publication_risk(data):
                 risk = _plain_publication_risk(key.encode('utf-8'))
                 if risk:
                     return risk
+                if (encoded_diagnostic_key(key) and isinstance(item, str)
+                        and item and not _secret_placeholder(item)):
+                    return 'encoded diagnostic stream'
                 sensitive = secret or credential_key(key)
                 risk = inspect(item, secret=sensitive)
                 if risk:
@@ -799,21 +815,37 @@ def capture_text_redactions(value, project_text, *, project_value=None):
     """
     replacements = {}
 
+    def remember(original, public):
+        if original != public:
+            replacements[hashlib.sha256(original.encode()).hexdigest()] = public
+
     def inspect(node):
-        if isinstance(node, (dict, list)):
-            # Diagnostic renderers may serialize a structured error subtree.
-            text = json_dumps(node, ensure_ascii=False)
-            public = (json_dumps(project_value(node), ensure_ascii=False)
-                      if project_value else project_text(text))
-            if public != text:
-                replacements[hashlib.sha256(text.encode()).hexdigest()] = public
-            children = (*node.keys(), *node.values()) if isinstance(node, dict) else node
-            for child in children:
-                inspect(child)
-        elif isinstance(node, str):
+        if isinstance(node, str):
             public = project_text(node)
-            if public != node:
-                replacements[hashlib.sha256(node.encode()).hexdigest()] = public
+            remember(node, public)
+            return public, True
+        if isinstance(node, dict):
+            public, safe = {}, True
+            for key, child in node.items():
+                public_key, _ = inspect(key)
+                revised, child_safe = inspect(child)
+                safe &= child_safe and public_key not in public
+                public[public_key] = revised
+        elif isinstance(node, list):
+            children = [inspect(child) for child in node]
+            public = [child for child, _ in children]
+            safe = all(valid for _, valid in children)
+        else:
+            return node, True
+        if not safe:
+            # Keep private recording available; the public key-collision gate
+            # will reject this original tree instead of merging native fields.
+            return node, False
+        # Parent receipts must include every descendant projection.
+        if project_value:
+            public = project_value(public)
+        remember(json_dumps(node, ensure_ascii=False), json_dumps(public, ensure_ascii=False))
+        return public, True
 
     inspect(value)
     return replacements
@@ -896,7 +928,12 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
                 public_key = text_view(key)
                 if public_key in result:
                     raise ValueError('Public view would merge distinct native fields')
-                if (credential_key(key)
+                if encoded_diagnostic_key(key) and isinstance(item, str) and item:
+                    result[public_key] = (item if _secret_placeholder(item)
+                                          else withheld_diagnostic(item))
+                    if result[public_key] != item:
+                        counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
+                elif (credential_key(key)
                         and isinstance(item, (str, dict, list)) and item
                         and not (isinstance(item, str) and _secret_placeholder(item))):
                     result[public_key] = '[REDACTED]'
@@ -1202,8 +1239,14 @@ def _project_json(name, data):
                 public_key = project(key)
                 if public_key in result:
                     raise ValueError('Public projection would merge distinct JSON keys')
-                result[public_key] = project(child,
-                    secret=secret or credential_key(key))
+                if (encoded_diagnostic_key(key) and isinstance(child, str)
+                        and child and not _secret_placeholder(child)):
+                    result[public_key] = withheld_diagnostic(child)
+                    replacements += 1
+                    kinds.add('credential')
+                else:
+                    result[public_key] = project(child,
+                        secret=secret or credential_key(key))
             return result
         if isinstance(value, list):
             return [project(child,secret=secret) for child in value]

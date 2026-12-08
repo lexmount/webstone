@@ -470,6 +470,16 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
         row["response"]["opaque_echo"] = (
             secret if credential_container is None else "unrelated-active-credential"
         )
+        row["response"]["message"] = json.dumps(
+            {
+                "secretValue": secret,
+                "echo": secret if credential_container is None else "unrelated-active-credential",
+            }
+        )
+        raw_stream = (
+            '{"sessionToken":"' + secret + '","host":"/Users/private-host/cases/raw"}\n{'
+        ).encode()
+        row["response"]["native"] = {"raw_session_b64": base64.b64encode(raw_stream).decode()}
         row["response_text"] = json.dumps(row["response"])
         row["publication_redactions"] = pipeline.capture_public_redactions(row)
         pipeline.save_json(path, row)
@@ -485,6 +495,11 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     )
     assert not any(
         secret.encode() in path.read_bytes() for path in output.rglob("*") if path.is_file()
+    )
+    assert not any(
+        base64.b64encode(raw_stream) in path.read_bytes()
+        for path in output.rglob("*")
+        if path.is_file()
     )
     assert not any(
         b"unrelated-active-credential" in path.read_bytes()
@@ -626,9 +641,10 @@ def test_codex_snapshot_route_refuses_implicit_live_source(tmp_path):
     fetch.assert_not_called()
 
 
+@pytest.mark.parametrize("secondary", [None, "hash", "workspace"])
 @pytest.mark.parametrize("attached", [True, False])
 def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume(
-    tmp_path, monkeypatch, stubbed_serial_collection, attached
+    tmp_path, monkeypatch, stubbed_serial_collection, attached, secondary
 ):
     from harness.codex_runtime import NativeResult
     from harness.process_ownership import ProcessCleanupError
@@ -649,7 +665,20 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
             },
         )
     run = home / "runs/cleanup"
-    with patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=error) as fetch:
+
+    def fail(*args, **kwargs):
+        if secondary == "hash":
+            Path(options["executable"]).write_text("changed executable", encoding="utf-8")
+        raise error
+
+    from contextlib import nullcontext
+
+    cleanup = (
+        patch("tempfile.TemporaryDirectory.cleanup", side_effect=OSError("workspace cleanup"))
+        if secondary == "workspace"
+        else nullcontext()
+    )
+    with cleanup, patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=fail) as fetch:
         with pytest.raises(RuntimeError, match="cleanup is unresolved"):
             pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
         assert fetch.call_count == 1
@@ -660,6 +689,9 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
     assert len(paths) == 1
     row = pipeline.read_json(paths[0])
     assert row["cleanup_unresolved"] and not row["response"]["success"]
+    if secondary:
+        assert row["execution_blocked"]
+        assert row["response"]["native"]["secondary_errors"]
     if attached:
         assert row["response"]["native"]["execution"] == diagnostic
         assert row["provider_usage"] == {"input_tokens": 7}
@@ -669,3 +701,66 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
         assert row["response"]["native"]["cause"] == "Synthetic pipe read failure"
         assert row["provider_usage"] == {}
     assert len((run / "calls.journal.jsonl").read_text(encoding="utf-8").splitlines()) == 1
+
+
+def test_mixed_case_password_projection_and_risk_detection():
+    from harness.reporting.publication_privacy import (
+        project_evidence_view,
+        project_file,
+        publication_risk,
+    )
+
+    raw = b'{"passWord":"opaque-server-issued-password"}'
+    assert publication_risk(raw)
+    public, _ = project_evidence_view(
+        "public-evidence/password.json", raw, role="native_response", content_format="json"
+    )
+    assert b"opaque-server-issued-password" not in public
+    assert not publication_risk(public)
+    file_view, _ = project_file("evidence.json", raw)
+    assert b"opaque-server-issued-password" not in file_view
+
+
+def test_truncated_diagnostic_blob_is_private_and_withheld_from_public_view():
+    from harness.reporting.publication_privacy import project_evidence_view, publication_risk
+
+    stream = b'{"passWord":"opaque-server-key","cwd":"/Users/private-host/run"}\n{"partial":'
+    encoded = base64.b64encode(stream).decode()
+    raw = json.dumps({"raw_stdout_b64": encoded}).encode()
+    assert publication_risk(raw)
+    public, _ = project_evidence_view(
+        "public-evidence/partial.json", raw, role="native_response", content_format="json"
+    )
+    assert encoded.encode() not in public and b"ENCODED_DIAGNOSTIC_OMITTED" in public
+    assert not publication_risk(public)
+
+
+def test_post_execution_identity_failure_keeps_answer_and_stops_new_calls(
+    tmp_path, monkeypatch, stubbed_serial_collection
+):
+    from harness.codex_runtime import NativeResult
+
+    home = native_query_home(tmp_path)
+    options = native_options(tmp_path)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    answer = '{"value":"available native answer"}'
+
+    def complete(*args, **kwargs):
+        Path(options["executable"]).write_text("changed runtime", encoding="utf-8")
+        return NativeResult(True, answer, metadata={"usage_delta": {"input_tokens": 7}})
+
+    run = home / "runs/identity-failure"
+    with patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=complete) as fetch:
+        with pytest.raises(RuntimeError, match="Execution validation failed"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        assert fetch.call_count == 1
+        with pytest.raises(RuntimeError, match="Retained execution is blocked"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        assert fetch.call_count == 1
+    paths = list((run / "calls").glob("*.json"))
+    assert len(paths) == 1
+    row = pipeline.read_json(paths[0])
+    assert row["execution_blocked"] and not row["response"]["success"]
+    assert row["response"]["native"]["final_answer"] == answer
+    assert row["response"]["native"]["secondary_errors"][0]["stage"] == "executable_verification"
+    assert row["provider_usage"] == {"input_tokens": 7}

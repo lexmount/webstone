@@ -18,7 +18,8 @@ CALL_RECORD = RecordSchema(
     {"state": TEXT},
     optional={"http_status": (int, type(None)), "elapsed_seconds": (*NUMBER, type(None)),
               "compatibility": TEXT, "normalized_fields": (dict, type(None)),
-              "error": (str, type(None)), "transport": TEXT, "cleanup_unresolved": bool},
+              "error": (str, type(None)), "transport": TEXT, "cleanup_unresolved": bool,
+              "execution_blocked": bool},
 )
 
 
@@ -29,7 +30,7 @@ def validate_calls(rows: list, source: str = "calls") -> list[dict]:
 
 def response_delivered(row):
     """Recognize HTTP responses and explicitly recorded successful process calls."""
-    if row.get("cleanup_unresolved"):
+    if row.get("cleanup_unresolved") or row.get("execution_blocked"):
         return False
     if row.get("http_status") == 200:
         return True

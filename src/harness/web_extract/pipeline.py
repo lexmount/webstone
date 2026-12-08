@@ -476,7 +476,8 @@ def redact_json_text(text, *, answer_fields=frozenset()):
         except ValueError:
             continue
         if colon is None or not _sensitive_key(key, answer_fields=answer_fields):
-            clean = redact(key)
+            clean = (redact_json_text(key, answer_fields=answer_fields)
+                     if '"' in key else redact(key))
             if clean != key:
                 parts.extend((text[cursor:token.start()], json_dumps(clean, ensure_ascii=False)))
                 cursor = token.end()
@@ -1180,9 +1181,23 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     config = {"mode": "same-page", "executable": cli,
               "model": native_options.get("model", "gpt-6-luna"),
               "reasoning_effort": native_options.get("reasoning_effort", "low")}
+    request_info = {"endpoint": "codex://exec", "source_url": source_url,
+                    "fixture_url": target, "input": "url", "schema": schema,
+                    "standalone_prompt": prompt, "native_options": native_options,
+                    "runtime": {"cli_sha256": expected_hash,
+                                "implementation_sha256": file_sha256(codex_runtime.__file__),
+                                "process_ownership_sha256": file_sha256(process_ownership.__file__),
+                                **config},
+                    "source_policy": "initial-url-and-returned-page-references"}
     provider = CodexRuntime(method.name, config)
     started = time.monotonic()
     cleanup_error = None
+    secondary_errors = []
+
+    def secondary(stage, error):
+        secondary_errors.append({"stage": stage, "error_type": type(error).__name__,
+                                 "error": str(error)})
+
     try:
         result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
                                 timeout, extraction=schema)
@@ -1197,37 +1212,48 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
         result.error_message = result.error_message or str(error)
         cleanup_error = str(error)
     finally:
-        provider.work.cleanup()
-    if file_sha256(cli) != expected_hash:
-        raise ValueError("Codex CLI changed during extraction")
+        try:
+            provider.work.cleanup()
+        except Exception as error:
+            secondary("workspace_cleanup", error)
+    post_hash = None
+    try:
+        post_hash = file_sha256(cli)
+        if post_hash != expected_hash:
+            raise ValueError("Codex CLI changed during extraction")
+    except Exception as error:
+        secondary("executable_verification", error)
     native = dict(result.metadata)
     diagnostic = native.pop("_diagnostic_log_b64", None)
     if diagnostic is not None:
-        native["execution"] = strict_json(base64.b64decode(diagnostic).decode("utf-8"))
+        try:
+            native["execution"] = strict_json(base64.b64decode(diagnostic).decode("utf-8"))
+        except Exception as error:
+            secondary("diagnostic_import", error)
+            native["raw_execution_diagnostic_b64"] = diagnostic
     native.setdefault("final_answer", result.content)
     native["error"] = result.error_message
     if cleanup_error:
         native["cleanup_error"] = cleanup_error
+    if secondary_errors:
+        native["secondary_errors"] = secondary_errors
+        result.ok = False
+        native["error"] = native["error"] or "Codex execution evidence or runtime validation failed"
+    native["post_execution_cli_sha256"] = post_hash
     try:
         data = strict_json(result.content) if result.ok else None
     except ValueError:
         data = None
     payload = {"success": result.ok and isinstance(data, dict), "data": data, "native": native}
-    return {"state": "call_error" if cleanup_error else "response_received",
+    return {"state": "call_error" if cleanup_error or secondary_errors else "response_received",
             "transport": "process", "http_status": None,
             **({"cleanup_unresolved": True, "error": cleanup_error} if cleanup_error else {}),
+            **({"execution_blocked": True, "error": cleanup_error or native["error"]}
+               if secondary_errors else {}),
             "elapsed_seconds": time.monotonic() - started,
             "response": payload, "response_text": json_dumps(payload),
             "provider_usage": native.get("usage_delta") or {},
-            "request": {"endpoint": "codex://exec", "source_url": source_url,
-                        "fixture_url": target, "input": "url", "schema": schema,
-                        "standalone_prompt": prompt, "native_options": native_options,
-                        "runtime": {"cli_sha256": file_sha256(cli),
-                                    "implementation_sha256": file_sha256(codex_runtime.__file__),
-                                    "process_ownership_sha256": file_sha256(
-                                        process_ownership.__file__),
-                                    **config},
-                        "source_policy": "initial-url-and-returned-page-references"}}
+            "request": request_info}
 
 
 def _self_hosted_project(payload, preserve_native_types):
@@ -2133,6 +2159,9 @@ def collect_calls(
         if retained.get("cleanup_unresolved"):
             raise RuntimeError(
                 "Unresolved process cleanup in retained evidence; collection is stopped")
+        if retained.get("execution_blocked"):
+            raise RuntimeError(
+                "Retained execution is blocked; inspect its failure before new calls")
         observe_denial(retained)
     records = []
     # Conservatively observe the full frozen pause after a cross-process resume.
@@ -2323,6 +2352,10 @@ def collect_calls(
         if row.get("cleanup_unresolved"):
             blocked.append(RuntimeError(
                 "Process cleanup is unresolved; failed call retained; collection stopped"))
+            return
+        if row.get("execution_blocked"):
+            blocked.append(RuntimeError(
+                "Execution validation failed; call retained; collection stopped"))
             return
         blocker = row["access_denial"]
         if blocker:
