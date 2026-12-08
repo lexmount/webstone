@@ -92783,6 +92783,294 @@
         "expected": false,
         "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
       }
+    ],
+    "native-answer-extra-fields": [
+      {
+        "root_cause": "crawl4ai_schema_key_allowlist",
+        "query": {
+          "id": "price",
+          "query": "Copy the price.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "price": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "price"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "price": 12
+          }
+        },
+        "id": "native-sdk-flag-only",
+        "native": [
+          {
+            "price": 12,
+            "error": false
+          }
+        ],
+        "expected": true
+      },
+      {
+        "root_cause": "crawl4ai_schema_key_allowlist",
+        "query": {
+          "id": "price",
+          "query": "Copy the price.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "price": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "price"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "price": 12
+          }
+        },
+        "id": "native-unexpected-answer-field",
+        "native": [
+          {
+            "price": 12,
+            "error": false,
+            "extra": "unexpected"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "root_cause": "crawl4ai_schema_key_allowlist",
+        "query": {
+          "id": "price",
+          "query": "Copy the price.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "price": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "price"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "price": 12
+          }
+        },
+        "id": "native-unexpected-index-field",
+        "native": [
+          {
+            "price": 12,
+            "error": false,
+            "index": 0
+          }
+        ],
+        "expected": false
+      },
+      {
+        "id": "native-requested-error-field",
+        "root_cause": "crawl4ai_schema_key_allowlist",
+        "query": {
+          "id": "error",
+          "query": "Copy the error flag.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "error"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "error": false
+          }
+        },
+        "native": [
+          {
+            "error": false
+          }
+        ],
+        "expected": true
+      }
+    ],
+    "schema-carrier-literal-json": [
+      {
+        "id": "schema-object-array-unchanged",
+        "root_cause": "schema_array_set_coercion",
+        "query": {
+          "id": "items",
+          "query": "Copy all item names in their original order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "items": [
+              {
+                "name": "A"
+              },
+              {
+                "name": "B"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "items": [
+            {
+              "name": "A"
+            },
+            {
+              "name": "B"
+            }
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "schema-object-array-duplicates-preserved",
+        "root_cause": "schema_array_set_coercion",
+        "query": {
+          "id": "items",
+          "query": "Copy all item names in their original order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "items": [
+              {
+                "name": "A"
+              },
+              {
+                "name": "B"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "items": [
+            {
+              "name": "A"
+            },
+            {
+              "name": "A"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "schema-object-extra-fields-preserved",
+        "root_cause": "schema_array_set_coercion",
+        "query": {
+          "id": "items",
+          "query": "Copy all item names in their original order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "items"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "items": [
+              {
+                "name": "A"
+              },
+              {
+                "name": "B"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "items": [
+            {
+              "name": "A"
+            },
+            {
+              "name": "B"
+            }
+          ],
+          "extra": 1
+        },
+        "expected": false
+      }
     ]
   }
 }

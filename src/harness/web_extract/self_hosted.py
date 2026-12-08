@@ -322,6 +322,50 @@ def runtime_identity(engine):
     return identity
 
 
+def extraction_schema_model(schema):
+    """Carry the original JSON Schema through a Pydantic-shaped SDK interface.
+
+    SDKs receive the exact schema. Returned JSON is preserved without coercion,
+    field filtering or conversion of unique arrays to Python sets. The independent
+    scorer validates the original task schema after the complete method cohort.
+    """
+    from copy import deepcopy
+    from typing import Any
+
+    from pydantic import RootModel
+
+    frozen_schema = deepcopy(schema)
+
+    class ExtractedJSON(RootModel[Any]):
+        @classmethod
+        def model_json_schema(cls, *args, **kwargs):
+            return deepcopy(frozen_schema)
+
+    return ExtractedJSON
+
+
+def project_crawl4ai_native(native, schema):
+    """Unwrap one native record without hiding unexpected answer fields.
+
+    Crawl4AI 0.9.5 writes ``error=False`` into parsed records itself. Only
+    remove that SDK flag when the task does not request a field named error.
+    The schema prompt does not prescribe index/tags/content metadata, so those
+    fields must remain visible to the independent schema validator.
+    """
+    item = native[0] if isinstance(native, list) and len(native) == 1 else native
+    if not isinstance(item, dict):
+        return None
+    requested = schema.get("properties", {})
+    if "error" not in requested and item.get("error") is True:
+        return None
+    if item.get("tags") == ["error"] and set(item) <= {"index", "error", "tags", "content"}:
+        return None
+    data = dict(item)
+    if "error" not in requested and data.get("error") is False:
+        del data["error"]
+    return data
+
+
 async def crawl(value):
     from crawl4ai import AsyncWebCrawler, CacheMode, CrawlerRunConfig, LLMConfig
     from crawl4ai.extraction_strategy import LLMExtractionStrategy
@@ -353,21 +397,13 @@ async def crawl(value):
         native = json.loads(result.extracted_content)
     except (ValueError, TypeError) as exc:
         return None, {"error": str(exc), "extracted_content": result.extracted_content}
-    # The task asks for one record. Never choose the best of multiple candidates.
-    item = native[0] if isinstance(native, list) and len(native) == 1 else native
-    if not isinstance(item, dict) or item.get("error"):
-        return None, {"extracted_content": native, "usage": vars(strategy.total_usage)}
-    # Crawl4AI 0.9.5 overwrites its own error flag with False. Its tagged error
-    # envelope still identifies the failure; retain records with real fields.
-    if item.get("tags") == ["error"] and set(item) <= {"index", "error", "tags", "content"}:
-        return None, {"extracted_content": native, "usage": vars(strategy.total_usage)}
-    data = {k: v for k, v in item.items() if k in value["schema"]["properties"]}
-    return data, {"extracted_content": native, "usage": vars(strategy.total_usage)}
+    return project_crawl4ai_native(native, value["schema"]), {
+        "extracted_content": native, "usage": vars(strategy.total_usage)
+    }
 
 
 def graph(value):
     import requests
-    from json_schema_to_pydantic import create_model
     from langchain_openai import ChatOpenAI
     from scrapegraphai.graphs import SmartScraperGraph
 
@@ -395,7 +431,7 @@ def graph(value):
     extractor = SmartScraperGraph(
         prompt=value.get("instruction", "Extract the requested fields of the main record."),
         source=source,
-        schema=create_model(value["schema"]),
+        schema=extraction_schema_model(value["schema"]),
         config={
             "llm": {
                 "model_instance": model,
@@ -421,9 +457,30 @@ def graph(value):
     }
 
 
+def stagehand_model_options(params):
+    """Forward SDK choices without imposing harness generation defaults."""
+    result = {}
+    if params.temperature is not None:
+        result["temperature"] = params.temperature
+    if params.stop_sequences is not None:
+        result["stop"] = params.stop_sequences
+    return result
+
+
+@contextlib.contextmanager
+def _native_phase(phase, receipt):
+    """Retain failure phase without replacing the SDK exception or answer."""
+    try:
+        yield
+    except Exception as error:
+        if not hasattr(error, "webstone_native_context"):
+            with contextlib.suppress(AttributeError, TypeError):
+                error.webstone_native_context = {"phase": phase, **receipt}
+        raise
+
+
 async def stagehand_extract(value):
     phase_started = time.monotonic()
-    from json_schema_to_pydantic import create_model
     from openai import AsyncOpenAI
     from stagehand import (
         LLMStructuredGenerateParams,
@@ -463,6 +520,7 @@ async def stagehand_extract(value):
                 model=os.environ["EXTRACTION_MODEL"],
                 messages=messages,
                 response_format={"type": "json_object"},
+                **stagehand_model_options(params),
             )
             calls.append(response.model_dump(mode="json"))
             text = response.choices[0].message.content
@@ -501,13 +559,15 @@ async def stagehand_extract(value):
             try:
                 page = (await browser.context.pages())[0]
                 phase_started = time.monotonic()
-                await page.goto(value["url"])
+                with _native_phase("navigation", {"model_calls": calls}):
+                    await page.goto(value["url"])
                 timings["navigation_seconds"] = time.monotonic() - phase_started
                 phase_started = time.monotonic()
-                result = await extractor.extract(
-                    value.get("instruction", "Extract the fields of the main record."),
-                    create_model(value["schema"]),
-                )
+                with _native_phase("extraction", {"model_calls": calls}):
+                    result = await extractor.extract(
+                        value.get("instruction", "Extract the fields of the main record."),
+                        extraction_schema_model(value["schema"]),
+                    )
                 timings["extraction_seconds"] = time.monotonic() - phase_started
                 return result.data.model_dump(mode="json"), {
                     "extract": result.model_dump(mode="json"),
@@ -515,9 +575,11 @@ async def stagehand_extract(value):
                     "timings": timings,
                 }
             finally:
-                await extractor.close()
+                with _native_phase("extractor_close", {"model_calls": calls}):
+                    await extractor.close()
         finally:
-            await browser.close()
+            with _native_phase("browser_close", {"model_calls": calls}):
+                await browser.close()
 
 
 def firecrawl_extract(value):

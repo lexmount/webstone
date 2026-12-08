@@ -1373,3 +1373,14 @@ ScrapeGraph and Stagehand no longer receive a harness-imposed 100-second model
 request timeout or 8,192-token generation limit. Firecrawl's native scrape timeout
 is omitted so its own API default applies. Provider-native limits remain active.
 Freeze a new configuration for these changes and retain historical calls.
+
+Native schema adapters preserve JSON arrays, ordering and unexpected fields.
+SDKs requiring a Pydantic-shaped schema receive a carrier whose JSON Schema is
+identical to the task's original schema. The carrier does not coerce values or
+turn unique arrays into Python sets; the independent scorer validates the
+original schema after collection. Crawl4AI removes only its documented injected
+`error=False` flag when the task does not request that field, rather than keeping
+only keys named by the schema. Regression controls are registered under
+`native-answer-extra-fields` and `schema-carrier-literal-json` in the shared
+scoring regression registry. Historical measured cohorts retain their original
+adapters and verdicts; any offline projection correction must declare its scope.

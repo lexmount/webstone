@@ -1,7 +1,9 @@
 """Hosted open-source extractors obey the same frozen-input and field contracts."""
 
+import copy
 import json
 from io import BytesIO
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
@@ -1039,3 +1041,60 @@ def test_worker_startup_consumes_the_same_deadline(monkeypatch):
     monkeypatch.setattr(self_hosted.time, "monotonic", Mock(side_effect=[10.0, 17.0]))
     self_hosted.run_worker({}, timeout=120, command=["synthetic-worker"])
     assert child.communicate.call_args.kwargs["timeout"] == 113.0
+
+
+@pytest.mark.parametrize("control", json.loads(
+    (Path(__file__).resolve().parents[2] /
+     "src/harness/benchmarks/scoring-regressions.json").read_text()
+)["web_extract"]["native-answer-extra-fields"])
+def test_native_projection_preserves_answer_fields_through_public_score(control):
+    from harness.web_extract.query_contract import score, validate_query
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    query = control["query"]
+    original = copy.deepcopy(control["native"])
+    answer = project_crawl4ai_native(control["native"], query["schema"])
+    assert control["native"] == original
+    verdict = validate_query(query, answer)
+    assert verdict["accepted"] is control["expected"]
+    truth = {"synthetic": {"task": {"unit": "query", "page_id": "synthetic", "queries": [query]}}}
+    assert score(truth, {"synthetic": answer})["query_accuracy"]["accepted"] == int(
+        control["expected"])
+
+
+@pytest.mark.parametrize("control", json.loads(
+    (Path(__file__).resolve().parents[2] /
+     "src/harness/benchmarks/scoring-regressions.json").read_text()
+)["web_extract"]["schema-carrier-literal-json"])
+def test_schema_carrier_preserves_unique_object_arrays_and_original_validation(control):
+    from harness.web_extract.query_contract import score, validate_query
+    from harness.web_extract.self_hosted import extraction_schema_model
+
+    query = control["query"]
+    schema = query["schema"]
+    answer = control["prediction"]
+
+    model = extraction_schema_model(schema)
+    assert model.model_json_schema() == schema
+    assert model.model_validate(answer).model_dump(mode="json") == answer
+    assert validate_query(query, answer)["accepted"] is control["expected"]
+    truth = {"synthetic": {"task": {"unit": "query", "page_id": "synthetic", "queries": [query]}}}
+    assert score(truth, {"synthetic": answer})["query_accuracy"]["accepted"] == int(
+        control["expected"])
+    changed = model.model_json_schema()
+    changed["properties"].clear()
+    assert model.model_json_schema() == schema
+
+
+@pytest.mark.parametrize("temperature,stop,expected", [
+    (None, None, {}),
+    (0.0, None, {"temperature": 0.0}),
+    (None, ["end"], {"stop": ["end"]}),
+])
+def test_sdk_generation_choices_are_forwarded_without_harness_defaults(temperature, stop, expected):
+    from types import SimpleNamespace
+
+    from harness.web_extract.self_hosted import stagehand_model_options
+
+    assert stagehand_model_options(SimpleNamespace(
+        temperature=temperature, stop_sequences=stop)) == expected
