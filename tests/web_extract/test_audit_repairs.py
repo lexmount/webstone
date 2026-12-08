@@ -180,13 +180,12 @@ def test_firecrawl_source_retention_is_explicit_and_does_not_replace_json(monkey
     }
 
 
+@pytest.mark.parametrize("exact_decimal", [False, True])
 @pytest.mark.parametrize("mutation", [None, "task", "model"])
 def test_codex_execution_verifies_actual_task_and_model_before_accepting_json(
-    tmp_path, monkeypatch, mutation
+    tmp_path, monkeypatch, mutation, exact_decimal
 ):
     import shutil
-
-    from harness.codex_runtime import CodexRuntime
 
     node = shutil.which("node")
     if not node:
@@ -222,20 +221,26 @@ for (const event of events) console.log(JSON.stringify(event));
         encoding="utf-8",
     )
     executable.chmod(0o700)
-    provider = CodexRuntime(
-        "synthetic", {"executable": str(executable), "mode": "same-page", "reasoning_effort": "low"}
+    from decimal import Decimal
+
+    schema = {"type": "object", "properties": {}}
+    if exact_decimal:
+        schema["properties"] = {
+            "number": {"type": "number", "minimum": Decimal("1.0000000000000001")}
+        }
+    row = pipeline.provider_call(
+        "codex-json", "", "https://source.example/", "https://source.example/",
+        prompt="Copy.", schema=schema,
+        native_options={"executable": str(executable),
+                        "cli_sha256": pipeline.digest(executable.read_bytes()),
+                        "reasoning_effort": "low"},
     )
-    try:
-        result = provider.fetch(
-            SimpleNamespace(url="https://source.example/", task_prompt="Copy."),
-            5,
-            extraction={"type": "object"},
-        )
-        assert result.ok is (mutation is None)
-        assert result.metadata["task_delivery_verified"] is (mutation != "task")
-        assert result.metadata["runtime_verified"] is (mutation != "model")
-    finally:
-        provider.work.cleanup()
+    native = row["response"]["native"]
+    assert row["response"]["success"] is (mutation is None)
+    assert native["task_delivery_verified"] is (mutation != "task")
+    assert native["runtime_verified"] is (mutation != "model")
+    if exact_decimal:
+        assert '"minimum": 1.0000000000000001' in native["execution"]["prompt"]
 
 
 def test_collector_checkpoints_private_native_answers_without_redaction(

@@ -22,7 +22,7 @@ from bs4 import BeautifulSoup, Comment
 from harness.adapters import Registry
 from harness.distribution import repository_root
 from harness.env_file import local_setting
-from harness.record_io import canonical_json_sha256, json_dumps, parse_utf8_json
+from harness.record_io import canonical_json_sha256, json_dumps, parse_utf8_json, precise_float
 from harness.report_languages import resolve_report_language
 from harness.reporting import charts, explorer, shell
 from harness.reporting.links import LinkIndex
@@ -121,7 +121,7 @@ def project_evidence_view(name, data, **options):
         execution(row.get("superseded_result"))
 
     try:
-        document = json.loads(data)
+        document = json.loads(data, parse_float=precise_float)
     except (ValueError, UnicodeDecodeError):
         document = None
     if isinstance(document, dict):
@@ -449,7 +449,7 @@ def model_comparison_tables(output, binding, language):
                 raw = bundle.read(cohort["scores"]["path"])
             if digest(raw) != cohort["scores"]["sha256"]:
                 raise ValueError("Model comparison scored evidence changed")
-            scores = json.loads(raw)
+            scores = json.loads(raw, parse_float=precise_float)
             if scores["stage"] != name:
                 raise ValueError("Model comparison stage differs from its evidence")
             identities = [(row["model_id"], row["case_id"]) for row in scores["details"]]
@@ -728,7 +728,7 @@ def cohort_source(source, selection, home, truth):
         raise ValueError("Checkpoint contains an unfinished journal entry; retry after the write")
     latest, physical, physical_entries, selected_entries = {}, [], [], {}
     for line in raw.splitlines():
-        entry = json.loads(line)
+        entry = json.loads(line, parse_float=precise_float)
         relative = Path(entry["path"])
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Unsafe checkpoint evidence path")
@@ -979,7 +979,7 @@ def verify_cohort_authorities(source, home, model, manifest, *, profile):
         raw = Path(plan["path"]).read_bytes()
         if digest(raw) != plan["sha256"]:
             raise ValueError("Completion audit cohort plan changed")
-        method_order = list(json.loads(raw)["participants"])
+        method_order = list(json.loads(raw, parse_float=precise_float)["participants"])
         published = manifest["source_runs"]
     expected_methods = set(method_order)
     if not expected_methods or canonical_json_sha256(
@@ -1038,7 +1038,9 @@ def verify_cohort_authorities(source, home, model, manifest, *, profile):
         content_format="json",
         host_names=publication_host_names(),
     )
-    if canonical_json_sha256(json.loads(view)) != canonical_json_sha256(published):
+    if canonical_json_sha256(json.loads(view, parse_float=precise_float)) != (
+        canonical_json_sha256(published)
+    ):
         raise ValueError("Completion audit certification binding changed")
     return originals
 
@@ -1097,7 +1099,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             )
             if canonical_json_sha256(
                 read_json(source / "public-evidence" / relative)
-            ) != canonical_json_sha256(json.loads(view)):
+            ) != canonical_json_sha256(json.loads(view, parse_float=precise_float)):
                 raise ValueError("Completion audit public reference differs from frozen inputs")
     public_rows, seen, native_paths = {}, set(), set()
     for index, selection in enumerate(model.get("evidence_runs", [])):
@@ -1179,7 +1181,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
                 content_format="json",
                 host_names=publication_host_names(),
             )
-            expected = json.loads(view)
+            expected = json.loads(view, parse_float=precise_float)
             published = public_rows[method].get(cid, {})
             verify_execution_projection(expected, published)
             if (cohort_rows is not None or compatibility) and canonical_json_sha256(
@@ -1290,7 +1292,7 @@ def verify_completion_audit(source, profile, *, home=None):
         or (source / authority["path"]).read_bytes() != projected
     ):
         raise ValueError("Completion audit differs from its frozen original")
-    audit_data = json.loads(raw)
+    audit_data = json.loads(raw, parse_float=precise_float)
     if cohort_rows is not None and manifest.get("completion_reference_exclusions", {}) != (
         {} if records else audit_data.get("excluded_fields", {})
     ):
@@ -1470,7 +1472,7 @@ def check_completion_metrics(output, manifest, rows):
         receipt = next(
             (v for v in manifest["public_evidence_views"] if v["path"] == authority["path"]), {}
         )
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         if (
             digest(raw) != authority["sha256"]
             or receipt.get("original_sha256") != authority["source_sha256"]
@@ -2650,7 +2652,7 @@ def copy_report_assets(output, content, model):
 def copy_input_profile(output, profile, *, preserve_bytes=False):
     """Retain the privacy-projected input authority for release exceptions."""
     source = profile.read_bytes()
-    original = json.loads(source)
+    original = json.loads(source, parse_float=precise_float)
     if type(original.get("local_example", False)) is not bool:
         raise ValueError("Input profile local_example must be a boolean")
     raw, receipt = project_evidence_view(
@@ -2666,7 +2668,7 @@ def copy_input_profile(output, profile, *, preserve_bytes=False):
         raw = source
         receipt["published_sha256"] = digest(raw)
         receipt["published_bytes"] = len(raw)
-    projected = json.loads(raw)
+    projected = json.loads(raw, parse_float=precise_float)
     if projected.get("local_example", False) != original.get(
         "local_example", False
     ) or projected.get("dataset") != original.get("dataset"):
@@ -2799,7 +2801,7 @@ def method_examples(output, binding, language="zh"):
     raw = (output / path).read_bytes()
     if digest(raw) != binding["sha256"]:
         raise ValueError("Method example source changed")
-    groups = json.loads(raw)["benchmarks"]
+    groups = json.loads(raw, parse_float=precise_float)["benchmarks"]
     if not groups or len({g["id"] for g in groups}) != len(groups):
         raise ValueError("Method examples require distinct benchmarks")
     parts = [
@@ -3488,7 +3490,7 @@ def _assemble_product(output, content, *, home, run, language, profile):
             "completion_audit": completion_audit,
             "dataset_distribution": distribution,
             "reference_populations": reference_populations(truth),
-            "source_runs": json.loads(public_bindings),
+            "source_runs": json.loads(public_bindings, parse_float=precise_float),
             "source_metadata_view": metadata_receipt,
         },
     )
@@ -4889,7 +4891,7 @@ def record_cohort_inputs(home, model, *, profile):
         raw = Path(binding["path"]).read_bytes()
         if digest(raw) != binding["sha256"]:
             raise ValueError("Record audit differs from its report binding")
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         verify_record_reference(home, model, truth, native_rows, audit)
         result.update(
             audit=audit,
@@ -5275,7 +5277,7 @@ def _assemble_record(output, content, *, home, run, language, profile):
             content_format="json",
             host_names=publication_host_names(),
         )
-        after = json.loads(raw)
+        after = json.loads(raw, parse_float=precise_float)
         for cid, row in after.items():
             verify_record_projection(truth[cid], row)
         (output / "public-evidence" / (method + ".json")).write_bytes(raw)
@@ -5290,7 +5292,7 @@ def _assemble_record(output, content, *, home, run, language, profile):
     )
     (output / "public-evidence/reference.json").write_bytes(reference_raw)
     public_receipts.append(reference_receipt)
-    scoring_truth = json.loads(reference_raw)
+    scoring_truth = json.loads(reference_raw, parse_float=precise_float)
     audit_binding = None
     if data["audit"] is not None:
         for name, payload, role in (
@@ -5311,9 +5313,9 @@ def _assemble_record(output, content, *, home, run, language, profile):
             (output / "public-evidence" / name).write_bytes(raw)
             public_receipts.append(receipt)
             if name == "original-reference.json":
-                truth = json.loads(raw)
+                truth = json.loads(raw, parse_float=precise_float)
             else:
-                data["audit"] = json.loads(raw)
+                data["audit"] = json.loads(raw, parse_float=precise_float)
                 audit_binding = {
                     "path": "public-evidence/audit.json",
                     "source_sha256": model["audit"]["sha256"],
@@ -6191,7 +6193,7 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             "source_sha256"
         ):
             raise ValueError("Record audit public view differs from its source authority")
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         expected_keys = {m + ":" + cid for m in manifest["planned_methods"] for cid in truth}
         if (
             audit.get("schema") != "record-complete-audit/1"
@@ -6408,7 +6410,7 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
                     "scored-fields": str(derived["scored_fields"]),
                 }
                 field_outcomes = {f: v["status"] for f, v in derived["field_results"].items()}
-            if json.loads(rendered.get("data-field-outcomes", "{}")) != field_outcomes:
+            if json.loads(rendered.get("data-field-outcomes", "{}"), parse_float=precise_float) != field_outcomes:
                 raise ValueError(
                     "Record inventory field filter verdict differs from native evidence"
                 )
