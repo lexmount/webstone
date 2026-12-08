@@ -13,7 +13,7 @@ from harness.web_extract import pipeline, queries
 from harness.web_extract.self_hosted import extraction_model
 
 REGISTRY = Path(__file__).parents[2] / 'src/harness/benchmarks/scoring-regressions.json'
-CONTROLS = json.loads(REGISTRY.read_text())['web_extract']['native-json-preservation']
+CONTROLS = json.loads(REGISTRY.read_text(encoding="utf-8"))['web_extract']['native-json-preservation']
 
 
 @pytest.mark.parametrize('control', CONTROLS, ids=lambda value: value['id'])

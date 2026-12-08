@@ -1,5 +1,6 @@
 """Web Extract baseline: each synthetic example mode's scored evidence, report and check."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -30,7 +31,12 @@ def test_web_extract_stages(tmp_path: Path, mode: str) -> None:
         for path in file_inventory(report, (".json",))
         if {"public-evidence", "data"} & set(path.split("/")[:-1])
     }
-    check_baseline(f"web-extract-{mode}", normalize.value({
-        "scored": scored,
-        "report": report_snapshot(report, normalize),
-    }))
+    try:
+        check_baseline(f"web-extract-{mode}", normalize.value({
+            "scored": scored,
+            "report": report_snapshot(report, normalize),
+        }))
+    except pytest.fail.Exception:
+        print("Normalized report manifest:", json.dumps(
+            normalize.value(read_json(report / "report-manifest.json")), sort_keys=True))
+        raise
