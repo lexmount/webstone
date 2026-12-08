@@ -443,15 +443,26 @@ def probe_cases(truth: dict):
     return selected
 
 
-def _sensitive_key(key):
+def _sensitive_key(key, *, answer_fields=frozenset()):
+    # Declared page-data names may describe a credential (a label or prefix).
+    # Credential container names themselves remain protected even when requested.
+    end = r"$" if key in answer_fields else r"(?:$|[_-])"
     return re.search(
-        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)(?:$|[_-])",
+        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)" + end,
         re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key),
         re.I,
     )
 
 
-def redact_json_text(text):
+def answer_fields(schema):
+    """Declared page-data keys are not transport credential containers."""
+    from harness.web_extract.query_contract import schema_nodes
+
+    return frozenset(key for node in schema_nodes(schema or {}) if isinstance(node, dict)
+                     for key in node.get("properties", {}))
+
+
+def redact_json_text(text, *, answer_fields=frozenset()):
     """Redact JSON value spans without reserializing unrelated numeric lexemes."""
     decoder = json.JSONDecoder()
     parts, cursor = [], 0
@@ -463,7 +474,7 @@ def redact_json_text(text):
             key = json.loads(token.group())
         except ValueError:
             continue
-        if colon is None or not _sensitive_key(key):
+        if colon is None or not _sensitive_key(key, answer_fields=answer_fields):
             clean = redact(key)
             if clean != key:
                 parts.extend((text[cursor:token.start()], json_dumps(clean, ensure_ascii=False)))
@@ -484,16 +495,16 @@ def redact_json_text(text):
     return redact("".join(parts))
 
 
-def redact(value):
+def redact(value, *, answer_fields=frozenset()):
     if isinstance(value, dict):
         return {
             k: "[REDACTED]"
-            if _sensitive_key(k)
-            else redact(v)
+            if _sensitive_key(k, answer_fields=answer_fields)
+            else redact(v, answer_fields=answer_fields)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [redact(x) for x in value]
+        return [redact(x, answer_fields=answer_fields) for x in value]
     if isinstance(value, str):
         credential_keys = {key for _, method in METHODS.items() for key in method.keys}
         basic_auth_keys = {key for _, method in METHODS.items() for key in method.basic_auth_keys}
@@ -1499,8 +1510,10 @@ def provider_call(
         "state": "response_received",
         "http_status": response.status,
         "elapsed_seconds": time.monotonic() - started,
-        "response": redact(payload),
-        "response_text": redact_json_text(response.text()),
+        "response": redact(payload, answer_fields=answer_fields(schema or SCHEMA)),
+        "response_text": redact_json_text(
+            response.text(), answer_fields=answer_fields(schema or SCHEMA)
+        ),
         "provider_usage": {
             **{
                 k: v
@@ -2179,7 +2192,9 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        save_json(path, redact(row), exclusive=True)
+        save_json(path, redact(row, answer_fields=answer_fields(
+            (row.get("request") or {}).get("schema")
+        )), exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}
         with journal.open("a", encoding="utf-8") as checkpoint:
             checkpoint.write(json_dumps(entry) + "\n")

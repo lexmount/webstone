@@ -101,3 +101,41 @@ class NativeExtractionProtocolTests(unittest.TestCase):
     def test_error_named_metadata_does_not_discard_a_real_record(self):
         data, _ = self.extract([{"capacity": "25 seats", "tags": ["error"], "content": "record"}])
         self.assertEqual(data, {"capacity": "25 seats"})
+
+
+@unittest.skipUnless(
+    os.environ.get('WEBSTONE_TEST_NATIVE_SDKS') == '1', 'Run make test-extraction-sdk'
+)
+class NativeStagehandSchemaTests(unittest.TestCase):
+    def test_real_extract_serializes_schema_and_preserves_ordered_object_arrays(self):
+        from stagehand import Stagehand
+        from stagehand.stagehand import _ExtractWireResult
+
+        from harness.web_extract.self_hosted import extraction_model
+
+        schema = {
+            'type': 'object',
+            'properties': {'records': {'type': 'array', 'uniqueItems': True,
+                'items': {'type': 'object', 'properties': {'name': {'type': 'string'}},
+                          'required': ['name'], 'additionalProperties': False}}},
+            'required': ['records'], 'additionalProperties': False,
+        }
+        answer = {'records': [{'name': 'Zeta'}, {'name': 'Alpha'}]}
+        observed = []
+
+        async def send(method, params, response_type):
+            self.assertEqual(method, 'stagehand.extract')
+            observed.append(params.schema_.model_dump(by_alias=True, exclude_unset=True))
+            return _ExtractWireResult.model_validate({'data': answer, 'metadata': {
+                'action_id': None, 'cache': {'status': 'DISABLED', 'count': None,
+                'threshold': None, 'miss_reason': None, 'tokens_saved': None},
+                'usage': {'input_tokens': 1, 'output_tokens': 1, 'reasoning_tokens': 0,
+                          'cached_input_tokens': 0, 'inference_time_ms': 1}}})
+
+        sdk = Stagehand.__new__(Stagehand)
+        sdk._initialized = True
+        sdk._rpc_client = SimpleNamespace(send=send)
+        result = asyncio.run(sdk.extract('Copy the records in displayed order.',
+            extraction_model(schema), page=SimpleNamespace(page_id='synthetic-page')))
+        self.assertEqual(result.data.model_dump(mode='json'), answer)
+        self.assertEqual(observed, [schema])

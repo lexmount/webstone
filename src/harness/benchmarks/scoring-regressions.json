@@ -92783,6 +92783,364 @@
         "expected": false,
         "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
       }
+    ],
+    "native-json-preservation": [
+      {
+        "id": "native-json-preservation-valid",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "native-json-preservation-wrong-label",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Other label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-wrong-order",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "First"
+            },
+            {
+              "name": "Second"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-duplicate-record",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "Second"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-wrong-type",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": 5
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-missing-field",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": false
+      }
     ]
   }
 }
