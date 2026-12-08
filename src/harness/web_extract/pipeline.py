@@ -34,6 +34,7 @@ from harness.http_client import request
 from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
+from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
 from harness.web_extract.call_records import validate_calls
 from harness.web_extract.dataset import (
@@ -521,7 +522,9 @@ def redact(value, *, answer_fields=frozenset()):
                     and len(secret) >= 8
                 )
             ):
-                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe="")}
+                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe=""),
+                                   json.dumps(secret, ensure_ascii=False)[1:-1],
+                                   json.dumps(secret, ensure_ascii=True)[1:-1]}
                 if key in basic_auth_keys:
                     representations.add(base64.b64encode((secret + ":").encode()).decode())
                 for representation in representations:
@@ -1148,9 +1151,9 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     import shutil
     from types import SimpleNamespace
 
+    from harness.codex_runtime import CodexRuntime
     from harness.record_io import file_sha256
     from harness.web_extract.query_contract import strict_json
-    from harness.web_fetch.providers.codex import CodexProvider
 
     target = fixture_url or source_url
     executable = native_options.get("executable", "codex")
@@ -1165,7 +1168,7 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     config = {"mode": "same-page", "executable": cli,
               "model": native_options.get("model", "gpt-6-luna"),
               "reasoning_effort": native_options.get("reasoning_effort", "low")}
-    provider = CodexProvider(method.name, config)
+    provider = CodexRuntime(method.name, config)
     started = time.monotonic()
     try:
         result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
@@ -1979,12 +1982,15 @@ def _execute_collection_call(payload):
     except Exception as error:
         row.update(
             state="call_error",
-            error=redact(str(error)),
+            error=str(error),
             elapsed_seconds=time.monotonic() - last_call_started,
             normalized_fields=None,
             compatibility="no_structured_output",
         )
     row["finished_at"] = datetime.now(UTC).isoformat()
+    redactions = capture_text_redactions(row, redact)
+    if redactions:
+        row["publication_redactions"] = redactions
     return row
 
 
@@ -2257,6 +2263,9 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
+        redactions = capture_text_redactions(row, redact)
+        if redactions:
+            row.setdefault("publication_redactions", {}).update(redactions)
         # Private evidence is immutable. Public views are redacted after scoring.
         save_json(path, row, exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}

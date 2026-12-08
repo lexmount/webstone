@@ -16,7 +16,7 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Lock
 from urllib.parse import unquote_plus, urlsplit
 
-from harness.record_io import file_sha256
+from harness.record_io import file_sha256, json_dumps
 from harness.reporting.privacy import WEB_FETCH_RETAINED_DIAGNOSTIC, WEB_FETCH_USER_SEGMENT
 from lexbench_webfetch.paths import contained_path
 
@@ -784,7 +784,36 @@ def require_host_metadata_projection(source, binding):
     return receipt
 
 
-def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), content_format="auto"):
+def capture_text_redactions(value, project_text):
+    """Bind public text replacements while collection credentials are available.
+
+    Only original text hashes and already-redacted text are retained. This lets
+    later publication omit echoed credentials after rotation without storing a
+    credential list or rewriting private native evidence.
+    """
+    replacements = {}
+
+    def inspect(node):
+        if isinstance(node, (dict, list)):
+            # Diagnostic renderers may serialize a structured error subtree.
+            text = json_dumps(node, ensure_ascii=False)
+            public = project_text(text)
+            if public != text:
+                replacements[hashlib.sha256(text.encode()).hexdigest()] = public
+            children = (*node.keys(), *node.values()) if isinstance(node, dict) else node
+            for child in children:
+                inspect(child)
+        elif isinstance(node, str):
+            public = project_text(node)
+            if public != node:
+                replacements[hashlib.sha256(node.encode()).hexdigest()] = public
+
+    inspect(value)
+    return replacements
+
+
+def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), content_format="auto",
+                          text_redactions=()):
     """Create a separately identified public view after scoring.
 
     The caller retains original bytes privately. This function never changes a
@@ -806,6 +835,16 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
     if any(not host for host in host_names):
         raise ValueError('Public evidence host names must be explicit nonempty identities')
     counts = {}
+    captured_text = {}
+    for saved in text_redactions:
+        if (not isinstance(saved, dict) or any(
+                not isinstance(key, str) or not re.fullmatch('[0-9a-f]{64}', key)
+                or not isinstance(text, str) for key, text in saved.items())):
+            raise ValueError('Invalid captured public text redactions')
+        for key, text in saved.items():
+            if key in captured_text and captured_text[key] != text:
+                raise ValueError('Conflicting captured public text redactions')
+            captured_text[key] = text
     patterns = [re.compile(re.escape(p.rstrip('/')) + r'''(?=/|$)[^\s"'<>\\\x00]*''')
                 for p in sorted(set(host_prefixes), key=len, reverse=True)]
     # User-home paths in retained diagnostics need a complete replacement, not
@@ -813,6 +852,10 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
 
     def text_view(value):
         before = value
+        identity = hashlib.sha256(value.encode()).hexdigest()
+        if identity in captured_text:
+            value = captured_text[identity]
+            counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
         for pattern in patterns:
             value, count = pattern.subn('[HOST_PATH_OMITTED]', value)
             counts['local_path'] = counts.get('local_path', 0) + count

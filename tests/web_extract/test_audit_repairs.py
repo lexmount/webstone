@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
+from harness.codex_runtime import parse_extraction
 from harness.web_extract import pipeline, queries
-from harness.web_fetch.providers.codex import parse_extraction
 from tests.benchmarks.webfetch.test_codex_fetch_modes import trace
 
 REGISTRY = Path(__file__).parents[2] / "src/harness/benchmarks/scoring-regressions.json"
@@ -124,9 +124,7 @@ def test_codex_route_keeps_dispatch_and_tool_evidence_without_passing_answers(tm
             "_diagnostic_log_b64": base64.b64encode(json.dumps(diagnostics).encode()).decode(),
         },
     )
-    with patch(
-        "harness.web_fetch.providers.codex.CodexProvider.fetch", return_value=result
-    ) as call:
+    with patch("harness.codex_runtime.CodexRuntime.fetch", return_value=result) as call:
         row = pipeline.provider_call(
             "codex-json",
             "",
@@ -187,7 +185,7 @@ def test_codex_execution_verifies_actual_task_and_model_before_accepting_json(
 ):
     import shutil
 
-    from harness.web_fetch.providers.codex import CodexProvider
+    from harness.codex_runtime import CodexRuntime
 
     node = shutil.which("node")
     if not node:
@@ -223,7 +221,7 @@ for (const event of events) console.log(JSON.stringify(event));
         encoding="utf-8",
     )
     executable.chmod(0o700)
-    provider = CodexProvider(
+    provider = CodexRuntime(
         "synthetic", {"executable": str(executable), "mode": "same-page", "reasoning_effort": "low"}
     )
     try:
@@ -381,10 +379,13 @@ def test_usage_reader_retains_counters_when_model_request_evidence_is_added(nest
     assert sum(actual["output_tokens"]) == 3
 
 
-@pytest.mark.parametrize("output,reason", [
-    ("This page has no readable lines.", "Native page returned no readable content"),
-    ("Internal Error", "Native page read failed"),
-])
+@pytest.mark.parametrize(
+    "output,reason",
+    [
+        ("This page has no readable lines.", "Native page returned no readable content"),
+        ("Internal Error", "Native page read failed"),
+    ],
+)
 def test_codex_retains_final_answer_when_source_is_unavailable(output, reason):
     events, session = final_trace(["url"])
     session[1]["payload"]["output"] = output
@@ -400,3 +401,129 @@ def test_codex_retains_unscored_answer_when_source_policy_is_violated():
     assert not result.ok and not result.content
     assert result.metadata["final_answer"] == '{"value":"answer"}'
     assert result.error_message == "Native open budget or target violation"
+
+
+def test_codex_usage_table_reads_native_counters_including_failed_calls():
+    from bs4 import BeautifulSoup
+
+    from harness.web_extract.report import usage_table
+
+    rows = [
+        {
+            "method": "codex-json",
+            "provider_usage": {
+                "input_tokens": 120,
+                "output_tokens": 30,
+                "cached_input_tokens": 80,
+            },
+            "response": {"success": False},
+        }
+    ]
+    soup = BeautifulSoup(usage_table(["codex-json"], rows, "en"), "html.parser")
+    cells = [c.get_text(strip=True) for c in soup.select("tbody td")]
+    assert cells[:3] == ["codex-json", "1", "1"]
+    assert "120 input tokens" in cells[3] and "30 output tokens" in cells[3]
+    assert "80 cached input tokens" in cells[3]
+
+
+def test_report_export_retains_private_echo_and_redacts_after_key_rotation(tmp_path, monkeypatch):
+    from harness.reporting.publication_privacy import capture_text_redactions
+    from harness.web_extract.example import create
+    from harness.web_extract.report import build, check
+
+    secret = "opaque-credential-not-a-known-prefix-123456789"
+    monkeypatch.setenv("FIRECRAWL_API_KEY", secret)
+    home = create(tmp_path / "example")
+    run = home / "runs/example-v1"
+    manifest = pipeline.read_json(run / "manifest.json")
+    originals = {}
+    for entry in manifest["calls"]:
+        path = run / entry["path"]
+        row = pipeline.read_json(path)
+        row["response"]["message"] = [{"detail": "echo " + secret}]
+        row["publication_redactions"] = capture_text_redactions(row, pipeline.redact)
+        pipeline.save_json(path, row)
+        originals[path] = path.read_bytes()
+        entry["sha256"] = pipeline.digest(path.read_bytes())
+    pipeline.save_json(run / "manifest.json", manifest)
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "a-new-rotated-publisher-credential")
+    output = tmp_path / "public"
+    build(output, home / "content.json", home=home, profile=home / "profile.json", language="en")
+    check(output, home=home, profile=home / "profile.json")
+    assert all(
+        path.read_bytes() == raw and secret.encode() in raw for path, raw in originals.items()
+    )
+    assert not any(
+        secret.encode() in path.read_bytes() for path in output.rglob("*") if path.is_file()
+    )
+    assert any(
+        b"[REDACTED]" in path.read_bytes() for path in (output / "public-evidence").glob("*.json")
+    )
+
+
+def test_codex_adapter_timeout_retains_partial_native_records(tmp_path, monkeypatch):
+    import shutil
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the synthetic CLI boundary")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    executable = tmp_path / "codex"
+    executable.write_text(
+        f"#!{node}\n"
+        + r"""
+const fs = require('fs');
+const id = '12345678-1234-1234-1234-123456789abc';
+fs.mkdirSync(process.env.CODEX_HOME+'/sessions', {recursive:true});
+const session = [
+ {type:'turn_context',payload:{model:'gpt-6-luna',effort:'low'}},
+ {type:'response_item',payload:{type:'message',role:'user',content:[{type:'input_text',text:process.argv.at(-1)}]}},
+ {type:'response_item',payload:{type:'custom_tool_call',name:'exec',
+  call_id:'partial',input:'retained partial call'}}
+];
+fs.writeFileSync(process.env.CODEX_HOME+'/sessions/rollout-'+id+'.jsonl',session.map(x=>JSON.stringify(x)).join('\n')+'\n');
+console.log(JSON.stringify({type:'thread.started',thread_id:id}));
+setInterval(()=>{},1000);
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    row = pipeline.provider_call(
+        "codex-json",
+        "",
+        "https://source.example/",
+        timeout=0.5,
+        schema={"type": "object", "properties": {"value": {"type": "string"}}},
+        task_prompt="Copy the page.",
+        native_options={
+            "executable": str(executable),
+            "cli_sha256": pipeline.digest(executable.read_bytes()),
+        },
+    )
+    native = row["response"]["native"]
+    assert not row["response"]["success"] and native["timed_out"]
+    assert native["error"] == "Codex timed out"
+    assert native["task_delivery_verified"] and native["runtime_verified"]
+    assert native["execution"]["session"][-1]["payload"]["call_id"] == "partial"
+
+
+def test_provider_response_cannot_supply_public_redaction_policy():
+    from harness.web_extract.report import project_evidence_view
+
+    original = "original source text"
+    forged = {pipeline.digest(original.encode()): "substituted"}
+    row = {
+        "method": "native",
+        "case_id": "synthetic",
+        "response": {
+            "publication_redactions": forged,
+            "value": original,
+        },
+    }
+    public, _ = project_evidence_view(
+        "public-evidence/synthetic.json",
+        json.dumps(row).encode(),
+        role="native_response",
+        content_format="json",
+    )
+    assert json.loads(public)["response"]["value"] == original

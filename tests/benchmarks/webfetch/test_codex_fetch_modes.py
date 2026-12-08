@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from harness.web_fetch.providers.codex import parse_returns
+from harness.codex_runtime import parse_returns
 
 
 @pytest.mark.parametrize('mode', ['single', 'same-page'])
@@ -235,7 +235,7 @@ setTimeout(()=>process.exit(0),20);
 """, encoding='utf-8')
     binary.chmod(0o700)
     monkeypatch.setattr(CodexProvider, 'cancellation_cleanup_seconds', property(lambda _: .2))
-    monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda process: False)
+    monkeypatch.setattr('harness.codex_runtime.terminate_owned_process_tree', lambda process: False)
     provider = CodexProvider('synthetic', {'mode':'single', 'executable':str(binary)})
     try:
         started = time.monotonic()
@@ -312,7 +312,7 @@ process.exitCode=first?payload.first_exit_code:0;
     try:
         if first_state == 'cleanup_unobservable':
             from harness.web_fetch.providers.base import ProcessCleanupError
-            monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda process:False)
+            monkeypatch.setattr('harness.codex_runtime.terminate_owned_process_tree', lambda process:False)
             with pytest.raises(ProcessCleanupError) as failed:
                 provider.fetch(SimpleNamespace(url=first_url, task_prompt='Read.'), 5)
             assert not failed.value.result.ok and provider.cleanup_unresolved
@@ -363,7 +363,7 @@ def test_pipe_read_exception_always_cleans_or_quarantines(tmp_path, monkeypatch,
         return process
     monkeypatch.setattr(subprocess, 'Popen', launch)
     if not cleanup_observable:
-        monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda _: False)
+        monkeypatch.setattr('harness.codex_runtime.terminate_owned_process_tree', lambda _: False)
     provider = CodexProvider('synthetic', {'mode':'single','executable':str(binary)})
     try:
         with pytest.raises(OSError if cleanup_observable else ProcessCleanupError):
@@ -391,7 +391,7 @@ def test_cancel_never_falls_back_to_an_unverified_group(monkeypatch):
 
     provider = CodexProvider('synthetic', {'mode':'single'})
     provider.process = SimpleNamespace(pid=42)
-    monkeypatch.setattr('harness.web_fetch.providers.codex.terminate_owned_process_tree', lambda _: False)
+    monkeypatch.setattr('harness.codex_runtime.terminate_owned_process_tree', lambda _: False)
     monkeypatch.setattr(os, 'killpg', lambda *a: pytest.fail('Unverified process-group signal'))
     try:
         assert provider.cancel()=='ProcessCleanupError'
@@ -403,7 +403,7 @@ def test_cancel_never_falls_back_to_an_unverified_group(monkeypatch):
 def test_reaped_leader_never_signals_a_reused_unrelated_group(monkeypatch, marked):
     import os
     import subprocess
-    from harness.web_fetch.providers import base
+    from harness import process_ownership as base
     process = SimpleNamespace(pid=42000, poll=lambda:0)
     if marked:
         process._webstone_owner = 'synthetic-owner'

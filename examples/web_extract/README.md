@@ -1354,6 +1354,11 @@ Collection retains native response text, parsed JSON and exact request schemas i
 private call files (mode 0600) before any redaction. Scoring uses that retained
 response. Public diagnostic copies are separate views; use the report's existing
 publication privacy boundary rather than copying a run directory to a public host.
+Collection binds any active-credential text replacements to original text hashes
+and retains only the already-redacted replacements alongside private evidence.
+The shared publication owner can apply those receipts after credential rotation.
+Provider response dictionaries cannot supply publication policy. Scored-field
+projection checks still reject any public copy that changes an extracted answer.
 A public field named cookie_persistence or masked_token_range is still page data.
 Do not replace its value while collecting or scoring.
 

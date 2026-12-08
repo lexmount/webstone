@@ -1009,8 +1009,9 @@ def test_zyte_basic_encoding_is_retained_privately_and_removed_from_public_view(
     assert read_json(path)["response_text"] == row["response_text"]
 
 
-def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_path):
+def test_zyte_basic_encoding_is_private_and_omitted_from_public_transport_errors(tmp_path):
     import base64
+    import json
 
     from harness.web_extract.pipeline import read_json
 
@@ -1028,10 +1029,15 @@ def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_p
     calls = list((target / "calls").glob("*.json"))
     assert len(calls) == 3
     for path in calls:
-        assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-            encoding="utf-8"
-        )
-        assert read_json(path)["error"] == "Basic [REDACTED]"
+        from harness.web_extract.report import project_evidence_view
+
+        row = read_json(path)
+        assert row["error"] == "Basic " + encoded
+        assert row["publication_redactions"]
+        public, _ = project_evidence_view("public-evidence/transport.json", path.read_bytes(),
+            role="native_response", content_format="json")
+        assert encoded.encode() not in public and secret.encode() not in public
+        assert json.loads(public)["error"] == "Basic [REDACTED]"
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,8 @@ from harness.report_languages import resolve_report_language
 from harness.reporting import charts, explorer, shell
 from harness.reporting.links import LinkIndex
 from harness.reporting.presentation import unit_number
-from harness.reporting.publication_privacy import project_evidence_view, publication_risk
+from harness.reporting.publication_privacy import project_evidence_view as shared_evidence_view
+from harness.reporting.publication_privacy import publication_risk
 from harness.reporting.release_check import check_report_identity, checked_page, open_report
 from harness.reporting.templates import check_page, compose, recorded_variant, template_identity
 from harness.reporting.versions import bind_build_version
@@ -103,6 +104,31 @@ OUTCOMES = {
     "wrong": (message("outcomes_wrong", "zh"), message("outcomes_wrong", "en")),
     "not_returned": (message("outcomes_not_returned", "zh"), message("outcomes_not_returned", "en")),
 }
+
+
+def project_evidence_view(name, data, **options):
+    """Pass collector-owned public text receipts to the shared privacy owner."""
+    receipts = []
+
+    def execution(row):
+        if not isinstance(row, dict):
+            return
+        if "publication_redactions" in row:
+            receipts.append(row["publication_redactions"])
+        for attempt in row.get("physical_attempts", []):
+            execution(attempt)
+        execution(row.get("superseded_result"))
+
+    try:
+        document = json.loads(data)
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if isinstance(document, dict):
+        candidates = [document] if {"method", "case_id"} <= document.keys() else document.values()
+        for row in candidates:
+            if isinstance(row, dict) and {"method", "case_id"} <= row.keys():
+                execution(row)
+    return shared_evidence_view(name, data, text_redactions=receipts, **options)
 
 
 def shown_outcome(row, status):
@@ -1811,8 +1837,9 @@ def usage_table(methods, rows, lang, labels=None):
             tokens = response.get("usage", {})
             tokens = tokens if isinstance(tokens, dict) else {}
             for unit, native in (
-                ("input_tokens", custom.get("inputTokens", tokens.get("promptTokens"))),
-                ("output_tokens", custom.get("outputTokens", tokens.get("completionTokens"))),
+                ("input_tokens", custom.get("inputTokens", tokens.get("promptTokens", headers.get("input_tokens")))),
+                ("output_tokens", custom.get("outputTokens", tokens.get("completionTokens", headers.get("output_tokens")))),
+                ("cached_input_tokens", headers.get("cached_input_tokens")),
             ):
                 if native is not None:
                     receipts[unit] = native
