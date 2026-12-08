@@ -254,6 +254,8 @@ def test_collector_checkpoints_private_native_answers_without_redaction(
             "cookie_persistence": "Public documentation value",
         },
         "access_token": "private-transport-value",
+        "sessionToken": "opaque-server-issued-value",
+        "secretValue": "another-server-issued-value",
     }
     raw = json.dumps(payload)
     with (
@@ -288,6 +290,18 @@ def test_collector_checkpoints_private_native_answers_without_redaction(
         assert row["response_text"] == raw
         assert row["request"]["schema"]["properties"]["cookie_persistence"] == {"type": "string"}
     assert all(path.stat().st_mode & 0o777 == 0o600 for path in (run / "calls").glob("*.json"))
+    from harness.web_extract.report import project_evidence_view
+
+    for path in (run / "calls").glob("*.json"):
+        public, _ = project_evidence_view(
+            "public-evidence/call.json",
+            path.read_bytes(),
+            role="native_response",
+            content_format="json",
+        )
+        assert b"opaque-server-issued-value" not in public
+        assert b"another-server-issued-value" not in public
+        assert b"Public documentation value" in public
 
 
 @pytest.mark.parametrize("mutation", [None, "cause", "controls", "pair", "source", "scope"])
@@ -427,11 +441,12 @@ def test_codex_usage_table_reads_native_counters_including_failed_calls():
     assert "80 cached input tokens" in cells[3]
 
 
-@pytest.mark.parametrize("credential_container", [None, "cookies", "authorization"])
+@pytest.mark.parametrize(
+    "credential_container", [None, "cookies", "authorization", "sessionToken", "secretValue"]
+)
 def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     tmp_path, monkeypatch, credential_container
 ):
-    from harness.reporting.publication_privacy import capture_text_redactions
     from harness.web_extract.example import create
     from harness.web_extract.report import build, check
 
@@ -447,9 +462,16 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     for entry in manifest["calls"]:
         path = run / entry["path"]
         row = pipeline.read_json(path)
-        row["response"][credential_container or "message"] = [{"name": "session", "value": secret}]
+        row["response"][credential_container or "message"] = (
+            secret
+            if credential_container in {"sessionToken", "secretValue"}
+            else [{"name": "session", "value": secret}]
+        )
+        row["response"]["opaque_echo"] = (
+            secret if credential_container is None else "unrelated-active-credential"
+        )
         row["response_text"] = json.dumps(row["response"])
-        row["publication_redactions"] = capture_text_redactions(row, pipeline.redact)
+        row["publication_redactions"] = pipeline.capture_public_redactions(row)
         pipeline.save_json(path, row)
         originals[path] = path.read_bytes()
         entry["sha256"] = pipeline.digest(path.read_bytes())
@@ -463,6 +485,11 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
     )
     assert not any(
         secret.encode() in path.read_bytes() for path in output.rglob("*") if path.is_file()
+    )
+    assert not any(
+        b"unrelated-active-credential" in path.read_bytes()
+        for path in output.rglob("*")
+        if path.is_file()
     )
     assert any(
         b"[REDACTED]" in path.read_bytes() for path in (output / "public-evidence").glob("*.json")
@@ -599,8 +626,9 @@ def test_codex_snapshot_route_refuses_implicit_live_source(tmp_path):
     fetch.assert_not_called()
 
 
+@pytest.mark.parametrize("attached", [True, False])
 def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume(
-    tmp_path, monkeypatch, stubbed_serial_collection
+    tmp_path, monkeypatch, stubbed_serial_collection, attached
 ):
     from harness.codex_runtime import NativeResult
     from harness.process_ownership import ProcessCleanupError
@@ -610,14 +638,16 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     diagnostic = {"session": [{"retained": "partial tool evidence"}], "stdout": [], "stderr": ""}
     error = ProcessCleanupError("Synthetic descendant cleanup was not confirmed")
-    error.result = NativeResult(
-        False,
-        "",
-        metadata={
-            "usage_delta": {"input_tokens": 7},
-            "_diagnostic_log_b64": base64.b64encode(json.dumps(diagnostic).encode()).decode(),
-        },
-    )
+    error.__cause__ = OSError("Synthetic pipe read failure")
+    if attached:
+        error.result = NativeResult(
+            False,
+            "",
+            metadata={
+                "usage_delta": {"input_tokens": 7},
+                "_diagnostic_log_b64": base64.b64encode(json.dumps(diagnostic).encode()).decode(),
+            },
+        )
     run = home / "runs/cleanup"
     with patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=error) as fetch:
         with pytest.raises(RuntimeError, match="cleanup is unresolved"):
@@ -630,6 +660,12 @@ def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume
     assert len(paths) == 1
     row = pipeline.read_json(paths[0])
     assert row["cleanup_unresolved"] and not row["response"]["success"]
-    assert row["response"]["native"]["execution"] == diagnostic
-    assert row["provider_usage"] == {"input_tokens": 7}
-    assert len((run / "calls.journal.jsonl").read_text().splitlines()) == 1
+    if attached:
+        assert row["response"]["native"]["execution"] == diagnostic
+        assert row["provider_usage"] == {"input_tokens": 7}
+    else:
+        assert row["response"]["native"]["diagnostics_unavailable"]
+        assert row["response"]["native"]["cause_type"] == "OSError"
+        assert row["response"]["native"]["cause"] == "Synthetic pipe read failure"
+        assert row["provider_usage"] == {}
+    assert len((run / "calls.journal.jsonl").read_text(encoding="utf-8").splitlines()) == 1

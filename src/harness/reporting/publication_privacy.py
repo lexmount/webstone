@@ -225,6 +225,12 @@ SENSITIVE_KEY = (
     rb'x[-_]?api[-_]?key|api[-_]?key|signing[-_]?key|password|passwd))'
 )
 EMBEDDED_URL = re.compile(r"(?i)\b(?:https?|wss?)://[^\s<>\"'\\\x00]+")
+def credential_key(key):
+    """Recognize ordinary and camelCase credential field names alike."""
+    normalized = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)
+    return bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), normalized, re.I))
+
+
 QUERY_SENSITIVE_KEY = re.compile(
     r'(?i)(?:' + SENSITIVE_KEY.decode('ascii') +
     r'|(?:[a-z0-9]+[-_])*(?:signature|sig|signed|auth|key)|'
@@ -546,7 +552,7 @@ def _scan_publication_risk(data):
                 risk = _plain_publication_risk(key.encode('utf-8'))
                 if risk:
                     return risk
-                sensitive = secret or bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I))
+                sensitive = secret or credential_key(key)
                 risk = inspect(item, secret=sensitive)
                 if risk:
                     return risk
@@ -784,7 +790,7 @@ def require_host_metadata_projection(source, binding):
     return receipt
 
 
-def capture_text_redactions(value, project_text):
+def capture_text_redactions(value, project_text, *, project_value=None):
     """Bind public text replacements while collection credentials are available.
 
     Only original text hashes and already-redacted text are retained. This lets
@@ -797,7 +803,8 @@ def capture_text_redactions(value, project_text):
         if isinstance(node, (dict, list)):
             # Diagnostic renderers may serialize a structured error subtree.
             text = json_dumps(node, ensure_ascii=False)
-            public = project_text(text)
+            public = (json_dumps(project_value(node), ensure_ascii=False)
+                      if project_value else project_text(text))
             if public != text:
                 replacements[hashlib.sha256(text.encode()).hexdigest()] = public
             children = (*node.keys(), *node.values()) if isinstance(node, dict) else node
@@ -875,14 +882,22 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
         return result if result != before else before
 
     def node_view(value):
+        if isinstance(value, (dict, list)):
+            identity = hashlib.sha256(json_dumps(value, ensure_ascii=False).encode()).hexdigest()
+            if identity in captured_text:
+                revised = json.loads(captured_text[identity])
+                if not isinstance(revised, type(value)):
+                    raise ValueError('Captured container redaction changed its outer type')
+                value = revised
+                counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
         if isinstance(value, dict):
             result = {}
             for key, item in value.items():
                 public_key = text_view(key)
                 if public_key in result:
                     raise ValueError('Public view would merge distinct native fields')
-                if (re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I)
-                        and item
+                if (credential_key(key)
+                        and isinstance(item, (str, dict, list)) and item
                         and not (isinstance(item, str) and _secret_placeholder(item))):
                     result[public_key] = '[REDACTED]'
                     counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
@@ -1188,7 +1203,7 @@ def _project_json(name, data):
                 if public_key in result:
                     raise ValueError('Public projection would merge distinct JSON keys')
                 result[public_key] = project(child,
-                    secret=secret or bool(re.fullmatch(SENSITIVE_KEY,key.encode(),re.I)))
+                    secret=secret or credential_key(key))
             return result
         if isinstance(value, list):
             return [project(child,secret=secret) for child in value]

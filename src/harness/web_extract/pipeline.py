@@ -542,6 +542,14 @@ def redact(value, *, answer_fields=frozenset()):
     return value
 
 
+def capture_public_redactions(row):
+    """Retain the collector's key and active-value policy without changing originals."""
+    fields = answer_fields((row.get("request") or {}).get("schema"))
+    return capture_text_redactions(
+        row, lambda text: redact_json_text(text, answer_fields=fields),
+        project_value=lambda value: redact(value, answer_fields=fields))
+
+
 def total_deadline(function):
     """Interrupt socket reads as well as connection setup on the serial Unix runner."""
 
@@ -1152,7 +1160,7 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     from types import SimpleNamespace
 
     from harness import codex_runtime, process_ownership
-    from harness.codex_runtime import CodexRuntime
+    from harness.codex_runtime import CodexRuntime, NativeResult
     from harness.process_ownership import ProcessCleanupError
     from harness.record_io import file_sha256
     from harness.web_extract.query_contract import strict_json
@@ -1179,11 +1187,14 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
         result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
                                 timeout, extraction=schema)
     except ProcessCleanupError as error:
-        if not hasattr(error, "result"):
-            raise
-        result = error.result
+        result = getattr(error, "result", None) or NativeResult(
+            False, "", metadata={"diagnostics_unavailable":
+                                "Cleanup failed before native diagnostics were attached",
+                                "cause_type": type(error.__cause__).__name__,
+                                "cause": str(error.__cause__) if error.__cause__ else None})
         result.ok = False
-        result.error_message = str(error)
+        # Keep the primary call error and record cleanup separately.
+        result.error_message = result.error_message or str(error)
         cleanup_error = str(error)
     finally:
         provider.work.cleanup()
@@ -1195,6 +1206,8 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
         native["execution"] = strict_json(base64.b64decode(diagnostic).decode("utf-8"))
     native.setdefault("final_answer", result.content)
     native["error"] = result.error_message
+    if cleanup_error:
+        native["cleanup_error"] = cleanup_error
     try:
         data = strict_json(result.content) if result.ok else None
     except ValueError:
@@ -2006,7 +2019,7 @@ def _execute_collection_call(payload):
             compatibility="no_structured_output",
         )
     row["finished_at"] = datetime.now(UTC).isoformat()
-    redactions = capture_text_redactions(row, redact)
+    redactions = capture_public_redactions(row)
     if redactions:
         row["publication_redactions"] = redactions
     return row
@@ -2285,7 +2298,7 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        redactions = capture_text_redactions(row, redact)
+        redactions = capture_public_redactions(row)
         if redactions:
             row.setdefault("publication_redactions", {}).update(redactions)
         # Private evidence is immutable. Public views are redacted after scoring.
