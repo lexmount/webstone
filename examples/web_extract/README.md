@@ -1359,3 +1359,17 @@ Oxylabs JSON accepts the native Boolean option `run_js` through the per-method
 native-options file. Set it to `true` to enable the provider's JavaScript rendering;
 the default remains `false` for historical compatibility. A changed configuration
 requires its own complete declared cohort; retain prior calls and scores.
+
+
+Native-default diagnostic cohorts use Crawl4AI's default Playwright browser and
+leave model generation limits, sampling, model-request timeouts and retries to the
+SDK/provider defaults. `CRAWL4AI_APPLY_CHUNKING` can select `true` or `false` for a
+predeclared complete diagnostic cohort; omit it to retain the SDK default. Never
+merge answers from the two configurations or retry for a better score.
+
+The common outer call deadline remains 120 seconds. The worker cleanup owner uses
+the same budget, including process startup, instead of an earlier 110-second cap.
+ScrapeGraph and Stagehand no longer receive a harness-imposed 100-second model
+request timeout or 8,192-token generation limit. Firecrawl's native scrape timeout
+is omitted so its own API default applies. Provider-native limits remain active.
+Freeze a new configuration for these changes and retain historical calls.

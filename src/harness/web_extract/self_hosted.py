@@ -324,25 +324,25 @@ def runtime_identity(engine):
 
 async def crawl(value):
     from crawl4ai import AsyncWebCrawler, CacheMode, CrawlerRunConfig, LLMConfig
-    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
     from crawl4ai.extraction_strategy import LLMExtractionStrategy
 
+    chunking = os.environ.get("CRAWL4AI_APPLY_CHUNKING")
+    if chunking not in (None, "true", "false"):
+        raise ValueError("CRAWL4AI_APPLY_CHUNKING must be true or false")
     strategy = LLMExtractionStrategy(
         llm_config=LLMConfig(
             provider="openai/" + os.environ["EXTRACTION_MODEL"],
             api_token=os.environ["EXTRACTION_MODEL_API_KEY"],
             base_url=os.environ["EXTRACTION_MODEL_BASE"],
-            backoff_max_attempts=1,
         ),
         schema=value["schema"],
         instruction=value.get("instruction", "Extract the requested fields of the main record."),
         extraction_type="schema",
-        apply_chunking=False,
+        **({"apply_chunking": chunking == "true"} if chunking is not None else {}),
         input_format="markdown",
         force_json_response=False,
-        extra_args={"temperature": 0, "max_tokens": 8192},
     )
-    async with AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy()) as crawler:
+    async with AsyncWebCrawler() as crawler:
         result = await crawler.arun(
             value["url"],
             config=CrawlerRunConfig(cache_mode=CacheMode.BYPASS, extraction_strategy=strategy),
@@ -375,10 +375,6 @@ def graph(value):
         model=os.environ["EXTRACTION_MODEL"],
         api_key=os.environ["EXTRACTION_MODEL_API_KEY"],
         base_url=os.environ["EXTRACTION_MODEL_BASE"],
-        temperature=0,
-        max_tokens=8192,
-        max_retries=0,
-        timeout=100,
     )
     input_mode = os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
     if input_mode not in {"html", "url"}:
@@ -409,7 +405,6 @@ def graph(value):
             "headless": True,
             "reattempt": False,
             "loader_kwargs": {
-                "timeout": 30,
                 **(
                     {"executable_path": os.environ["CHROME_PATH"]}
                     if os.environ.get("CHROME_PATH")
@@ -442,8 +437,6 @@ async def stagehand_extract(value):
     async with AsyncOpenAI(
         api_key=os.environ["EXTRACTION_MODEL_API_KEY"],
         base_url=os.environ["EXTRACTION_MODEL_BASE"],
-        max_retries=0,
-        timeout=100,
     ) as client:
 
         async def generate(params):
@@ -470,9 +463,7 @@ async def stagehand_extract(value):
                 model=os.environ["EXTRACTION_MODEL"],
                 messages=messages,
                 response_format={"type": "json_object"},
-                temperature=0,
-                max_tokens=8192,
-                    )
+            )
             calls.append(response.model_dump(mode="json"))
             text = response.choices[0].message.content
             return LLMStructuredGenerateResult.model_validate(
@@ -545,9 +536,7 @@ def firecrawl_extract(value):
             ],
             "onlyMainContent": False,
             "maxAge": 0,
-            "timeout": 100000,
         },
-        timeout=105,
         allow_redirects=False,
     )
     try:
@@ -914,7 +903,7 @@ def terminate_children(parent):
     psutil.wait_procs(list(descendants.values()), timeout=1)
 
 
-def supervise(command, *, timeout=110, parent_pid=None):
+def supervise(command, *, timeout=120, parent_pid=None):
     """Keep Linux orphans under one request, rather than the shared HTTP service."""
     import ctypes
 
@@ -950,9 +939,11 @@ def supervise(command, *, timeout=110, parent_pid=None):
                 break
 
 
-def run_worker(value, *, timeout=110, command=None, lease_fd=None):
+def run_worker(value, *, timeout=120, command=None, lease_fd=None):
     """Contain native browser descendants, including SDK-created sessions."""
     import psutil
+
+    deadline = time.monotonic() + timeout
 
     # Fail before spawning when the host cannot enumerate this process's children.
     psutil.Process().children(recursive=True)
@@ -975,7 +966,9 @@ def run_worker(value, *, timeout=110, command=None, lease_fd=None):
         pass_fds=(lease_fd,) if sys.platform == "linux" and lease_fd is not None else (),
     )
     try:
-        stdout, stderr = process.communicate(json.dumps(value), timeout=timeout)
+        stdout, stderr = process.communicate(
+            json.dumps(value), timeout=max(0, deadline - time.monotonic())
+        )
     except subprocess.TimeoutExpired:
         try:
             if sys.platform == "linux":
@@ -1130,7 +1123,7 @@ def create_app():
             try:
                 completed = await asyncio.to_thread(owned_worker)
                 if sys.platform == "linux" and completed.returncode == 128 + signal.SIGALRM:
-                    raise subprocess.TimeoutExpired("native-supervisor", 110)
+                    raise subprocess.TimeoutExpired("native-supervisor", 120)
                 if completed.returncode:
                     error = completed.stderr
                     for key in (
@@ -1146,7 +1139,7 @@ def create_app():
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 return payload
             except subprocess.TimeoutExpired as exc:
-                raise HTTPException(504, "Native extraction exceeded 110 seconds") from exc
+                raise HTTPException(504, "Native extraction exceeded 120 seconds") from exc
             except Exception as exc:
                 # Keep process/decoder diagnostics private. Cancellation remains
                 # outside Exception and retains the existing cleanup path.
@@ -1176,7 +1169,7 @@ def create_app():
                     payload = await failed(exc.detail, exc.status_code)
                 yield json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
             finally:
-                # A disconnected caller does not remove the worker's 110-second
+                # A disconnected caller does not remove the worker's 120-second
                 # deadline or process cleanup. Consume any eventual exception.
                 task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 

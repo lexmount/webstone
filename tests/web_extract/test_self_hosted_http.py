@@ -528,7 +528,7 @@ def test_keepalive_retains_a_worker_timeout_as_a_failed_json_result(client):
     payload = response.json()
     assert payload["success"] is False
     assert payload["http_status"] == 504
-    assert payload["error"] == "Native extraction exceeded 110 seconds"
+    assert payload["error"] == "Native extraction exceeded 120 seconds"
     worker.assert_called_once()
 
 
@@ -547,10 +547,10 @@ def test_supervisor_deadline_returns_gateway_timeout_in_both_http_modes(client, 
         assert response.status_code == 200
         assert response.json()["http_status"] == 504
         assert response.json()["success"] is False
-        assert response.json()["error"] == "Native extraction exceeded 110 seconds"
+        assert response.json()["error"] == "Native extraction exceeded 120 seconds"
     else:
         assert response.status_code == 504
-        assert response.json()["detail"] == "Native extraction exceeded 110 seconds"
+        assert response.json()["detail"] == "Native extraction exceeded 120 seconds"
     worker.assert_called_once()
 
 

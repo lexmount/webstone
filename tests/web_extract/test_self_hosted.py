@@ -437,7 +437,7 @@ def test_graph_extracts_unchanged_snapshot_html_without_native_url_preprocessing
         assert get.call_args.args[0] == request["url"]
         assert get.call_args.kwargs["allow_redirects"] is False
         # The model's socket timeout must expire within the worker's total deadline.
-        assert modules["langchain_openai"].ChatOpenAI.call_args.kwargs["timeout"] < 110
+        assert "timeout" not in modules["langchain_openai"].ChatOpenAI.call_args.kwargs
 
 
 @pytest.mark.parametrize('name', ['sdk.py', 'native.so', 'data.json', '__pycache__/sdk.pyc'])
@@ -978,3 +978,64 @@ def test_graph_native_url_uses_sdk_loader_without_external_fetch(monkeypatch):
     assert constructor.call_args.kwargs["source"] == request["url"]
     assert data == {"price": 12}
     assert native["input_url"] == request["url"]
+
+
+@pytest.mark.parametrize("chunking", [None, "true", "false"])
+def test_crawl_preserves_native_browser_and_model_defaults(monkeypatch, chunking):
+    import asyncio
+    import sys
+    from types import ModuleType, SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock, Mock
+
+    from harness.web_extract.self_hosted import crawl
+
+    sdk = ModuleType("crawl4ai")
+    extraction = ModuleType("crawl4ai.extraction_strategy")
+    crawler = MagicMock()
+    crawler.__aenter__ = AsyncMock(return_value=crawler)
+    crawler.__aexit__ = AsyncMock(return_value=False)
+    crawler.arun = AsyncMock(return_value=SimpleNamespace(
+        success=True, extracted_content='[{"price":12}]'))
+    sdk.AsyncWebCrawler = Mock(return_value=crawler)
+    sdk.CacheMode = SimpleNamespace(BYPASS="bypass")
+    sdk.CrawlerRunConfig = Mock()
+    sdk.LLMConfig = Mock()
+    extraction.LLMExtractionStrategy = Mock(return_value=SimpleNamespace(
+        total_usage=SimpleNamespace(total_tokens=1)))
+    monkeypatch.setitem(sys.modules, "crawl4ai", sdk)
+    monkeypatch.setitem(sys.modules, "crawl4ai.extraction_strategy", extraction)
+    for key, value in {"EXTRACTION_MODEL": "model", "EXTRACTION_MODEL_API_KEY": "key",
+                       "EXTRACTION_MODEL_BASE": "https://model.example"}.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CRAWL4AI_APPLY_CHUNKING", raising=False)
+    if chunking is not None:
+        monkeypatch.setenv("CRAWL4AI_APPLY_CHUNKING", chunking)
+    data, _ = asyncio.run(crawl({"url": "https://example.com", "schema": SCHEMA}))
+    assert data == {"price": 12}
+    assert sdk.AsyncWebCrawler.call_args.kwargs == {}
+    kwargs = extraction.LLMExtractionStrategy.call_args.kwargs
+    assert "extra_args" not in kwargs
+    if chunking is None:
+        assert "apply_chunking" not in kwargs
+    else:
+        assert kwargs["apply_chunking"] is (chunking == "true")
+    assert "backoff_max_attempts" not in sdk.LLMConfig.call_args.kwargs
+
+
+def test_worker_startup_consumes_the_same_deadline(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from harness.web_extract import self_hosted
+
+    child = SimpleNamespace(args=["synthetic-worker"], returncode=0,
+                            communicate=Mock(return_value=("{}", "")))
+    monkeypatch.setattr(self_hosted.sys, "platform", "darwin")
+    monkeypatch.setattr(self_hosted.psutil if hasattr(self_hosted, "psutil") else
+                        __import__("psutil"), "Process", Mock(return_value=SimpleNamespace(
+                            children=lambda **kwargs: [])))
+    monkeypatch.setattr(self_hosted.subprocess, "Popen", Mock(return_value=child))
+    monkeypatch.setattr(self_hosted, "worker_environment", lambda: {})
+    monkeypatch.setattr(self_hosted.time, "monotonic", Mock(side_effect=[10.0, 17.0]))
+    self_hosted.run_worker({}, timeout=120, command=["synthetic-worker"])
+    assert child.communicate.call_args.kwargs["timeout"] == 113.0
