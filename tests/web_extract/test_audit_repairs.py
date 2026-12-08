@@ -1,0 +1,402 @@
+"""Shared evidence and source boundaries behind the joint extraction audit."""
+
+import base64
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+from harness.web_extract import pipeline, queries
+from harness.web_fetch.providers.codex import parse_extraction
+from tests.benchmarks.webfetch.test_codex_fetch_modes import trace
+
+REGISTRY = Path(__file__).parents[2] / "src/harness/benchmarks/scoring-regressions.json"
+CONTROLS = json.loads(REGISTRY.read_text(encoding="utf-8"))["web_extract"]
+GROUPS = (
+    "literal-code-whitespace",
+    "explicit-output-spans",
+    "named-source-records",
+    "locale-bound-source",
+)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize(
+    "control", [c for group in GROUPS for c in CONTROLS[group]], ids=lambda c: c["id"]
+)
+def test_revision_controls_use_the_public_task_predicate(unit, control):
+    query = control["query"]
+    prediction = control["prediction"]
+    if unit == "page":
+        prediction = {query["id"]: prediction}
+    truth = {"case": {"task": {"unit": unit, "page_id": "synthetic", "queries": [query]}}}
+    result = queries.score(truth, {"case": prediction})
+    assert result["requests"][0]["accepted"] is control["expected"]
+    assert result["queries"][0]["accepted"] is control["expected"]
+
+
+@pytest.mark.parametrize("status", [200, 202, 401, 403, 429, 521, None])
+@pytest.mark.parametrize("actual", [{"value": "requested text"}, {"value": "wrong text"}])
+def test_origin_status_does_not_remove_a_native_answer_or_make_it_pass(status, actual):
+    query = {
+        "id": "field",
+        "schema": {
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+            "additionalProperties": False,
+        },
+        "answer": {"value": "requested text"},
+    }
+    payload = {"statusCode": status, "content": actual}
+    row = {"method": "browserbase-json", "response": payload}
+    prediction = queries.scored_prediction(row, {})
+    assert prediction == actual
+    result = queries.score(
+        {"case": {"task": {"unit": "query", "page_id": "page", "queries": [query]}}},
+        {"case": prediction},
+    )
+    assert result["requests"][0]["accepted"] is (actual == query["answer"])
+    assert payload["statusCode"] == status
+
+
+def final_trace(targets):
+    events, session = trace(targets)
+    session.append(
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "message",
+                "role": "assistant",
+                "phase": "final_answer",
+                "content": [{"type": "output_text", "text": '{"value":"answer"}'}],
+            },
+        }
+    )
+    return events, session
+
+
+@pytest.mark.parametrize("targets", [["url"], ["url", "view0"]])
+def test_codex_extract_accepts_only_the_final_json_after_same_page_reads(targets):
+    result = parse_extraction("url", *final_trace(targets))
+    assert result.ok and json.loads(result.content) == {"value": "answer"}
+    assert result.metadata["source_policy"] == "initial-url-and-returned-page-references"
+
+
+@pytest.mark.parametrize(
+    "targets",
+    [[], ["url", "https://raw.githubusercontent.com/a/b/main.md"], ["https://other.example/"]],
+)
+def test_codex_extract_rejects_answers_from_other_sources_even_if_json_matches(targets):
+    result = parse_extraction("url", *final_trace(targets))
+    assert not result.ok and not result.content
+
+
+def test_codex_extract_rejects_local_file_or_shell_reads():
+    events, session = final_trace(["url"])
+    session.append(
+        {
+            "type": "response_item",
+            "payload": {
+                "type": "function_call",
+                "name": "exec_command",
+                "arguments": '{"cmd":"cat file"}',
+            },
+        }
+    )
+    assert not parse_extraction("url", events, session).ok
+
+
+def test_codex_route_keeps_dispatch_and_tool_evidence_without_passing_answers(tmp_path):
+    executable = tmp_path / "codex"
+    executable.write_text("synthetic executable", encoding="utf-8")
+    executable.chmod(0o700)
+    schema = {"type": "object", "properties": {"value": {"type": "string"}}}
+    diagnostics = {"prompt": "actual task", "session": [], "stdout": []}
+    result = SimpleNamespace(
+        ok=True,
+        content='{"value":"source value"}',
+        error_message=None,
+        metadata={
+            "compliant": True,
+            "_diagnostic_log_b64": base64.b64encode(json.dumps(diagnostics).encode()).decode(),
+        },
+    )
+    with patch(
+        "harness.web_fetch.providers.codex.CodexProvider.fetch", return_value=result
+    ) as call:
+        row = pipeline.provider_call(
+            "codex-json",
+            "",
+            "https://source.example/",
+            schema=schema,
+            task_prompt="Copy the field.",
+            native_options={
+                "executable": str(executable),
+                "cli_sha256": pipeline.digest(executable.read_bytes()),
+            },
+        )
+    assert call.call_args.kwargs["extraction"] == row["request"]["schema"]
+    assert row["request"]["schema"]["properties"]["value"]["type"] == "string"
+    assert row["response"]["native"]["execution"] == diagnostics
+    assert row["request"]["runtime"]["reasoning_effort"] == "low"
+    assert queries.scored_prediction({"method": "codex-json", **row}, {}) == {
+        "value": "source value"
+    }
+
+
+@pytest.mark.parametrize("retain", [False, True])
+def test_firecrawl_source_retention_is_explicit_and_does_not_replace_json(monkeypatch, retain):
+    from harness.http_client import HttpResponse
+
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "synthetic")
+    native = {
+        "success": True,
+        "data": {
+            "json": {"value": "source text"},
+            "html": "<main>source text</main>",
+            "rawHtml": "<html>source text</html>",
+        },
+    }
+    with patch.object(
+        pipeline,
+        "request",
+        return_value=HttpResponse(200, "https://api.example", {}, json.dumps(native).encode()),
+    ) as request:
+        row = pipeline.provider_call(
+            "firecrawl-json",
+            "",
+            "https://source.example",
+            "https://source.example",
+            schema={"type": "object", "properties": {"value": {"type": "string"}}},
+            native_options={"retain_source": retain},
+        )
+    formats = request.call_args.kwargs["json_body"]["formats"]
+    assert formats[1:] == (["html", "rawHtml"] if retain else [])
+    assert row["response"] == native
+    assert queries.scored_prediction({"method": "firecrawl-json", **row}, {}) == {
+        "value": "source text"
+    }
+
+
+@pytest.mark.parametrize("mutation", [None, "task", "model"])
+def test_codex_execution_verifies_actual_task_and_model_before_accepting_json(
+    tmp_path, monkeypatch, mutation
+):
+    import shutil
+
+    from harness.web_fetch.providers.codex import CodexProvider
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the synthetic CLI boundary")
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "home"))
+    events, session = final_trace(["https://source.example/"])
+    identifier = "12345678-1234-1234-1234-123456789abc"
+    executable = tmp_path / "codex"
+    executable.write_text(
+        f"#!{node}\n"
+        + """
+const fs = require('fs');
+const task = process.argv.at(-1);
+const settings = process.argv.join(' ');
+if (!settings.includes('features.shell_tool=false')) process.exit(2);
+fs.mkdirSync(process.env.CODEX_HOME+'/sessions', {recursive:true});
+"""
+        + f"""
+const session = {json.dumps(session)};
+session.unshift({{type:'turn_context', payload:{{
+  model:{json.dumps("wrong-model" if mutation == "model" else "gpt-6-luna")},effort:'low'
+}}}});
+session.push({{type:'response_item',payload:{{type:'message',role:'user',content:[{{
+  type:'input_text',text:{json.dumps("changed-task") if mutation == "task" else "task"}
+}}]}}}});
+const file = process.env.CODEX_HOME+'/sessions/rollout-{identifier}.jsonl';
+fs.writeFileSync(file, session.map(x=>JSON.stringify(x)).join('\\n')+'\\n');
+const events = [{{type:'thread.started',thread_id:'{identifier}'}},
+  ...{json.dumps(events)},
+  {{type:'turn.completed',usage:{{input_tokens:1,output_tokens:1}}}}];
+for (const event of events) console.log(JSON.stringify(event));
+""",
+        encoding="utf-8",
+    )
+    executable.chmod(0o700)
+    provider = CodexProvider(
+        "synthetic", {"executable": str(executable), "mode": "same-page", "reasoning_effort": "low"}
+    )
+    try:
+        result = provider.fetch(
+            SimpleNamespace(url="https://source.example/", task_prompt="Copy."),
+            5,
+            extraction={"type": "object"},
+        )
+        assert result.ok is (mutation is None)
+        assert result.metadata["task_delivery_verified"] is (mutation != "task")
+        assert result.metadata["runtime_verified"] is (mutation != "model")
+    finally:
+        provider.work.cleanup()
+
+
+def test_collector_checkpoints_private_native_answers_without_redaction(
+    tmp_path, stubbed_serial_collection
+):
+    from harness.web_extract.example import create
+    from tests.web_extract.test_execution_boundaries import collection_context
+
+    home = create(tmp_path / "example")
+    run = home / "runs/private-native"
+    payload = {
+        "result": {
+            "price": "1",
+            "sku": "public",
+            "availability": "InStock",
+            "cookie_persistence": "Public documentation value",
+        },
+        "access_token": "private-transport-value",
+    }
+    raw = json.dumps(payload)
+    with (
+        collection_context(),
+        patch.object(
+            pipeline,
+            "provider_call",
+            return_value={
+                "state": "response_received",
+                "http_status": 200,
+                "response": payload,
+                "response_text": raw,
+                "request": {
+                    "schema": {
+                        "type": "object",
+                        "properties": {"cookie_persistence": {"type": "string"}},
+                    }
+                },
+            },
+        ),
+    ):
+        pipeline.probe(
+            home,
+            ["cloudflare-json"],
+            full=True,
+            run_dir=run,
+        )
+    _, rows = pipeline.load_run(run)
+    assert len(rows) == 3
+    for row in rows:
+        assert row["response"] == payload
+        assert row["response_text"] == raw
+        assert row["request"]["schema"]["properties"]["cookie_persistence"] == {"type": "string"}
+    assert all(path.stat().st_mode & 0o777 == 0o600 for path in (run / "calls").glob("*.json"))
+
+
+@pytest.mark.parametrize("mutation", [None, "cause", "controls", "pair", "source", "scope"])
+def test_dataset_publisher_rejects_unproven_or_undeclared_query_revisions(tmp_path, mutation):
+    import copy
+
+    from harness.benchmarks.publication import DatasetRelease
+    from harness.record_io import json_dumps
+    from tests.web_extract.test_queries import catalog
+
+    old = pipeline.read_json(catalog(tmp_path))
+    proposed = copy.deepcopy(old)
+    page = proposed["pages"][0]
+    before = copy.deepcopy(page["queries"][0])
+    page["queries"][0]["query"] += " Return each field without a label."
+    change = {
+        "page_id": page["id"],
+        "query_id": before["id"],
+        "before": before,
+        "after": copy.deepcopy(page["queries"][0]),
+        "new_url": page["url"],
+        "root_cause": "Ambiguous output boundaries",
+        "source_authority": {
+            "url": page["url"],
+            "source": page["source"],
+            "leaf_evidence": before["evidence"]["leaves"],
+        },
+    }
+    receipt = {
+        "root_cause": "Ambiguous output boundaries",
+        "changes": [change],
+        "regression_ids": ["literal-code-line-breaks-valid", "literal-code-line-breaks-invalid"],
+        "catalog_path": "catalog.json",
+        "base_catalog_canonical_sha256": pipeline.digest(
+            json_dumps(old, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()
+        ),
+    }
+    if mutation == "cause":
+        receipt.pop("root_cause")
+    elif mutation == "controls":
+        receipt["regression_ids"] = ["unknown-control"]
+    elif mutation == "pair":
+        receipt["regression_ids"] = receipt["regression_ids"][:1]
+    elif mutation == "source":
+        change["source_authority"] = {}
+    elif mutation == "scope":
+        proposed["pages"][1]["queries"][0]["query"] += " Undeclared modification."
+    raw = json_dumps(proposed, ensure_ascii=False).encode()
+    receipt["after_catalog_sha256"] = pipeline.digest(raw)
+    receipt_bytes = json_dumps(receipt, ensure_ascii=False).encode()
+    registry = {
+        "datasets": {
+            "synthetic": {
+                "path": "catalog.json",
+                "records_key": "pages",
+                "count": 2,
+                "sha256": pipeline.digest(raw),
+            }
+        },
+        "revisions": [{"path": "revision.json", "sha256": pipeline.digest(receipt_bytes)}],
+    }
+    files = {
+        "definitions/registry.json": json_dumps(registry).encode(),
+        "definitions/catalog.json": raw,
+        "definitions/revision.json": receipt_bytes,
+        "LICENSE": b"Synthetic fixture",
+    }
+    release = DatasetRelease("web-extract-queries", "a" * 40, files, card_body="Synthetic fixture")
+    output = tmp_path / "release"
+    if mutation is None:
+        assert release.build(output)["datasets"]["synthetic"]["count"] == 2
+    else:
+        with pytest.raises(ValueError):
+            release.build(output)
+        assert not output.exists()
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_usage_reader_retains_counters_when_model_request_evidence_is_added(nested):
+    from harness.web_extract.report import self_hosted_usage
+
+    response = {"usage": {"prompt_tokens": 12, "completion_tokens": 3}}
+    call = (
+        {"request": {"usage": {"prompt_tokens": 999}}, "response": response} if nested else response
+    )
+    actual = self_hosted_usage(
+        {"native": {"model_calls": [call, {"request": {"model": "pending"}}]}}
+    )
+    assert sum(actual["input_tokens"]) == 12
+    assert sum(actual["output_tokens"]) == 3
+
+
+@pytest.mark.parametrize("output,reason", [
+    ("This page has no readable lines.", "Native page returned no readable content"),
+    ("Internal Error", "Native page read failed"),
+])
+def test_codex_retains_final_answer_when_source_is_unavailable(output, reason):
+    events, session = final_trace(["url"])
+    session[1]["payload"]["output"] = output
+    result = parse_extraction("url", events, session)
+    assert not result.ok
+    assert result.error_message == reason
+    assert result.metadata["final_answer"] == '{"value":"answer"}'
+    assert result.metadata["source_policy"] == "initial-url-and-returned-page-references"
+
+
+def test_codex_retains_unscored_answer_when_source_policy_is_violated():
+    result = parse_extraction("url", *final_trace(["https://other.example/"]))
+    assert not result.ok and not result.content
+    assert result.metadata["final_answer"] == '{"value":"answer"}'
+    assert result.error_message == "Native open budget or target violation"

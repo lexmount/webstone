@@ -97,7 +97,7 @@ def decoded_response(text):
         finite(value)
         return value
     except ValueError:
-        return {"non_json_response": redact_json_text(text)}
+        return {"non_json_response": text}
 
 
 def read_json(path: Path):
@@ -500,6 +500,8 @@ def redact(value, *, answer_fields=frozenset()):
         return {
             k: "[REDACTED]"
             if _sensitive_key(k, answer_fields=answer_fields)
+            else redact_json_text(v, answer_fields=answer_fields)
+            if k in {"response_text", "non_json_response"} and isinstance(v, str)
             else redact(v, answer_fields=answer_fields)
             for k, v in value.items()
         }
@@ -590,7 +592,8 @@ def validate_native_options(method, native_options):
     if native_options.get("input_route", "html") not in ("html", "url"):
         raise ValueError("Native input route must be html or url")
     for key in (
-        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive"
+        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive",
+        "retain_source"
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
@@ -843,6 +846,8 @@ def _firecrawl_json_request(
     }
     if prompt:
         body["formats"][0]["prompt"] = prompt
+    if native_options.get("retain_source"):
+        body["formats"].extend(["html", "rawHtml"])
     return "https://api.firecrawl.dev/v2/scrape", headers, body
 
 
@@ -1072,7 +1077,8 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
             "state": "response_received",
             "http_status": response.status_code,
             "elapsed_seconds": time.monotonic() - started,
-            "response": redact(payload),
+            "response": payload,
+            "response_text": raw.decode("utf-8", "replace"),
             "provider_usage": {
                 k: response.headers.get(k)
                 for k in ("X-Scrapfly-Api-Cost", "X-Scrapfly-Remaining-Api-Credit")
@@ -1136,8 +1142,70 @@ def _self_hosted_request(
     )
 
 
+def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
+                   native_options, schema=None, prompt=None):
+    """Use the shared Codex process owner, source gate and immutable diagnostics."""
+    import shutil
+    from types import SimpleNamespace
+
+    from harness.record_io import file_sha256
+    from harness.web_extract.query_contract import strict_json
+    from harness.web_fetch.providers.codex import CodexProvider
+
+    target = fixture_url or source_url
+    executable = native_options.get("executable", "codex")
+    cli = shutil.which(executable)
+    if not cli:
+        raise ValueError("Codex CLI executable is unavailable")
+    if schema is None:
+        raise ValueError("Codex extraction requires an explicit task schema")
+    expected_hash = native_options.get("cli_sha256")
+    if not isinstance(expected_hash, str) or file_sha256(cli) != expected_hash:
+        raise ValueError("Codex CLI differs from the frozen executable hash")
+    config = {"mode": "same-page", "executable": cli,
+              "model": native_options.get("model", "gpt-6-luna"),
+              "reasoning_effort": native_options.get("reasoning_effort", "low")}
+    provider = CodexProvider(method.name, config)
+    started = time.monotonic()
+    try:
+        result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
+                                timeout, extraction=schema)
+    finally:
+        provider.work.cleanup()
+    if file_sha256(cli) != expected_hash:
+        raise ValueError("Codex CLI changed during extraction")
+    native = dict(result.metadata)
+    diagnostic = native.pop("_diagnostic_log_b64", None)
+    if diagnostic is not None:
+        native["execution"] = strict_json(base64.b64decode(diagnostic).decode("utf-8"))
+    native.setdefault("final_answer", result.content)
+    native["error"] = result.error_message
+    try:
+        data = strict_json(result.content) if result.ok else None
+    except ValueError:
+        data = None
+    payload = {"success": result.ok and isinstance(data, dict), "data": data, "native": native}
+    return {"state": "response_received", "http_status": None,
+            "elapsed_seconds": time.monotonic() - started,
+            "response": payload, "response_text": json_dumps(payload),
+            "provider_usage": native.get("usage_delta") or {},
+            "request": {"endpoint": "codex://exec", "source_url": source_url,
+                        "fixture_url": target, "input": "url", "schema": schema,
+                        "standalone_prompt": prompt, "native_options": native_options,
+                        "runtime": {"cli_sha256": file_sha256(cli), **config},
+                        "source_policy": "initial-url-and-returned-page-references"}}
+
+
 def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
+
+
+register_method(
+    "codex-json", keys=(), input="url", request=_codex_request,
+    project=_self_hosted_project, custom_schema=True, requires_custom_schema=True,
+    options=("executable", "cli_sha256", "model", "reasoning_effort"),
+    task_prompt_location="codex.exec.prompt",
+)
 
 
 def _firecrawl_project(payload, preserve_native_types):
@@ -1152,9 +1220,7 @@ def _firecrawl_parse_usage(payload):
 
 
 def _browserbase_project(payload, preserve_native_types):
-    status = payload.get("statusCode")
-    if not isinstance(status, int) or not 200 <= status < 300:
-        return None
+    # Origin status is diagnostic metadata, not the extraction outcome.
     return payload.get("content")
 
 
@@ -1267,6 +1333,7 @@ register_method(
     input="url",
     custom_schema=True,
     request=_firecrawl_json_request,
+    options=("retain_source",),
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
 )
@@ -1510,10 +1577,8 @@ def provider_call(
         "state": "response_received",
         "http_status": response.status,
         "elapsed_seconds": time.monotonic() - started,
-        "response": redact(payload, answer_fields=answer_fields(schema or SCHEMA)),
-        "response_text": redact_json_text(
-            response.text(), answer_fields=answer_fields(schema or SCHEMA)
-        ),
+        "response": payload,
+        "response_text": response.text(),
         "provider_usage": {
             **{
                 k: v
@@ -1908,7 +1973,7 @@ def _execute_collection_call(payload):
             row["schema_errors"] = [e.message for e in errors]
         row["compatibility"] = (
             "structured_output"
-            if normalized is not None and row.get("http_status") == 200
+            if normalized is not None and row.get("http_status") in (None, 200)
             else "no_structured_output"
         )
     except Exception as error:
@@ -2192,9 +2257,8 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        save_json(path, redact(row, answer_fields=answer_fields(
-            (row.get("request") or {}).get("schema")
-        )), exclusive=True)
+        # Private evidence is immutable. Public views are redacted after scoring.
+        save_json(path, row, exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}
         with journal.open("a", encoding="utf-8") as checkpoint:
             checkpoint.write(json_dumps(entry) + "\n")

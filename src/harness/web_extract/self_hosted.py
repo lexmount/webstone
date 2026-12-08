@@ -487,14 +487,15 @@ async def stagehand_extract(value):
                 messages.append(
                     {"role": message.role.value, "content": "\n".join(b["text"] for b in blocks)}
                 )
+            call = {"request": {"model": os.environ["EXTRACTION_MODEL"],
+                                "messages": messages, "schema": schema,
+                                "response_format": {"type": "json_object"},
+                                "temperature": 0, "max_tokens": 8192}}
+            calls.append(call)
             response = await client.chat.completions.create(
-                model=os.environ["EXTRACTION_MODEL"],
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0,
-                max_tokens=8192,
-                    )
-            calls.append(response.model_dump(mode="json"))
+                **{key: item for key, item in call["request"].items() if key != "schema"}
+            )
+            call["response"] = response.model_dump(mode="json")
             text = response.choices[0].message.content
             return LLMStructuredGenerateResult.model_validate(
                 {
@@ -544,6 +545,9 @@ async def stagehand_extract(value):
                     "model_calls": calls,
                     "timings": timings,
                 }
+            except Exception as error:
+                return None, {"error": str(error), "error_type": type(error).__name__,
+                              "model_calls": calls, "timings": timings}
             finally:
                 await extractor.close()
         finally:
@@ -790,6 +794,7 @@ ENGINES.register("stagehand", Engine(
     version=lambda: importlib.metadata.version("stagehand"),
     extract=lambda value: asyncio.run(stagehand_extract(value)),
     identity=lambda identity: stagehand_identity(identity),
+    failure=lambda native: (None, [native["error"]] if native.get("error") else []),
 ))
 ENGINES.register("firecrawl", Engine(
     version=lambda: os.environ["FIRECRAWL_IMAGE"],

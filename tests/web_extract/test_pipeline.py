@@ -32,7 +32,7 @@ pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
     '{"password":trueprivateSuffix}',
     '{"password":nullprivateSuffix}',
 ])
-def test_invalid_native_json_never_retains_sensitive_value_fragments(monkeypatch, raw):
+def test_invalid_native_json_keeps_private_bytes_and_redacts_public_views(monkeypatch, raw):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline, queries
 
@@ -41,14 +41,16 @@ def test_invalid_native_json_never_retains_sensitive_value_fragments(monkeypatch
         pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
     )
     row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
-    assert "private" not in json.dumps(row)
+    assert row["response_text"] == raw
+    public = pipeline.redact(row)
+    assert "private" not in json.dumps(public)
     assert queries.scored_prediction(row, {}) is None
 
 
 @pytest.mark.parametrize(
     "encoded", [r'\u0073upersecret', r'super\u0073ecret', r'\u0073\u0075persecret']
 )
-def test_escaped_environment_credentials_are_redacted_in_native_receipts(monkeypatch, encoded):
+def test_escaped_credentials_keep_private_bytes_and_redact_public_views(monkeypatch, encoded):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline
 
@@ -59,8 +61,10 @@ def test_escaped_environment_credentials_are_redacted_in_native_receipts(monkeyp
         pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
     )
     row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
-    assert "supersecret" not in json.dumps(json.loads(row["response_text"]))
-    assert "supersecret" not in json.dumps(row["response"])
+    assert row["response_text"] == raw
+    public = pipeline.redact(row)
+    assert "supersecret" not in json.dumps(json.loads(public["response_text"]))
+    assert "supersecret" not in json.dumps(public["response"])
     assert "0.1234567890123456789" in row["response_text"]
 
 
@@ -264,8 +268,12 @@ class PipelineScenarios(unittest.TestCase):
             patch("harness.web_extract.pipeline.request", return_value=response),
         ):
             row = provider_call("browserbase-json", "input", "https://source.example", "https://snapshot.example")
-        self.assertNotIn("generated-secret", json.dumps(row))
-        self.assertNotIn("new-password", json.dumps(row))
+        self.assertEqual(row["response_text"], raw)
+        from harness.web_extract.pipeline import redact
+
+        public = redact(row)
+        self.assertNotIn("generated-secret", json.dumps(public))
+        self.assertNotIn("new-password", json.dumps(public))
         self.assertIn("1234567890.123456789", row["response_text"])
         self.assertEqual(json.loads(row["response_text"])["result"]["sku"], "0007")
         self.assertEqual(json.loads(row["response_text"])["items"][0]["promptTokens"], 12)
@@ -305,8 +313,6 @@ class PipelineScenarios(unittest.TestCase):
         self.assertEqual(normalize("browserbase-json", result["response"])["sku"], "0007")
         self.assertEqual(normalize("browserbase-json", payload)["price"], "0")
         for invalid in (
-            {"statusCode": 403, "content": payload["content"]},
-            {"content": payload["content"]},
             {"statusCode": 200, "content": "raw HTML"},
         ):
             self.assertIsNone(normalize("browserbase-json", invalid))

@@ -979,7 +979,7 @@ def test_aggregation_reconciles_retry_history_and_final_selection(tmp_path, muta
 
 
 @pytest.mark.parametrize("wire", ["json", "text"])
-def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
+def test_zyte_basic_encoding_is_retained_privately_and_removed_from_public_view(tmp_path, wire):
     import base64
     import json
 
@@ -999,10 +999,14 @@ def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
         row = provider_call("zyte-product", "<html>frozen</html>", "https://example.org")
         path = tmp_path / "retained.json"
         save_json(path, row)
-    assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-        encoding="utf-8"
-    )
-    assert "[REDACTED]" in json.dumps(read_json(path))
+        from harness.web_extract.pipeline import redact
+
+        public = redact(row)
+    assert row["response_text"].encode() == body
+    assert encoded not in json.dumps(public) and secret not in json.dumps(public)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "[REDACTED]" in json.dumps(public)
+    assert read_json(path)["response_text"] == row["response_text"]
 
 
 def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_path):

@@ -397,13 +397,11 @@ def test_graph_extracts_unchanged_snapshot_html_without_native_url_preprocessing
     modules = {
         name: ModuleType(name)
         for name in (
-            "json_schema_to_pydantic",
             "langchain_openai",
             "scrapegraphai",
             "scrapegraphai.graphs",
         )
     }
-    modules["json_schema_to_pydantic"].create_model = lambda schema: schema
     modules["langchain_openai"].ChatOpenAI = Mock()
     constructor = Mock()
     constructor.return_value.run.return_value = {"price": 12}

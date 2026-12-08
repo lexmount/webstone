@@ -93224,6 +93224,296 @@
         },
         "expected": false
       }
+    ],
+    "literal-code-whitespace": [
+      {
+        "id": "literal-code-line-breaks-valid",
+        "root_cause": "Explicit literal code contracts must preserve line breaks and indentation.",
+        "query": {
+          "id": "code",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "function total() {\n  return 1;\n}"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "function total() {\n  return 1;\n}"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-code-line-breaks-invalid",
+        "root_cause": "Explicit literal code contracts must preserve line breaks and indentation.",
+        "query": {
+          "id": "code",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "function total() {\n  return 1;\n}"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "function total() { return 1; }"
+        },
+        "expected": false
+      },
+      {
+        "id": "literal-command-delimiter-valid",
+        "root_cause": "Literal shell command spacing can affect escaping and must not be collapsed.",
+        "query": {
+          "id": "command",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "cut -d\\  -f1"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "cut -d\\  -f1"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-command-delimiter-invalid",
+        "root_cause": "Literal shell command spacing can affect escaping and must not be collapsed.",
+        "query": {
+          "id": "command",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "cut -d\\  -f1"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "cut -d\\ -f1"
+        },
+        "expected": false
+      }
+    ],
+    "explicit-output-spans": [
+      {
+        "id": "explicit-output-span-valid",
+        "root_cause": "Task instructions must state the exact requested span, including or excluding labels, qualifiers and dates; do not select boundaries from participant output.",
+        "query": {
+          "id": "span",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "Example Book"
+          }
+        },
+        "prediction": {
+          "value": "Example Book"
+        },
+        "expected": true
+      },
+      {
+        "id": "explicit-output-span-invalid",
+        "root_cause": "Task instructions must state the exact requested span, including or excluding labels, qualifiers and dates; do not select boundaries from participant output.",
+        "query": {
+          "id": "span",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "Example Book"
+          }
+        },
+        "prediction": {
+          "value": "the translation of Example Book (1901)"
+        },
+        "expected": false
+      }
+    ],
+    "named-source-records": [
+      {
+        "id": "named-source-record-valid",
+        "root_cause": "A stable named record determines its field; its position among newly inserted announcements is not its identity.",
+        "query": {
+          "id": "named-record",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "2040-02-03"
+          }
+        },
+        "prediction": {
+          "value": "2040-02-03"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-source-record-invalid",
+        "root_cause": "A stable named record determines its field; its position among newly inserted announcements is not its identity.",
+        "query": {
+          "id": "named-record",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "2040-02-03"
+          }
+        },
+        "prediction": {
+          "value": "2040-02-04"
+        },
+        "expected": false
+      }
+    ],
+    "locale-bound-source": [
+      {
+        "id": "locale-bound-phrase-valid",
+        "root_cause": "A declared source language fixes the literal reference; do not translate a participant output to make it pass.",
+        "query": {
+          "id": "locale",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "示例描述"
+          }
+        },
+        "prediction": {
+          "value": "示例描述"
+        },
+        "expected": true
+      },
+      {
+        "id": "locale-bound-phrase-invalid",
+        "root_cause": "A declared source language fixes the literal reference; do not translate a participant output to make it pass.",
+        "query": {
+          "id": "locale",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "示例描述"
+          }
+        },
+        "prediction": {
+          "value": "Example description"
+        },
+        "expected": false
+      }
     ]
   }
 }

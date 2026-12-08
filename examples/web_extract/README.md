@@ -1346,3 +1346,43 @@ The [deployment guide](../../deploy/web-extract/README.md) owns service startup,
 credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
+
+
+### Private native evidence and source boundaries
+
+Collection retains native response text, parsed JSON and exact request schemas in
+private call files (mode 0600) before any redaction. Scoring uses that retained
+response. Public diagnostic copies are separate views; use the report's existing
+publication privacy boundary rather than copying a run directory to a public host.
+A public field named cookie_persistence or masked_token_range is still page data.
+Do not replace its value while collecting or scoring.
+
+Origin HTTP status, API transport status and structured extraction are separate
+observations. A returned JSON object remains available to the task predicate even
+when origin metadata reports an error status. This does not make the answer pass;
+the same schema and content checks still apply.
+
+The registered codex-json route reuses the shared Codex CLI process owner and
+source gate. It reads only the initial URL and returned references to that page,
+then captures one final JSON answer. Search, other URLs, repository source and
+local-file/tool calls fail the source gate. Its extraction mode disables shell,
+plugins, apps, memory and delegation. Private diagnostics retain the exact task,
+tool trace, model settings and CLI hash. Select executable, model and
+reasoning_effort through native_options; defaults are codex, gpt-6-luna and low.
+Freeze cli_sha256 in native_options before collection; a missing or changed
+executable hash prevents dispatch.
+Changing this execution contract requires a new cohort, not overwriting an old run.
+
+For firecrawl-json, native_options.retain_source=true requests html and rawHtml
+alongside the existing JSON format. The default request stays unchanged. See the
+[official Scrape API](https://docs.firecrawl.dev/api-reference/endpoint/scrape).
+These documents improve source observability; they do not expose a hosted
+provider's internal model prompt or fix its hidden model/build version.
+
+Query data can select equality.text=literal for fields requiring byte-exact code
+or commands. Whitespace remains the default for other text. Declare extraction
+boundaries and source language in the task data; bind moving content to named
+records rather than current positions. Dataset revision receipts declare the
+changed catalog, shared cause, independent source authority and paired regression
+controls. The shared publisher validates these bindings before writing a proposal.
+Earlier task catalogs, calls and scores remain frozen.

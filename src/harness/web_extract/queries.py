@@ -1278,3 +1278,70 @@ def source_inventory(dataset, population, output, *, catalog=None):
         result["summary"]["authored_queries"] = query_count
     save_json(output, result, exclusive=True)
     return result["summary"]
+
+
+def validate_distribution(track, files):
+    """Check declared query corrections before the shared publisher writes files."""
+    registry = query_contract.strict_json(files["definitions/registry.json"].decode())
+    for binding in registry["datasets"].values():
+        raw = files["definitions/" + binding["path"]]
+        if hashlib.sha256(raw).hexdigest() != binding["sha256"]:
+            raise ValueError("Query catalog differs from its registry binding")
+    controls = json.loads((Path(__file__).resolve().parents[1]
+                          / "benchmarks/scoring-regressions.json").read_text(encoding="utf-8"))
+    controls = {row["id"]: row for group in controls["web_extract"].values() for row in group}
+    for binding in registry.get("revisions", []):
+        name = binding["path"]
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError("Unsafe query revision path")
+        raw = files["definitions/" + name]
+        if hashlib.sha256(raw).hexdigest() != binding["sha256"]:
+            raise ValueError("Query revision receipt changed")
+        revision = query_contract.strict_json(raw.decode())
+        if not revision.get("root_cause") or not revision.get("changes"):
+            raise ValueError("Query correction requires a shared cause and changed scope")
+        ids = revision.get("regression_ids", [])
+        if not ids or len(set(ids)) != len(ids) or any(i not in controls for i in ids):
+            raise ValueError("Query correction requires known regression controls")
+        if {controls[i]["expected"] for i in ids} != {True, False}:
+            raise ValueError("Query correction requires positive and negative controls")
+        for identity in ids:
+            control = controls[identity]
+            result = query_contract.validate_query(control["query"], control["prediction"])
+            if result["accepted"] is not control["expected"]:
+                raise ValueError("Query correction regression failed: " + identity)
+        catalog_raw = files["definitions/" + revision["catalog_path"]]
+        if hashlib.sha256(catalog_raw).hexdigest() != revision["after_catalog_sha256"]:
+            raise ValueError("Query correction does not bind the proposed catalog")
+        catalog = query_contract.strict_json(catalog_raw.decode())
+        query_contract.validate_dataset(catalog)
+        before = copy.deepcopy(catalog)
+        queries = {(p["id"], q["id"]): (p, q) for p in catalog["pages"] for q in p["queries"]}
+        before_queries = {(p["id"], q["id"]): q for p in before["pages"] for q in p["queries"]}
+        changed = set()
+        for change in revision["changes"]:
+            source = change.get("source_authority", {})
+            if (not change.get("root_cause") or not source.get("url")
+                    or not re.fullmatch(r"[0-9a-f]{64}", source.get("source", {}).get("sha256", ""))
+                    or not source.get("leaf_evidence")):
+                raise ValueError("Each query correction requires independent source authority")
+            identity = change["page_id"], change["query_id"]
+            if identity in changed or change["before"]["id"] != change["query_id"]:
+                raise ValueError("Duplicate or changed query identity in correction")
+            changed.add(identity)
+            page, query = queries[identity]
+            if query != change["after"] or page["url"] != change["new_url"]:
+                raise ValueError("Query correction differs from its declared changed scope")
+            before_queries[identity].clear()
+            before_queries[identity].update(change["before"])
+        for change in revision.get("page_metadata_changes", []):
+            page = next(p for p in before["pages"] if p["id"] == change["page_id"])
+            if {k: v for k, v in page.items() if k != "queries"} != change["after"]:
+                raise ValueError("Page metadata differs from its declared correction")
+            saved = page["queries"]
+            page.clear()
+            page.update(change["before"], queries=saved)
+        restored = json_dumps(before, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        if hashlib.sha256(restored.encode()).hexdigest() != revision.get(
+                "base_catalog_canonical_sha256"):
+            raise ValueError("Query correction includes an undeclared catalog change")

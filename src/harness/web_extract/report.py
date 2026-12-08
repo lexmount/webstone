@@ -1737,7 +1737,9 @@ def self_hosted_usage(response):
         return {}
     calls = native.get("model_calls")
     if isinstance(calls, list):
-        usages = [call.get("usage", {}) for call in calls if isinstance(call, dict)]
+        usages = [call.get("response", call).get("usage", {})
+                  for call in calls if isinstance(call, dict)
+                  and isinstance(call.get("response", call), dict)]
     elif isinstance(native.get("usage"), dict):
         usages = [native["usage"]]
     else:
