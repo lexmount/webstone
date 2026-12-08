@@ -1,12 +1,11 @@
 """Web Extract baseline: each synthetic example mode's scored evidence, report and check."""
 
-import json
 from pathlib import Path
 
 import pytest
 
 from harness.web_extract.example import create
-from harness.web_extract.report import check
+from harness.web_extract.report import ASSETS, check
 from tests.baselines.snapshot import (
     Normalizer,
     check_baseline,
@@ -20,7 +19,12 @@ MODES = ("compatibility", "full-cohort-progress", "field-extraction-cohort",
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_web_extract_stages(tmp_path: Path, mode: str) -> None:
+@pytest.mark.parametrize("asset_order", ["ascending", "descending"])
+def test_web_extract_stages(tmp_path: Path, mode: str, asset_order: str, monkeypatch) -> None:
+    assets = sorted(ASSETS.iterdir(), reverse=asset_order == "descending")
+    original_iterdir = Path.iterdir
+    monkeypatch.setattr(Path, "iterdir", lambda path: (
+        iter(assets) if path == ASSETS else original_iterdir(path)))
     normalize = Normalizer([tmp_path])
     report = tmp_path / "report"
     home = Path(create(report, mode=mode))
@@ -31,12 +35,7 @@ def test_web_extract_stages(tmp_path: Path, mode: str) -> None:
         for path in file_inventory(report, (".json",))
         if {"public-evidence", "data"} & set(path.split("/")[:-1])
     }
-    try:
-        check_baseline(f"web-extract-{mode}", normalize.value({
-            "scored": scored,
-            "report": report_snapshot(report, normalize),
-        }))
-    except pytest.fail.Exception:
-        print("Normalized report manifest:", json.dumps(
-            normalize.value(read_json(report / "report-manifest.json")), sort_keys=True))
-        raise
+    check_baseline(f"web-extract-{mode}", normalize.value({
+        "scored": scored,
+        "report": report_snapshot(report, normalize),
+    }))
