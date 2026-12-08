@@ -93141,6 +93141,89 @@
         },
         "expected": false
       }
+    ],
+    "literal-percentage-wording": [
+      {
+        "id": "literal-percentage-accept-source-word",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.5 percent"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-percentage-reject-symbol-rewrite",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.5%"
+        },
+        "expected": false
+      },
+      {
+        "id": "literal-percentage-reject-wrong-number",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.6 percent"
+        },
+        "expected": false
+      }
     ]
   }
 }
