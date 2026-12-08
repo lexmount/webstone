@@ -265,7 +265,7 @@ setTimeout(()=>process.exit(0),20);
 @pytest.mark.parametrize('first_exit_code,first_state', [
     (0,'incomplete'), (7,'incomplete'), (0,'success'),
     (0,'missing_session'), (0,'unreadable_session'), (0,'success_with_child'), (0,'success_with_detached_child'),
-    (0,'cleanup_unobservable'),
+    (0,'cleanup_unobservable'), (0,'cleanup_log_failure'), (0,'success_relative'),
 ])
 def test_each_task_is_isolated_after_success_or_unreadable_records(tmp_path, monkeypatch, first_exit_code, first_state):
     from harness.web_fetch.providers.codex import CodexProvider
@@ -308,14 +308,31 @@ process.exitCode=first?payload.first_exit_code:0;
                 raise PermissionError('Synthetic unreadable session')
             return original_open(path, *args, **kwargs)
         monkeypatch.setattr(__import__('pathlib').Path, 'open', unreadable)
-    provider = CodexProvider('synthetic', {'mode':'single', 'executable':str(binary)})
+    executable = str(binary)
+    if first_state == 'success_relative':
+        monkeypatch.chdir(tmp_path)
+        executable = './synthetic-codex'
+    provider = CodexProvider('synthetic', {'mode':'single', 'executable':executable})
     try:
-        if first_state == 'cleanup_unobservable':
+        if first_state in {'cleanup_unobservable', 'cleanup_log_failure'}:
             from harness.web_fetch.providers.base import ProcessCleanupError
             monkeypatch.setattr('harness.codex_runtime.terminate_owned_process_tree', lambda process:False)
-            with pytest.raises(ProcessCleanupError) as failed:
+            from harness.call_diagnostics import diagnostic_context
+            def fail_emit(*args, **kwargs):
+                raise OSError('Synthetic diagnostic disk failure')
+            sink = (SimpleNamespace(emit=fail_emit)
+                    if first_state == 'cleanup_log_failure' else None)
+            with diagnostic_context(sink), pytest.raises(ProcessCleanupError) as failed:
                 provider.fetch(SimpleNamespace(url=first_url, task_prompt='Read.'), 5)
-            assert not failed.value.result.ok and provider.cleanup_unresolved
+            result = failed.value.result
+            assert not result.ok and provider.cleanup_unresolved
+            assert result.content == 'paragraph 0'
+            assert result.metadata['usage_delta'] == {'input_tokens':100, 'output_tokens':5}
+            diagnostic = json.loads(base64.b64decode(result.metadata['_diagnostic_log_b64']))
+            assert diagnostic['stdout'] and diagnostic['session']
+            if first_state == 'cleanup_log_failure':
+                assert result.metadata['diagnostic_emission_error'] == {
+                    'type':'OSError', 'message':'Synthetic diagnostic disk failure'}
             with pytest.raises(ProcessCleanupError, match='Prior Codex'):
                 provider.fetch(SimpleNamespace(url=second_url, task_prompt='Read.'), 5)
             assert len((home/'arguments.jsonl').read_text(encoding="utf-8").splitlines()) == 1

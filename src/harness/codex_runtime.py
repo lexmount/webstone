@@ -204,7 +204,9 @@ class CodexRuntime:
         self.mode = config.get("mode", "single")
         if self.mode not in {"single", "same-page"}:
             raise ValueError("Expected single or same-page")
-        self.cli = config.get("executable", "codex")
+        executable = config.get("executable", "codex")
+        resolved = shutil.which(executable)
+        self.cli = os.path.abspath(resolved) if resolved else executable
         self.work = tempfile.TemporaryDirectory()
         self.thread = None
         self.session = None
@@ -442,10 +444,15 @@ class CodexRuntime:
         self.thread, self.session, self.offset, self.usage = None, None, 0, {}
         if pipe_drain_incomplete or cancellation_error:
             self.cleanup_unresolved = True
-            emit("codex_process_cleanup_failed", process_id=self.process.pid,
-                 pipe_drain_incomplete=pipe_drain_incomplete,
-                 cancellation_error=cancellation_error, diagnostics=diagnostics)
             error = ProcessCleanupError("Codex descendant cleanup could not be confirmed")
             error.result = result
+            try:
+                emit("codex_process_cleanup_failed", process_id=self.process.pid,
+                     pipe_drain_incomplete=pipe_drain_incomplete,
+                     cancellation_error=cancellation_error, diagnostics=diagnostics)
+            except Exception as emission_error:
+                result.metadata["diagnostic_emission_error"] = {
+                    "type": type(emission_error).__name__, "message": str(emission_error)
+                }
             raise error
         return result
