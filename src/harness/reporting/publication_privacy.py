@@ -219,7 +219,7 @@ AUTH_SENSITIVE_VALUE = re.compile(
     rb'(?:[A-Za-z][A-Za-z0-9_-]*[ \t]+)?[^\s,;]+'
 )
 SENSITIVE_KEY = (
-    rb'(?:(?:[a-z0-9]+[-_])*(?:proxy[-_]?authorization|authorization|(?:set[-_])?cookie|'
+    rb'(?:(?:[a-z0-9]+[-_])*(?:proxy[-_]?authorization|authorization|(?:set[-_])?cookies?|'
     rb'(?:access|refresh|id)[-_]?token|x[-_]?auth[-_]?token|private[-_]?token|token|'
     rb'(?:aws[-_])?secret[-_]?access[-_]?key|client[-_]?secret|secret|credentials?|'
     rb'x[-_]?api[-_]?key|api[-_]?key|signing[-_]?key|password|passwd))'
@@ -882,9 +882,8 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
                 if public_key in result:
                     raise ValueError('Public view would merge distinct native fields')
                 if (re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I)
-                        and isinstance(item, str) and item
-                        and not ((item.startswith('<') and item.endswith('>'))
-                                 or (item.startswith('[') and item.endswith(']')))):
+                        and item
+                        and not (isinstance(item, str) and _secret_placeholder(item))):
                     result[public_key] = '[REDACTED]'
                     counts['sensitive_values'] = counts.get('sensitive_values', 0) + 1
                 else:

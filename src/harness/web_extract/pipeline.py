@@ -36,7 +36,7 @@ from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
 from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
-from harness.web_extract.call_records import validate_calls
+from harness.web_extract.call_records import response_delivered, validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
     benchmark_config,
@@ -1151,11 +1151,15 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     import shutil
     from types import SimpleNamespace
 
+    from harness import codex_runtime, process_ownership
     from harness.codex_runtime import CodexRuntime
+    from harness.process_ownership import ProcessCleanupError
     from harness.record_io import file_sha256
     from harness.web_extract.query_contract import strict_json
 
-    target = fixture_url or source_url
+    if not fixture_url:
+        raise ValueError("Codex extraction requires the explicitly selected live or fixture URL")
+    target = fixture_url
     executable = native_options.get("executable", "codex")
     cli = shutil.which(executable)
     if not cli:
@@ -1170,9 +1174,17 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
               "reasoning_effort": native_options.get("reasoning_effort", "low")}
     provider = CodexRuntime(method.name, config)
     started = time.monotonic()
+    cleanup_error = None
     try:
         result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
                                 timeout, extraction=schema)
+    except ProcessCleanupError as error:
+        if not hasattr(error, "result"):
+            raise
+        result = error.result
+        result.ok = False
+        result.error_message = str(error)
+        cleanup_error = str(error)
     finally:
         provider.work.cleanup()
     if file_sha256(cli) != expected_hash:
@@ -1188,14 +1200,20 @@ def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
     except ValueError:
         data = None
     payload = {"success": result.ok and isinstance(data, dict), "data": data, "native": native}
-    return {"state": "response_received", "http_status": None,
+    return {"state": "call_error" if cleanup_error else "response_received",
+            "transport": "process", "http_status": None,
+            **({"cleanup_unresolved": True, "error": cleanup_error} if cleanup_error else {}),
             "elapsed_seconds": time.monotonic() - started,
             "response": payload, "response_text": json_dumps(payload),
             "provider_usage": native.get("usage_delta") or {},
             "request": {"endpoint": "codex://exec", "source_url": source_url,
                         "fixture_url": target, "input": "url", "schema": schema,
                         "standalone_prompt": prompt, "native_options": native_options,
-                        "runtime": {"cli_sha256": file_sha256(cli), **config},
+                        "runtime": {"cli_sha256": file_sha256(cli),
+                                    "implementation_sha256": file_sha256(codex_runtime.__file__),
+                                    "process_ownership_sha256": file_sha256(
+                                        process_ownership.__file__),
+                                    **config},
                         "source_policy": "initial-url-and-returned-page-references"}}
 
 
@@ -1976,7 +1994,7 @@ def _execute_collection_call(payload):
             row["schema_errors"] = [e.message for e in errors]
         row["compatibility"] = (
             "structured_output"
-            if normalized is not None and row.get("http_status") in (None, 200)
+            if normalized is not None and response_delivered(row)
             else "no_structured_output"
         )
     except Exception as error:
@@ -2098,7 +2116,11 @@ def collect_calls(
         return len(denied_sites.get(method, ())) >= ACCESS_POLICY["consecutive_403_sites"]
 
     for entry in physical:
-        observe_denial(read_json(run / entry["path"]))
+        retained = read_json(run / entry["path"])
+        if retained.get("cleanup_unresolved"):
+            raise RuntimeError(
+                "Unresolved process cleanup in retained evidence; collection is stopped")
+        observe_denial(retained)
     records = []
     # Conservatively observe the full frozen pause after a cross-process resume.
     last_call_started = time.monotonic() if prior else None
@@ -2285,6 +2307,10 @@ def collect_calls(
             row.get("compatibility", ""),
             flush=True,
         )
+        if row.get("cleanup_unresolved"):
+            blocked.append(RuntimeError(
+                "Process cleanup is unresolved; failed call retained; collection stopped"))
+            return
         blocker = row["access_denial"]
         if blocker:
             save_json(

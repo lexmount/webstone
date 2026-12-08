@@ -129,6 +129,7 @@ def test_codex_route_keeps_dispatch_and_tool_evidence_without_passing_answers(tm
             "codex-json",
             "",
             "https://source.example/",
+            "https://source.example/",
             schema=schema,
             task_prompt="Copy the field.",
             native_options={
@@ -426,13 +427,19 @@ def test_codex_usage_table_reads_native_counters_including_failed_calls():
     assert "80 cached input tokens" in cells[3]
 
 
-def test_report_export_retains_private_echo_and_redacts_after_key_rotation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("credential_container", [None, "cookies", "authorization"])
+def test_report_export_retains_private_echo_and_redacts_after_key_rotation(
+    tmp_path, monkeypatch, credential_container
+):
     from harness.reporting.publication_privacy import capture_text_redactions
     from harness.web_extract.example import create
     from harness.web_extract.report import build, check
 
     secret = "opaque-credential-not-a-known-prefix-123456789"
-    monkeypatch.setenv("FIRECRAWL_API_KEY", secret)
+    monkeypatch.setenv(
+        "FIRECRAWL_API_KEY",
+        secret if credential_container is None else "unrelated-active-credential",
+    )
     home = create(tmp_path / "example")
     run = home / "runs/example-v1"
     manifest = pipeline.read_json(run / "manifest.json")
@@ -440,7 +447,8 @@ def test_report_export_retains_private_echo_and_redacts_after_key_rotation(tmp_p
     for entry in manifest["calls"]:
         path = run / entry["path"]
         row = pipeline.read_json(path)
-        row["response"]["message"] = [{"detail": "echo " + secret}]
+        row["response"][credential_container or "message"] = [{"name": "session", "value": secret}]
+        row["response_text"] = json.dumps(row["response"])
         row["publication_redactions"] = capture_text_redactions(row, pipeline.redact)
         pipeline.save_json(path, row)
         originals[path] = path.read_bytes()
@@ -492,6 +500,7 @@ setInterval(()=>{},1000);
         "codex-json",
         "",
         "https://source.example/",
+        "https://source.example/",
         timeout=0.5,
         schema={"type": "object", "properties": {"value": {"type": "string"}}},
         task_prompt="Copy the page.",
@@ -527,3 +536,100 @@ def test_provider_response_cannot_supply_public_redaction_policy():
         content_format="json",
     )
     assert json.loads(public)["response"]["value"] == original
+
+
+def native_query_home(tmp_path):
+    from tests.web_extract.test_queries import catalog
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value["pages"] = value["pages"][:1]
+    value["input_mode"] = "live"
+    pipeline.save_json(source, value)
+    home = tmp_path / "native-home"
+    queries.prepare(home, source, unit="query")
+    return home
+
+
+def native_options(tmp_path):
+    executable = tmp_path / "synthetic-codex"
+    executable.write_text("synthetic CLI", encoding="utf-8")
+    executable.chmod(0o700)
+    return {"executable": str(executable), "cli_sha256": pipeline.digest(executable.read_bytes())}
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_non_http_native_call_scores_through_collection_and_public_score_run(
+    tmp_path, monkeypatch, stubbed_serial_collection, ok
+):
+    from harness.codex_runtime import NativeResult
+
+    home = native_query_home(tmp_path)
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+
+    def answer(case, timeout, *, extraction):
+        expected = next(
+            c["values"] for c in truth.values() if set(c["values"]) == set(extraction["properties"])
+        )
+        return NativeResult(ok, json.dumps(expected), metadata={"usage_delta": {"input_tokens": 7}})
+
+    with patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=answer):
+        run = home / "runs/native"
+        pipeline.probe(
+            home, ["codex-json"], full=True, run_dir=run, native_options=native_options(tmp_path)
+        )
+    result = pipeline.score_run(home, run)
+    assert result["scores"]["codex-json"]["query_accuracy"]["rate"] == int(ok)
+    rows = pipeline.load_run(run)[1]
+    assert all(r["http_status"] is None and r["transport"] == "process" for r in rows)
+    assert all((r["compatibility"] == "structured_output") is ok for r in rows)
+
+
+def test_codex_snapshot_route_refuses_implicit_live_source(tmp_path):
+    with patch("harness.codex_runtime.CodexRuntime.fetch") as fetch:
+        with pytest.raises(ValueError, match="explicitly selected"):
+            pipeline.provider_call(
+                "codex-json",
+                "",
+                "https://source.example/",
+                schema={"type": "object", "properties": {}},
+                native_options=native_options(tmp_path),
+            )
+    fetch.assert_not_called()
+
+
+def test_cleanup_failure_retains_native_evidence_and_stops_collection_and_resume(
+    tmp_path, monkeypatch, stubbed_serial_collection
+):
+    from harness.codex_runtime import NativeResult
+    from harness.process_ownership import ProcessCleanupError
+
+    home = native_query_home(tmp_path)
+    options = native_options(tmp_path)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    diagnostic = {"session": [{"retained": "partial tool evidence"}], "stdout": [], "stderr": ""}
+    error = ProcessCleanupError("Synthetic descendant cleanup was not confirmed")
+    error.result = NativeResult(
+        False,
+        "",
+        metadata={
+            "usage_delta": {"input_tokens": 7},
+            "_diagnostic_log_b64": base64.b64encode(json.dumps(diagnostic).encode()).decode(),
+        },
+    )
+    run = home / "runs/cleanup"
+    with patch("harness.codex_runtime.CodexRuntime.fetch", side_effect=error) as fetch:
+        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        assert fetch.call_count == 1
+        with pytest.raises(RuntimeError, match="Unresolved process cleanup"):
+            pipeline.probe(home, ["codex-json"], full=True, run_dir=run, native_options=options)
+        assert fetch.call_count == 1
+    paths = list((run / "calls").glob("*.json"))
+    assert len(paths) == 1
+    row = pipeline.read_json(paths[0])
+    assert row["cleanup_unresolved"] and not row["response"]["success"]
+    assert row["response"]["native"]["execution"] == diagnostic
+    assert row["provider_usage"] == {"input_tokens": 7}
+    assert len((run / "calls.journal.jsonl").read_text().splitlines()) == 1
