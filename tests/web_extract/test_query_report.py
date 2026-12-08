@@ -33,7 +33,8 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
         ["One correct answer", "1 / 2", "50.00%", "2", "0 / 1", "0"],
         ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
     ]
-    assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == ["50.00%"]
+    assert [cell.get_text(strip=True)
+            for cell in document.select(".comparison-winner")] == ["50.00%"]
 
 
 def test_revision_shows_frozen_and_recalculated_acceptance():

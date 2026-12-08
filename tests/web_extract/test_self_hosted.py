@@ -1045,7 +1045,7 @@ def test_worker_startup_consumes_the_same_deadline(monkeypatch):
 
 @pytest.mark.parametrize("control", json.loads(
     (Path(__file__).resolve().parents[2] /
-     "src/harness/benchmarks/scoring-regressions.json").read_text()
+     "src/harness/benchmarks/scoring-regressions.json").read_text(encoding="utf-8")
 )["web_extract"]["native-answer-extra-fields"])
 def test_native_projection_preserves_answer_fields_through_public_score(control):
     from harness.web_extract.query_contract import score, validate_query
@@ -1064,7 +1064,7 @@ def test_native_projection_preserves_answer_fields_through_public_score(control)
 
 @pytest.mark.parametrize("control", json.loads(
     (Path(__file__).resolve().parents[2] /
-     "src/harness/benchmarks/scoring-regressions.json").read_text()
+     "src/harness/benchmarks/scoring-regressions.json").read_text(encoding="utf-8")
 )["web_extract"]["schema-carrier-literal-json"])
 def test_schema_carrier_preserves_unique_object_arrays_and_original_validation(control):
     from harness.web_extract.query_contract import score, validate_query
