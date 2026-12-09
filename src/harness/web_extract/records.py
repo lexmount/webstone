@@ -604,7 +604,12 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
 
 
 def access_interstitial(raw):
-    """Recognize affirmative gate markup, not articles discussing access challenges."""
+    """Classify source-observation markup, never task acceptance.
+
+    A gate leaves current source validity unresolved; it does not prove stale
+    references or authorize dropping a task. Native answers use the independent
+    scorer regardless of this source diagnostic.
+    """
     from lxml import html
     from lxml.etree import ParserError
 
