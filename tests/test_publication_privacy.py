@@ -15,6 +15,30 @@ import pytest
 
 from bs4 import BeautifulSoup
 
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_nested_entity_sensitive_fields_have_safe_public_views(depth):
+    import html
+    from harness.reporting.publication_privacy import project_evidence_view
+
+    encoded = json.dumps({"token": "canary-nested-private-123", "records": 26})
+    for _ in range(depth):
+        encoded = html.escape(encoded, quote=True)
+    raw = ('<iframe srcdoc="' + encoded + '"></iframe>').encode()
+    view, receipt = project_evidence_view(
+        'public-evidence/nested.txt', raw, role='scored_answer', content_format='text')
+    assert b'canary-nested-private-123' not in view
+    assert b'26' in view
+    assert publication_risk(view) is None
+    assert receipt['original_sha256'] == hashlib.sha256(raw).hexdigest()
+    assert receipt['published_sha256'] == hashlib.sha256(view).hexdigest()
+    assert b'canary-nested-private-123' in raw
+
+    clean = raw.replace(b'canary-nested-private-123', b'[REDACTED]')
+    unchanged, _ = project_evidence_view(
+        'public-evidence/clean.txt', clean, role='scored_answer', content_format='text')
+    assert unchanged == clean
+
 from harness.web_fetch.publication_check import check as check_bundle
 from harness.web_fetch.publication_check import scored_output_hash
 from harness.reporting.publication_privacy import (

@@ -91,6 +91,32 @@ def test_web_fetch_run_exports_through_the_stage_command(tmp_path: Path, monkeyp
     assert check(report)["preflight"] == "passed"
 
 
+def test_web_fetch_articles_keep_their_own_category(tmp_path: Path, monkeypatch) -> None:
+    from harness.web_fetch.export import ARTICLE_DEFINITION, export
+    from tests.baselines.test_web_fetch import pin_environment, webstone
+
+    pin_environment(monkeypatch)
+    run = tmp_path / "run"
+    webstone("run", "--delay", "0", "--no-report", "--output", str(run))
+    dataset = json.loads((run / "dataset.json").read_text())
+    dataset["cases"][1]["track"] = "articles"
+    (run / "dataset.json").write_text(json.dumps(dataset))
+    definitions = CATALOG["benchmarks"][0]["definitions"]
+    monkeypatch.setitem(CATALOG["benchmarks"][0], "definitions", [*definitions, {
+        "id": ARTICLE_DEFINITION,
+        "metrics": definitions[0]["metrics"],
+    }])
+
+    result = assert_exports(export, run)["benchmarks"][0]
+    assert result["definitionId"] == ARTICLE_DEFINITION
+    assert result["taskCount"] == 2
+    assert result["categoryTotals"]["static"] == 1
+    assert result["categoryTotals"]["articles"] == 1
+    assert sum(result["categoryTotals"].values()) == 2
+    participant = result["providers"][0]
+    assert sum(participant["categoryPassed"].values()) == participant["passed"] == 1
+
+
 def test_web_search_run_exports_each_benchmark(tmp_path: Path) -> None:
     from harness.web_search.example import example
     from harness.web_search.export import export

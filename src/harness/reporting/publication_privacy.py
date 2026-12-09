@@ -239,7 +239,7 @@ LINE_SENSITIVE_VALUE = re.compile(
     rb'(?![ \t]*(?:<|\[))[ \t]*[^\s,;]+'
 )
 ENTITY_SENSITIVE_VALUE = re.compile(
-    rb'(?i)((&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)'
+    rb'(?i)((&(?:amp;)*(?:quot|#0*34|#x0*22|apos|#0*39|#x0*27);)'
     + SENSITIVE_KEY + rb'\2\s*:\s*\2)(?!<|\[)([^\r\n]*?)(\2)'
 )
 # Reader-facing excerpts can stop inside a quoted header value. Bound such a
@@ -249,7 +249,7 @@ JSON_SENSITIVE_TAIL = re.compile(
     rb'((?:\\.|[^"\'\r\n<])*)(?=<|$)'
 )
 ENTITY_SENSITIVE_TAIL = re.compile(
-    rb'(?im)((&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)'
+    rb'(?im)((&(?:amp;)*(?:quot|#0*34|#x0*22|apos|#0*39|#x0*27);)'
     + SENSITIVE_KEY + rb'\2\s*:\s*\2)(?!<|\[|&lt;|&#0*60;|&#x0*3c;)'
     rb'((?:(?!\2)[^\r\n<])*)(?=<|$)'
 )

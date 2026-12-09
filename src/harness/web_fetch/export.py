@@ -13,10 +13,12 @@ from harness.web_fetch.models import SCORED_RESULT, report_family
 from lexbench_webfetch.metrics import summarize, task_passed
 
 BENCHMARK, DEFINITION = "lexbench-webfetch", "split-media"
+ARTICLE_DEFINITION = "scoped-content-articles"
 # Report family -> the definition's category.
 CATEGORIES = {"web": "static", "dynamic": "dynamic", "challenge": "popular",
               "risk_control": "antibot", "document": "document",
-              "web_media": "embeddedMedia", "media_file": "directMedia"}
+              "web_media": "embeddedMedia", "media_file": "directMedia",
+              "articles": "articles"}
 
 
 def export(run_dir: Path | str, receipt: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -35,8 +37,11 @@ def export(run_dir: Path | str, receipt: dict[str, Any] | None = None) -> dict[s
     if partial:
         raise ValueError("Every method must cover the same cases; incomplete: " + ", ".join(partial))
     family = {case_id: CATEGORIES[report_family(cases[case_id])] for case_id in case_ids}
+    categories = tuple(category for category in CATEGORIES.values()
+                       if category != "articles" or "articles" in family.values())
+    definition = ARTICLE_DEFINITION if "articles" in family.values() else DEFINITION
     totals = {category: sum(value == category for value in family.values())
-              for category in CATEGORIES.values()}
+              for category in categories}
     summary = summarize(records)["providers"]
     providers = []
     for name, item in summary.items():
@@ -55,13 +60,13 @@ def export(run_dir: Path | str, receipt: dict[str, Any] | None = None) -> dict[s
             passed=len(passed),
             categoryPassed={category: sum(family[record["case_id"]] == category
                                           for record in passed)
-                            for category in CATEGORIES.values()},
+                            for category in categories},
         ))
     unmeasured = sum(item["task_unmeasured_attempts"] for item in summary.values())
     notes = [f"Task success excludes {unmeasured} results without a task measurement."] \
         if unmeasured else []
     return submission(
-        benchmark=BENCHMARK, definition=DEFINITION, task_count=len(case_ids),
+        benchmark=BENCHMARK, definition=definition, task_count=len(case_ids),
         providers=providers, receipt=receipt, track="Web Fetch", notes=notes,
         categoryTotals=totals,
         scope=(f"Evaluates {len(case_ids)} of the {len(cases)} cases in dataset {dataset['id']}. "
