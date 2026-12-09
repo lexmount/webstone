@@ -3309,6 +3309,8 @@ def refresh_saved_matrix_presentation(spec_path: Path, source: Path, output: Pat
     spec_path, source, output = Path(spec_path), Path(source), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise ValueError('Saved-matrix output must be a new directory')
+    if output.parent.resolve().is_relative_to(source.resolve()):
+        raise ValueError('Presentation refresh output must be outside the source report')
     from harness.safety import reject_evidence_symlinks
     reject_evidence_symlinks(source)
     audit = _json(source/'saved-matrix-audit.json')

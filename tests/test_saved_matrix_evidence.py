@@ -2590,3 +2590,18 @@ def test_saved_presentation_refresh_rejects_untracked_source_entries(tmp_path, s
     with pytest.raises(ValueError, match='symlink|inventory changed'):
         refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed')
     assert not (tmp_path/'refreshed').exists()
+
+
+@pytest.mark.parametrize('through_symlink', [False, True])
+def test_saved_presentation_refresh_rejects_nested_destination(tmp_path, through_symlink):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, _, _, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    parent = original
+    if through_symlink:
+        parent = tmp_path/'source-link'
+        parent.symlink_to(original, target_is_directory=True)
+    before = {p.relative_to(original) for p in original.rglob('*')}
+    with pytest.raises(ValueError, match='outside the source report'):
+        refresh_saved_matrix_presentation(tmp_path/'spec.json', original, parent/'refreshed')
+    assert {p.relative_to(original) for p in original.rglob('*')} == before
