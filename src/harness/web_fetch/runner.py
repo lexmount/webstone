@@ -32,9 +32,9 @@ from harness.record_io import bytes_sha256, load_jsonl, optional_file_sha256, wr
 from harness.reporting.privacy import WEB_FETCH_DIAGNOSTIC
 from harness.reporting.versions import software_identity
 from harness.runtime_env import load_runtime_env
+from harness.call_diagnostics import PUBLIC_CALL_LOG_ROOT
 from harness.web_fetch.artifacts import (
     PRIVATE_ARTIFACT_ROOT,
-    PUBLIC_CALL_LOG_ROOT,
     diagnostic_log_binding,
     file_scoring_metadata,
     materialize_task_references,
