@@ -45,6 +45,7 @@ Use a source checkout and its current benchmark-report skill for this work. Exte
 | Web Search | Freeze query intent, relevant evidence and the scored output layer. Judge relevance against source content; retrieval, citations and answer correctness have separate contracts. |
 | Web Extract | Select independent, useful questions about the main content: article facts, actual offers and specifications, or rendered application records. Define JSON Schema, supported values and precise missing-value behavior. Allow several questions per page without forcing a fixed count or template. |
 | Browser Trajectory Replay | Bind the initial state, recorded actions, browser/site versions and observable final outcome. Verify the same trajectory and evaluator from a reproducible reset. |
+| CAPTCHA | Keep backend acceptance, risk scores, page access and local checks separate. Require real acceptance receipts, disclose excluded broken fixtures, and retain unknown challenge observations. |
 | Browser Use | Define the goal, initial state, permitted actions and an outcome evaluator independent of the agent's chosen path. Verify success and plausible near-misses on isolated, resettable sites. |
 
 Keep this workflow as guidance for source inspection and decisions. Add harness checks only for demonstrated correctness boundaries; avoid turning routine authoring choices into mandatory scripts, browser restrictions or approval steps.

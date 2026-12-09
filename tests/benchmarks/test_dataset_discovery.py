@@ -42,6 +42,20 @@ def test_original_license_terms_remain_linked_in_published_cards(tmp_path):
     assert card["license_link"] == "LICENSE"
 
 
+def test_web_extract_query_card_keeps_live_execution_separate_from_author_audit(tmp_path):
+    release(
+        "web-extract-queries",
+        [{"id": "one", "url": "https://source.example/", "query": "Extract the title"}],
+    ).build(tmp_path)
+    body = " ".join((tmp_path / "README.md").read_text(encoding="utf-8").split())
+    assert "sends the original URL, query and JSON Schema" in body
+    assert "without opening the page before or after the provider call" in body
+    assert "saves an uncertified diagnostic measurement" in body
+    assert "harness.web_extract.queries.qualify_live" in body
+    assert "harness.web_extract.records.qualify_live" in body
+    assert "this audit is not part of normal execution" in body
+
+
 def test_fetch_viewer_exposes_original_hierarchy_without_changing_execution_inputs(tmp_path):
     tracks = ["web", "document", "image", "video"]
     names = ["general-web", "embedded-documents", "media-information", "media-information"]

@@ -15,9 +15,10 @@ acquisition contracts; a frozen mirror of a live page is an alternate input,
 not an additional independent page. The source inventory retains original tasks
 without qualified questions and their failure dispositions.
 
-This proposal is unreleased. It has no selected edition or release tag. Pin its
-full pull-request commit when inspecting annotations; merging a proposal and
-selecting a benchmark edition are separate maintainer decisions.
+The manifest identifies this distribution's version when assigned. A versioned
+pull request remains a proposal until reviewed and merged; assigning its version
+does not create a release tag. Pin its full commit when inspecting annotations.
+Merging a proposal and activating a benchmark edition are separate decisions.
 
 ## Inputs and source access
 
@@ -34,6 +35,14 @@ local reproduction; this repository does not grant redistribution rights to them
 See the proposal's input inventory and usage instructions for the available
 request modes and required external files. A failed or unavailable live URL
 does not become a successful retrieval because a frozen capture exists.
+
+For the public live workflow, Webstone sends the original URL, query and JSON
+Schema to the selected extraction method without opening the page before or
+after the provider call. It scores the response against the frozen dataset
+reference and saves an uncertified diagnostic measurement. Reference authors
+may separately call `harness.web_extract.queries.qualify_live` for query datasets
+or `harness.web_extract.records.qualify_live` for record datasets from Python as
+an optional, on-demand source audit; this audit is not part of normal execution.
 
 ## Acceptance
 
