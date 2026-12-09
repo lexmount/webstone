@@ -2605,3 +2605,36 @@ def test_saved_presentation_refresh_rejects_nested_destination(tmp_path, through
     with pytest.raises(ValueError, match='outside the source report'):
         refresh_saved_matrix_presentation(tmp_path/'spec.json', original, parent/'refreshed')
     assert {p.relative_to(original) for p in original.rglob('*')} == before
+
+
+@pytest.mark.parametrize('raise_error', [False, True])
+def test_public_verification_cache_byte_budget_and_lifecycle(monkeypatch, raise_error):
+    from harness.web_fetch import report_saved_matrix as owner
+    from lexbench_webfetch import scoring
+    calls = []
+    def score(case, answer, **options):
+        calls.append(answer)
+        return {'content_pass':True}
+    monkeypatch.setattr(scoring, 'score_attempt', score)
+    monkeypatch.setattr(owner, '_PUBLIC_ANSWER_CACHE_BUDGET', 2000)
+    context = json.dumps({'case':{'task_kind':'body'},'options':{'ok':True}})
+    identity = scoring.SCORING_SOURCE_SHA256
+    from contextlib import nullcontext
+    with pytest.raises(RuntimeError) if raise_error else nullcontext():
+        with owner.public_evidence_verification():
+            for value in (b'a'*500, b'b'*500, b'c'*500):
+                assert owner._public_answer_verdict(context,value,identity)
+                assert owner._PUBLIC_ANSWER_CACHE_BYTES <= 2000
+            assert len(owner._PUBLIC_ANSWER_CACHE) == 1
+            with owner.public_evidence_verification():
+                owner._public_answer_verdict(context,b'c'*500,identity)
+                assert len(calls) == 3
+            assert owner._PUBLIC_ANSWER_CACHE
+            # Oversized keys are evaluated each time and never retained.
+            owner._public_answer_verdict(context,b'x'*3000,identity)
+            owner._public_answer_verdict(context,b'x'*3000,identity)
+            assert len(calls) == 5 and owner._PUBLIC_ANSWER_CACHE_BYTES <= 2000
+            if raise_error:
+                raise RuntimeError('synthetic verification failure')
+    assert not owner._PUBLIC_ANSWER_CACHE and owner._PUBLIC_ANSWER_CACHE_BYTES == 0
+    assert owner._public_normalized_text.cache_info().currsize == 0

@@ -6,6 +6,7 @@ and debug files are verified but are not copied into the portable public views.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from copy import deepcopy
 from contextlib import contextmanager
 from datetime import datetime, timedelta
@@ -18,6 +19,7 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
 from threading import RLock
 from pathlib import Path
@@ -33,6 +35,36 @@ from harness.web_fetch.artifacts import (
 )
 from harness.web_fetch.models import report_family
 from harness.record_io import canonical_json_sha256, file_sha256 as _sha, json_bytes
+
+
+_PUBLIC_VERIFICATION_LOCK = RLock()
+_PUBLIC_VERIFICATION_DEPTH = 0
+
+
+@contextmanager
+def public_evidence_verification():
+    """Bound memoization to one possibly nested report verification lifecycle."""
+    global _PUBLIC_VERIFICATION_DEPTH
+    with _PUBLIC_VERIFICATION_LOCK:
+        if _PUBLIC_VERIFICATION_DEPTH == 0:
+            _clear_public_answer_cache()
+            _public_normalized_text.cache_clear()
+        _PUBLIC_VERIFICATION_DEPTH += 1
+        try:
+            yield
+        finally:
+            _PUBLIC_VERIFICATION_DEPTH -= 1
+            if _PUBLIC_VERIFICATION_DEPTH == 0:
+                _clear_public_answer_cache()
+                _public_normalized_text.cache_clear()
+
+
+def _public_verification_lifecycle(function):
+    @wraps(function)
+    def verify(*args, **kwargs):
+        with public_evidence_verification():
+            return function(*args, **kwargs)
+    return verify
 
 
 # Only source validation can establish final-render admission. Serialized summaries
@@ -1632,6 +1664,7 @@ def _bound_native_registry(base, binding):
     return _json(path)
 
 
+@_public_verification_lifecycle
 def build_saved_matrix(spec_path: Path, output: Path) -> Path:
     """Build with only the historical policies explicitly approved by the caller."""
     from harness.web_fetch.native_projection import approved_policy_versions
@@ -1780,22 +1813,57 @@ def _memoized_public_normalization(scorer_identity):
             stable_tasks._visible = original
 
 
-@lru_cache(maxsize=1024)
+_PUBLIC_ANSWER_CACHE_BUDGET = 64 * 1024 * 1024
+_PUBLIC_ANSWER_CACHE = OrderedDict()
+_PUBLIC_ANSWER_CACHE_BYTES = 0
+
+
+def _clear_public_answer_cache():
+    global _PUBLIC_ANSWER_CACHE_BYTES
+    with _PUBLIC_VERIFICATION_LOCK:
+        _PUBLIC_ANSWER_CACHE.clear()
+        _PUBLIC_ANSWER_CACHE_BYTES = 0
+
+
 def _public_answer_verdict(context, answer, scorer_identity):
-    """Reuse an exact deterministic verdict within one immutable-input check process.
+    """Reuse exact verdicts within a byte-bounded verification lifecycle.
 
     The caller still verifies every original/view byte and source binding. The
     key includes the full case, scoring options, answer bytes and scorer identity;
     it contains no path-only or timestamp-based authority.
     """
+    global _PUBLIC_ANSWER_CACHE_BYTES
     from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
     if scorer_identity != SCORING_SOURCE_SHA256:
         raise ValueError('Public answer cache requires the bound scoring version')
+    key = context, answer, scorer_identity
+    with _PUBLIC_VERIFICATION_LOCK:
+        if key in _PUBLIC_ANSWER_CACHE:
+            result, _ = _PUBLIC_ANSWER_CACHE[key]
+            _PUBLIC_ANSWER_CACHE.move_to_end(key)
+            return result
     value = json.loads(context)
     case, options = value['case'], value['options']
     with _memoized_public_normalization(scorer_identity):
         metrics = score_attempt(case, answer, **options)
-    return task_passed(options['ok'], metrics, case.get('task_kind', 'body'))
+    result = task_passed(options['ok'], metrics, case.get('task_kind', 'body'))
+    # Account for retained Unicode/bytes storage after evaluation, including
+    # conservative entry overhead, rather than only limiting entry count.
+    size = sys.getsizeof(key) + sum(sys.getsizeof(item) for item in key) + 256
+    if size <= _PUBLIC_ANSWER_CACHE_BUDGET:
+        with _PUBLIC_VERIFICATION_LOCK:
+            if key not in _PUBLIC_ANSWER_CACHE:
+                while _PUBLIC_ANSWER_CACHE and (
+                        _PUBLIC_ANSWER_CACHE_BYTES + size > _PUBLIC_ANSWER_CACHE_BUDGET
+                        or len(_PUBLIC_ANSWER_CACHE) >= 1024):
+                    _, (_, removed) = _PUBLIC_ANSWER_CACHE.popitem(last=False)
+                    _PUBLIC_ANSWER_CACHE_BYTES -= removed
+                _PUBLIC_ANSWER_CACHE[key] = result, size
+                _PUBLIC_ANSWER_CACHE_BYTES += size
+    return result
+
+
+_public_answer_verdict.cache_clear = _clear_public_answer_cache
 
 
 def _record_public_views(source, record, case, approved_policies=None):
@@ -2730,6 +2798,7 @@ def _validate_rendered_pages(output, model):
 
 
 
+@_public_verification_lifecycle
 def check_saved_matrix(output: Path, *, spec_path: Path | None = None) -> dict:
     """Verify the portable registry, and its caller authority when supplied."""
     from harness.web_fetch.native_projection import approved_policy_versions
@@ -3303,6 +3372,7 @@ def generate_saved_matrix(out: Path, model: dict, *, admission=None) -> Path:
     return _render_projection(out, model, admission)
 
 
+@_public_verification_lifecycle
 def refresh_saved_matrix_presentation(spec_path: Path, source: Path, output: Path) -> Path:
     """Stage saved presentation without new calls; package/check must validate it before delivery."""
     from harness.web_fetch.native_projection import approved_policy_versions
