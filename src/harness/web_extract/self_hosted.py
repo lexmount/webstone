@@ -358,7 +358,9 @@ def project_crawl4ai_native(native, schema):
     requested = schema.get("properties", {})
     if "error" not in requested and item.get("error") is True:
         return None
-    if item.get("tags") == ["error"] and set(item) <= {"index", "error", "tags", "content"}:
+    if (item.get("tags") == ["error"]
+            and set(item) <= {"index", "error", "tags", "content"}
+            and not (item.keys() & requested.keys())):
         return None
     data = dict(item)
     if "error" not in requested and data.get("error") is False:
@@ -977,6 +979,27 @@ def worker(value):
     }
 
 
+def worker_main():
+    """Emit attached diagnostics before preserving the worker's original exception."""
+    try:
+        payload = worker(json.load(sys.stdin))
+    except Exception as error:
+        context = getattr(error, "webstone_native_context", None)
+        if isinstance(context, dict):
+            with contextlib.suppress(Exception):
+                print(json.dumps({"native_context": context}, default=str), flush=True)
+        raise
+    print(json.dumps(payload, default=str))
+
+
+def redact_worker_secrets(text):
+    for key in ("EXTRACTION_MODEL_API_KEY", "EXTRACTION_API_KEY", "WEBEXTRACT_JEV_API_KEY"):
+        raw = os.environ.get(key, "")
+        for secret in dict.fromkeys(value for value in (raw, raw.strip()) if value):
+            text = text.replace(secret, "[REDACTED]")
+    return text
+
+
 def terminate_children(parent):
     """Stop a request's tree before killing it, including adopted browser processes."""
     import psutil
@@ -1223,16 +1246,15 @@ def create_app():
                 if sys.platform == "linux" and completed.returncode == 128 + signal.SIGALRM:
                     raise subprocess.TimeoutExpired("native-supervisor", 120)
                 if completed.returncode:
-                    error = completed.stderr
-                    for key in (
-                        "EXTRACTION_MODEL_API_KEY",
-                        "EXTRACTION_API_KEY",
-                        "WEBEXTRACT_JEV_API_KEY",
-                    ):
-                        raw = os.environ.get(key, "")
-                        for secret in dict.fromkeys(s for s in (raw, raw.strip()) if s):
-                            error = error.replace(secret, "[REDACTED]")
-                    return await failed(error[-6000:])
+                    error = redact_worker_secrets(completed.stderr)
+                    payload = await failed(error[-6000:])
+                    with contextlib.suppress(ValueError, AttributeError):
+                        context = json.loads(redact_worker_secrets(completed.stdout)).get(
+                            "native_context"
+                        )
+                        if isinstance(context, dict):
+                            payload["native_context"] = context
+                    return payload
                 payload = json.loads(completed.stdout)
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 return payload
@@ -1292,4 +1314,4 @@ if __name__ == "__main__":
         )
         print(json.dumps(fetch_backend_identity(sys.argv[2], auth_env=auth_env)))
     else:
-        print(json.dumps(worker(json.load(sys.stdin)), default=str))
+        worker_main()

@@ -92905,6 +92905,92 @@
           }
         ],
         "expected": true
+      },
+      {
+        "id": "requested-tagged-content",
+        "root_cause": "crawl4ai_error_envelope_field_collision",
+        "query": {
+          "id": "tagged-content",
+          "query": "Copy the tags and content exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tags",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "tags": [
+              "error"
+            ],
+            "content": "Example"
+          }
+        },
+        "native": [
+          {
+            "tags": [
+              "error"
+            ],
+            "content": "Example",
+            "error": false
+          }
+        ],
+        "expected": true
+      },
+      {
+        "id": "requested-tagged-wrong-content",
+        "root_cause": "crawl4ai_error_envelope_field_collision",
+        "query": {
+          "id": "tagged-content",
+          "query": "Copy the tags and content exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "tags",
+              "content"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "tags": [
+              "error"
+            ],
+            "content": "Example"
+          }
+        },
+        "native": [
+          {
+            "tags": [
+              "error"
+            ],
+            "content": "Wrong",
+            "error": false
+          }
+        ],
+        "expected": false
       }
     ],
     "schema-carrier-literal-json": [

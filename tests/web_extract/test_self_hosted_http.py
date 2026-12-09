@@ -849,3 +849,37 @@ def test_identity_dns_deadline_kills_the_resolver_process(tmp_path, monkeypatch)
     assert pid_file.exists(), "The real child must reach the blocked resolver"
     assert not psutil.pid_exists(int(pid_file.read_text(encoding="utf-8")))
     assert not bytecode.exists(), "Identity checks must not rewrite the bound runtime's bytecode"
+
+
+@pytest.mark.parametrize("keepalive", [False, True])
+@pytest.mark.parametrize("phase", ["navigation", "extraction", "extractor_close", "browser_close"])
+def test_worker_exception_keeps_phase_and_calls_through_http(client, monkeypatch, phase, keepalive):
+    secret = "synthetic-private-model-key"
+    monkeypatch.setenv("EXTRACTION_MODEL_API_KEY", secret)
+    script = (
+        "from harness.web_extract import self_hosted as service\n"
+        "def fail(value):\n"
+        f"    with service._native_phase({phase!r}, "
+        f"{{'model_calls': [{{'answer': 'retained', 'credential': {secret!r}}}]}}):\n"
+        "        raise RuntimeError('original native failure')\n"
+        "service.worker = fail\n"
+        "service.worker_main()\n"
+    )
+    completed = run_worker({}, command=[sys.executable, "-c", script])
+    assert completed.returncode != 0
+    assert "RuntimeError: original native failure" in completed.stderr
+    assert json.loads(completed.stdout)["native_context"]["phase"] == phase
+    with patch("harness.web_extract.self_hosted.run_worker", return_value=completed):
+        response = client.post(
+            "/extract/stagehand" + ("?keepalive=true" if keepalive else ""),
+            json=BODY, headers=AUTH,
+        )
+    payload = response.json()
+    assert response.status_code == 200
+    assert payload["success"] is False and payload["data"] is None
+    assert "RuntimeError: original native failure" in payload["error"]
+    assert payload["native_context"] == {
+        "phase": phase,
+        "model_calls": [{"answer": "retained", "credential": "[REDACTED]"}],
+    }
+    assert secret not in response.text
