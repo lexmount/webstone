@@ -254,19 +254,31 @@ def assemble(output, content, *, home, run, language, profile):
     )
 
 
+def result_cell(result):
+    verdict = "正确" if result["accepted"] else "未通过"
+    http = result["http_status"] or "无回应"
+    seconds = result["elapsed_seconds"]
+    timer = f"{seconds:.2f} 秒" if seconds is not None else "—"
+    stage = result["failure_stage"] if not result["accepted"] else ""
+    return f"{verdict} · {http} · {timer}" + (f" · {escape(stage)}" if stage else "")
+
+
+def result_table(matrix, labels):
+    return report.table(
+        ["案例 ID", "查询", *map(escape, labels.values())],
+        [[f"<code>{escape(cid)}</code>", escape(case["query_id"]),
+          *(result_cell(matrix["methods"][method]["results"][cid]) for method in labels)]
+         for cid, case in matrix["cases"].items()],
+        inventory=True,
+        attrs="data-query-inventory data-sortable",
+    )
+
+
 def pages(evidence, language, write):
     matrix, labels, model = evidence.details, evidence.labels, evidence.model
     methods = matrix["methods"]
     comparison = metric_table(matrix, labels)
     cases = matrix["cases"]
-
-    def result_cell(result):
-        verdict = "正确" if result["accepted"] else "未通过"
-        http = result["http_status"] or "无回应"
-        seconds = result["elapsed_seconds"]
-        timer = f"{seconds:.2f} 秒" if seconds is not None else "—"
-        stage = result["failure_stage"] if not result["accepted"] else ""
-        return f"{verdict} · {http} · {timer}" + (f" · {escape(stage)}" if stage else "")
 
     bodies = {
         "index": "<section data-core-metrics>"
@@ -278,19 +290,7 @@ def pages(evidence, language, write):
         "dataset": f"<p>{len(cases)} 条查询，覆盖 "
         f"{len({value['page_id'] for value in cases.values()})} 个原始网页。</p>"
         '<p><a href="../data/query-results.json">下载逐条机器评分和耗时</a></p>',
-        "results": report.table(
-            ["案例 ID", "查询", *map(escape, labels.values())],
-            [
-                [
-                    f"<code>{escape(cid)}</code>",
-                    escape(case["query_id"]),
-                    *(result_cell(methods[m]["results"][cid]) for m in labels),
-                ]
-                for cid, case in cases.items()
-            ],
-            inventory=True,
-            attrs="data-query-inventory data-sortable",
-        ),
+        "results": result_table(matrix, labels),
         "protocol": report.table(
             ["方法", "并发", "实际调用", "恢复重试耗时（秒）"],
             [
@@ -437,11 +437,10 @@ def check(output, *, release=False, visual_receipt=None):
     ):
         raise ValueError("Query report HTTP counts differ from the measured results")
     results = BeautifulSoup((output / "zh/results.html").read_text(encoding="utf-8"), "html.parser")
-    if [
-        cell.get_text(strip=True)
-        for cell in results.select("[data-query-inventory] tbody tr td:first-child")
-    ] != list(matrix["cases"]):
-        raise ValueError("Query report result inventory omits or reorders cases")
+    expected_results = BeautifulSoup(result_table(matrix, labels), "html.parser")
+    selector = "[data-query-inventory]"
+    if results.select(selector) != expected_results.select(selector):
+        raise ValueError("Query report result table differs from the measured results")
     for route in report.PAGES:
         path = output / "zh" / (route + ".html")
         document = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
