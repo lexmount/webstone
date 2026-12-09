@@ -95,18 +95,18 @@ The `queries` benchmark adapter accepts independently authored
 method collection and `score` stages. It does not use SWDE page-hit matching or
 product-only fields to decide whether a query was answered correctly.
 
-Fetch the pinned LexBench Web Extract definitions with
-`uv run --frozen webstone datasets fetch web-extract-queries`. The command
-prints their full Hugging Face commit. The catalogs are in the
-`definitions/` directory of that commit under
-`~/.webstone/datasets/web-extract-queries/` or `WEBSTONE_DATASET_CACHE`.
-Use the public `definitions/live.json` to prepare original-URL requests:
+Prepare original-URL requests from the default catalog in the pinned LexBench
+Web Extract edition:
 
 ```sh
 uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
-  --home /absolute/data/query-live prepare --benchmark queries \
-  --source /absolute/dataset/definitions/live.json --unit query --live-recheck
+  --home /absolute/data/query-live prepare --benchmark queries --unit query --live-recheck
 ```
+
+The [data lock](../../src/harness/benchmarks/data-lock.json) selects the catalog
+and preserves earlier editions. To reproduce an earlier live-query run, add
+`--revision FULL_HUGGING_FACE_COMMIT` and use a separate data home. For an
+explicit local catalog, use `--source /absolute/path/to/catalog.json`.
 
 Use `--unit page` for one combined request per page. Preparation uses the
 catalog alone. Preflight and collection send the catalog's original URL, query

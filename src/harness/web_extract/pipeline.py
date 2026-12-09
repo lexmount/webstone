@@ -234,7 +234,8 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
             dataset=None, revision=None, unit=None, draft=False, live_recheck=False,
             page_ids=None, case_ids=None):
     config = benchmark_config(name=benchmark)
-    task_units = config["benchmark"].task_units
+    benchmark_spec = config["benchmark"]
+    task_units = benchmark_spec.task_units
     if page_ids is not None and case_ids is not None:
         raise ValueError("Select pages or exact cases, not both")
     if (page_ids is not None or case_ids is not None) and not live_recheck:
@@ -252,17 +253,33 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
         from harness.web_extract.dataset import prepare_registered
 
         return prepare_registered(destination, dataset, revision=revision)
-    if revision is not None:
-        raise ValueError("--revision requires a registered --dataset")
+    catalog_track = benchmark_spec.live_catalog_track
+    options = {}
+    if catalog_track and live_recheck and source is None:
+        from harness.benchmarks.data import binding, definition_path
+
+        selected = binding(catalog_track, revision)
+        descriptor = selected["datasets"][selected["default_dataset"]]
+        source = definition_path(catalog_track, descriptor["path"], selected["revision"])
+        options["distribution"] = {
+            "dataset": catalog_track,
+            "repository": selected["repository"],
+            "revision": selected["revision"],
+            "archive_sha256": selected["archive"]["sha256"],
+            "definition_sha256": descriptor["sha256"],
+        }
+    elif revision is not None:
+        raise ValueError("--revision requires a registered dataset or a pinned live query catalog")
     adapter = config["adapter"]
     if adapter:
         if source is None:
             raise ValueError("This benchmark requires its pinned source archive")
-        return adapter.prepare(destination, Path(source), **({"unit": unit} if unit else {}),
-                               **({"draft": True} if draft else {}),
-                               **({"live_recheck": True, "page_ids": page_ids,
-                                   "case_ids": case_ids}
-                                  if live_recheck else {}))
+        return adapter.prepare(
+            destination, Path(source), **options, **({"unit": unit} if unit else {}),
+            **({"draft": True} if draft else {}),
+            **({"live_recheck": True, "page_ids": page_ids, "case_ids": case_ids}
+               if live_recheck else {}),
+        )
     require_external_output(destination)
     contract = read_json(profile)
     pin = contract["dataset"]
