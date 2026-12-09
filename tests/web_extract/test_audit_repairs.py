@@ -483,3 +483,45 @@ def test_generic_process_result_uses_shared_collection_and_scoring(
     assert result["scores"]["synthetic-process"]["query_accuracy"]["rate"] == int(ok)
     assert all(row["transport"] == "process" and row["http_status"] is None
                for row in pipeline.load_run(run)[1])
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("actual", [None, {"value": "wrong text"}, {"value": "requested text"}])
+def test_anubis_source_diagnostic_cannot_skip_or_decide_a_query(unit, actual, monkeypatch):
+    from harness.web_extract import records
+
+    gate = (
+        '<script id="anubis_version" type="application/json">"test"</script>'
+        '<script id="anubis_challenge" type="application/json">{}</script>'
+        '<script id="anubis_base_prefix" type="application/json">"/anubis"</script>'
+        '<script id="anubis_public_url" type="application/json">""</script>'
+        '<h1>Access Denied</h1>'
+    )
+    assert records.access_interstitial(gate)
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Scoring must not invoke the source gate classifier")
+
+    monkeypatch.setattr(records, "access_interstitial", forbidden)
+    task = {
+        "unit": unit, "page_id": "page", "queries": [{
+            "id": "field",
+            "schema": {"type": "object", "properties": {"value": {"type": "string"}},
+                       "required": ["value"], "additionalProperties": False},
+            "answer": {"value": "requested text"},
+        }],
+    }
+    response = actual if unit == "query" or actual is None else {"field": actual}
+    row = {"method": "browserbase-json", "response": {
+        "statusCode": 403, "content": response, "html": gate}, "access_interstitial": True}
+    blocked_prediction = queries.scored_prediction(row, {})
+    correct = {"value": "requested text"}
+    if unit == "page":
+        correct = {"field": correct}
+    truth = {"blocked": {"task": task},
+             "accessible": {"task": {**task, "page_id": "another-page"}}}
+    result = queries.score(truth, {"blocked": blocked_prediction, "accessible": correct})
+    assert result["query_accuracy"]["total"] == 2
+    assert result["request_accuracy"]["total"] == 2
+    assert result["query_accuracy"]["accepted"] == 1 + (actual == {"value": "requested text"})
+    assert result["requests"][1]["accepted"] is (actual == {"value": "requested text"})
