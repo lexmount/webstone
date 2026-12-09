@@ -11,8 +11,11 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
         return {
             "page_all_correct": {"accepted": 0, "total": 1},
             "results": {
-                case: {"accepted": case in accepted, "structured": status == 200,
-                       "http_status": status}
+                case: {
+                    "accepted": case in accepted,
+                    "structured": status == 200,
+                    "http_status": status,
+                }
                 for case, status in zip(cases, statuses, strict=True)
             },
         }
@@ -27,10 +30,14 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
     labels = {"no-answer": "No correct answer", "accepted": "One correct answer"}
     document = BeautifulSoup(query_report.metric_table(matrix, labels), "html.parser")
     check_presentation(document)
-    rows = [[cell.get_text(strip=True) for cell in row.select("td")]
-            for row in document.select("tbody tr")]
+    rows = [
+        [cell.get_text(strip=True) for cell in row.select("td")]
+        for row in document.select("tbody tr")
+    ]
     assert rows == [
         ["One correct answer", "1 / 2", "50.00%", "2", "0 / 1", "0"],
         ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
     ]
-    assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == ["50.00%"]
+    assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == [
+        "50.00%"
+    ]
