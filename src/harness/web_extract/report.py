@@ -3977,7 +3977,7 @@ def _product_pages(evidence, lang, write):
 
 def report_dependencies():
     return {
-        "asset_sha256": {p.name: digest(p.read_bytes()) for p in ASSETS.iterdir() if p.is_file()},
+        "asset_sha256": {p.name: digest(p.read_bytes()) for p in sorted(ASSETS.iterdir()) if p.is_file()},
         "messages_sha256": messages_sha256(),
         "interaction_sha256": digest(Path(__file__).with_name("report_ui.py").read_bytes()),
         "analysis_sha256": digest(Path(__file__).with_name("analysis.py").read_bytes()),
