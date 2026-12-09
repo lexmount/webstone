@@ -364,7 +364,15 @@ def schema_requested_fields(schema, fields):
             return
         validator = validator_for(child.contents, default=inherited)
         resources[id(child.contents)] = child, validator
-        for nested in child.subresources():
+        # referencing's Draft 3 walker assumes extends is an array, although
+        # the dialect also accepts one schema. Normalize only the walker view.
+        walker = child
+        if validator is Draft3Validator and isinstance(child.contents.get("extends"), dict):
+            walker = Resource.from_contents(
+                {**child.contents, "extends": [child.contents["extends"]]},
+                default_specification=specification_with("http://json-schema.org/draft-03/schema#"),
+            )
+        for nested in walker.subresources():
             remember(nested, validator)
 
     remember(resource, root_validator)
@@ -409,10 +417,14 @@ def schema_requested_fields(schema, fields):
                     requested.update(fields)
                 else:
                     visit(resolved.contents, resolved.resolver, validator, scoped=True)
-        for key in ("allOf", "anyOf", "oneOf"):
+        for key in ("allOf", "anyOf", "oneOf", "extends", "type"):
             if key in supported:
-                for branch in node.get(key, []):
-                    visit(branch, current, validator)
+                branches = node.get(key, [])
+                if isinstance(branches, dict):
+                    branches = [branches]
+                if isinstance(branches, list):
+                    for branch in branches:
+                        visit(branch, current, validator)
         if "if" in supported and "if" in node:
             for key in ("if", "then", "else"):
                 visit(node.get(key), current, validator)
@@ -430,10 +442,10 @@ def schema_requested_fields(schema, fields):
                     visit(branch, current, validator)
 
     visit(schema, registry.resolver("urn:webstone:answer"))
-    if "error" in fields and "error" not in requested:
+    candidates = fields.keys() & {"error", "tags", "content", "index"} - requested
+    if candidates:
         # Indirect logical constraints can require a field without naming it in properties.
-        validator = root_validator(schema)
-        without_flag = {key: value for key, value in fields.items() if key != "error"}
+        validator = root_validator(schema, registry=registry)
         def violations(value):
             pending = list(validator.iter_errors(value))
             found = Counter()
@@ -448,10 +460,13 @@ def schema_requested_fields(schema, fields):
             return found
 
         try:
-            if violations(without_flag) - violations(fields):
-                requested.add("error")
+            original = violations(fields)
+            for name in candidates:
+                without_field = {key: value for key, value in fields.items() if key != name}
+                if violations(without_field) - original:
+                    requested.add(name)
         except Unresolvable:
-            requested.add("error")
+            requested.update(candidates)
     return requested
 
 

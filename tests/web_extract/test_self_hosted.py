@@ -1503,3 +1503,39 @@ def test_required_flags_survive_an_existing_property_count_failure(flag):
     record = {"price": "bad", "error": flag}
     assert project_crawl4ai_native([record], schema) == record
     assert Draft202012Validator(schema).is_valid(record) is False
+
+
+@pytest.mark.parametrize("keyword", ["extends", "type"])
+@pytest.mark.parametrize("array", [False, True])
+def test_draft3_schema_composition_preserves_optional_answer_fields(keyword, array):
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    branch = {"properties": {"error": {"type": "boolean"}}}
+    schema = {"$schema": "http://json-schema.org/draft-03/schema#",
+              "properties": {"title": {}}, keyword: [branch] if array else branch}
+    record = {"title": "example", "error": False}
+    assert project_crawl4ai_native([record], schema) == record
+
+
+def test_logical_answer_field_detection_never_retrieves_external_schemas():
+    from unittest.mock import patch
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"title": {}},
+              "not": {"$ref": "http://127.0.0.1:9/private-schema"}}
+    record = {"title": "example", "error": False}
+    with patch("socket.getaddrinfo", side_effect=OSError("network forbidden")) as lookup:
+        assert project_crawl4ai_native([record], schema) == record
+    lookup.assert_not_called()
+
+
+@pytest.mark.parametrize("name,value", [("tags", ["error"]), ("content", "example"), ("index", 0)])
+def test_indirectly_required_tagged_fields_are_not_sdk_errors(name, value):
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"title": {"type": "string"}},
+              "not": {"not": {"required": [name]}}}
+    record = {"tags": ["error"], "content": "example", "index": 0, "error": False}
+    assert project_crawl4ai_native([record], schema) == {k: v for k, v in record.items()
+                                                       if k != "error"}
