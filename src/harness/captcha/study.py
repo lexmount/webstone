@@ -1,15 +1,17 @@
 """Evidence-bound benchmark inventory charts; study observations stay outside Git."""
 
 import math
-from urllib.parse import urlsplit
 
 from harness.reporting.presentation import esc
+from harness.reporting.publication_privacy import require_public_method_options
+from harness.results.client import public_evidence_url
 
 
 def render(study, language):
     """Render measured counts without combining unlike populations or protocols."""
     if study.get("schema") != 1 or not study.get("panels"):
         raise ValueError("Benchmark study needs versioned chart panels")
+    require_public_method_options(study)
     result = ["<p>" + esc(study["summary"][language]) + "</p>"] if "summary" in study else []
     for panel in study["panels"]:
         title, note, unit = (panel[key][language] for key in ("title", "note", "unit"))
@@ -64,9 +66,8 @@ def render(study, language):
             raise ValueError("Study charts need source attribution")
         links = []
         for source in panel["sources"]:
-            parsed = urlsplit(source["url"])
-            if parsed.scheme != "https" or not parsed.netloc:
-                raise ValueError("Study source must be a public HTTPS URL")
+            if not public_evidence_url(source["url"]):
+                raise ValueError("Study source must be a public HTTPS URL without credentials")
             links.append('<a href="' + esc(source["url"]) + '">' + esc(source["label"]) + "</a>")
         result.append(
             '<figure class="study-panel"><h2>'

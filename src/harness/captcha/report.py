@@ -36,8 +36,18 @@ SCRIPT = (Path(__file__).parent / "assets/report.js").read_text(encoding="utf-8"
 
 def build(run_dir, output, *, content=None):
     model = read_scored(run_dir)
+    content_root = Path(content) if content else None
+    content_hashes = {}
+    study = None
+    if content_root and (content_root / "study.json").is_file():
+        study = read_json(content_root / "study.json")
+        for language in ("en", "zh"):
+            render_study(study, language)
+        content_hashes["study"] = file_sha256(content_root / "study.json")
     root = Path(output)
     root.mkdir(parents=True, exist_ok=False)
+    if study:
+        write_json(root / "study.json", study)
     cells = summarize(model)
     write_json(
         root / "results.json",
@@ -46,15 +56,6 @@ def build(run_dir, output, *, content=None):
             "rows": [{k: v for k, v in row.items() if k != "error"} for row in model["rows"]],
         },
     )
-    content_root = Path(content) if content else None
-    content_hashes = {}
-    study = None
-    if content_root and (content_root / "study.json").is_file():
-        study = read_json(content_root / "study.json")
-        for language in ("en", "zh"):
-            render_study(study, language)
-        write_json(root / "study.json", study)
-        content_hashes["study"] = file_sha256(content_root / "study.json")
     for language in ("en", "zh"):
         zh = language == "zh"
         translations = read_json(Path(__file__).with_name("messages.json"))

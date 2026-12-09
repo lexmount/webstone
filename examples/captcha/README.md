@@ -69,3 +69,6 @@ axis. An optional bilingual `summary` introduces the study. Keep unlike units
 and evaluation protocols in separate panels. Counts, study prose and sources
 remain outside Git with the report instance. The report copies the study and
 checks both languages' rendered plots against it, including interval geometry.
+
+Study sources use public DNS names and contain no authentication or signed
+credential parameters. Invalid study inputs fail before report files are written.

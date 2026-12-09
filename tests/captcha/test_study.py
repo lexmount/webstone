@@ -120,3 +120,37 @@ def test_study_charts_do_not_require_either_optional_language_article(tmp_path, 
         )
         assert len(page.select("[data-benchmark-study]")) == 1
     assert check(root)["identity"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://user:token@example.org/data",
+        "https://127.0.0.1/data",
+        "https://10.0.0.1/data",
+        "https://169.254.169.254/data",
+        "https://192.0.2.1/data",
+        "https://[::1]/data",
+        "https://[fd00::1]/data",
+        "https://localhost/data",
+        "https://source/data",
+        "https://source.local/data",
+        "https://source.internal/data",
+        "https://example.org/data?api_key=private-credential",
+        "https://example.org:bad/data",
+        "https://%31%32%37.0.0.1/data",
+        "https://0x7f.0.0.1/data",
+        "https://example.org/data?X-Amz-Signature=private-signature",
+    ],
+)
+def test_private_or_credentialed_sources_fail_before_any_report_file(tmp_path, url):
+    run = example(tmp_path / "run")
+    content = tmp_path / "content"
+    content.mkdir()
+    data = study()
+    data["panels"][0]["sources"][0]["url"] = url
+    write_json(content / "study.json", data)
+    output = tmp_path / "report"
+    with pytest.raises(ValueError):
+        build(run, output, content=content)
+    assert not output.exists()
