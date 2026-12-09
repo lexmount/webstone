@@ -368,6 +368,9 @@ def schema_requested_fields(schema, fields):
             )
         requested.update(node.get("properties", {}))
         requested.update(node.get("required", []))
+        for candidate in [node.get("const"), *node.get("enum", [])]:
+            if isinstance(candidate, dict):
+                requested.update(candidate)
         if "propertyNames" in node:
             names = validator_for(schema)(schema)
             rule = node["propertyNames"]
