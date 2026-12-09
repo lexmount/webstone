@@ -9,6 +9,49 @@ import pytest
 from harness.web_fetch.report_saved_matrix import build_saved_matrix, check_saved_matrix
 
 
+@pytest.mark.parametrize('changed', [
+    'case', 'ok', 'status_code', 'metadata', 'previous_metrics', 'title', 'final_url', 'answer',
+])
+def test_public_answer_verdict_cache_binds_every_scoring_input(monkeypatch, changed):
+    from harness.web_fetch.report_saved_matrix import _public_answer_verdict
+    from lexbench_webfetch import scoring
+
+    seen = []
+    def score(case, answer, **options):
+        seen.append((case, answer, options))
+        return {'content_pass': options['metadata']['passes']}
+
+    monkeypatch.setattr(scoring, 'score_attempt', score)
+    _public_answer_verdict.cache_clear()
+    value = {'case': {'id': 'example', 'task_kind': 'body'}, 'options': {
+        'ok': True, 'status_code': 200, 'metadata': {'passes': True},
+        'previous_metrics': {}, 'title': None, 'final_url': 'https://example.org/',
+    }}
+    context = json.dumps(value)
+    assert _public_answer_verdict(context, b'original', scoring.SCORING_SOURCE_SHA256)
+    assert _public_answer_verdict(context, b'original', scoring.SCORING_SOURCE_SHA256)
+    assert len(seen) == 1
+
+    answer = b'original'
+    if changed == 'answer':
+        answer = b'different'
+    elif changed == 'case':
+        value['case']['minimum_chars'] = 42
+    else:
+        value['options'][changed] = {
+            'ok': False, 'status_code': 403, 'metadata': {'passes': False},
+            'previous_metrics': {'deadline_overrun': True}, 'title': 'Different title',
+            'final_url': 'https://example.org/different',
+        }[changed]
+    result = _public_answer_verdict(json.dumps(value), answer, scoring.SCORING_SOURCE_SHA256)
+    assert len(seen) == 2
+    assert result is (changed not in {'ok', 'metadata'})
+    assert seen[-1] == (value['case'], answer, value['options'])
+    with pytest.raises(ValueError, match='bound scoring version'):
+        _public_answer_verdict(context, answer, '0' * 64)
+    _public_answer_verdict.cache_clear()
+
+
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding='utf-8')

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from datetime import datetime, timedelta
+from functools import lru_cache
 import hashlib
 import errno
 from html.parser import HTMLParser
@@ -1737,10 +1738,27 @@ def _native_retry_scoring_record(source, record, call, case, approved_policies=N
             '_public_acceptance_variants':variants}
 
 
+@lru_cache(maxsize=1024)
+def _public_answer_verdict(context, answer, scorer_identity):
+    """Reuse an exact deterministic verdict within one immutable-input check process.
+
+    The caller still verifies every original/view byte and source binding. The
+    key includes the full case, scoring options, answer bytes and scorer identity;
+    it contains no path-only or timestamp-based authority.
+    """
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+    if scorer_identity != SCORING_SOURCE_SHA256:
+        raise ValueError('Public answer cache requires the bound scoring version')
+    value = json.loads(context)
+    case, options = value['case'], value['options']
+    metrics = score_attempt(case, answer, **options)
+    return task_passed(options['ok'], metrics, case.get('task_kind', 'body'))
+
+
 def _record_public_views(source, record, case, approved_policies=None):
     """Use the shared post-score projection, retaining every original identity."""
     from harness.reporting.publication_privacy import project_evidence_view
-    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
     answers = {record['artifact_path']}
     answers.update(attempt['artifact_path'] for attempt in
                    record.get('provider_metadata', {}).get('retry', {}).get('attempts', []))
@@ -1789,11 +1807,12 @@ def _record_public_views(source, record, case, approved_policies=None):
             if 'task_pass' in call and call['task_pass'] is not before:
                 raise ValueError('Retry answer verdict differs from its scoring inputs')
             for metadata in call.get('_public_acceptance_variants', [call.get('provider_metadata')]):
-                metrics = score_attempt(case, public, ok=call['ok'],
-                    status_code=call.get('status_code'), metadata=metadata,
-                    previous_metrics=call['metrics'], title=call.get('title'),
-                    final_url=call.get('final_url'))
-                if task_passed(call['ok'], metrics, kind) != before:
+                context = json.dumps({'case': case, 'options': {
+                    'ok': call['ok'], 'status_code': call.get('status_code'),
+                    'metadata': metadata, 'previous_metrics': call['metrics'],
+                    'title': call.get('title'), 'final_url': call.get('final_url'),
+                }}, ensure_ascii=False, separators=(',', ':'))
+                if _public_answer_verdict(context, public, SCORING_SOURCE_SHA256) != before:
                     raise ValueError('Public answer projection changes task acceptance')
         views.append((binding, public, receipt))
     return views
