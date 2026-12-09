@@ -1537,3 +1537,17 @@ def test_indirectly_required_tagged_fields_are_not_sdk_errors(name, value):
     record = {"tags": ["error"], "content": "example", "index": 0, "error": False}
     assert project_crawl4ai_native([record], schema) == {k: v for k, v in record.items()
                                                        if k != "error"}
+
+
+@pytest.mark.parametrize("dialect", ["http://json-schema.org/draft-04/schema#",
+                                    "https://json-schema.org/draft/2020-12/schema"])
+@pytest.mark.parametrize("name,value", [("error", False), ("error", True),
+                                        ("tags", ["error"]), ("content", "example")])
+def test_optional_fields_survive_equivalent_double_negation(dialect, name, value):
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"$schema": dialect, "type": "object",
+              "properties": {"title": {}},
+              "not": {"not": {"properties": {name: {}}}}}
+    record = {"title": "example", name: value}
+    assert project_crawl4ai_native([record], schema) == record

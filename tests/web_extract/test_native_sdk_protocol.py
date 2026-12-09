@@ -256,7 +256,7 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                 "response_format": {"type": "json_schema", "name": "record", "schema": schema},
             }
         )
-        for text in ('{"value":',):
+        for text in ('{"value":', None):
             with self.subTest(text=text):
                 response = SimpleNamespace(
                     choices=[
@@ -276,7 +276,9 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                 context.__aenter__.return_value = client
                 browser = SimpleNamespace(
                     context=SimpleNamespace(
-                        pages=AsyncMock(return_value=[SimpleNamespace(goto=AsyncMock())])
+                        pages=AsyncMock(return_value=[SimpleNamespace(goto=AsyncMock(
+                            side_effect=RuntimeError("navigation failed") if text is None else None
+                        ))])
                     ),
                     close=AsyncMock(),
                 )
@@ -309,6 +311,14 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                     )
                 self.assertIsNone(data)
                 self.assertTrue(native["error"])
+                if text is None:
+                    self.assertEqual(native["phase"], "navigation")
+                    self.assertEqual(native["model_calls"], [])
+                    self.assertEqual(client.chat.completions.create.await_count, 0)
+                    self.assertEqual(browser.close.await_count, 1)
+                    self.assertEqual(extractor.close.await_count, 1)
+                    continue
+                self.assertEqual(native["phase"], "extraction")
                 call = native["model_calls"][0]
                 self.assertEqual(call["response"]["choices"][0]["message"]["content"], text)
                 self.assertEqual(

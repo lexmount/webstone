@@ -425,6 +425,12 @@ def schema_requested_fields(schema, fields):
                 if isinstance(branches, list):
                     for branch in branches:
                         visit(branch, current, validator)
+        negative = node.get("not")
+        if ("not" in supported and isinstance(negative, dict)
+                and set(negative) & supported.keys() == {"not"}):
+            # not(not(A)) has A's field declarations, including optional ones.
+            negative_resource = resources[id(negative)][0]
+            visit(negative["not"], current.in_subresource(negative_resource), validator)
         if "if" in supported and "if" in node:
             for key in ("if", "then", "else"):
                 visit(node.get(key), current, validator)
@@ -706,7 +712,8 @@ async def stagehand_extract(value):
                 }
             except Exception as error:
                 return None, {"error": str(error), "error_type": type(error).__name__,
-                              "model_calls": calls, "timings": timings}
+                              "model_calls": calls, "timings": timings,
+                              **getattr(error, "webstone_native_context", {})}
             finally:
                 with _native_phase("extractor_close", {"model_calls": calls}):
                     await extractor.close()
