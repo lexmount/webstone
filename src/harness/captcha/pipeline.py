@@ -212,7 +212,11 @@ def score(run_dir):
         for t in active
         for r in range(1, profile["rounds"] + 1)
     }
-    planned = {(x["provider"], x["type"], x["round"]): x["id"] for x in plan if x["type"] in active}
+    entries = [x for x in plan if x["type"] in active]
+    keys = [(x["provider"], x["type"], x["round"]) for x in entries]
+    if len(entries) != len(expected) or len(set(keys)) != len(entries):
+        raise ValueError("Plan contains repeated or missing active entries")
+    planned = dict(zip(keys, (x["id"] for x in entries), strict=True))
     if set(planned) != expected or len(set(planned.values())) != len(expected):
         raise ValueError("Plan differs from the declared matrix")
     raw = [
@@ -334,6 +338,9 @@ def read_scored(run_dir):
     ):
         raise ValueError("Saved score changed")
     model = read_json(root / "scored.json")
+    for name, digest in model["source_hashes"].items():
+        if Path(name).name != name or file_sha256(root / "native/source" / name) != digest:
+            raise ValueError("Scored acquisition source changed")
     if model.get("schema") != SCHEMA:
         raise ValueError("Unsupported scored artifact")
     for relative, digest in model["bindings"].items():

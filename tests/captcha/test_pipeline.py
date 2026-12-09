@@ -159,3 +159,41 @@ def test_export_keeps_unmeasured_services_null_and_errors_in_the_denominator(run
     assert methods[1]["counts"]["turnstile"] == {"count": 0, "total": 2}
     assert methods[0]["scores"]["hcaptcha"] is None
     assert methods[0]["scores"]["costPer1000"] is None
+
+
+@pytest.mark.parametrize("conflicting", [False, True])
+def test_repeated_plan_entry_is_rejected_even_when_journal_is_complete(run, conflicting):
+    plan = read_json(run / "native/plan.json")
+    duplicate = dict(plan[0])
+    if conflicting:
+        duplicate["id"] = "different-id"
+    plan.insert(0, duplicate)
+    write_json(run / "native/plan.json", plan)
+    with pytest.raises(ValueError, match="Plan"):
+        score(run)
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_post_scoring_source_changes_block_reports_and_exports(run, tmp_path, deleted):
+    from harness.captcha.pipeline import read_scored
+
+    path = run / "native/source/fixture.txt"
+    if deleted:
+        path.unlink()
+    else:
+        path.write_text("Changed source", encoding="utf-8")
+    with pytest.raises((ValueError, FileNotFoundError)):
+        read_scored(run)
+
+
+@pytest.mark.parametrize("missing", ["attempts.html", "results.json", "all"])
+def test_manifest_cannot_drop_required_evidence_from_its_hash_inventory(run, tmp_path, missing):
+    report = build(run, tmp_path / "report")
+    manifest = read_json(report / "report-manifest.json")
+    if missing == "all":
+        manifest["files"] = {}
+    else:
+        manifest["files"].pop(missing)
+    write_json(report / "report-manifest.json", manifest)
+    with pytest.raises(ValueError, match="inventory"):
+        check(report)

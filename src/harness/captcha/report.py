@@ -85,7 +85,13 @@ def build(run_dir, output, *, content=None):
             for cell in selected:
                 method = model["profile"]["methods"][cell["provider"]]
                 bounds = cell["interval"]
-                row = "<tr><td>" + esc(method["name"]) + "</td>"
+                row = (
+                    '<tr><td data-sort-text="'
+                    + esc(method["name"])
+                    + '">'
+                    + esc(method["name"])
+                    + "</td>"
+                )
                 for metric, value, label, direction in (
                     (
                         "rate",
@@ -102,7 +108,7 @@ def build(run_dir, output, *, content=None):
                     )
                 row += (
                     f"<td>{bounds[0] * 100:.1f}% / {bounds[1] * 100:.1f}%</td>"
-                    f"<td>{cell['errors']}</td></tr>"
+                    f'<td data-sort="{cell["errors"]}">{cell["errors"]}</td></tr>'
                 )
                 rows.append(row)
             tables.append(
@@ -125,6 +131,7 @@ def build(run_dir, output, *, content=None):
                     ),
                     rows,
                     primary_column=1,
+                    action_columns=(5,),
                 )
                 + "</section>"
             )
@@ -313,6 +320,15 @@ def check(root):
         raise ValueError("Report template mismatch")
 
     def identity(directory):
+        required = {
+            "results.json",
+            *(prefix + page.route for prefix in ("", "zh-") for page in PAGES),
+        }
+        actual = {p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()}
+        if set(manifest["files"]) != actual - {"report-manifest.json"} or not required <= set(
+            manifest["files"]
+        ):
+            raise ValueError("Report hash inventory is incomplete")
         for relative, digest in manifest["files"].items():
             path = directory / relative
             if (
