@@ -1,7 +1,7 @@
 """Publish a diagnostic view of complete live Web Extract query measurements."""
 
 from collections import Counter
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 
 from bs4 import BeautifulSoup
@@ -145,7 +145,7 @@ def metric_table(matrix, labels):
                 ],
             )
         )
-    records.sort(key=lambda item: -item[0])
+    records.sort(key=lambda item: (-item[0], unescape(item[1][0]).strip()))
     return report.record_comparison(
         [
             "方法",
