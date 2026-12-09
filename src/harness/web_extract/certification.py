@@ -428,7 +428,9 @@ def run(
         "execution_scheduler_sha256": digest(
             (Path(__file__).parents[1] / "benchmark_execution.py").read_bytes()
         ),
-        "http_transport_sha256": digest((Path(__file__).parents[1] / "http_client.py").read_bytes()),
+        "http_transport_sha256": digest(
+            (Path(__file__).parents[1] / "http_client.py").read_bytes()
+        ),
         "fixture_base": fixture_base,
         **({"reference_validation": "frozen_dataset_only"} if live else {}),
     }

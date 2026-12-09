@@ -1,7 +1,7 @@
 """A threaded parent can collect concurrently using clean native workers."""
 
-import json
 import hashlib
+import json
 import ssl
 import subprocess
 import threading
@@ -107,4 +107,5 @@ basicConstraints=critical,CA:TRUE
     assert sorted(attempt["body_sha256"] for attempt in receipts) == sorted(
         hashlib.sha256(raw).hexdigest() for raw, _ in requests
     )
-    assert all(attempt["http_status"] == 200 and attempt["response_body_bytes"] for attempt in receipts)
+    assert all(attempt["http_status"] == 200 and attempt["response_body_bytes"]
+               for attempt in receipts)

@@ -28,9 +28,9 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
+from harness.call_diagnostics import diagnostic_context
 from harness.data_home import data_home as shared_data_home
 from harness.distribution import repository_root
-from harness.call_diagnostics import diagnostic_context
 from harness.http_client import request
 from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps

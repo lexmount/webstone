@@ -85,7 +85,8 @@ def query_projection_controls(home):
     scored = score_rows(home, truth, rows, [method], native_query_projection=True)
     observed = {row["case_id"]: row["accepted"] for row in scored[method]["queries"]}
     expected = {control["id"]: control["expected"] for control in controls}
-    if len(controls) != len(expected) or set(expected.values()) != {True, False} or observed != expected:
+    if (len(controls) != len(expected) or set(expected.values()) != {True, False}
+            or observed != expected):
         raise ValueError("Native query result projection failed paired controls")
     return list(expected)
 
