@@ -206,11 +206,23 @@ PUBLIC_CORS_CREDENTIAL_POLICY = re.compile(
 )
 
 
+PUBLIC_HEADER_IDENTIFIER = re.compile(
+    rb'''(?i)["']?api[-_]key["']?\s*[:=]\s*["']?X-API-Key["']?'''
+)
+
+
 def _public_cors_policy(data):
-    """A CORS permission Boolean (including ABNF) is not a credential value."""
+    """Public policy Booleans and canonical header names are not credentials."""
     decoded = html.unescape(data.decode('utf-8', errors='surrogateescape'))
-    return bool(PUBLIC_CORS_CREDENTIAL_POLICY.fullmatch(decoded.strip().encode(
-        'utf-8', errors='surrogateescape')))
+    value = decoded.strip().encode('utf-8', errors='surrogateescape')
+    return bool(PUBLIC_CORS_CREDENTIAL_POLICY.fullmatch(value)
+                or PUBLIC_HEADER_IDENTIFIER.fullmatch(value))
+
+
+def _public_header_identifier(key, value):
+    return (isinstance(key, str) and isinstance(value, str)
+            and bool(PUBLIC_HEADER_IDENTIFIER.fullmatch(
+                (json.dumps(key) + ': ' + json.dumps(value)).encode('utf-8'))))
 
 
 AUTH_SENSITIVE_VALUE = re.compile(
@@ -239,7 +251,7 @@ LINE_SENSITIVE_VALUE = re.compile(
     rb'(?![ \t]*(?:<|\[))[ \t]*[^\s,;]+'
 )
 ENTITY_SENSITIVE_VALUE = re.compile(
-    rb'(?i)((&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)'
+    rb'(?i)((&(?:amp;)*(?:quot|#0*34|#x0*22|apos|#0*39|#x0*27);)'
     + SENSITIVE_KEY + rb'\2\s*:\s*\2)(?!<|\[)([^\r\n]*?)(\2)'
 )
 # Reader-facing excerpts can stop inside a quoted header value. Bound such a
@@ -249,7 +261,7 @@ JSON_SENSITIVE_TAIL = re.compile(
     rb'((?:\\.|[^"\'\r\n<])*)(?=<|$)'
 )
 ENTITY_SENSITIVE_TAIL = re.compile(
-    rb'(?im)((&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)'
+    rb'(?im)((&(?:amp;)*(?:quot|#0*34|#x0*22|apos|#0*39|#x0*27);)'
     + SENSITIVE_KEY + rb'\2\s*:\s*\2)(?!<|\[|&lt;|&#0*60;|&#x0*3c;)'
     rb'((?:(?!\2)[^\r\n<])*)(?=<|$)'
 )
@@ -546,7 +558,8 @@ def _scan_publication_risk(data):
                 risk = _plain_publication_risk(key.encode('utf-8'))
                 if risk:
                     return risk
-                sensitive = secret or bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I))
+                sensitive = secret or (bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I))
+                                       and not _public_header_identifier(key, item))
                 risk = inspect(item, secret=sensitive)
                 if risk:
                     return risk
@@ -840,6 +853,7 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
                     raise ValueError('Public view would merge distinct native fields')
                 if (re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I)
                         and isinstance(item, str) and item
+                        and not _public_header_identifier(key, item)
                         and not ((item.startswith('<') and item.endswith('>'))
                                  or (item.startswith('[') and item.endswith(']')))):
                     result[public_key] = '[REDACTED]'
@@ -946,6 +960,9 @@ def require_public_evidence_view(source, binding):
         raise ValueError('Non-UTF-8 omission must identify a native-response notice')
     public = read_evidence_binding(source, {'path': name, 'sha256': receipt['published_sha256']})
     raw = public.read_bytes()
+    if (receipt.get('call_log_authority_sha256') is not None
+            and call_log_authority_sha256(raw) != receipt['call_log_authority_sha256']):
+        raise ValueError('Public call-log view changes call authority')
     if len(raw) != receipt['published_bytes'] or publication_file_risk(name, raw):
         raise ValueError('Public evidence view bytes or privacy state differ')
     if receipt['encoding'] == 'json':
@@ -998,6 +1015,11 @@ def bound_public_view(source, binding):
     original_root = PurePosixPath(binding['path']).parts[0]
     expected_root = {'scored_answer': 'artifacts', 'native_response': 'private_artifacts',
                      'diagnostic_log': 'private_artifacts'}[receipt['role']]
+    if receipt['role'] == 'native_response' and original_root == 'artifacts':
+        expected_root = 'artifacts'
+    if (receipt['role'] == 'native_response' and original_root == 'call-logs'
+            and receipt.get('call_log_authority_sha256')):
+        expected_root = 'call-logs'
     if original_root != expected_root:
         raise ValueError('Public payload views cannot replace metadata or source authority')
     if receipt['original_sha256'] != binding['sha256']:
@@ -1058,6 +1080,52 @@ def evidence_excerpt_matches(source, binding, sample, text):
     return bool(public and public[1]['redactions'] and excerpt in text)
 
 
+def call_log_authority_sha256(data):
+    """Bind call identity, requests, counters and measurements, omitting diagnostic strings."""
+    value = json.loads(data)
+    expected = {'schema_version', 'identity', 'timing', 'request', 'response',
+                'process', 'output', 'error', 'events', 'capture'}
+    if not isinstance(value, dict) or set(value) != expected:
+        raise ValueError('Public call-log view has an unexpected authority schema')
+    for field in ('stdout', 'stderr'):
+        if isinstance(value['process'].get(field), str):
+            value['process'][field] = '[DIAGNOSTIC_STREAM_VIEW]'
+    if isinstance(value['error'].get('message'), str):
+        value['error']['message'] = '[DIAGNOSTIC_MESSAGE_VIEW]'
+    for frame in value['error'].get('stack', []):
+        if isinstance(frame.get('file'), str):
+            frame['file'] = '[DIAGNOSTIC_STACK_FILE_VIEW]'
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def auxiliary_public_evidence_bindings(record):
+    """Identify bound DOM/stdout witnesses independently of scored answers."""
+    bindings = {}
+
+    def add(path, digest):
+        binding = EvidenceBinding.from_mapping({'path': path, 'sha256': digest})
+        if PurePosixPath(binding.path).parts[0] != 'artifacts':
+            raise ValueError('Auxiliary public evidence must stay under artifacts')
+        if binding.path in bindings and bindings[binding.path] != binding.sha256:
+            raise ValueError('Auxiliary public evidence has conflicting hash bindings')
+        bindings[binding.path] = binding.sha256
+
+    metadata = record.get('provider_metadata', {})
+    for prefix in ('rendered_html', 'raw_stdout'):
+        if metadata.get(prefix + '_path'):
+            add(metadata[prefix + '_path'], metadata.get(prefix + '_sha256'))
+    for attempt in metadata.get('retry', {}).get('attempts', []):
+        for path in attempt.get('artifact_paths', []):
+            if path != attempt['artifact_path']:
+                add(path, attempt.get('artifact_sha256', {}).get(path))
+    from harness.call_diagnostics import record_public_call_log_bindings
+    for item in record_public_call_log_bindings(record):
+        if item['path'] in bindings and bindings[item['path']] != item['sha256']:
+            raise ValueError('Auxiliary public evidence has conflicting hash bindings')
+        bindings[item['path']] = item['sha256']
+    return list(bindings.items())
+
+
 def require_public_evidence_view_inventory(source, binding, records):
     """Require complete current-answer/native-response view coverage at release."""
     if (source/'private_artifacts').exists():
@@ -1068,6 +1136,8 @@ def require_public_evidence_view_inventory(source, binding, records):
         raise ValueError('Invalid public evidence view inventory')
     entries = index.get('files', [])
     wanted = {(row['artifact_path'], row['metrics']['content_sha256']) for row in records}
+    auxiliary = {identity for row in records for identity in auxiliary_public_evidence_bindings(row)}
+    wanted.update(auxiliary)
     for row in records:
         metadata = row.get('provider_metadata', {})
         if metadata.get('raw_response_path'):
@@ -1082,10 +1152,14 @@ def require_public_evidence_view_inventory(source, binding, records):
         root = PurePosixPath(identity[0]).parts
         expected_root = {'scored_answer': 'artifacts', 'native_response': 'private_artifacts',
                          'diagnostic_log': 'private_artifacts'}[receipt['role']]
+        if identity in auxiliary and receipt['role'] == 'native_response':
+            expected_root = root[0] if root and root[0] in {'artifacts', 'call-logs'} else 'artifacts'
+            if expected_root == 'call-logs' and not receipt.get('call_log_authority_sha256'):
+                raise ValueError('Public call-log view lost its authority binding')
         if (not root or root[0] != expected_root or '..' in root
                 or receipt['original_sha256'] != identity[1]):
             raise ValueError('Public evidence view inventory changes an original authority')
-        if identity in wanted and receipt['role'] == 'scored_answer':
+        if identity in wanted and (receipt['role'] == 'scored_answer' or identity in auxiliary):
             alias = contained_path(source, identity[0], reject_symlinks=True)
             if (not alias.is_file()
                     or file_sha256(alias) != receipt['published_sha256']):
@@ -1146,7 +1220,8 @@ def _project_json(name, data):
                 if public_key in result:
                     raise ValueError('Public projection would merge distinct JSON keys')
                 result[public_key] = project(child,
-                    secret=secret or bool(re.fullmatch(SENSITIVE_KEY,key.encode(),re.I)))
+                    secret=secret or (bool(re.fullmatch(SENSITIVE_KEY,key.encode(),re.I))
+                                      and not _public_header_identifier(key, child)))
             return result
         if isinstance(value, list):
             return [project(child,secret=secret) for child in value]
@@ -1188,7 +1263,47 @@ def project_result_diagnostics(name, data, *, validate_additional=None):
     records stay at source; callers must bind this separate presentation receipt
     and verify its projection against those originals at the report boundary.
     """
-    public, receipt = project_file(name, data)
+    prepared = json.loads(data)
+    streams = {}
+    diagnostic_paths = {
+        ('metrics', 'body_region_results', '*', 'matched_output_passages', '*', 'text'),
+        ('metrics', 'resource_candidate_urls', '*'),
+        ('metrics', 'resource_candidates', '*', 'url'),
+        ('metrics', 'unexpected_resource_urls', '*'),
+    }
+    if validate_additional is not None:
+        diagnostic_paths.update({('provider_metadata', 'stderr'),
+                                 ('provider_metadata', 'browser_stderr'), ('error_message',)})
+
+    def prepare(value, path=()):
+        if isinstance(value, dict):
+            return {key: prepare(item, (*path, key)) for key, item in value.items()}
+        if isinstance(value, list):
+            return [prepare(item, (*path, index)) for index, item in enumerate(value)]
+        normalized = tuple('*' if isinstance(part, int) else part for part in path)
+        if not isinstance(value, str) or normalized not in diagnostic_paths:
+            return value
+        raw = value.encode('utf-8')
+        if not OTHER_SECRET.search(raw):
+            return value
+        view, binding = project_evidence_view('public-evidence/embedded-diagnostic.txt',
+            raw, role='diagnostic_log', content_format='text')
+        if view != raw:
+            key = path[-1] if path[:-1] == ('provider_metadata',) else '/'.join(map(str, path))
+            streams[key] = {field: binding[field] for field in
+                ('original_sha256', 'published_sha256', 'redactions')}
+        return view.decode('utf-8')
+
+    prepared = prepare(prepared)
+    prepared_data = (json.dumps(prepared, ensure_ascii=False).encode('utf-8') if streams else data)
+    public, receipt = project_file(name, prepared_data)
+    if streams:
+        receipt = {**(receipt or {}), 'path': name,
+            'reason': 'Bound diagnostic stream views; original record retained',
+            'embedded_diagnostic_views': streams,
+            'original_sha256': hashlib.sha256(data).hexdigest(),
+            'published_sha256': hashlib.sha256(public).hexdigest(),
+            'original_bytes': len(data), 'published_bytes': len(public)}
     if receipt is None:
         return data, None
     before, after = json.loads(data), json.loads(public)

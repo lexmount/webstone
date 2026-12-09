@@ -47,7 +47,9 @@ def scored_public_view(source: Path, row: dict, expected_hash: str):
     """Resolve a saved answer against its original, already validated profile."""
     binding = {'path': row['artifact_path'], 'sha256': expected_hash}
     public = bound_public_view(source, binding)
-    if public is not None or not (source/'saved-composition.json').is_file():
+    saved = ((source/'saved-composition.json').is_file()
+             or (source/'saved-matrix-audit.json').is_file())
+    if public is not None or not saved:
         return public
     view = row.get('provider_metadata', {}).get('publication_views', {}).get('scored_answer')
     if not view:

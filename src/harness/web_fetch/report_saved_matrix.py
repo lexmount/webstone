@@ -6,8 +6,11 @@ and debug files are verified but are not copied into the portable public views.
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timedelta
+from functools import lru_cache, wraps
 import hashlib
 import errno
 from html.parser import HTMLParser
@@ -16,7 +19,9 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
+from threading import RLock
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -30,6 +35,36 @@ from harness.web_fetch.artifacts import (
 )
 from harness.web_fetch.models import report_family
 from harness.record_io import canonical_json_sha256, file_sha256 as _sha, json_bytes
+
+
+_PUBLIC_VERIFICATION_LOCK = RLock()
+_PUBLIC_VERIFICATION_DEPTH = 0
+
+
+@contextmanager
+def public_evidence_verification():
+    """Bound memoization to one possibly nested report verification lifecycle."""
+    global _PUBLIC_VERIFICATION_DEPTH
+    with _PUBLIC_VERIFICATION_LOCK:
+        if _PUBLIC_VERIFICATION_DEPTH == 0:
+            _clear_public_answer_cache()
+            _public_normalized_text.cache_clear()
+        _PUBLIC_VERIFICATION_DEPTH += 1
+        try:
+            yield
+        finally:
+            _PUBLIC_VERIFICATION_DEPTH -= 1
+            if _PUBLIC_VERIFICATION_DEPTH == 0:
+                _clear_public_answer_cache()
+                _public_normalized_text.cache_clear()
+
+
+def _public_verification_lifecycle(function):
+    @wraps(function)
+    def verify(*args, **kwargs):
+        with public_evidence_verification():
+            return function(*args, **kwargs)
+    return verify
 
 
 # Only source validation can establish final-render admission. Serialized summaries
@@ -74,7 +109,8 @@ def _require_public_json(receipt, *, label="Missing receipt"):
             web_route = (isinstance(value.get('hosts'), list) and bool(value['hosts'])
                          and all(isinstance(host, str) and host for host in value['hosts']))
             operation_route = (tuple('*' if isinstance(part, int) else part for part in path)
-                               == ('metrics', 'stable_records', '*', 'fields')
+                               in {('metrics', 'stable_records', '*', 'fields'),
+                                   ('metrics', 'stable_source_mismatched_records', '*', 'fields')}
                                and value.get('method') in ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'))
             try:
                 canonical = urlsplit(value.get('canonical_url') or '') if isinstance(value.get('canonical_url'), str) else None
@@ -1628,6 +1664,7 @@ def _bound_native_registry(base, binding):
     return _json(path)
 
 
+@_public_verification_lifecycle
 def build_saved_matrix(spec_path: Path, output: Path) -> Path:
     """Build with only the historical policies explicitly approved by the caller."""
     from harness.web_fetch.native_projection import approved_policy_versions
@@ -1737,18 +1774,119 @@ def _native_retry_scoring_record(source, record, call, case, approved_policies=N
             '_public_acceptance_variants':variants}
 
 
+_PUBLIC_NORMALIZATION_LOCK = RLock()
+
+
+@lru_cache(maxsize=32)
+def _public_normalized_text(function, scorer_identity, args, kwargs):
+    return function(*args, **dict(kwargs))
+
+
+@contextmanager
+def _memoized_public_normalization(scorer_identity):
+    """Memoize the unchanged pure text reader only during report verification.
+
+    Long HTML may be read repeatedly under different metadata. Every cache miss
+    delegates to the original frozen function. Its complete arguments, original
+    function and scorer identity are keys; no scorer source or output is changed.
+    """
+    from lexbench_webfetch import stable_tasks
+    with _PUBLIC_NORMALIZATION_LOCK:
+        original = stable_tasks._visible
+
+        @wraps(original)
+        def visible(*args, **kwargs):
+            text = args[0] if args else kwargs.get('text')
+            key = original, scorer_identity, args, tuple(kwargs.items())
+            if not isinstance(text, str) or not 16384 <= len(text) <= 8388608:
+                return original(*args, **kwargs)
+            try:
+                hash(key)
+            except TypeError:
+                return original(*args, **kwargs)
+            return _public_normalized_text(*key)
+
+        stable_tasks._visible = visible
+        try:
+            yield
+        finally:
+            stable_tasks._visible = original
+
+
+_PUBLIC_ANSWER_CACHE_BUDGET = 64 * 1024 * 1024
+_PUBLIC_ANSWER_CACHE = OrderedDict()
+_PUBLIC_ANSWER_CACHE_BYTES = 0
+
+
+def _clear_public_answer_cache():
+    global _PUBLIC_ANSWER_CACHE_BYTES
+    with _PUBLIC_VERIFICATION_LOCK:
+        _PUBLIC_ANSWER_CACHE.clear()
+        _PUBLIC_ANSWER_CACHE_BYTES = 0
+
+
+def _public_answer_verdict(context, answer, scorer_identity):
+    """Reuse exact verdicts within a byte-bounded verification lifecycle.
+
+    The caller still verifies every original/view byte and source binding. The
+    key includes the full case, scoring options, answer bytes and scorer identity;
+    it contains no path-only or timestamp-based authority.
+    """
+    global _PUBLIC_ANSWER_CACHE_BYTES
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+    if scorer_identity != SCORING_SOURCE_SHA256:
+        raise ValueError('Public answer cache requires the bound scoring version')
+    key = context, answer, scorer_identity
+    with _PUBLIC_VERIFICATION_LOCK:
+        if key in _PUBLIC_ANSWER_CACHE:
+            result, _ = _PUBLIC_ANSWER_CACHE[key]
+            _PUBLIC_ANSWER_CACHE.move_to_end(key)
+            return result
+    value = json.loads(context)
+    case, options = value['case'], value['options']
+    with _memoized_public_normalization(scorer_identity):
+        metrics = score_attempt(case, answer, **options)
+    result = task_passed(options['ok'], metrics, case.get('task_kind', 'body'))
+    # Account for retained Unicode/bytes storage after evaluation, including
+    # conservative entry overhead, rather than only limiting entry count.
+    size = sys.getsizeof(key) + sum(sys.getsizeof(item) for item in key) + 256
+    if size <= _PUBLIC_ANSWER_CACHE_BUDGET:
+        with _PUBLIC_VERIFICATION_LOCK:
+            if key not in _PUBLIC_ANSWER_CACHE:
+                while _PUBLIC_ANSWER_CACHE and (
+                        _PUBLIC_ANSWER_CACHE_BYTES + size > _PUBLIC_ANSWER_CACHE_BUDGET
+                        or len(_PUBLIC_ANSWER_CACHE) >= 1024):
+                    _, (_, removed) = _PUBLIC_ANSWER_CACHE.popitem(last=False)
+                    _PUBLIC_ANSWER_CACHE_BYTES -= removed
+                _PUBLIC_ANSWER_CACHE[key] = result, size
+                _PUBLIC_ANSWER_CACHE_BYTES += size
+    return result
+
+
+_public_answer_verdict.cache_clear = _clear_public_answer_cache
+
+
 def _record_public_views(source, record, case, approved_policies=None):
     """Use the shared post-score projection, retaining every original identity."""
-    from harness.reporting.publication_privacy import project_evidence_view
-    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+    from harness.reporting.publication_privacy import project_evidence_view, auxiliary_public_evidence_bindings, call_log_authority_sha256
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
     answers = {record['artifact_path']}
+    # Native stdout may also be retained as an identical binary artifact.
+    # Every such public alias needs the same verified answer projection.
+    retry_calls = record.get('provider_metadata', {}).get('retry', {}).get('attempts', [])
+    retry_answers = {attempt['artifact_path'] for attempt in retry_calls}
+    aliases = {name for name, digest in artifact_bindings(record)
+               if digest == record['metrics']['content_sha256'] and name not in retry_answers}
+    answers.update(aliases)
     answers.update(attempt['artifact_path'] for attempt in
                    record.get('provider_metadata', {}).get('retry', {}).get('attempts', []))
     bindings = [(dict(path=name, sha256=digest), 'scored_answer')
                 for name, digest in artifact_bindings(record)
                 if name in answers]
     bindings += [(binding, 'diagnostic_log' if binding['path'].endswith('.stderr.log')
-                  else 'native_response') for binding in record_private_bindings(record)]
+                  else 'native_response') for binding in record_private_bindings(record) if binding['path'] not in answers]
+    bindings += [(dict(path=name, sha256=digest), 'native_response')
+                 for name, digest in auxiliary_public_evidence_bindings(record) if name not in answers]
     views = []
     for binding, role in bindings:
         raw = contained_path(source, binding['path'], reject_symlinks=True).read_bytes()
@@ -1771,50 +1909,61 @@ def _record_public_views(source, record, case, approved_policies=None):
                 content_format='text' if role == 'scored_answer' else 'auto')
         except ValueError as exc:
             raise ValueError(f'Public evidence projection failed: {record["provider"]}/{case["id"]}/{role}/{Path(binding["path"]).name}: {exc}') from exc
+        if Path(binding['path']).parts[0] == 'call-logs':
+            authority = call_log_authority_sha256(raw)
+            if call_log_authority_sha256(public) != authority:
+                raise ValueError('Public call-log projection changes request or measurement authority')
+            receipt['call_log_authority_sha256'] = authority
         if role == 'scored_answer' and public != raw:
-            call = record
-            if binding['path'] != record['artifact_path']:
-                calls = [attempt for attempt in record.get('provider_metadata', {}).get('retry', {}).get('attempts', [])
-                         if attempt['artifact_path'] == binding['path']]
-                if len(calls) != 1:
-                    raise ValueError('Changed retry answer requires its original scoring inputs')
-                call = calls[0]
-                if not all(key in call for key in
+            # Equal bytes do not imply equal request/scoring context. Each
+            # physical retry must retain its own acceptance after projection.
+            calls = [attempt for attempt in retry_calls
+                     if attempt['artifact_path'] == binding['path']]
+            if binding['path'] == record['artifact_path'] or binding['path'] in aliases:
+                calls.append(record)
+            if not calls:
+                raise ValueError('Changed retry answer requires its original scoring inputs')
+            for call in calls:
+                if call is not record and not all(key in call for key in
                         ('metrics', 'provider_metadata', 'title', 'final_url', 'ok', 'status_code')):
                     call = _native_retry_scoring_record(source, record, call, case, approved_policies)
-            kind = case.get('task_kind', 'body')
-            if call['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
-                raise ValueError('Changed public answer requires its bound scoring version')
-            before = task_passed(call['ok'], call['metrics'], kind)
-            if 'task_pass' in call and call['task_pass'] is not before:
-                raise ValueError('Retry answer verdict differs from its scoring inputs')
-            for metadata in call.get('_public_acceptance_variants', [call.get('provider_metadata')]):
-                metrics = score_attempt(case, public, ok=call['ok'],
-                    status_code=call.get('status_code'), metadata=metadata,
-                    previous_metrics=call['metrics'], title=call.get('title'),
-                    final_url=call.get('final_url'))
-                if task_passed(call['ok'], metrics, kind) != before:
-                    raise ValueError('Public answer projection changes task acceptance')
+                kind = case.get('task_kind', 'body')
+                if call['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
+                    raise ValueError('Changed public answer requires its bound scoring version')
+                before = task_passed(call['ok'], call['metrics'], kind)
+                if 'task_pass' in call and call['task_pass'] is not before:
+                    raise ValueError('Retry answer verdict differs from its scoring inputs')
+                for metadata in call.get('_public_acceptance_variants', [call.get('provider_metadata')]):
+                    context = json.dumps({'case': case, 'options': {
+                        'ok': call['ok'], 'status_code': call.get('status_code'),
+                        'metadata': metadata, 'previous_metrics': call['metrics'],
+                        'title': call.get('title'), 'final_url': call.get('final_url'),
+                    }}, ensure_ascii=False, separators=(',', ':'))
+                    if _public_answer_verdict(context, public, SCORING_SOURCE_SHA256) != before:
+                        raise ValueError('Public answer projection changes task acceptance')
         views.append((binding, public, receipt))
     return views
 
 
+@_public_verification_lifecycle
 def project_record_diagnostics(name, data, *, case=None, answer=None):
     """Project saved URL fields only when the original task verdict survives."""
     from harness.reporting.publication_privacy import project_result_diagnostics
     def validate(before, after, paths):
-        allowed = {('provider_metadata', 'links', '*'),
+        allowed = {('provider_metadata', 'links', '*'), ('provider_metadata', 'stderr'), ('provider_metadata', 'browser_stderr'), ('error_message',),
                    ('metrics', 'stable_records', '*', 'fields', 'url'), ('final_url',)}
         if any(tuple('*' if isinstance(part, int) else part for part in path) not in allowed for path in paths):
             raise ValueError('Public result diagnostics would change non-diagnostic authority')
-        from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+        from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
         if before['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
             raise ValueError('Changed native URL view requires its bound scoring version')
-        metrics = score_attempt(case, answer, ok=before['ok'], status_code=before.get('status_code'),
-            metadata=after.get('provider_metadata'), previous_metrics=before['metrics'],
-            title=after.get('title'), final_url=after.get('final_url'))
+        context = json.dumps({'case': case, 'options': {
+            'ok': before['ok'], 'status_code': before.get('status_code'),
+            'metadata': after.get('provider_metadata'), 'previous_metrics': before['metrics'],
+            'title': after.get('title'), 'final_url': after.get('final_url'),
+        }}, ensure_ascii=False, separators=(',', ':'))
         kind = case.get('task_kind', 'body')
-        if task_passed(before['ok'], metrics, kind) != task_passed(before['ok'], before['metrics'], kind):
+        if _public_answer_verdict(context, answer, SCORING_SOURCE_SHA256) != task_passed(before['ok'], before['metrics'], kind):
             raise ValueError('Public native URL projection changes task acceptance')
     return project_result_diagnostics(name, data,
         validate_additional=validate if case is not None and answer is not None else None)
@@ -1874,7 +2023,7 @@ def _materialize_record_public_views(source, destination, record, case, original
         _write(destination / receipt_path, receipt)
         files.append({'original_path': binding['path'], 'original_sha256': binding['sha256'],
                       'view_receipt': {'path': receipt_path, 'sha256': _sha(destination / receipt_path)}})
-        if receipt['role'] == 'scored_answer':
+        if receipt['role'] == 'scored_answer' or (destination / binding['path']).is_file():
             alias = contained_path(destination, binding['path'], reject_symlinks=True)
             original = contained_path(source, binding['path'], reject_symlinks=True)
             if alias.resolve() == original.resolve() or _sha(alias) != binding['sha256']:
@@ -2247,6 +2396,12 @@ def _build_saved_matrix(spec_path: Path, output: Path, approved_policies: dict) 
         for relative, source, record, case, raw in _public_view_sources(inputs, keys):
             _materialize_record_public_views(source, (output/relative).parent, record, case, raw, Path(relative).name,
                                              approved_policies)
+        # Derive displayed diagnostics from the verified public record view.
+        # The original authority remains hash-bound at source.
+        for row in model_rows:
+            if row.get('record_path'):
+                public_record = _json(output / row['record_path'])
+                row['error'] = _saved_row_values(public_record, _json(output / row['case_path']))['error']
     _write(output / 'matrix.json', model)
     entry = generate_saved_matrix(output, model, admission=_source_admission(output, model))
     # Bind every portable byte after generation; source files remain immutable.
@@ -2644,6 +2799,7 @@ def _validate_rendered_pages(output, model):
 
 
 
+@_public_verification_lifecycle
 def check_saved_matrix(output: Path, *, spec_path: Path | None = None) -> dict:
     """Verify the portable registry, and its caller authority when supplied."""
     from harness.web_fetch.native_projection import approved_policy_versions
@@ -2714,7 +2870,9 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
     # Scan the complete distributable tree, not just selected receipt types.
     # The builder verifies staging here before installing the output directory.
     from harness.reporting.publication_privacy import publication_file_risk
-    for relative in sorted(actual_files):
+    for file_index, relative in enumerate(sorted(actual_files)):
+        if os.environ.get('WEBSTONE_CHECK_PROGRESS') and file_index % 500 == 0:
+            print('Privacy files', file_index, '/', len(actual_files), relative, flush=True)
         raw = contained_path(output, relative, reject_symlinks=True).read_bytes()
         if publication_file_risk(relative, raw):
             raise ValueError('Saved report file contains private content: ' + relative)
@@ -2797,7 +2955,9 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
         elif isinstance(value, list):
             for child in value:
                 yield from record_paths(child)
-    for row in model['rows']:
+    for row_index, row in enumerate(model['rows']):
+        if os.environ.get('WEBSTONE_CHECK_PROGRESS'):
+            print('Source row', row_index, row['case_id'], flush=True)
         identity = row['suite'], row['provider'], row['case_id']
         case = _json(contained_path(output, row['case_path'], reject_symlinks=True))
         if case['id'] != row['case_id'] and not model.get('retain_source_task_contracts'):
@@ -2879,7 +3039,9 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
                 raise ValueError('Superseded evidence identity differs')
     if inputs is not None:
         if model.get('public_evidence_views'):
-            for relative, source, record, case, raw in _public_view_sources(inputs, keys):
+            for view_index, (relative, source, record, case, raw) in enumerate(_public_view_sources(inputs, keys)):
+                if os.environ.get('WEBSTONE_CHECK_PROGRESS'):
+                    print('Public views', view_index, case['id'], flush=True)
                 _validate_record_public_views(source, (output/relative).parent, record, case, raw, Path(relative).name,
                                               approved_policies)
         for relative, expected_record in _source_record_inventory(inputs, candidates, decisions, adoptions, keys).items():
@@ -3027,6 +3189,7 @@ def _saved_renderer_projection(output, model, admission=None):
                 view['receipt'] = prefix+'/'+view['receipt']
             metadata = record.setdefault('provider_metadata', {})
             metadata['publication_views'] = views
+            metadata['publication_evidence_root'] = prefix
             diagnostics_receipt = local_root/'result-diagnostics-view.json'
             if diagnostics_receipt.is_file():
                 metadata['public_result_diagnostics_receipt'] = prefix+'/'+diagnostics_receipt.name
@@ -3037,6 +3200,27 @@ def _saved_renderer_projection(output, model, admission=None):
                 native_text = contained_path(output, native['path']).read_text(encoding='utf-8')
             profile = _json(local_root/'presentation-binding.json')
             inventory = _json(read_evidence_binding(local_root, profile['publication_evidence_views']))
+            # Renderer bindings describe displayed bytes; immutable record.json
+            # and the view receipts retain the original acquisition identities.
+            displayed_logs = {}
+            for entry in inventory['files']:
+                if Path(entry['original_path']).parts[0] == 'call-logs':
+                    receipt = _json(local_root/entry['view_receipt']['path'])
+                    displayed_logs[prefix+'/'+entry['original_path']] = receipt
+            def display_bindings(value, displayed_logs=displayed_logs):
+                if isinstance(value, dict):
+                    value = {k: display_bindings(v) for k, v in value.items()}
+                    receipt = displayed_logs.get(value.get('path'))
+                    if receipt:
+                        value['sha256'] = receipt['published_sha256']
+                        if 'bytes' in value:
+                            value['bytes'] = receipt['published_bytes']
+                    return value
+                if isinstance(value, list):
+                    return [display_bindings(v) for v in value]
+                return value
+            record = display_bindings(record)
+            metadata = record['provider_metadata']
             original = raw.get('provider_metadata', {})
             for entry in inventory['files']:
                 if (entry['original_path'], entry['original_sha256']) != (original.get('diagnostic_log_path'), original.get('diagnostic_log_sha256')):
@@ -3187,3 +3371,45 @@ def generate_saved_matrix(out: Path, model: dict, *, admission=None) -> Path:
     if not rows:
         raise ValueError('Empty saved matrix')
     return _render_projection(out, model, admission)
+
+
+@_public_verification_lifecycle
+def refresh_saved_matrix_presentation(spec_path: Path, source: Path, output: Path) -> Path:
+    """Stage saved presentation without new calls; package/check must validate it before delivery."""
+    from harness.web_fetch.native_projection import approved_policy_versions
+    spec_path, source, output = Path(spec_path), Path(source), Path(output).absolute()
+    if output.exists() or output.is_symlink():
+        raise ValueError('Saved-matrix output must be a new directory')
+    if output.parent.resolve().is_relative_to(source.resolve()):
+        raise ValueError('Presentation refresh output must be outside the source report')
+    from harness.safety import reject_evidence_symlinks
+    reject_evidence_symlinks(source)
+    audit = _json(source/'saved-matrix-audit.json')
+    files = {p.relative_to(source).as_posix() for p in source.rglob('*') if p.is_file()}
+    if files != set(audit['files']) | {'saved-matrix-audit.json'}:
+        raise ValueError('Saved report source inventory changed before presentation refresh')
+    if audit['spec_sha256'] != _sha(spec_path):
+        raise ValueError('Saved report specification changed')
+    for name, digest in audit['files'].items():
+        if _sha(contained_path(source, name, reject_symlinks=True)) != digest:
+            raise ValueError('Saved report file changed before presentation refresh')
+    registry = _bound_native_registry(spec_path.parent, _json(spec_path).get('native_policy_registry'))
+    _load_saved_matrix(spec_path, approved_policy_versions(registry))
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix='.'+output.name+'-refresh-') as work:
+        staged = Path(work)/'report'
+        shutil.copytree(source, staged)
+        if (staged/'en').is_dir():
+            shutil.rmtree(staged/'en')
+        model = _json(staged/'matrix.json')
+        measured = {name:digest for name,digest in audit['files'].items()
+                    if name.startswith('evidence/') or name in {'matrix.json','results.jsonl','dataset.json','summary.json','execution.json'}}
+        entry = generate_saved_matrix(staged, model, admission=_source_admission(staged, model))
+        for name,digest in measured.items():
+            if _sha(staged/name) != digest:
+                raise ValueError('Presentation refresh changed measured evidence')
+        refreshed = {p.relative_to(staged).as_posix():_sha(p) for p in staged.rglob('*')
+                     if p.is_file() and p.name != 'saved-matrix-audit.json'}
+        (staged/'saved-matrix-audit.json').write_bytes(json_bytes({**audit,'files':refreshed}))
+        # The caller runs the ordinary full saved-matrix check at package admission.
+        staged.rename(output)
+        return output/entry.relative_to(staged)

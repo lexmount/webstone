@@ -1186,6 +1186,10 @@ The policy is declared before calls and applies to every task in that family;
 case IDs, hostname rules, answer-dependent delays, and extraction scripts are
 not accepted by this setting. Call metadata records the selected family policy.
 
+A frozen `native_output_by_track` map can select `markdown`, `auto` or `html` for entire registered task families. `native_output_by_media_kind` selects by the independently declared input media type. Direct-file tasks retain their native raw-byte route and default completion. This changes acquisition only; acceptance rules and scoring are unchanged.
+
+`native_extra_arguments` accepts allowlisted rendering, readiness and transport flags. Whole-list overrides apply in this order: `native_extra_arguments_by_track`, `native_extra_arguments_by_kind` (`body`, `structure`, `resource` or `file`), then `native_extra_arguments_by_media_kind`. A media-only or kind-only override also replaces implicit dynamic layout defaults. Scripts, selectors, credentials, output flags and TLS bypasses are rejected. Readiness, connection, transfer, layout and frame metadata come from the actual native command; they do not change the outer caller deadline.
+
 For a complete-category comparison, Moli also accepts `native_output: "auto"`
 or `"html"`. Automatic output omits `--dump` and uses the declared wait policy,
 including for direct files. HTML passes `--dump html` and the declared wait

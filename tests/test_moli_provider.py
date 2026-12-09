@@ -288,6 +288,30 @@ class MoliTests(unittest.TestCase):
             result.metadata['output_contract'] = 'markdown'
             verify_saved_native_answer(root, record, cases_by_id={case.id: vars(case)})
 
+    def test_output_by_track_retains_default_file_and_document_routes(self):
+        from harness.web_fetch.retrieval_hints import NATIVE_RETRIEVAL_HINTS
+        provider = self.provider("print('<p>content</p>')\n", uniform_native_parameters=True,
+            native_output_by_track={'document': 'auto', 'image': 'html', 'video': 'html'},
+            wait_until_by_track={'dynamic':'domstable','image':'domstable','video':'domstable'})
+        for track, kind, dump, wait, layout in (
+            ('web','body','markdown','done',False),
+            ('dynamic','body','markdown','domstable',True),
+            ('document','body',None,'done',False),
+            ('image','resource','html','domstable',False),
+            ('video','body','html','domstable',False),
+            ('video','file',None,None,False),
+        ):
+            case = self.case_with(track=track, task_kind=kind,
+                retrieval_hints=NATIVE_RETRIEVAL_HINTS if track == 'dynamic' else None,
+                source_benchmark={'input_media_kind':'html_page'})
+            command = provider.native_cli_command(case)
+            self.assertEqual(command[command.index('--dump')+1] if '--dump' in command else None, dump)
+            self.assertEqual(command[command.index('--wait-until')+1] if '--wait-until' in command else None, wait)
+            self.assertEqual('--layout' in command, layout)
+            self.assertEqual('--with-frames' in command, layout)
+            result=provider.fetch(case,5)
+            self.assertTrue(result.ok, result.error_message)
+
     def test_auto_dynamic_metadata_matches_omitted_layout_flags(self):
         from harness.web_fetch.retrieval_hints import NATIVE_RETRIEVAL_HINTS
         provider = self.provider("print('<p>dynamic</p>')\n",

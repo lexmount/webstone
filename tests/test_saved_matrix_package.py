@@ -61,3 +61,42 @@ def test_composed_public_answers_keep_original_profile_authority(tmp_path):
     forged['provider_metadata']['publication_views'] = rows[1]['provider_metadata']['publication_views']
     with pytest.raises(ValueError, match='escapes its original profile'):
         scored_public_view(output, forged, expected)
+
+
+def test_explicit_bound_saved_matrix_packages_without_certification(tmp_path):
+    from harness.web_fetch.report_package import validate_release
+    spec, _, _, _ = fixture(tmp_path)
+    output = build(tmp_path, spec).parent
+    assert validate_release(output, presentation_binding=tmp_path/'spec.json') is False
+    package(output, tmp_path/'bound.zip', presentation_binding=tmp_path/'spec.json')
+    assert (tmp_path/'bound.zip').is_file()
+
+
+def test_bound_ordinary_matrix_public_answers_pass_package_check(tmp_path, capsys):
+    import hashlib
+    import json
+    from harness.web_fetch.publication_check import check, scored_public_view
+    from lexbench_webfetch.scoring import score_attempt
+    from tests.test_saved_matrix_evidence import write
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    answer = b'answer\nmeta-csrf-token: private-canary'
+    (source/record['artifact_path']).write_bytes(answer)
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
+    record['metrics'] = score_attempt(case, answer, ok=True)
+    spec['sources'][0]['results'] = write(source/'results.jsonl',record)
+    output = build(tmp_path,spec).parent
+    row = json.loads((output/'results.jsonl').read_text(encoding='utf-8').splitlines()[0])
+    view = scored_public_view(output,row,hashlib.sha256(answer).hexdigest())
+    assert view is not None and view[1]['original_sha256'] == hashlib.sha256(answer).hexdigest()
+    assert b'private-canary' not in view[0].read_bytes()
+    archive = tmp_path/'ordinary.zip'
+    package(output,archive,presentation_binding=tmp_path/'spec.json')
+    check(archive,output,presentation_binding=tmp_path/'spec.json')
+    summaries = [json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith('{')]
+    assert summaries[-1]['scored_outputs_retained_public_views'] == 1
+    assert scored_public_view(output,row,'0'*64) is None
+    forged = json.loads(json.dumps(row))
+    forged['provider_metadata']['publication_views']['scored_answer']['receipt'] = 'evidence/unrelated/public-evidence/receipt.json'
+    with pytest.raises(ValueError,match='escapes its original profile'):
+        scored_public_view(output,forged,hashlib.sha256(answer).hexdigest())

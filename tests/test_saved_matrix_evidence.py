@@ -9,6 +9,87 @@ import pytest
 from harness.web_fetch.report_saved_matrix import build_saved_matrix, check_saved_matrix
 
 
+@pytest.mark.parametrize('changed', [
+    'case', 'ok', 'status_code', 'metadata', 'previous_metrics', 'title', 'final_url', 'answer',
+])
+def test_public_answer_verdict_cache_binds_every_scoring_input(monkeypatch, changed):
+    from harness.web_fetch.report_saved_matrix import _public_answer_verdict
+    from lexbench_webfetch import scoring
+
+    seen = []
+    def score(case, answer, **options):
+        seen.append((case, answer, options))
+        return {'content_pass': options['metadata']['passes']}
+
+    monkeypatch.setattr(scoring, 'score_attempt', score)
+    _public_answer_verdict.cache_clear()
+    value = {'case': {'id': 'example', 'task_kind': 'body'}, 'options': {
+        'ok': True, 'status_code': 200, 'metadata': {'passes': True},
+        'previous_metrics': {}, 'title': None, 'final_url': 'https://example.org/',
+    }}
+    context = json.dumps(value)
+    assert _public_answer_verdict(context, b'original', scoring.SCORING_SOURCE_SHA256)
+    assert _public_answer_verdict(context, b'original', scoring.SCORING_SOURCE_SHA256)
+    assert len(seen) == 1
+
+    answer = b'original'
+    if changed == 'answer':
+        answer = b'different'
+    elif changed == 'case':
+        value['case']['minimum_chars'] = 42
+    else:
+        value['options'][changed] = {
+            'ok': False, 'status_code': 403, 'metadata': {'passes': False},
+            'previous_metrics': {'deadline_overrun': True}, 'title': 'Different title',
+            'final_url': 'https://example.org/different',
+        }[changed]
+    result = _public_answer_verdict(json.dumps(value), answer, scoring.SCORING_SOURCE_SHA256)
+    assert len(seen) == 2
+    assert result is (changed not in {'ok', 'metadata'})
+    assert seen[-1] == (value['case'], answer, value['options'])
+    with pytest.raises(ValueError, match='bound scoring version'):
+        _public_answer_verdict(context, answer, '0' * 64)
+    _public_answer_verdict.cache_clear()
+
+
+@pytest.mark.parametrize('schema,representation', [
+    ('named_link', None), ('body_text', None), ('table_row', 'markdown'), ('body_text', 'html'),
+])
+def test_public_normalization_delegates_exact_inputs_and_restores_reader(monkeypatch, schema, representation):
+    from harness.web_fetch.report_saved_matrix import _memoized_public_normalization, _public_normalized_text
+    from lexbench_webfetch import stable_tasks, scoring
+    original = stable_tasks._visible
+    text = ('Example &amp; literal \\"quoted\\" [entry](https://example.org/)\n' * 350)
+    expected = original(text, schema, representation=representation)
+    calls = []
+    def reader(*args, **kwargs):
+        calls.append((args, kwargs))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(stable_tasks, '_visible', reader)
+    _public_normalized_text.cache_clear()
+    with _memoized_public_normalization(scoring.SCORING_SOURCE_SHA256):
+        assert stable_tasks._visible(text, schema, representation=representation) == expected
+        assert stable_tasks._visible(text, schema, representation=representation) == expected
+        assert len(calls) == 1
+        changed = original(text, schema, representation='plain_text')
+        assert stable_tasks._visible(text, schema, representation='plain_text') == changed
+        assert len(calls) == 2
+    assert stable_tasks._visible is reader
+    _public_normalized_text.cache_clear()
+
+
+def test_public_normalization_restores_reader_on_error(monkeypatch):
+    from harness.web_fetch.report_saved_matrix import _memoized_public_normalization
+    from lexbench_webfetch import stable_tasks, scoring
+    def reader(*args, **kwargs):
+        raise ValueError('reader error')
+    monkeypatch.setattr(stable_tasks, '_visible', reader)
+    with pytest.raises(ValueError, match='reader error'):
+        with _memoized_public_normalization(scoring.SCORING_SOURCE_SHA256):
+            stable_tasks._visible('x' * 20000)
+    assert stable_tasks._visible is reader
+
+
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding='utf-8')
@@ -167,6 +248,31 @@ def report(tmp_path, _default_report):
     import shutil
     source, spec = _default_report
     return Path(shutil.copytree(source, tmp_path/'report')), spec
+
+
+@pytest.mark.parametrize('diagnostic', [
+    'Authorization: Bearer synthetic-secret',
+    'Fetch error: https://example.test/request?token=synthetic-secret',
+])
+def test_matrix_error_uses_verified_public_diagnostic(tmp_path, diagnostic):
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    record['metrics']['scoring_source_sha256'] = SCORING_SOURCE_SHA256
+    record['error_message'] = diagnostic
+    original = (json.dumps(record)+'\n').encode()
+    (source/'results.jsonl').write_bytes(original)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(original).hexdigest()
+    output = build(tmp_path, spec).parent
+    assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+    matrix = json.loads((output/'matrix.json').read_bytes())
+    row = matrix['rows'][0]
+    public = json.loads((output/row['record_path']).read_bytes())
+    assert row['error'] == public['error_message']
+    assert 'synthetic-secret' not in row['error']
+    assert row['elapsed_ms'] == record['elapsed_ms']
+    assert row['passed'] is True
+    assert (source/'results.jsonl').read_bytes() == original
 
 
 def test_public_result_diagnostics_preserve_measurements_and_original_authority(tmp_path):
@@ -400,7 +506,7 @@ def test_native_retry_public_views_require_bound_verdict_invariant_inputs(tmp_pa
     events = write(source/'private_artifacts/early.stderr.log',
                    {'event':'http_response_received','status':200})
     digest = hashlib.sha256(answer).hexdigest()
-    log = write(source/'call-logs/early.json', {'output':{'sha256':digest},
+    log = write(source/'call-logs/early.json', {'schema_version':1, 'identity':{}, 'request':{}, 'process':{}, 'error':{'stack':[]}, 'events':[], 'capture':{}, 'output':{'sha256':digest},
         'timing':{'elapsed_ms':1,'deadline_budget_ms':30000,'deadline_overrun':False},
         'response':{'final_url':case['url']}})
     for binding in (raw,events,log):
@@ -2152,6 +2258,16 @@ def test_saved_records_reject_private_metadata_before_publication(tmp_path, extr
     assert (root/'results.jsonl').read_bytes() == original
 
 
+@pytest.mark.parametrize('field', ['stable_records', 'stable_source_mismatched_records'])
+def test_http_operation_paths_in_record_diagnostics_are_web_routes(field):
+    from harness.web_fetch.report_saved_matrix import _require_public_json
+    _require_public_json({'metrics': {field: [{'fields': {'method': 'GET', 'path': '/pet/{petId}'}}]}})
+    with pytest.raises(ValueError, match='private content'):
+        _require_public_json({'metrics': {field: [{'fields': {'method': 'GET', 'debug_path': '/tmp/private/log'}}]}})
+    with pytest.raises(ValueError, match='private content'):
+        _require_public_json({'execution_log': {'method': 'GET', 'path': '/tmp/private/log'}})
+
+
 def test_site_entry_paths_are_contract_rules_while_local_paths_stay_private():
     from harness.web_fetch.report_saved_matrix import _require_public_json
     for rule in [{'kind':'named_link'}, {'kind':'linked_table'}, {'schema':'named_link'},
@@ -2315,3 +2431,210 @@ def test_plain_matrix_rejects_forged_frozen_source_exceptions(report, field, val
     finally:
         matrix.write_bytes(original)
         audit_path.write_bytes(original_audit)
+
+
+@pytest.mark.parametrize('prefix', ['rendered_html', 'raw_stdout'])
+def test_public_auxiliary_witness_views_keep_original_authority(tmp_path, prefix):
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    original = b'<html><body>answer <a href="https://example.test/?token=synthetic-secret">link</a></body></html>'
+    relative = 'artifacts/witness.html.txt'
+    (source/relative).write_bytes(original)
+    digest = hashlib.sha256(original).hexdigest()
+    record['provider_metadata'].update({prefix+'_path': relative, prefix+'_sha256': digest})
+    raw = (json.dumps(record)+'\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    output = build(tmp_path, spec).parent
+    assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+    assert (source/relative).read_bytes() == original
+    base = output/'evidence/first/method/same'
+    assert b'synthetic-secret' not in (base/relative).read_bytes()
+    assert json.loads((base/'record.json').read_bytes())['provider_metadata'][prefix+'_sha256'] == digest
+    (base/relative).write_bytes(b'tampered')
+    with pytest.raises(ValueError, match='changed|differs'):
+        check_saved_matrix(output, spec_path=tmp_path/'spec.json')
+
+
+
+def test_public_call_log_view_keeps_timing_and_request_authority(tmp_path):
+    from harness.reporting.publication_privacy import call_log_authority_sha256, project_evidence_view
+    spec, source, record, _=fixture(tmp_path)
+    spec['public_evidence_views']=True
+    log=source/'call-logs/call.json'
+    log.parent.mkdir(exist_ok=True)
+    payload={'schema_version':1,'identity':{'call_id':'bound'},'timing':{'elapsed_ms':123},
+        'request':{'url':'https://example.test/'},'response':{'status_code':200},
+        'process':{'stderr':'Authorization: Bearer synthetic-secret','exit_code':0},
+        'output':{'sha256':record['metrics']['content_sha256']},'error':{'message':None,'stack':[]},
+        'events':[],'capture':{}}
+    raw=json.dumps(payload).encode()
+    public,_=project_evidence_view('public-evidence/call.json',raw,role='native_response',content_format='json')
+    assert b'synthetic-secret' not in public
+    assert call_log_authority_sha256(raw)==call_log_authority_sha256(public)
+    altered=json.loads(public);altered['timing']['elapsed_ms']=0
+    assert call_log_authority_sha256(raw)!=call_log_authority_sha256(json.dumps(altered).encode())
+    altered=json.loads(public);altered['request']['url']='https://other.test/'
+    assert call_log_authority_sha256(raw)!=call_log_authority_sha256(json.dumps(altered).encode())
+
+@pytest.mark.parametrize('required_secret', [False, True])
+def test_public_views_project_identical_stdout_aliases(tmp_path, required_secret):
+    from lexbench_webfetch.scoring import score_attempt
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    secret = 'synthetic-csrf-value'
+    answer = ('meta-csrf-token: '+secret+'\nanswer').encode()
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
+    if required_secret:
+        case['expected_any'] = [secret]
+        spec['suites'][0]['dataset'] = write(source/'dataset.json', {'cases':[case]})
+    (source/record['artifact_path']).write_bytes(answer)
+    alias = 'artifacts/native.bin'
+    (source/alias).parent.mkdir(parents=True, exist_ok=True)
+    (source/alias).write_bytes(answer)
+    record['metrics'] = score_attempt(case, answer, ok=True)
+    record['provider_metadata'].update(raw_stdout_path=alias,
+        raw_stdout_sha256=hashlib.sha256(answer).hexdigest())
+    spec['sources'][0]['results'] = write(source/'results.jsonl', record)
+    if required_secret:
+        with pytest.raises(ValueError, match='changes task acceptance'):
+            build(tmp_path, spec)
+    else:
+        output = build(tmp_path, spec).parent
+        assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+        target = output/'evidence/first/method/same'
+        assert secret.encode() not in (target/alias).read_bytes()
+        assert (target/alias).read_bytes() == (target/record['artifact_path']).read_bytes()
+    assert (source/alias).read_bytes() == answer
+
+@pytest.mark.parametrize('tamper', [False, True])
+def test_saved_presentation_refresh_keeps_measured_bytes(tmp_path, tamper):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, source, record, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    before = (original/'results.jsonl').read_bytes()
+    if tamper:
+        (original/'results.jsonl').write_bytes(before+b'changed')
+        with pytest.raises(ValueError, match='changed before presentation refresh'):
+            refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed')
+        assert not (tmp_path/'refreshed').exists()
+    else:
+        output = refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed').parent
+        assert (output/'results.jsonl').read_bytes()==before
+        assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+
+
+def test_retry_only_auxiliary_public_view_has_strict_hash_and_path_bindings(tmp_path):
+    from harness.reporting.publication_privacy import auxiliary_public_evidence_bindings
+    from harness.web_fetch.report_saved_matrix import _record_public_views
+    spec, source, record, _ = fixture(tmp_path)
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
+    path = 'artifacts/retry-only-dom.html'
+    raw = b'<html><a href="https://example.test/?token=private-canary">answer</a></html>'
+    (source/path).write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    primary = record['artifact_path']
+    attempt = {'artifact_path':primary, 'content_sha256':record['metrics']['content_sha256'],
+        'artifact_paths':[primary,path], 'artifact_sha256':{path:digest}}
+    record['provider_metadata']['retry'] = {'attempts':[attempt]}
+    assert (path,digest) in auxiliary_public_evidence_bindings(record)
+    views = _record_public_views(source, record, case)
+    projected = next(view for binding,view,_ in views if binding['path'] == path)
+    assert b'private-canary' not in projected and (source/path).read_bytes() == raw
+    attempt['artifact_sha256'][path] = '0'*64
+    with pytest.raises(ValueError, match='original changed'):
+        _record_public_views(source, record, case)
+    attempt['artifact_sha256'].clear()
+    with pytest.raises(ValueError): auxiliary_public_evidence_bindings(record)
+    attempt['artifact_paths'] = ['../outside']
+    attempt['artifact_sha256'] = {'../outside':digest}
+    with pytest.raises(ValueError): auxiliary_public_evidence_bindings(record)
+
+
+def test_equal_content_retry_keeps_its_own_acceptance_context(tmp_path):
+    from harness.web_fetch.report_saved_matrix import _record_public_views
+    from lexbench_webfetch.scoring import score_attempt
+    spec, source, record, _ = fixture(tmp_path)
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
+    case['forbidden_any'] = ['private-canary']
+    answer = b'answer\nmeta-csrf-token: private-canary'
+    primary = record['artifact_path']
+    (source/primary).write_bytes(answer)
+    retry_path = 'artifacts/prior.txt'
+    (source/retry_path).write_bytes(answer)
+    record.update(ok=False, title=None, final_url=None, status_code=None)
+    record['metrics'] = score_attempt(case, answer, ok=False)
+    prior = dict(artifact_path=retry_path, content_sha256=hashlib.sha256(answer).hexdigest(),
+        artifact_paths=[retry_path], artifact_sha256={}, ok=True, status_code=None,
+        title=None, final_url=None, provider_metadata={}, metrics=score_attempt(case, answer, ok=True))
+    record['provider_metadata']['retry'] = {'attempts':[prior]}
+    with pytest.raises(ValueError, match='changes task acceptance'):
+        _record_public_views(source, record, case)
+    # A retry whose own request failed keeps that failure after projection.
+    prior.update(ok=False, metrics=score_attempt(case, answer, ok=False))
+    assert _record_public_views(source, record, case)
+
+
+@pytest.mark.parametrize('symlink', [False, True])
+def test_saved_presentation_refresh_rejects_untracked_source_entries(tmp_path, symlink):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, _, _, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    extra = original/'extra.txt'
+    if symlink:
+        external = tmp_path/'outside.txt'
+        external.write_text('private external bytes', encoding='utf-8')
+        extra.symlink_to(external)
+    else:
+        extra.write_text('untracked bytes', encoding='utf-8')
+    with pytest.raises(ValueError, match='symlink|inventory changed'):
+        refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed')
+    assert not (tmp_path/'refreshed').exists()
+
+
+@pytest.mark.parametrize('through_symlink', [False, True])
+def test_saved_presentation_refresh_rejects_nested_destination(tmp_path, through_symlink):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, _, _, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    parent = original
+    if through_symlink:
+        parent = tmp_path/'source-link'
+        parent.symlink_to(original, target_is_directory=True)
+    before = {p.relative_to(original) for p in original.rglob('*')}
+    with pytest.raises(ValueError, match='outside the source report'):
+        refresh_saved_matrix_presentation(tmp_path/'spec.json', original, parent/'refreshed')
+    assert {p.relative_to(original) for p in original.rglob('*')} == before
+
+
+@pytest.mark.parametrize('raise_error', [False, True])
+def test_public_verification_cache_byte_budget_and_lifecycle(monkeypatch, raise_error):
+    from harness.web_fetch import report_saved_matrix as owner
+    from lexbench_webfetch import scoring
+    calls = []
+    def score(case, answer, **options):
+        calls.append(answer)
+        return {'content_pass':True}
+    monkeypatch.setattr(scoring, 'score_attempt', score)
+    monkeypatch.setattr(owner, '_PUBLIC_ANSWER_CACHE_BUDGET', 2000)
+    context = json.dumps({'case':{'task_kind':'body'},'options':{'ok':True}})
+    identity = scoring.SCORING_SOURCE_SHA256
+    from contextlib import nullcontext
+    with pytest.raises(RuntimeError) if raise_error else nullcontext():
+        with owner.public_evidence_verification():
+            for value in (b'a'*500, b'b'*500, b'c'*500):
+                assert owner._public_answer_verdict(context,value,identity)
+                assert owner._PUBLIC_ANSWER_CACHE_BYTES <= 2000
+            assert len(owner._PUBLIC_ANSWER_CACHE) == 1
+            with owner.public_evidence_verification():
+                owner._public_answer_verdict(context,b'c'*500,identity)
+                assert len(calls) == 3
+            assert owner._PUBLIC_ANSWER_CACHE
+            # Oversized keys are evaluated each time and never retained.
+            owner._public_answer_verdict(context,b'x'*3000,identity)
+            owner._public_answer_verdict(context,b'x'*3000,identity)
+            assert len(calls) == 5 and owner._PUBLIC_ANSWER_CACHE_BYTES <= 2000
+            if raise_error:
+                raise RuntimeError('synthetic verification failure')
+    assert not owner._PUBLIC_ANSWER_CACHE and owner._PUBLIC_ANSWER_CACHE_BYTES == 0
+    assert owner._public_normalized_text.cache_info().currsize == 0
