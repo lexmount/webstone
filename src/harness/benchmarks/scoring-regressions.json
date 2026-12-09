@@ -92784,6 +92784,903 @@
         "root_cause": "A frozen HTML reference derived from JSON must retain a verified response hash,exact original-document identity and exact projected body. Record structural paths and preserve the response privately through relocation."
       }
     ],
+    "native-json-preservation": [
+      {
+        "id": "native-json-preservation-valid",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": true
+      },
+      {
+        "id": "native-json-preservation-wrong-label",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Other label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-wrong-order",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "First"
+            },
+            {
+              "name": "Second"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-duplicate-record",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "Second"
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-wrong-type",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "public_token_label": "Example label",
+          "entries": [
+            {
+              "name": 5
+            }
+          ]
+        },
+        "expected": false
+      },
+      {
+        "id": "native-json-preservation-missing-field",
+        "root_cause": "Schema conversion must preserve JSON arrays and declared page-data fields without weakening uniqueness, types, order or credential protection.",
+        "query": {
+          "id": "records",
+          "query": "Copy the public label and both records in displayed order.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "public_token_label": {
+                "type": "string"
+              },
+              "entries": {
+                "type": "array",
+                "uniqueItems": true,
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "public_token_label",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "public_token_label": "Example label",
+            "entries": [
+              {
+                "name": "Second"
+              },
+              {
+                "name": "First"
+              }
+            ]
+          }
+        },
+        "prediction": {
+          "entries": [
+            {
+              "name": "Second"
+            },
+            {
+              "name": "First"
+            }
+          ]
+        },
+        "expected": false
+      }
+    ],
+    "literal-percentage-wording": [
+      {
+        "id": "literal-percentage-accept-source-word",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.5 percent"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-percentage-reject-symbol-rewrite",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.5%"
+        },
+        "expected": false
+      },
+      {
+        "id": "literal-percentage-reject-wrong-number",
+        "root_cause": "Literal extraction questions must request the source spelling; a percent-sign instruction conflicts with a reference copied with the word percent.",
+        "query": {
+          "id": "literal-percentage",
+          "query": "Copy the exact percentage phrase, including the word percent.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "rate": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "rate"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "rate": "12.5 percent"
+          }
+        },
+        "prediction": {
+          "rate": "12.6 percent"
+        },
+        "expected": false
+      }
+    ],
+    "literal-code-whitespace": [
+      {
+        "id": "literal-code-line-breaks-valid",
+        "root_cause": "Explicit literal code contracts must preserve line breaks and indentation.",
+        "query": {
+          "id": "code",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "function total() {\n  return 1;\n}"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "function total() {\n  return 1;\n}"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-code-line-breaks-invalid",
+        "root_cause": "Explicit literal code contracts must preserve line breaks and indentation.",
+        "query": {
+          "id": "code",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "function total() {\n  return 1;\n}"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "function total() { return 1; }"
+        },
+        "expected": false
+      },
+      {
+        "id": "literal-command-delimiter-valid",
+        "root_cause": "Literal shell command spacing can affect escaping and must not be collapsed.",
+        "query": {
+          "id": "command",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "cut -d\\  -f1"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "cut -d\\  -f1"
+        },
+        "expected": true
+      },
+      {
+        "id": "literal-command-delimiter-invalid",
+        "root_cause": "Literal shell command spacing can affect escaping and must not be collapsed.",
+        "query": {
+          "id": "command",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "cut -d\\  -f1"
+          },
+          "equality": {
+            "text": "literal"
+          }
+        },
+        "prediction": {
+          "value": "cut -d\\ -f1"
+        },
+        "expected": false
+      }
+    ],
+    "explicit-output-spans": [
+      {
+        "id": "explicit-output-span-valid",
+        "root_cause": "Task instructions must state the exact requested span, including or excluding labels, qualifiers and dates; do not select boundaries from participant output.",
+        "query": {
+          "id": "span",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "Example Book"
+          }
+        },
+        "prediction": {
+          "value": "Example Book"
+        },
+        "expected": true
+      },
+      {
+        "id": "explicit-output-span-invalid",
+        "root_cause": "Task instructions must state the exact requested span, including or excluding labels, qualifiers and dates; do not select boundaries from participant output.",
+        "query": {
+          "id": "span",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "Example Book"
+          }
+        },
+        "prediction": {
+          "value": "the translation of Example Book (1901)"
+        },
+        "expected": false
+      }
+    ],
+    "named-source-records": [
+      {
+        "id": "named-source-record-valid",
+        "root_cause": "A stable named record determines its field; its position among newly inserted announcements is not its identity.",
+        "query": {
+          "id": "named-record",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "2040-02-03"
+          }
+        },
+        "prediction": {
+          "value": "2040-02-03"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-source-record-invalid",
+        "root_cause": "A stable named record determines its field; its position among newly inserted announcements is not its identity.",
+        "query": {
+          "id": "named-record",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "2040-02-03"
+          }
+        },
+        "prediction": {
+          "value": "2040-02-04"
+        },
+        "expected": false
+      }
+    ],
+    "locale-bound-source": [
+      {
+        "id": "locale-bound-phrase-valid",
+        "root_cause": "A declared source language fixes the literal reference; do not translate a participant output to make it pass.",
+        "query": {
+          "id": "locale",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "示例描述"
+          }
+        },
+        "prediction": {
+          "value": "示例描述"
+        },
+        "expected": true
+      },
+      {
+        "id": "locale-bound-phrase-invalid",
+        "root_cause": "A declared source language fixes the literal reference; do not translate a participant output to make it pass.",
+        "query": {
+          "id": "locale",
+          "query": "Copy the requested source text exactly.",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "value": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "value": "示例描述"
+          }
+        },
+        "prediction": {
+          "value": "Example description"
+        },
+        "expected": false
+      }
+    ],
+    "named-result-record": [
+      {
+        "id": "named-entry-correct-record",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "Research Portal | Example",
+          "url": "https://example.test/research/index.html"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-entry-json-key-order-independent",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "url": "https://example.test/research/index.html",
+          "title": "Research Portal | Example"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-entry-wrong-destination",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "Research Portal | Example",
+          "url": "https://example.test/news/index.html"
+        },
+        "expected": false
+      },
+      {
+        "id": "named-entry-wrong-title",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "News | Example",
+          "url": "https://example.test/research/index.html"
+        },
+        "expected": false
+      },
+      {
+        "id": "named-entry-reject-whole-list",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "results": [
+            {
+              "title": "Research Portal | Example",
+              "url": "https://example.test/research/index.html"
+            }
+          ]
+        },
+        "expected": false
+      }
+    ],
     "native-answer-extra-fields": [
       {
         "root_cause": "crawl4ai_schema_key_allowlist",
