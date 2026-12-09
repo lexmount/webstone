@@ -353,6 +353,10 @@ def verify_authority(output, profile, home):
     if home is None:
         raise ValueError("Query report verification requires the benchmark home")
     model, content = selected_content(profile)
+    if manifest["method_labels"] != {
+        method: item["label"] for method, item in model["participants"].items()
+    }:
+        raise ValueError("Query report method labels differ from the selected profile")
     if (
         manifest["content_sha256"] != digest(content.read_bytes())
         or manifest["dataset_manifest_sha256"]
