@@ -3309,7 +3309,12 @@ def refresh_saved_matrix_presentation(spec_path: Path, source: Path, output: Pat
     spec_path, source, output = Path(spec_path), Path(source), Path(output).absolute()
     if output.exists() or output.is_symlink():
         raise ValueError('Saved-matrix output must be a new directory')
+    from harness.safety import reject_evidence_symlinks
+    reject_evidence_symlinks(source)
     audit = _json(source/'saved-matrix-audit.json')
+    files = {p.relative_to(source).as_posix() for p in source.rglob('*') if p.is_file()}
+    if files != set(audit['files']) | {'saved-matrix-audit.json'}:
+        raise ValueError('Saved report source inventory changed before presentation refresh')
     if audit['spec_sha256'] != _sha(spec_path):
         raise ValueError('Saved report specification changed')
     for name, digest in audit['files'].items():

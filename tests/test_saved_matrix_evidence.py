@@ -2528,7 +2528,7 @@ def test_retry_only_auxiliary_public_view_has_strict_hash_and_path_bindings(tmp_
     from harness.reporting.publication_privacy import auxiliary_public_evidence_bindings
     from harness.web_fetch.report_saved_matrix import _record_public_views
     spec, source, record, _ = fixture(tmp_path)
-    case = json.loads((source/'dataset.json').read_text())['cases'][0]
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
     path = 'artifacts/retry-only-dom.html'
     raw = b'<html><a href="https://example.test/?token=private-canary">answer</a></html>'
     (source/path).write_bytes(raw)
@@ -2555,7 +2555,7 @@ def test_equal_content_retry_keeps_its_own_acceptance_context(tmp_path):
     from harness.web_fetch.report_saved_matrix import _record_public_views
     from lexbench_webfetch.scoring import score_attempt
     spec, source, record, _ = fixture(tmp_path)
-    case = json.loads((source/'dataset.json').read_text())['cases'][0]
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
     case['forbidden_any'] = ['private-canary']
     answer = b'answer\nmeta-csrf-token: private-canary'
     primary = record['artifact_path']
@@ -2573,3 +2573,20 @@ def test_equal_content_retry_keeps_its_own_acceptance_context(tmp_path):
     # A retry whose own request failed keeps that failure after projection.
     prior.update(ok=False, metrics=score_attempt(case, answer, ok=False))
     assert _record_public_views(source, record, case)
+
+
+@pytest.mark.parametrize('symlink', [False, True])
+def test_saved_presentation_refresh_rejects_untracked_source_entries(tmp_path, symlink):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, _, _, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    extra = original/'extra.txt'
+    if symlink:
+        external = tmp_path/'outside.txt'
+        external.write_text('private external bytes', encoding='utf-8')
+        extra.symlink_to(external)
+    else:
+        extra.write_text('untracked bytes', encoding='utf-8')
+    with pytest.raises(ValueError, match='symlink|inventory changed'):
+        refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed')
+    assert not (tmp_path/'refreshed').exists()
