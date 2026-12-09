@@ -1361,6 +1361,49 @@ credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
 
+### Native URL extraction settings
+
+For live-page cohorts, set `SCRAPEGRAPH_INPUT_MODE=url` on the existing self-hosted
+service to let `SmartScraperGraph` receive the original URL and use its own loader.
+The default `html` preserves historical frozen-upload cohorts. Runtime identity
+records the selected native input mode; freeze a new configuration before calls.
+The URL mode does not fetch or rewrite page content outside the SDK.
+
+Oxylabs JSON accepts the native Boolean option `run_js` through the per-method
+native-options file. Set it to `true` to enable the provider's JavaScript rendering;
+the default remains `false` for historical compatibility. A changed configuration
+requires its own complete declared cohort; retain prior calls and scores.
+
+
+Native-default diagnostic cohorts use Crawl4AI's default Playwright browser and
+leave model generation limits, sampling, model-request timeouts and retries to the
+SDK/provider defaults. `CRAWL4AI_APPLY_CHUNKING` can select `true` or `false` for a
+predeclared complete diagnostic cohort; omit it to retain the SDK default. Never
+merge answers from the two configurations or retry for a better score.
+
+The common outer call deadline remains 120 seconds. The worker cleanup owner uses
+the same budget, including process startup, instead of an earlier 110-second cap.
+ScrapeGraph and Stagehand no longer receive a harness-imposed 100-second model
+request timeout or 8,192-token generation limit. Firecrawl's native scrape timeout
+is omitted so its own API default applies. Provider-native limits remain active.
+Freeze a new configuration for these changes and retain historical calls.
+
+Native schema adapters preserve JSON arrays, ordering and unexpected fields.
+SDKs requiring a Pydantic-shaped schema receive a carrier whose JSON Schema is
+identical to the task's original schema. The carrier does not coerce values or
+turn unique arrays into Python sets; the independent scorer validates the
+original schema after collection. Crawl4AI removes only its documented injected
+`error=False` flag when the task does not request that field, rather than keeping
+only keys named by the schema. Regression controls are registered under
+`native-answer-extra-fields` and `schema-carrier-literal-json` in the shared
+scoring regression registry. Historical measured cohorts retain their original
+adapters and verdicts; any offline projection correction must declare its scope.
+
+The frozen Crawl4AI runtime records the chunking override as unset, `true` or
+`false`, along with the SHA-256 of its installed Playwright headless browser.
+ScrapeGraph URL mode also records its selected browser SHA-256. Changing these
+settings or browser bytes requires a new frozen configuration; the service rejects
+requests carrying the previous runtime identity.
 
 ### Private native evidence and source boundaries
 

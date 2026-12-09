@@ -77,11 +77,44 @@ class NativeExtractionProtocolTests(unittest.TestCase):
         ):
             return asyncio.run(crawl({"url": "https://snapshot.example/frozen", "schema": schema}))
 
+    def test_browser_identity_resolves_only_the_planned_headless_shell(self):
+        import tempfile
+        from pathlib import Path
+
+        from harness.web_extract.self_hosted import playwright_browser_executable
+
+        with tempfile.TemporaryDirectory() as root:
+            executable = Path(root) / "chrome-headless-shell-linux64" / "chrome-headless-shell"
+            executable.parent.mkdir()
+            executable.write_bytes(b"synthetic browser")
+            output = f"Chrome Headless Shell\n  Install location: {root}\n"
+            playwright_browser_executable.cache_clear()
+            try:
+                with patch("subprocess.check_output", return_value=output) as planner:
+                    self.assertEqual(playwright_browser_executable(), executable.resolve())
+                    self.assertEqual(planner.call_args.args[0][-1], "chromium-headless-shell")
+                    executable.unlink()
+                    playwright_browser_executable.cache_clear()
+                    with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+                        playwright_browser_executable()
+            finally:
+                playwright_browser_executable.cache_clear()
+
     def test_records_survive_native_prompt_and_output_protocol(self):
         record = {"contact_names": ["Ada", "Grace"], "capacity": "25 seats"}
         data, native = self.extract([record])
         self.assertEqual(data, record)
         self.assertEqual(native["extracted_content"][0]["contact_names"], record["contact_names"])
+
+    def test_requested_error_like_fields_are_preserved(self):
+        from harness.web_extract.self_hosted import project_crawl4ai_native
+
+        record = {"tags": ["error"], "content": "Example"}
+        schema = {"type": "object", "properties": {
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "content": {"type": "string"},
+        }}
+        self.assertEqual(project_crawl4ai_native([{**record, "error": False}], schema), record)
 
     def test_multiple_records_are_not_silently_selected(self):
         data, native = self.extract([{"capacity": "10 seats"}, {"capacity": "25 seats"}])
@@ -99,8 +132,9 @@ class NativeExtractionProtocolTests(unittest.TestCase):
         self.assertEqual(native["usage"]["completion_tokens"], 8192)
 
     def test_error_named_metadata_does_not_discard_a_real_record(self):
-        data, _ = self.extract([{"capacity": "25 seats", "tags": ["error"], "content": "record"}])
-        self.assertEqual(data, {"capacity": "25 seats"})
+        record = {"capacity": "25 seats", "tags": ["error"], "content": "record"}
+        data, _ = self.extract([record])
+        self.assertEqual(data, record)
 
 
 @unittest.skipUnless(
@@ -222,7 +256,7 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                 "response_format": {"type": "json_schema", "name": "record", "schema": schema},
             }
         )
-        for text in ('{"value":', '{"value":7}'):
+        for text in ('{"value":', None):
             with self.subTest(text=text):
                 response = SimpleNamespace(
                     choices=[
@@ -242,7 +276,9 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                 context.__aenter__.return_value = client
                 browser = SimpleNamespace(
                     context=SimpleNamespace(
-                        pages=AsyncMock(return_value=[SimpleNamespace(goto=AsyncMock())])
+                        pages=AsyncMock(return_value=[SimpleNamespace(goto=AsyncMock(
+                            side_effect=RuntimeError("navigation failed") if text is None else None
+                        ))])
                     ),
                     close=AsyncMock(),
                 )
@@ -275,6 +311,14 @@ class NativeStagehandSchemaTests(unittest.TestCase):
                     )
                 self.assertIsNone(data)
                 self.assertTrue(native["error"])
+                if text is None:
+                    self.assertEqual(native["phase"], "navigation")
+                    self.assertEqual(native["model_calls"], [])
+                    self.assertEqual(client.chat.completions.create.await_count, 0)
+                    self.assertEqual(browser.close.await_count, 1)
+                    self.assertEqual(extractor.close.await_count, 1)
+                    continue
+                self.assertEqual(native["phase"], "extraction")
                 call = native["model_calls"][0]
                 self.assertEqual(call["response"]["choices"][0]["message"]["content"], text)
                 self.assertEqual(

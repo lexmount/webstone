@@ -83,8 +83,9 @@ def test_nested_unique_arrays_preserve_order_and_reject_duplicates():
     model = extraction_model(schema)
     assert model.model_validate(value).model_dump(mode='json') == value
     for invalid in ({'groups': [{'tags': ['z', 'z']}]}, {'groups': [value['groups'][0]] * 2}):
-        with pytest.raises(ValidationError):
-            model.model_validate(invalid)
+        assert model.model_validate(invalid).model_dump(mode='json') == invalid
+        from jsonschema import Draft202012Validator
+        assert not Draft202012Validator(schema).is_valid(invalid)
 
 
 def test_lossless_model_resolves_local_references_and_keeps_native_json_types():
@@ -95,8 +96,10 @@ def test_lossless_model_resolves_local_references_and_keeps_native_json_types():
     value = {'values': [False, 0, None, 1.25]}
     assert model.model_json_schema() == schema
     assert model.model_validate(value).model_dump(mode='json') == value
-    with pytest.raises(ValidationError):
-        model.model_validate({'values': ['0']})
+    invalid = {'values': ['0']}
+    assert model.model_validate(invalid).model_dump(mode='json') == invalid
+    from jsonschema import Draft202012Validator
+    assert not Draft202012Validator(schema).is_valid(invalid)
 
 
 @pytest.mark.parametrize('field', [

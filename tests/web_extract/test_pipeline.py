@@ -822,3 +822,18 @@ class ReportScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oxylabs_native_javascript_option(monkeypatch):
+    monkeypatch.setenv("OXYLABS_API_KEY", "synthetic-key")
+    import pytest
+
+    from harness.web_extract.pipeline import METHODS, validate_native_options
+    spec = METHODS.get("oxylabs-json")
+    for enabled in (True, False):
+        options = validate_native_options("oxylabs-json", {"run_js": enabled})
+        _, _, body = spec.request(spec, "", "https://example.com", "https://example.com",
+                                  timeout=120, home=None, native_options=options)
+        assert body["run_js"] is enabled
+    with pytest.raises(ValueError, match="Boolean"):
+        validate_native_options("oxylabs-json", {"run_js": "true"})
