@@ -171,6 +171,14 @@ nested below its ID. The result is `{"query_id": {...}, ...}`. It is an actual
 request composition change and needs its own measurements. Do not maintain a
 second answer set or relabel standalone measurements as combined calls.
 
+An authored query may declare a nonempty `execution_hold` reason while its
+independent source or execution input is incomplete. Normal preparation, including
+`--live-recheck`, rejects a selected held query before source access or output
+creation. Draft preparation preserves the query, answer and hold, and lists the
+holds in its preparation receipt. This does not alter scoring of saved evidence.
+Clear a hold only through a reviewed dataset revision that supplies its missing
+authority; do not replace historical answers with later live-page values.
+
 Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
 collection/certification boundary. Use `source-inventory --catalog` to bind the

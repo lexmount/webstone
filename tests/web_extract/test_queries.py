@@ -3656,3 +3656,69 @@ def test_attribute_scope_ignores_attribute_spelling_order_without_ignoring_recor
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='scope'):
         queries.prepare(tmp_path / 'changed-records', source, unit=unit)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize(
+    "mode,live_recheck", [("snapshot", False), ("live", False), ("live", True)]
+)
+def test_execution_hold_blocks_preparation_before_source_access(tmp_path, monkeypatch, unit,
+                                                              mode, live_recheck):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["input_mode"] = mode
+    data["pages"][0]["queries"][0]["execution_hold"] = "Await an independent complete input."
+    pipeline.save_json(source, data)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Held input must not access sources or providers")
+
+    monkeypatch.setattr(queries, "qualify_page", unexpected)
+    monkeypatch.setattr(queries, "_observe_live", unexpected)
+    home = tmp_path / "blocked"
+    with pytest.raises(ValueError, match="execution hold.*Await an independent"):
+        queries.prepare(home, source, unit=unit, live_recheck=live_recheck)
+    assert not home.exists()
+    summary = queries.prepare(tmp_path / "draft", source, unit=unit, draft=True)
+    assert summary["provider_calls"] == 0
+    assert summary["execution_holds"] == [{"page_id": "article", "query_id": "research",
+                                          "reason": "Await an independent complete input."}]
+    assert pipeline.read_json(tmp_path / "draft/catalog.json") == data
+
+
+@pytest.mark.parametrize("reason", [None, "", "  ", False, [], {}])
+def test_execution_hold_cannot_be_empty_or_malformed(tmp_path, reason):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["pages"][0]["queries"][0]["execution_hold"] = reason
+    pipeline.save_json(source, data)
+    with pytest.raises(ValueError, match="hold needs a nonempty reason"):
+        queries.prepare(tmp_path / "draft", source, draft=True)
+
+
+def test_execution_hold_keeps_saved_answer_scoring_unchanged(tmp_path):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["pages"] = data["pages"][:1]
+    pipeline.save_json(source, data)
+    queries.prepare(tmp_path / "old", source)
+    truth = pipeline.read_json(tmp_path / "old/dataset/dataset/ground-truth.json")
+    predictions = {cid: row["values"] for cid, row in truth.items()}
+    before = queries.score(truth, predictions)
+    for row in truth.values():
+        for query in row["task"]["queries"]:
+            query["execution_hold"] = "Historical evidence remains readable."
+    assert queries.score(truth, predictions) == before
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_unselected_execution_hold_does_not_block_other_pages(tmp_path, unit):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["input_mode"] = "live"
+    data["pages"][1]["queries"][0]["execution_hold"] = "Incomplete independent source."
+    pipeline.save_json(source, data)
+    home = tmp_path / "selected"
+    queries.prepare(home, source, unit=unit, live_recheck=True, page_ids=["article"])
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert {row["task"]["page_id"] for row in truth.values()} == {"article"}

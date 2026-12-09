@@ -1016,6 +1016,11 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             raise ValueError("Select distinct page IDs from the live catalog")
         by_page = {pid: page for pid, page in by_page.items() if pid in selected}
         compiled = [case for case in compiled if case["page_id"] in selected]
+    holds = [
+        {"page_id": page["id"], "query_id": query["id"], "reason": query["execution_hold"]}
+        for page in by_page.values() for query in page["queries"]
+        if "execution_hold" in query
+    ]
     if draft:
         if home.exists():
             raise ValueError("Use a new draft directory")
@@ -1029,9 +1034,14 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             "task_unit": unit,
             "catalog_sha256": catalog_sha256,
             "provider_calls": 0,
+            "execution_holds": holds,
         }
         save_json(home / "preparation.json", summary, exclusive=True)
         return summary
+    if holds:
+        raise ValueError("Selected queries are on execution hold: " + "; ".join(
+            row["page_id"] + "/" + row["query_id"] + ": " + row["reason"] for row in holds
+        ))
     if mode not in {"snapshot", "live"}:
         raise ValueError("Declare snapshot inputs or original live URLs")
     sources = {} if live_recheck else {
