@@ -171,6 +171,20 @@ nested below its ID. The result is `{"query_id": {...}, ...}`. It is an actual
 request composition change and needs its own measurements. Do not maintain a
 second answer set or relabel standalone measurements as combined calls.
 
+An authored query may declare a nonempty `execution_hold` reason while its
+independent source or execution input is incomplete. Normal preparation, including
+`--live-recheck`, rejects a selected held query before source access or output
+creation. Draft preparation preserves the query, answer and hold, and lists the
+holds in its preparation receipt. This does not alter scoring of saved evidence.
+Clear a hold only through a reviewed dataset revision that supplies its missing
+authority; do not replace historical answers with later live-page values.
+
+When the task itself is redesigned, give its replacement a distinct query ID in
+a new catalog. Its correction receipt names `previous_query_id` and binds the
+retained `before_catalog_path` and hash. The publisher verifies that reversing
+the declared changes restores that exact original catalog. Historical answers
+and scores belong to the old task; a replacement is not a scoring correction.
+
 Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
 collection/certification boundary. Use `source-inventory --catalog` to bind the
@@ -1346,3 +1360,45 @@ The [deployment guide](../../deploy/web-extract/README.md) owns service startup,
 credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
+
+
+### Private native evidence and source boundaries
+
+Collection retains native response text, parsed JSON and exact request schemas in
+private call files (mode 0600) before any redaction. Scoring uses that retained
+response. Public diagnostic copies are separate views; use the report's existing
+publication privacy boundary rather than copying a run directory to a public host.
+Collection binds public text replacements to lossless content fingerprints
+and retains only the already-redacted replacements alongside private evidence.
+The shared publication owner can apply those private receipts after credential rotation.
+The receipts themselves are omitted from public views.
+Provider response dictionaries cannot supply publication policy. Scored-field
+projection checks still reject any public copy that changes an extracted answer.
+A public field named cookie_persistence or masked_token_range is still page data.
+Do not replace its value while collecting or scoring.
+
+Origin HTTP status, API transport status and structured extraction are separate
+observations. A returned JSON object remains available to the task predicate even
+when origin metadata reports an error status. This does not make the answer pass;
+the same schema and content checks still apply.
+
+Existing external Codex cohorts retain their declared dispatcher/subagent
+protocol, prompts, tool availability, model settings and timing scope. Result
+preservation fixes do not migrate those cohorts to a direct-CLI extraction route.
+Keep their original execution records and scores separate from source-scope audit
+annotations. A future execution change must be declared independently; do not
+silently apply a different tool policy or launch mode to a saved cohort.
+
+For firecrawl-json, native_options.retain_source=true requests html and rawHtml
+alongside the existing JSON format. The default request stays unchanged. See the
+[official Scrape API](https://docs.firecrawl.dev/api-reference/endpoint/scrape).
+These documents improve source observability; they do not expose a hosted
+provider's internal model prompt or fix its hidden model/build version.
+
+Query data can select equality.text=literal for fields requiring byte-exact code
+or commands. Whitespace remains the default for other text. Declare extraction
+boundaries and source language in the task data; bind moving content to named
+records rather than current positions. Dataset revision receipts declare the
+changed catalog, shared cause, independent source authority and paired regression
+controls. The shared publisher validates these bindings before writing a proposal.
+Earlier task catalogs, calls and scores remain frozen.
