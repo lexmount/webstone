@@ -34,8 +34,9 @@ from harness.http_client import request
 from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
+from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
-from harness.web_extract.call_records import validate_calls
+from harness.web_extract.call_records import response_delivered, validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
     benchmark_config,
@@ -97,7 +98,7 @@ def decoded_response(text):
         finite(value)
         return value
     except ValueError:
-        return {"non_json_response": redact_json_text(text)}
+        return {"non_json_response": text}
 
 
 def read_json(path: Path):
@@ -443,15 +444,26 @@ def probe_cases(truth: dict):
     return selected
 
 
-def _sensitive_key(key):
+def _sensitive_key(key, *, answer_fields=frozenset()):
+    # Declared page-data names may describe a credential (a label or prefix).
+    # Credential container names themselves remain protected even when requested.
+    end = r"$" if key in answer_fields else r"(?:$|[_-])"
     return re.search(
-        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)(?:$|[_-])",
+        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)" + end,
         re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key),
         re.I,
     )
 
 
-def redact_json_text(text):
+def answer_fields(schema):
+    """Declared page-data keys are not transport credential containers."""
+    from harness.web_extract.query_contract import schema_nodes
+
+    return frozenset(key for node in schema_nodes(schema or {}) if isinstance(node, dict)
+                     for key in node.get("properties", {}))
+
+
+def redact_json_text(text, *, answer_fields=frozenset()):
     """Redact JSON value spans without reserializing unrelated numeric lexemes."""
     decoder = json.JSONDecoder()
     parts, cursor = [], 0
@@ -463,8 +475,9 @@ def redact_json_text(text):
             key = json.loads(token.group())
         except ValueError:
             continue
-        if colon is None or not _sensitive_key(key):
-            clean = redact(key)
+        if colon is None or not _sensitive_key(key, answer_fields=answer_fields):
+            clean = (redact_json_text(key, answer_fields=answer_fields)
+                     if '"' in key else redact(key))
             if clean != key:
                 parts.extend((text[cursor:token.start()], json_dumps(clean, ensure_ascii=False)))
                 cursor = token.end()
@@ -484,16 +497,18 @@ def redact_json_text(text):
     return redact("".join(parts))
 
 
-def redact(value):
+def redact(value, *, answer_fields=frozenset()):
     if isinstance(value, dict):
         return {
             k: "[REDACTED]"
-            if _sensitive_key(k)
-            else redact(v)
+            if _sensitive_key(k, answer_fields=answer_fields)
+            else redact_json_text(v, answer_fields=answer_fields)
+            if k in {"response_text", "non_json_response"} and isinstance(v, str)
+            else redact(v, answer_fields=answer_fields)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [redact(x) for x in value]
+        return [redact(x, answer_fields=answer_fields) for x in value]
     if isinstance(value, str):
         credential_keys = {key for _, method in METHODS.items() for key in method.keys}
         basic_auth_keys = {key for _, method in METHODS.items() for key in method.basic_auth_keys}
@@ -508,7 +523,9 @@ def redact(value):
                     and len(secret) >= 8
                 )
             ):
-                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe="")}
+                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe=""),
+                                   json.dumps(secret, ensure_ascii=False)[1:-1],
+                                   json.dumps(secret, ensure_ascii=True)[1:-1]}
                 if key in basic_auth_keys:
                     representations.add(base64.b64encode((secret + ":").encode()).decode())
                 for representation in representations:
@@ -524,6 +541,16 @@ def redact(value):
                         value = value.replace(representation, "[REDACTED]")
 
     return value
+
+
+def capture_public_redactions(row):
+    """Retain the collector's key and active-value policy without changing originals."""
+    fields = answer_fields((row.get("request") or {}).get("schema"))
+    original = {key: value for key, value in row.items()
+                if key not in {"publication_redactions", "physical_attempts", "superseded_result"}}
+    return capture_text_redactions(
+        original, lambda text: redact_json_text(text, answer_fields=fields),
+        project_value=lambda value: redact(value, answer_fields=fields))
 
 
 def total_deadline(function):
@@ -579,7 +606,8 @@ def validate_native_options(method, native_options):
     if native_options.get("input_route", "html") not in ("html", "url"):
         raise ValueError("Native input route must be html or url")
     for key in (
-        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive"
+        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive",
+        "retain_source"
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
@@ -832,6 +860,8 @@ def _firecrawl_json_request(
     }
     if prompt:
         body["formats"][0]["prompt"] = prompt
+    if native_options.get("retain_source"):
+        body["formats"].extend(["html", "rawHtml"])
     return "https://api.firecrawl.dev/v2/scrape", headers, body
 
 
@@ -1061,7 +1091,8 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
             "state": "response_received",
             "http_status": response.status_code,
             "elapsed_seconds": time.monotonic() - started,
-            "response": redact(payload),
+            "response": payload,
+            "response_text": raw.decode("utf-8", "replace"),
             "provider_usage": {
                 k: response.headers.get(k)
                 for k in ("X-Scrapfly-Api-Cost", "X-Scrapfly-Remaining-Api-Credit")
@@ -1125,8 +1156,12 @@ def _self_hosted_request(
     )
 
 
+
+
 def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
+
+
 
 
 def _firecrawl_project(payload, preserve_native_types):
@@ -1141,9 +1176,7 @@ def _firecrawl_parse_usage(payload):
 
 
 def _browserbase_project(payload, preserve_native_types):
-    status = payload.get("statusCode")
-    if not isinstance(status, int) or not 200 <= status < 300:
-        return None
+    # Origin status is diagnostic metadata, not the extraction outcome.
     return payload.get("content")
 
 
@@ -1256,6 +1289,7 @@ register_method(
     input="url",
     custom_schema=True,
     request=_firecrawl_json_request,
+    options=("retain_source",),
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
 )
@@ -1499,8 +1533,8 @@ def provider_call(
         "state": "response_received",
         "http_status": response.status,
         "elapsed_seconds": time.monotonic() - started,
-        "response": redact(payload),
-        "response_text": redact_json_text(response.text()),
+        "response": payload,
+        "response_text": response.text(),
         "provider_usage": {
             **{
                 k: v
@@ -1895,18 +1929,21 @@ def _execute_collection_call(payload):
             row["schema_errors"] = [e.message for e in errors]
         row["compatibility"] = (
             "structured_output"
-            if normalized is not None and row.get("http_status") == 200
+            if normalized is not None and response_delivered(row)
             else "no_structured_output"
         )
     except Exception as error:
         row.update(
             state="call_error",
-            error=redact(str(error)),
+            error=str(error),
             elapsed_seconds=time.monotonic() - last_call_started,
             normalized_fields=None,
             compatibility="no_structured_output",
         )
     row["finished_at"] = datetime.now(UTC).isoformat()
+    redactions = capture_public_redactions(row)
+    if redactions:
+        row["publication_redactions"] = redactions
     return row
 
 
@@ -2014,7 +2051,14 @@ def collect_calls(
         return len(denied_sites.get(method, ())) >= ACCESS_POLICY["consecutive_403_sites"]
 
     for entry in physical:
-        observe_denial(read_json(run / entry["path"]))
+        retained = read_json(run / entry["path"])
+        if retained.get("cleanup_unresolved"):
+            raise RuntimeError(
+                "Unresolved process cleanup in retained evidence; collection is stopped")
+        if retained.get("execution_blocked"):
+            raise RuntimeError(
+                "Retained execution is blocked; inspect its failure before new calls")
+        observe_denial(retained)
     records = []
     # Conservatively observe the full frozen pause after a cross-process resume.
     last_call_started = time.monotonic() if prior else None
@@ -2179,7 +2223,11 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        save_json(path, redact(row), exclusive=True)
+        redactions = capture_public_redactions(row)
+        if redactions:
+            row.setdefault("publication_redactions", {}).update(redactions)
+        # Private evidence is immutable. Public views are redacted after scoring.
+        save_json(path, row, exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}
         with journal.open("a", encoding="utf-8") as checkpoint:
             checkpoint.write(json_dumps(entry) + "\n")
@@ -2197,6 +2245,14 @@ def collect_calls(
             row.get("compatibility", ""),
             flush=True,
         )
+        if row.get("cleanup_unresolved"):
+            blocked.append(RuntimeError(
+                "Process cleanup is unresolved; failed call retained; collection stopped"))
+            return
+        if row.get("execution_blocked"):
+            blocked.append(RuntimeError(
+                "Execution validation failed; call retained; collection stopped"))
+            return
         blocker = row["access_denial"]
         if blocker:
             save_json(
