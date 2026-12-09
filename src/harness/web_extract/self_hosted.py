@@ -347,6 +347,7 @@ def extraction_schema_model(schema):
 
 def schema_requested_fields(schema, fields):
     """Find root answer fields with the library's inherited dialect and resource scopes."""
+    from jsonschema import Draft3Validator, Draft4Validator, Draft6Validator, Draft7Validator
     from jsonschema.validators import validator_for
     from referencing import Registry, Resource
     from referencing.exceptions import Unresolvable
@@ -384,6 +385,9 @@ def schema_requested_fields(schema, fields):
         supported = validator.VALIDATORS
         if not scoped:
             current = current.in_subresource(child)
+        if "$ref" in node and validator in (
+                Draft3Validator, Draft4Validator, Draft6Validator, Draft7Validator):
+            node = {"$ref": node["$ref"]}
         requested.update(node.get("properties", {}))
         if isinstance(node.get("required"), list):
             requested.update(node["required"])
@@ -408,7 +412,7 @@ def schema_requested_fields(schema, fields):
             if key in supported:
                 for branch in node.get(key, []):
                     visit(branch, current, validator)
-        if "if" in supported:
+        if "if" in supported and "if" in node:
             for key in ("if", "then", "else"):
                 visit(node.get(key), current, validator)
         for key in ("dependentRequired", "dependencies", "dependentSchemas"):
@@ -429,8 +433,18 @@ def schema_requested_fields(schema, fields):
         # Indirect logical constraints can require a field without naming it in properties.
         validator = root_validator(schema)
         without_flag = {key: value for key, value in fields.items() if key != "error"}
+        def violations(value):
+            pending = list(validator.iter_errors(value))
+            found = set()
+            while pending:
+                error = pending.pop()
+                found.add((tuple(error.absolute_path), tuple(error.absolute_schema_path),
+                           error.validator, repr(error.validator_value)))
+                pending.extend(error.context)
+            return found
+
         try:
-            if validator.is_valid(fields) and not validator.is_valid(without_flag):
+            if violations(without_flag) - violations(fields):
                 requested.add("error")
         except Unresolvable:
             requested.add("error")
