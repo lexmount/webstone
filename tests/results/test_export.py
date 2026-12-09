@@ -98,9 +98,9 @@ def test_web_fetch_articles_keep_their_own_category(tmp_path: Path, monkeypatch)
     pin_environment(monkeypatch)
     run = tmp_path / "run"
     webstone("run", "--delay", "0", "--no-report", "--output", str(run))
-    dataset = json.loads((run / "dataset.json").read_text())
+    dataset = json.loads((run / "dataset.json").read_text(encoding="utf-8"))
     dataset["cases"][1]["track"] = "articles"
-    (run / "dataset.json").write_text(json.dumps(dataset))
+    (run / "dataset.json").write_text(json.dumps(dataset), encoding="utf-8")
     definitions = CATALOG["benchmarks"][0]["definitions"]
     monkeypatch.setitem(CATALOG["benchmarks"][0], "definitions", [*definitions, {
         "id": ARTICLE_DEFINITION,
