@@ -297,3 +297,15 @@ def test_measured_contract_rejects_incomplete_validation_and_changed_acceptance(
         preflight["turnstile_invalid_token"]["testSecret"] = True
     with pytest.raises(ValueError):
         validate_protocol(profile, config, preflight)
+
+
+def test_export_labels_solver_disabled_baseline_without_relabeling_native_solvers(run, monkeypatch):
+    from harness.captcha.export import export
+
+    model = score(run)
+    model["profile"].pop("synthetic")
+    model["profile"]["methods"]["sample-b"]["mode"] = "Free browser baseline; solver disabled"
+    monkeypatch.setattr("harness.captcha.export.read_scored", lambda _: model)
+    methods = export(run, benchmark="lexbench-captcha-services")["benchmarks"][0]["providers"]
+    assert methods[0]["mode"] == "native solver"
+    assert methods[1]["mode"] == "Free browser baseline; solver disabled"

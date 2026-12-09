@@ -55,7 +55,7 @@ def export(run_dir, receipt=None, *, benchmark=None):
                 "id": provider,
                 "name": info["name"],
                 "description": info["configuration"],
-                "mode": "native solver",
+                "mode": info.get("mode", "native solver"),
                 "scores": scores,
                 "counts": counts,
                 "confidenceIntervals": intervals,
@@ -64,13 +64,13 @@ def export(run_dir, receipt=None, *, benchmark=None):
             }
         )
     scope = (
-        "BrowserArena v5 native solver fixtures, grouped by outcome semantics. "
+        "BrowserArena v5 browser-handling fixtures, grouped by outcome semantics. "
         "Fresh sessions; no harness answers or retries. Active fixtures: "
         + ", ".join(sorted(active))
         + ". Excluded fixtures: "
         + str(model["excluded_types"])
         + ". "
-        "The declared population is complete for both methods. Demo acceptance does not "
+        "The declared population is complete for all declared methods. Demo acceptance does not "
         "measure challenge avoidance or conditional visual solving accuracy."
     )
     result = submission(

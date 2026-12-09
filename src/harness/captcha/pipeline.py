@@ -328,7 +328,12 @@ def write_scored(run_dir):
             "scorer_sha256": file_sha256(__file__),
             "scorer_sources": {
                 name: file_sha256(Path(__file__).with_name(name))
-                for name in ("pipeline.py", "contract.py", "browserarena-v5.json")
+                for name in (
+                    "pipeline.py",
+                    "contract.py",
+                    "browserarena-v5.json",
+                    "browserarena-v5-no-proxy.json",
+                )
             },
         },
     )

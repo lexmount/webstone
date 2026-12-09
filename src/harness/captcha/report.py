@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 
 from harness.captcha.pipeline import SCHEMA, read_scored, summarize
+from harness.captcha.study import render as render_study
 from harness.record_io import file_sha256, read_json, write_json
 from harness.reporting import shell
 from harness.reporting.charts import Bar, ranked_bars
@@ -35,8 +36,18 @@ SCRIPT = (Path(__file__).parent / "assets/report.js").read_text(encoding="utf-8"
 
 def build(run_dir, output, *, content=None):
     model = read_scored(run_dir)
+    content_root = Path(content) if content else None
+    content_hashes = {}
+    study = None
+    if content_root and (content_root / "study.json").is_file():
+        study = read_json(content_root / "study.json")
+        for language in ("en", "zh"):
+            render_study(study, language)
+        content_hashes["study"] = file_sha256(content_root / "study.json")
     root = Path(output)
     root.mkdir(parents=True, exist_ok=False)
+    if study:
+        write_json(root / "study.json", study)
     cells = summarize(model)
     write_json(
         root / "results.json",
@@ -45,8 +56,6 @@ def build(run_dir, output, *, content=None):
             "rows": [{k: v for k, v in row.items() if k != "error"} for row in model["rows"]],
         },
     )
-    content_root = Path(content) if content else None
-    content_hashes = {}
     for language in ("en", "zh"):
         zh = language == "zh"
         translations = read_json(Path(__file__).with_name("messages.json"))
@@ -192,7 +201,8 @@ def build(run_dir, output, *, content=None):
             {"method": p, **model["profile"]["methods"][p]} for p in model["profile"]["providers"]
         ]
         protocol = t(
-            "Native provider solvers only; the harness never supplies an answer. Acceptance can "
+            "Provider-native handling; the harness never supplies an answer. "
+            "Solver-disabled baselines are labeled separately. Acceptance can "
             "include automatic clearance. Risk scoring, protected-page access and fixed local text "
             "checks remain separate from interactive puzzle accuracy. Challenge incidence and "
             "conditional solving accuracy are unavailable: this acquisition protocol does not "
@@ -265,13 +275,20 @@ def build(run_dir, output, *, content=None):
             )
             for table in article.find_all("table"):
                 table.wrap(article.new_tag("div", attrs={"class": "scroll", "tabindex": "0"}))
-            fills["interpretation"] = {"findings": "<article>" + str(article) + "</article>"}
+            fills["interpretation"] = {
+                "findings": (render_study(study, language) if study else "")
+                + "<article>"
+                + str(article)
+                + "</article>"
+            }
         else:
             fills["interpretation"] = {
                 "notes": "<p>"
                 + t("No benchmark-selection article is bound to this report.")
                 + "</p>"
             }
+        if study and not (research and research.is_file()):
+            fills["interpretation"]["findings"] = render_study(study, language)
         fills["reproduce"] = {
             "commands": (
                 "<pre>webstone captcha run --help\nwebstone captcha score --help\n"
@@ -345,6 +362,18 @@ def check(root):
                     (directory / (prefix + page.route)).read_text(encoding="utf-8"), "html.parser"
                 )
                 check_page(document, page)
+                if page.key == "interpretation":
+                    study_path = directory / "study.json"
+                    actual_study = document.select_one("[data-benchmark-study]")
+                    if study_path.is_file():
+                        expected_study = BeautifulSoup(
+                            render_study(read_json(study_path), "zh" if prefix else "en"),
+                            "html.parser",
+                        ).select_one("[data-benchmark-study]")
+                        if actual_study != expected_study:
+                            raise ValueError("Displayed study disagrees with bound observations")
+                    elif actual_study:
+                        raise ValueError("Study chart has no bound observations")
                 if page.key == "results":
                     expected = read_json(directory / "results.json")["rows"]
                     actual = [r.find_all("td") for r in document.select("tr[data-attempt]")]

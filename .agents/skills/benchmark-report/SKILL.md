@@ -24,6 +24,12 @@ owner and behavior tests alongside their report template.
 
 Before writing report HTML, resolve the track through `scripts/report_template.py`. Inspect the maintained implementation and its pinned example. Reuse that implementation and its release checks; a different cohort or diagnostic evidence state calls for a data adapter or explicit mode. If no track fits, create the smallest reusable renderer with a synthetic runnable example and behavioral checks, then register it in `configs/report-templates.json`. Improve the owning template and this skill from demonstrated gaps, without embedding run-specific prose or copying old measurements. A report must carry the selected template identity and input hashes so its release check can detect a bypass.
 
+For CAPTCHA benchmark-selection studies, use the maintained report's external
+`study.json` chart input (see `examples/captcha/README.md`). Show independent
+sample counts separately from repeated visits and training populations; retain
+per-panel units, source attribution and matched protocol boundaries. The release
+check must verify displayed chart values and geometry against the bound study.
+
 Track-specific report rules live in the guides that `AGENTS.md` lists: Web Fetch cohort, diagnostic, local-audit and oversized-report rules in the [Web Fetch guide](../../../src/harness/web_fetch/README.md#certified-cohorts-and-report-builds), Search relevance, SERP and comparison rules in the [Web Search guide](../../../src/harness/web_search/README.md).
 
 ## Web Fetch scope selection

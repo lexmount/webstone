@@ -59,3 +59,16 @@ unobserved challenge is `unknown`; it cannot establish avoidance or enter a
 conditional CAPTCHA solving denominator. Controlled puzzle benchmarks require
 their own benchmark adapter, fixed scorer and a leakage-resistant observation
 contract. Native cloud solvers are not assumed to support synthetic puzzle pages.
+
+The report's external `--content` directory can include `study.json` alongside
+`en.md` and `zh.md`. The version-1 study object contains `panels`: each declares
+bilingual `title`, `unit`, `note`, a positive `maximum`, numeric `rows` with
+bilingual `label` and `value`, and HTTPS `sources` (`label`, `url`). Count panels
+can declare `total`; rows can carry an `interval: [lower, upper]` on the same
+axis. An optional bilingual `summary` introduces the study. Keep unlike units
+and evaluation protocols in separate panels. Counts, study prose and sources
+remain outside Git with the report instance. The report copies the study and
+checks both languages' rendered plots against it, including interval geometry.
+
+Study sources use public DNS names and contain no authentication or signed
+credential parameters. Invalid study inputs fail before report files are written.
