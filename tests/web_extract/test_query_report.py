@@ -165,3 +165,19 @@ def test_authority_rejects_swapped_labels_even_when_all_tables_and_hashes_match(
     save_json(manifest_path, manifest)
     with pytest.raises(ValueError, match="method labels differ"):
         report.check(output, profile=profile, home=home, release=True)
+
+
+
+def test_tied_query_accuracy_obeys_shared_method_name_order():
+    from harness.web_extract.report import check_ranked_comparisons
+
+    matrix = {"cases": {"one": {}}, "methods": {
+        method: {"results": {"one": {"accepted": False, "structured": False,
+                                    "http_status": None}},
+                 "page_all_correct": {"accepted": 0, "total": 1}}
+        for method in ("z", "a")}}
+    document = BeautifulSoup(query_report.metric_table(matrix, {"z": "Zeta", "a": "Alpha"}),
+                             "html.parser")
+    check_ranked_comparisons(document)
+    assert [cell.get_text(strip=True) for cell in document.select("tbody td:first-child")] == [
+        "Alpha", "Zeta"]
