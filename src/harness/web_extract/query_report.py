@@ -15,10 +15,24 @@ from harness.web_extract.pipeline import digest, read_json, save_json, validate_
 
 MODE = "query-diagnostic"
 DATA = "data/query-results.json"
+STYLE = Path(__file__).parent / "assets/query-leaderboard.css"
+SIDEBAR = (
+    '<aside class="query-sidebar" aria-label="Webstone">'
+    '<a class="query-brand" href="https://webstone.lexmount.io/">Webstone</a>'
+    '<p>Web Tools</p><a class="query-track" href="index.html">Web Extract</a>'
+    '<a class="query-leaderboard" '
+    'href="https://webstone.lexmount.io/?track=webextract">官方总榜 ↗</a>'
+    "</aside>"
+)
 NOTICE = {
     "en": "Live diagnostic · frozen references · machine scoring",
     "zh": "线上诊断实测 · 冻结参考答案 · 机器评分",
 }
+PRIMARY_ROUTES = ("index", "results", "dataset", "protocol", "interpretation", "review")
+
+
+def page_label(route):
+    return "审计与修正" if route == "review" else report.page_label(route, "zh")
 
 
 def selected_content(profile, content=None):
@@ -96,6 +110,16 @@ def verified_matrix(home, profile, model):
             "physical_calls": sum(len(row.get("physical_attempts", [row])) for row in rows),
             "retry_seconds": sum(row.get("retry_execution_seconds", 0) for row in rows),
         }
+        if receipt.get("assessment"):
+            original = read_json(source / "scores.json")["scores"][method]
+            original_verdicts = {item["id"]: item["accepted"] for item in original["requests"]}
+            methods[method]["revision"] = {
+                "assessment_sha256": receipt["assessment"]["sha256"],
+                "previous_accepted": sum(original_verdicts.values()),
+                "changed_cases": [
+                    cid for cid in truth if original_verdicts[cid] != results[cid]["accepted"]
+                ],
+            }
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
     return {"cases": cases, "methods": methods}
@@ -123,7 +147,14 @@ def metric_table(matrix, labels):
         )
     records.sort(key=lambda item: -item[0])
     return report.record_comparison(
-        ["方法", "正确 / 全部", "查询准确率 ↑", "结构化回包", "全对网页 / 全部", "无 HTTP 回应"],
+        [
+            "方法",
+            "正确 / 全部",
+            "查询准确率 ↑",
+            "采集时识别的结构化回包",
+            "全对网页 / 全部",
+            "无 HTTP 回应",
+        ],
         [row for _, row in records],
         {2: ("query-accuracy", "max", [n / total for n, _ in records])},
         pin_method=True,
@@ -150,6 +181,31 @@ def timing_table(matrix, labels, prices):
     )
 
 
+def revision_table(matrix, labels):
+    total = len(matrix["cases"])
+    rows = []
+    for method, value in matrix["methods"].items():
+        if "revision" not in value:
+            continue
+        revision = value["revision"]
+        before = revision["previous_accepted"]
+        after = sum(row["accepted"] for row in value["results"].values())
+        rows.append(
+            [
+                escape(labels[method]),
+                f"{before} / {total} ({before / total:.2%})",
+                f"{after} / {total} ({after / total:.2%})",
+                "、".join(f"<code>{escape(cid)}</code>" for cid in revision["changed_cases"])
+                or "无",
+            ]
+        )
+    if not rows:
+        return ""
+    return "<h2>评分修正</h2>" + report.table(
+        ["方法", "原评分", "修正后", "判定变化的案例"], rows, attrs="data-query-revision"
+    )
+
+
 def assemble(output, content, *, home, run, language, profile):
     report.require_external_output(output)
     if language != "zh" or (output.exists() and any(output.iterdir())):
@@ -158,11 +214,20 @@ def assemble(output, content, *, home, run, language, profile):
     matrix = verified_matrix(home, profile, model)
     labels = {m: item["label"] for m, item in model["participants"].items()}
     output.mkdir(parents=True, exist_ok=True)
-    (output / "style.css").write_text(report.CSS, encoding="utf-8")
+    (output / "style.css").write_text(
+        report.CSS + "\n" + STYLE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     (output / "app.js").write_text(report.JS, encoding="utf-8")
     report.copy_report_assets(output, content, model)
     profile_view = report.copy_input_profile(output, profile)
     save_json(output / DATA, matrix)
+    navigation = [
+        {"route": route, "label": page_label(route), "primary": route in PRIMARY_ROUTES}
+        for route in (
+            *PRIMARY_ROUTES,
+            *(route for route in report.PAGES if route not in PRIMARY_ROUTES),
+        )
+    ]
     return report.ExtractEvidence(
         output=output,
         mode=MODE,
@@ -184,8 +249,8 @@ def assemble(output, content, *, home, run, language, profile):
         observations=len(matrix["cases"]) * len(labels),
         planned_methods=list(labels),
         title=model["title"],
-        page_options={"notice": NOTICE[language]},
         details=matrix,
+        page_options={"notice": NOTICE[language], "sidebar": SIDEBAR, "navigation": navigation},
     )
 
 
@@ -242,9 +307,11 @@ def pages(evidence, language, write):
         + "".join(f"<li>{escape(name)}</li>" for name in labels.values())
         + "</ul>",
         "research": "<p>HTTP 状态、Schema 合法性和评分结果可在逐条数据中查询。</p>"
-        '<p><a href="interpretation.html">查看结果解读</a></p>',
+        '<p><a href="interpretation.html">查看结果解读</a> · '
+        '<a href="review.html">查看审计与评分修正</a></p>',
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
-        "review": f"<p>机器评分 {evidence.observations:,} 条。独立复核覆盖为 0 条。</p>",
+        "review": f"<p>机器评分 {evidence.observations:,} 条。独立结果复核覆盖 0 条。</p>"
+        + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
         + comparison
         + "</section>"
@@ -252,7 +319,7 @@ def pages(evidence, language, write):
     }
     for route in report.PAGES:
         addition = model.get("pages", {}).get(route, {}).get("body", "")
-        heading = evidence.title if route == "index" else report.page_label(route, language)
+        heading = evidence.title if route == "index" else page_label(route)
         write(language, route, heading, bodies[route] + addition)
 
 
@@ -307,6 +374,10 @@ def check(output, *, release=False, visual_receipt=None):
     report.check_input_profile(output, manifest)
     if any(manifest.get(key) != value for key, value in report.report_dependencies().items()):
         raise ValueError("Query report assets changed; rebuild required")
+    if (output / "style.css").read_text(encoding="utf-8") != report.CSS + "\n" + STYLE.read_text(
+        encoding="utf-8"
+    ):
+        raise ValueError("Query report leaderboard styles changed; rebuild required")
     matrix = read_json(output / DATA)
     labels = manifest["method_labels"]
     report.check_cost_disclosures(
@@ -355,6 +426,11 @@ def check(output, *, release=False, visual_receipt=None):
         "[data-operating-metrics]"
     ):
         raise ValueError("Query report latency table differs from the measured results")
+    review = BeautifulSoup((output / "zh/review.html").read_text(encoding="utf-8"), "html.parser")
+    revision_selector = "[data-query-revision]"
+    expected_revision = BeautifulSoup(revision_table(matrix, labels), "html.parser")
+    if review.select(revision_selector) != expected_revision.select(revision_selector):
+        raise ValueError("Query report revision table differs from frozen scoring")
     expected_failures = BeautifulSoup(failure_table(matrix, labels), "html.parser")
     if document.select_one("[data-query-http-statuses]") != expected_failures.select_one(
         "[data-query-http-statuses]"
@@ -372,6 +448,8 @@ def check(output, *, release=False, visual_receipt=None):
         notice = document.select_one('[data-evidence-state="query-diagnostic"]')
         if notice is None or notice.get_text(strip=True) != NOTICE["zh"]:
             raise ValueError("Query report diagnostic notice is missing")
+        if document.select_one(".query-sidebar .query-track") is None:
+            raise ValueError("Query report leaderboard navigation is missing")
         check_presentation(document)
     if release:
         report.check_visual_receipt(output, manifest, visual_receipt)

@@ -95,10 +95,11 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
             "execution_scheduler_sha256": digest(
                 (owner.parents[1] / "benchmark_execution.py").read_bytes()
             ),
+            "http_transport_sha256": digest((owner.parents[1] / "http_client.py").read_bytes()),
         }
     if any(
         contract.get(key) != execution_sources.get(key)
-        for key in ("pipeline_sha256", "execution_scheduler_sha256")
+        for key in ("pipeline_sha256", "execution_scheduler_sha256", "http_transport_sha256")
     ):
         raise ValueError("Execution preflight implementation differs from the collection")
     if (
@@ -427,6 +428,9 @@ def run(
         "execution_scheduler_sha256": digest(
             (Path(__file__).parents[1] / "benchmark_execution.py").read_bytes()
         ),
+        "http_transport_sha256": digest(
+            (Path(__file__).parents[1] / "http_client.py").read_bytes()
+        ),
         "fixture_base": fixture_base,
         **({"reference_validation": "frozen_dataset_only"} if live else {}),
     }
@@ -494,6 +498,7 @@ def run(
         digest(profile.read_bytes()) != precall["profile_sha256"]
         or contract["pipeline_sha256"] != precall["pipeline_sha256"]
         or contract.get("execution_scheduler_sha256") != precall["execution_scheduler_sha256"]
+        or contract.get("http_transport_sha256") != precall["http_transport_sha256"]
     ):
         raise ValueError("Frozen implementation or plan changed")
     if sample_case_ids is None:

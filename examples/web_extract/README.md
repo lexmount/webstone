@@ -773,10 +773,19 @@ only after the complete scope and reference checks pass.
 
 A native-field mapping correction can be scored from retained responses with
 `score RUN --reproject --output /absolute/data/scores-revision.json`. This keeps
-collected fields and original scores intact, runs paired stock-label controls,
+collected fields and original scores intact, runs paired projection controls,
 and binds the reason, regression IDs, projection source hash and changed case IDs
 in the separate assessment. No provider calls are made. Report selections must
 bind that assessment's path and hash explicitly.
+
+For URL queries, the separate projection revision scores the API's declared JSON
+result from a successful API response. Keep the target page's status distinct
+from the API response status. The original score still uses its frozen projection.
+
+Collected HTTP receipts record attempted requests, received response headers,
+body byte counts and hashes, and the phase of any transport failure. The run binds
+the HTTP transport source alongside the collector and scheduler. The HTTP client
+rejects a short body when its declared content length establishes truncation.
 
 Native input preflights use the internal collector exercised by the fixture tests.
 Only the certified entry point starts a publishable provider cohort. A changed

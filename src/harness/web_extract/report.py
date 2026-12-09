@@ -232,6 +232,7 @@ def page(
     navigation=None,
     notice=None,
     site_prefix="",
+    sidebar="",
 
     intro="",
 ):
@@ -289,7 +290,7 @@ def page(
     if other not in languages:
         other_route = "index"
     switch = (f"../{other}/{other_route}.html", other)
-    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css">{shell_script}</head><body>{header}<div class="page-head"><p class="eyebrow">{eyebrow}</p><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p></div><main data-page-role="{role}">{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
+    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css">{shell_script}</head><body>{sidebar}{header}<div class="page-head"><p class="eyebrow">{eyebrow}</p><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p></div><main data-page-role="{role}">{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
         part0=language,
         eyebrow=message("report_eyebrow", language),
         part1=esc(title),
@@ -297,6 +298,7 @@ def page(
         part3=state,
         part4=labels[7],
         shell_script=shell.HEAD_SCRIPT,
+        sidebar=sidebar,
         header=shell.header(
             language=language, brand="Web Extract", home="index.html",
             links=[(f'{entry["route"]}.html', esc(entry["label"]), entry.get("primary", True))
@@ -580,6 +582,7 @@ def cohort_source(source, selection, home, truth):
         or precall["method"] not in plan["participants"]
         or precall["dataset_manifest_sha256"] != contract["dataset_manifest_sha256"]
         or precall["pipeline_sha256"] != contract["pipeline_sha256"]
+        or precall.get("http_transport_sha256") != contract.get("http_transport_sha256")
         or contract["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
     ):
