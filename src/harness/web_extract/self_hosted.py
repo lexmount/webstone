@@ -357,13 +357,14 @@ def schema_requested_fields(schema, fields):
     )
     requested, visited = set(), set()
 
-    def visit(node, current):
+    def visit(node, current, *, scoped=False):
         if not isinstance(node, dict) or id(node) in visited:
             return
         visited.add(id(node))
-        current = current.in_subresource(
-            Resource.from_contents(node, default_specification=DRAFT202012)
-        )
+        if not scoped:
+            current = current.in_subresource(
+                Resource.from_contents(node, default_specification=DRAFT202012)
+            )
         requested.update(node.get("properties", {}))
         requested.update(node.get("required", []))
         requested.update(name for name in fields
@@ -377,12 +378,19 @@ def schema_requested_fields(schema, fields):
                     # An unresolved declaration cannot justify deleting answer fields.
                     requested.update(fields)
                 else:
-                    visit(resolved.contents, resolved.resolver)
+                    visit(resolved.contents, resolved.resolver, scoped=True)
         for key in ("allOf", "anyOf", "oneOf"):
             for branch in node.get(key, []):
                 visit(branch, current)
         for key in ("if", "then", "else"):
             visit(node.get(key), current)
+        for names in node.get("dependentRequired", {}).values():
+            requested.update(names)
+        for branch in node.get("dependencies", {}).values():
+            if isinstance(branch, list):
+                requested.update(branch)
+            else:
+                visit(branch, current)
         for branch in node.get("dependentSchemas", {}).values():
             visit(branch, current)
 
