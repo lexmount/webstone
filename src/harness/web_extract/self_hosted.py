@@ -369,10 +369,14 @@ def schema_requested_fields(schema, fields):
         requested.update(node.get("properties", {}))
         requested.update(node.get("required", []))
         if "propertyNames" in node:
-            names = validator_for(schema)(schema).evolve(schema=node["propertyNames"])
+            names = validator_for(schema)(schema)
+            rule = node["propertyNames"]
+            name_resolver = current.in_subresource(
+                Resource.from_contents(rule, default_specification=DRAFT202012)
+            )
             for name in fields:
                 try:
-                    allowed = names.is_valid(name)
+                    allowed = not any(names.descend(name, rule, resolver=name_resolver))
                 except Unresolvable:
                     allowed = True
                 if allowed:
