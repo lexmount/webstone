@@ -347,6 +347,7 @@ def extraction_schema_model(schema):
 
 def schema_requested_fields(schema, fields):
     """Find root answer fields without flattening or changing the original schema."""
+    from jsonschema.validators import validator_for
     from referencing import Registry, Resource
     from referencing.exceptions import Unresolvable
     from referencing.jsonschema import DRAFT202012
@@ -367,6 +368,19 @@ def schema_requested_fields(schema, fields):
             )
         requested.update(node.get("properties", {}))
         requested.update(node.get("required", []))
+        if "propertyNames" in node:
+            names = validator_for(schema)(schema)
+            rule = node["propertyNames"]
+            name_resolver = current.in_subresource(
+                Resource.from_contents(rule, default_specification=DRAFT202012)
+            )
+            for name in fields:
+                try:
+                    allowed = not any(names.descend(name, rule, resolver=name_resolver))
+                except Unresolvable:
+                    allowed = True
+                if allowed:
+                    requested.add(name)
         requested.update(name for name in fields
                          if any(re.search(pattern, name)
                                 for pattern in node.get("patternProperties", {})))
@@ -1046,12 +1060,29 @@ def worker_main():
     print(json.dumps(payload, default=str))
 
 
-def redact_worker_secrets(text):
+def redact_worker_secrets(value):
+    """Redact decoded diagnostics, including keys and nested JSON strings."""
+    if isinstance(value, dict):
+        return {redact_worker_secrets(key): redact_worker_secrets(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_worker_secrets(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    with contextlib.suppress(ValueError):
+        decoded = json.loads(value)
+        if isinstance(decoded, (dict, list, str)) and decoded != value:
+            redacted = redact_worker_secrets(decoded)
+            if redacted != decoded:
+                value = json.dumps(redacted, ensure_ascii=False)
     for key in ("EXTRACTION_MODEL_API_KEY", "EXTRACTION_API_KEY", "WEBEXTRACT_JEV_API_KEY"):
         raw = os.environ.get(key, "")
-        for secret in dict.fromkeys(value for value in (raw, raw.strip()) if value):
-            text = text.replace(secret, "[REDACTED]")
-    return text
+        for secret in dict.fromkeys(item for item in (raw, raw.strip()) if item):
+            representations = (secret, json.dumps(secret, ensure_ascii=True)[1:-1],
+                               json.dumps(secret, ensure_ascii=False)[1:-1])
+            for representation in dict.fromkeys(representations):
+                value = value.replace(representation, "[REDACTED]")
+    return value
 
 
 def terminate_children(parent):
@@ -1303,11 +1334,11 @@ def create_app():
                     error = redact_worker_secrets(completed.stderr)
                     payload = await failed(error[-6000:])
                     with contextlib.suppress(ValueError, AttributeError):
-                        context = json.loads(redact_worker_secrets(completed.stdout)).get(
+                        context = json.loads(completed.stdout).get(
                             "native_context"
                         )
                         if isinstance(context, dict):
-                            payload["native_context"] = context
+                            payload["native_context"] = redact_worker_secrets(context)
                     return payload
                 payload = json.loads(completed.stdout)
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")

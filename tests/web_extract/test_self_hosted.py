@@ -1233,3 +1233,43 @@ def test_relative_reference_scope_preserves_only_requested_flags(requested_error
     assert answer == (original if requested_error else {"price": 12})
     assert original == {"price": 12, "error": False}
     validate(answer, schema)
+
+
+@pytest.mark.parametrize("requested_error,flag", [(True, False), (True, True), (False, False)])
+def test_property_name_constraints_keep_only_requested_flags(requested_error, flag):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              "required": ["price"], "propertyNames": {"enum": ["price"]},
+              "minProperties": 1, "additionalProperties": {"type": "boolean"}}
+    if requested_error:
+        schema["propertyNames"]["enum"].append("error")
+        schema["minProperties"] = 2
+    record = {"price": 12, "error": flag}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if requested_error else {"price": 12})
+    validate(answer, schema)
+
+
+@pytest.mark.parametrize("requested_error", [False, True])
+def test_referenced_property_names_use_their_resource_scope(requested_error):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    names = ["price", "error"] if requested_error else ["price"]
+    fields = {"type": "object", "properties": {"price": {"type": "number"}},
+              "required": ["price"], "propertyNames": {"$ref": "#/$defs/names"},
+              "minProperties": len(names), "additionalProperties": {"type": "boolean"}}
+    schema = {
+        "$id": "https://schema.example/root.json", "type": "object",
+        "properties": {"price": {"type": "number"}}, "$ref": "#/$defs/record",
+        "$defs": {"record": {"$id": "record/", "$ref": "#/$defs/fields",
+                              "$defs": {"fields": fields, "names": {"enum": names}}}},
+    }
+    record = {"price": 12, "error": False}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if requested_error else {"price": 12})
+    validate(answer, schema)

@@ -883,3 +883,28 @@ def test_worker_exception_keeps_phase_and_calls_through_http(client, monkeypatch
         "model_calls": [{"answer": "retained", "credential": "[REDACTED]"}],
     }
     assert secret not in response.text
+
+
+@pytest.mark.parametrize("secret", ['quoted"key', r"back\slash-key", "line\nbreak-key", "私有密钥"])
+@pytest.mark.parametrize("keepalive", [False, True])
+def test_failure_context_redacts_decoded_and_nested_credentials(
+        client, monkeypatch, secret, keepalive):
+    monkeypatch.setenv("EXTRACTION_MODEL_API_KEY", secret)
+    context = {"phase": "extraction", "model_calls": [{
+        secret: secret, "nested": [secret, json.dumps({"key": secret})], "ordinary": "retained",
+    }]}
+    completed = subprocess.CompletedProcess([], 1, json.dumps({"native_context": context}),
+                                            "original extraction failure")
+    with patch("harness.web_extract.self_hosted.run_worker", return_value=completed):
+        response = client.post(
+            "/extract/stagehand" + ("?keepalive=true" if keepalive else ""),
+            json=BODY, headers=AUTH,
+        )
+    payload = response.json()
+    assert payload["success"] is False and payload["error"] == "original extraction failure"
+    record = payload["native_context"]["model_calls"][0]
+    assert record == {
+        "[REDACTED]": "[REDACTED]",
+        "nested": ["[REDACTED]", json.dumps({"key": "[REDACTED]"})],
+        "ordinary": "retained",
+    }
