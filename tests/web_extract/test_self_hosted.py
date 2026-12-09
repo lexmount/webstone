@@ -1273,3 +1273,29 @@ def test_referenced_property_names_use_their_resource_scope(requested_error):
     answer = project_crawl4ai_native([record], schema)
     assert answer == (record if requested_error else {"price": 12})
     validate(answer, schema)
+
+
+@pytest.mark.parametrize("kind", ["const", "enum"])
+@pytest.mark.parametrize("route", ["root", "allOf", "$ref"])
+@pytest.mark.parametrize("requested_error", [False, True])
+def test_object_value_constraints_preserve_only_requested_flags(kind, route, requested_error):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    expected = {"price": 12}
+    if requested_error:
+        expected["error"] = False
+    constraint = {kind: expected if kind == "const" else [expected]}
+    schema = {"type": "object", "properties": {"price": {"type": "number"}}}
+    if route == "root":
+        schema.update(constraint)
+    elif route == "allOf":
+        schema["allOf"] = [constraint]
+    else:
+        schema.update({"$defs": {"record": constraint}, "$ref": "#/$defs/record"})
+    record = {"price": 12, "error": False}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == expected
+    assert record == {"price": 12, "error": False}
+    validate(answer, schema)
