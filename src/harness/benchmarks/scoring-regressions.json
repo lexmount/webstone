@@ -91980,6 +91980,29 @@
     ]
   },
   "web_extract": {
+    "native-query-result-projection": [
+      {
+        "id": "query-native-exact-result-with-upstream-denial",
+        "api_status": 200,
+        "source_status": 403,
+        "content": {"answer": "expected"},
+        "expected": true
+      },
+      {
+        "id": "query-native-wrong-result-with-upstream-denial",
+        "api_status": 200,
+        "source_status": 403,
+        "content": {"answer": "different"},
+        "expected": false
+      },
+      {
+        "id": "query-native-result-on-failed-api-call",
+        "api_status": 403,
+        "source_status": 200,
+        "content": {"answer": "expected"},
+        "expected": false
+      }
+    ],
     "casefold-field-text": [
       {
         "id": "semantic-terms-allow-capitalization-variants",

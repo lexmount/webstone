@@ -1,6 +1,7 @@
 """Public HTTP transport preserves binary uploads and existing JSON requests."""
 
 import json
+from http.client import IncompleteRead
 import threading
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -21,11 +22,20 @@ def endpoint():
             self.send_response(200)
             self.end_headers()
 
+        def do_HEAD(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+
         def do_POST(self):
             raw = self.rfile.read(int(self.headers["Content-Length"]))
             received.append((dict(self.headers), raw))
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            if self.path == "/upload/truncated":
+                self.send_header("Content-Length", "100")
+            elif self.path == "/upload/complete":
+                self.send_header("Content-Length", str(len(b'{"ok":true}')))
             self.end_headers()
             self.wfile.write(b'{"ok":true}')
 
@@ -61,6 +71,14 @@ def test_json_request_contract_is_unchanged(endpoint):
     assert http_client.request(url, method="POST", json_body=value).status == 200
     assert json.loads(received[0][1]) == value
     assert received[0][0]["Content-Type"] == "application/json"
+
+
+def test_declared_response_length_rejects_truncated_even_parseable_json(endpoint):
+    url, _ = endpoint
+    assert http_client.request(url + "/complete", method="POST", json_body={}).json() == {"ok": True}
+    with pytest.raises(IncompleteRead):
+        http_client.request(url + "/truncated", method="POST", json_body={})
+    assert http_client.request(url, method="HEAD").body == b""
 
 
 def test_native_json_request_preserves_exact_schema_numbers(endpoint):

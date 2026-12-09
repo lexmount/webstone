@@ -28,6 +28,7 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
+from harness.call_diagnostics import diagnostic_context
 from harness.data_home import data_home as shared_data_home
 from harness.distribution import repository_root
 from harness.http_client import request
@@ -233,7 +234,8 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
             dataset=None, revision=None, unit=None, draft=False, live_recheck=False,
             page_ids=None, case_ids=None):
     config = benchmark_config(name=benchmark)
-    task_units = config["benchmark"].task_units
+    benchmark_spec = config["benchmark"]
+    task_units = benchmark_spec.task_units
     if page_ids is not None and case_ids is not None:
         raise ValueError("Select pages or exact cases, not both")
     if (page_ids is not None or case_ids is not None) and not live_recheck:
@@ -251,17 +253,33 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
         from harness.web_extract.dataset import prepare_registered
 
         return prepare_registered(destination, dataset, revision=revision)
-    if revision is not None:
-        raise ValueError("--revision requires a registered --dataset")
+    catalog_track = benchmark_spec.live_catalog_track
+    options = {}
+    if catalog_track and live_recheck and source is None:
+        from harness.benchmarks.data import binding, definition_path
+
+        selected = binding(catalog_track, revision)
+        descriptor = selected["datasets"][selected["default_dataset"]]
+        source = definition_path(catalog_track, descriptor["path"], selected["revision"])
+        options["distribution"] = {
+            "dataset": catalog_track,
+            "repository": selected["repository"],
+            "revision": selected["revision"],
+            "archive_sha256": selected["archive"]["sha256"],
+            "definition_sha256": descriptor["sha256"],
+        }
+    elif revision is not None:
+        raise ValueError("--revision requires a registered dataset or a pinned live query catalog")
     adapter = config["adapter"]
     if adapter:
         if source is None:
             raise ValueError("This benchmark requires its pinned source archive")
-        return adapter.prepare(destination, Path(source), **({"unit": unit} if unit else {}),
-                               **({"draft": True} if draft else {}),
-                               **({"live_recheck": True, "page_ids": page_ids,
-                                   "case_ids": case_ids}
-                                  if live_recheck else {}))
+        return adapter.prepare(
+            destination, Path(source), **options, **({"unit": unit} if unit else {}),
+            **({"draft": True} if draft else {}),
+            **({"live_recheck": True, "page_ids": page_ids, "case_ids": case_ids}
+               if live_recheck else {}),
+        )
     require_external_output(destination)
     contract = read_json(profile)
     pin = contract["dataset"]
@@ -2004,6 +2022,7 @@ def probe(home: Path, methods: list[str], **options):
         "execution/pipeline.py",
         "execution/dataset.py",
         "execution/benchmark_execution.py",
+        "execution/http_client.py",
         "calls.journal.jsonl",
         "contract.json",
         "inflight.json",
@@ -2044,6 +2063,28 @@ def _initialize_collection_clock(lock, clock, interval):
     _COLLECTION_CLOCK = lock, clock, interval
 
 
+class ExtractionTransportReceipt:
+    """Observe the HTTP boundary without copying credentials or native response bodies."""
+
+    def __init__(self):
+        self.calls = []
+
+    def emit(self, source, event, **fields):
+        if event == "http_request_started":
+            self.calls.append({
+                key: fields[key]
+                for key in ("url", "method", "timeout", "body_bytes", "body_sha256")
+            })
+        elif self.calls and event == "http_headers_received":
+            self.calls[-1]["http_status"] = fields["status"]
+        elif self.calls and event == "http_response_received":
+            self.calls[-1]["response_body_bytes"] = fields["body_bytes"]
+            self.calls[-1]["response_body_sha256"] = fields["body_sha256"]
+        elif self.calls and event == "http_request_failed":
+            self.calls[-1]["failed_phase"] = fields["phase"]
+            self.calls[-1]["error_type"] = fields["error_type"]
+
+
 def _execute_collection_call(payload):
     (
         method,
@@ -2066,23 +2107,25 @@ def _execute_collection_call(payload):
             if remaining > 0:
                 time.sleep(remaining)
             clock.value = time.monotonic()
+    transport = ExtractionTransportReceipt()
     try:
         last_call_started = time.monotonic()
         row["started_at"] = datetime.now(UTC).isoformat()
-        row.update(
-            provider_call(
-                method,
-                html_input,
-                source_url,
-                public_url,
-                **schema_options,
-                **(
-                    {"home": home, "native_options": native_options, "timeout": 120}
-                    if repair or native_options
-                    else {}
-                ),
+        with diagnostic_context(transport, names=()):
+            row.update(
+                provider_call(
+                    method,
+                    html_input,
+                    source_url,
+                    public_url,
+                    **schema_options,
+                    **(
+                        {"home": home, "native_options": native_options, "timeout": 120}
+                        if repair or native_options
+                        else {}
+                    ),
+                )
             )
-        )
         if "elapsed_seconds" not in row:
             row["elapsed_seconds"] = time.monotonic() - last_call_started
         normalized = normalize(
@@ -2108,6 +2151,8 @@ def _execute_collection_call(payload):
             normalized_fields=None,
             compatibility="no_structured_output",
         )
+    if transport.calls:
+        row["transport_attempts"] = transport.calls
     row["finished_at"] = datetime.now(UTC).isoformat()
     return row
 
@@ -2627,8 +2672,11 @@ def _probe_unlocked(
     if native_options is not None:
         requested["native_options"] = native_options
     scheduler_source = Path(__file__).parents[1] / "benchmark_execution.py"
+    transport_source = scheduler_source.with_name("http_client.py")
     requested["execution_scheduler_sha256"] = digest(scheduler_source.read_bytes())
     requested["execution_scheduler_snapshot"] = "execution/benchmark_execution.py"
+    requested["http_transport_sha256"] = digest(transport_source.read_bytes())
+    requested["http_transport_snapshot"] = "execution/http_client.py"
     # The run keeps copies of the code it ran; later verification reads these copies.
     requested["pipeline_snapshot"] = "execution/pipeline.py"
     requested["dataset_registry_snapshot"] = "execution/dataset.py"
@@ -2674,6 +2722,8 @@ def _probe_unlocked(
             raise ValueError("Resume execution policy changed")
         if contract.get("execution_scheduler_sha256") != requested["execution_scheduler_sha256"]:
             raise ValueError("Resume execution scheduler changed; use the original source")
+        if contract.get("http_transport_sha256") != requested["http_transport_sha256"]:
+            raise ValueError("Resume HTTP transport changed; use the original source")
         verify_execution_snapshot(run, contract)
         if (run / "manifest.json").exists():
             load_run(run)
@@ -2682,6 +2732,7 @@ def _probe_unlocked(
         contract = requested
         for source, relative in (
             (scheduler_source, contract["execution_scheduler_snapshot"]),
+            (transport_source, contract["http_transport_snapshot"]),
             (Path(__file__), contract["pipeline_snapshot"]),
             (registry_source(), contract["dataset_registry_snapshot"]),
         ):
@@ -2756,12 +2807,15 @@ def verify_execution_snapshot(run, contract):
     for field, identity in (
         ("pipeline_snapshot", "pipeline_sha256"),
         ("execution_scheduler_snapshot", "execution_scheduler_sha256"),
+        ("http_transport_snapshot", "http_transport_sha256"),
         ("dataset_registry_snapshot", "dataset_registry_sha256"),
     ):
         relative = contract.get(field)
         if not relative:
             if identity == "execution_scheduler_sha256" and contract.get(identity):
                 raise ValueError("Frozen execution scheduler snapshot is missing")
+            if identity == "http_transport_sha256" and contract.get(identity):
+                raise ValueError("Frozen HTTP transport snapshot is missing")
             continue
         path = Path(relative)
         snapshot = run / path
@@ -2913,8 +2967,10 @@ def score_run(
         raise ValueError("Score revisions must stay outside Git and preserve physical evidence")
     if (reproject or reference_revision is not None) and output is None:
         raise ValueError("A projection or reference correction requires a separate output file")
-    adapter = benchmark_config(home)["adapter"]
-    if reproject:
+    config = benchmark_config(home)
+    adapter = config["adapter"]
+    query_projection = reproject and config["benchmark"].reference_format == "json"
+    if reproject and not query_projection:
         check_projection_controls("record" if adapter else "product")
     contract, rows = load_run(run)
     validate_dataset(home)
@@ -2936,7 +2992,7 @@ def score_run(
     } and set(truth) != set(all_truth):
         raise ValueError("Full-cohort scoring requires all frozen cases")
     original_rows = rows
-    if reproject:
+    if reproject and not query_projection:
         rows = [
             {
                 **r,
@@ -2962,7 +3018,10 @@ def score_run(
                 if tuple(group) in selected_groups
             ],
         }
-    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy)
+    scores = score_rows(
+        home, truth, rows, contract["methods"], reference_policy=reference_policy,
+        native_query_projection=query_projection,
+    )
     result = {
         "kind": contract["kind"],
         "cases": len(truth),
@@ -2970,7 +3029,35 @@ def score_run(
         "call_manifest_sha256": digest((run / "manifest.json").read_bytes()),
         "scorer_sha256": digest((home / "dataset/evaluate.py").read_bytes()),
     }
-    if reproject:
+    if query_projection:
+        original = read_json(run / "scores.json")
+        frozen = score_rows(home, truth, original_rows, contract["methods"])
+        if original.get("scores") != frozen:
+            raise ValueError("Original query scores do not reproduce before reprojection")
+        from harness.web_extract.queries import query_projection_controls
+
+        result["projection_revision"] = {
+            "schema": "native-query-projection/1",
+            "root_cause": (
+                "The query projection could discard an API's declared structured result "
+                "based on its separate target-page HTTP status"
+            ),
+            "regression_ids": query_projection_controls(home),
+            "pipeline_sha256": digest(Path(__file__).read_bytes()),
+            "original_scores_sha256": digest((run / "scores.json").read_bytes()),
+            "changed_cases": {
+                method: [
+                    after["case_id"]
+                    for before, after in zip(
+                        frozen[method]["queries"], scores[method]["queries"], strict=True
+                    )
+                    if before["accepted"] != after["accepted"]
+                ]
+                for method in contract["methods"]
+            },
+            "provider_calls_added": 0,
+        }
+    elif reproject:
         result["projection_revision"] = {
             "schema": "native-field-projection/1",
             "root_cause": {
@@ -3070,7 +3157,7 @@ def score_run(
     return result
 
 
-def score_rows(home, truth, rows, methods, *, reference_policy=None):
+def score_rows(home, truth, rows, methods, *, reference_policy=None, native_query_projection=False):
     """Use the same benchmark scoring hook for original and repaired views."""
     from harness.web_extract.benchmark_adapter import adapter
 
@@ -3079,7 +3166,9 @@ def score_rows(home, truth, rows, methods, *, reference_policy=None):
         method: hooks.score(
             truth,
             {
-                r["case_id"]: hooks.prediction(r, truth[r["case_id"]])
+                r["case_id"]: hooks.prediction(
+                    r, truth[r["case_id"]], native_query_projection=native_query_projection
+                )
                 for r in rows
                 if r["method"] == method
             },
