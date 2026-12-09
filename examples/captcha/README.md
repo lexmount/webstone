@@ -7,7 +7,8 @@ The initial adapter uses a clean, pinned BrowserArena v5 checkout. It does not
 claim visual-puzzle accuracy or challenge avoidance from a demo pass.
 
 Prepare a BrowserArena checkout at the full revision selected in an external
-profile, run `npm ci` there, and put the selected providers' credentials in
+profile, using a revision registered in `src/harness/captcha/browserarena-v5.json`.
+Run `npm ci` there, and put the selected providers' credentials in
 Webstone's `.env`. See [BrowserArena’s CAPTCHA guide](https://github.com/lexmount/browserarena/blob/main/docs/captcha.md) for provider variable names
 and account requirements. `run` builds the pinned adapter before collection.
 Never commit credentials or measured outputs.

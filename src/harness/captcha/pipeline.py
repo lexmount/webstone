@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from harness.captcha.contract import pinned_contract, validate_protocol
 from harness.env_file import parse_env_file
 from harness.record_io import file_sha256, read_json, write_json
 from harness.safety import reject_evidence_symlinks
@@ -111,6 +112,7 @@ def load_profile(path):
 
 def run(profile_path, checkout, output, *, preflight=False):
     profile = load_profile(profile_path)
+    pinned_contract(profile)
     checkout, output = Path(checkout).resolve(), Path(output).resolve()
     if output.exists():
         raise ValueError("Use a new run directory; never overwrite physical calls")
@@ -196,6 +198,7 @@ def score(run_dir):
     for name, digest in config["sources"].items():
         if Path(name).name != name or file_sha256(native / "source" / name) != digest:
             raise ValueError("Acquisition source hash mismatch")
+    validate_protocol(profile, config, preflight)
     if summary.get("halted") or summary.get("interrupted"):
         raise ValueError("Interrupted or halted campaign")
     fixtures = config["fixtures"]
@@ -323,6 +326,10 @@ def write_scored(run_dir):
             "schema": SCHEMA,
             "scored_sha256": file_sha256(root / "scored.json"),
             "scorer_sha256": file_sha256(__file__),
+            "scorer_sources": {
+                name: file_sha256(Path(__file__).with_name(name))
+                for name in ("pipeline.py", "contract.py", "browserarena-v5.json")
+            },
         },
     )
     return model
@@ -347,6 +354,11 @@ def read_scored(run_dir):
         path = root / relative
         if not path.resolve().is_relative_to(root.resolve()) or file_sha256(path) != digest:
             raise ValueError("Scored input binding changed")
+    validate_protocol(
+        model["profile"],
+        read_json(root / "native/configuration.json"),
+        read_json(root / "native/preflight.json"),
+    )
     if model["profile"] != load_profile(root / "profile.json"):
         raise ValueError("Scored profile changed")
     return model

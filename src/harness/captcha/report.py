@@ -9,6 +9,7 @@ from harness.captcha.pipeline import SCHEMA, read_scored, summarize
 from harness.record_io import file_sha256, read_json, write_json
 from harness.reporting import shell
 from harness.reporting.charts import Bar, ranked_bars
+from harness.reporting.charts import charts as chart_group
 from harness.reporting.presentation import esc
 from harness.reporting.release_check import ReleaseRules, validate_release
 from harness.reporting.templates import Page, TrackTemplate, Variant, check_page, compose
@@ -166,7 +167,7 @@ def build(run_dir, output, *, content=None):
             )
             + f"<p>{esc(note)}</p>",
             "core-comparison": "".join(tables),
-            "findings": "".join(charts),
+            "findings": chart_group(*charts),
         }
         inventory = [
             [
@@ -351,10 +352,35 @@ def check(root):
                         [r["id"], r["status"], r["stage"]] for r in expected
                     ]:
                         raise ValueError("Attempt inventory or failure evidence changed")
-                if page.key == "home" and len(
-                    document.select('[data-slot="core-comparison"] table')
-                ) != len(read_json(directory / "results.json")["fixtures"]):
-                    raise ValueError("Every fixture needs its own core comparison")
+                if page.key == "home":
+                    model = read_json(directory / "results.json")
+                    tables = document.select('[data-slot="core-comparison"] table')
+                    if len(tables) != len(model["fixtures"]) or len(
+                        document.select("[data-report-charts] figure[data-chart]")
+                    ) != len(model["fixtures"]):
+                        raise ValueError("Every fixture needs its own comparison and checked chart")
+                    for fixture, table in zip(model["fixtures"], tables, strict=True):
+                        cells = [c for c in summarize(model) if c["type"] == fixture["type"]]
+                        actual = table.select("tbody tr")
+                        if len(actual) != len(cells):
+                            raise ValueError("Comparison population changed")
+                        for cell, row in zip(cells, actual, strict=True):
+                            expected = [
+                                model["profile"]["methods"][cell["provider"]]["name"],
+                                f"{cell['passed']}/{cell['total']} ({cell['rate'] * 100:.1f}%)",
+                                *(f"{cell[k]:.2f}" for k in ("mean", "p50", "p95")),
+                                (
+                                    f"{cell['interval'][0] * 100:.1f}% / "
+                                    f"{cell['interval'][1] * 100:.1f}%"
+                                ),
+                                str(cell["errors"]),
+                            ]
+                            shown = [
+                                td.get_text(" ", strip=True).removeprefix("★ ")
+                                for td in row.find_all("td")
+                            ]
+                            if shown != expected:
+                                raise ValueError("Displayed comparison disagrees with saved scores")
         return True
 
     return validate_release(root, ReleaseRules(identity=identity, languages=None))

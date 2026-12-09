@@ -142,16 +142,12 @@ def test_export_never_presents_synthetic_data_as_a_provider_measurement(run):
         export(run, benchmark="lexbench-captcha-services")
 
 
-def test_export_keeps_unmeasured_services_null_and_errors_in_the_denominator(run):
+def test_export_keeps_unmeasured_services_null_and_errors_in_the_denominator(run, monkeypatch):
     from harness.captcha.export import export
-    from harness.captcha.pipeline import write_scored
 
-    profile = read_json(run / "profile.json")
-    profile.pop("synthetic")
-    write_json(run / "profile.json", profile)
-    (run / "scored.json").unlink()
-    (run / "score-receipt.json").unlink()
-    write_scored(run)
+    model = score(run)
+    model["profile"].pop("synthetic")
+    monkeypatch.setattr("harness.captcha.export.read_scored", lambda _: model)
     exported = export(run, benchmark="lexbench-captcha-services")
     methods = exported["benchmarks"][0]["providers"]
     assert methods[0]["scores"]["turnstile"] == 100
@@ -197,3 +193,107 @@ def test_manifest_cannot_drop_required_evidence_from_its_hash_inventory(run, tmp
     write_json(report / "report-manifest.json", manifest)
     with pytest.raises(ValueError, match="inventory"):
         check(report)
+
+
+@pytest.mark.parametrize("record", [{}, {"observations": []}])
+def test_incomplete_preflight_record_is_rejected(run, record):
+    write_json(run / "native/preflight.json", record)
+    with pytest.raises(ValueError, match="[Pp]reflight"):
+        score(run)
+
+
+@pytest.mark.parametrize("removed", [True, False])
+def test_source_inventory_cannot_be_dropped_or_replaced(run, removed):
+    config = read_json(run / "native/configuration.json")
+    if removed:
+        config["sources"] = {}
+    else:
+        config["sources"] = {"unbound.txt": config["sources"]["fixture.txt"]}
+        (run / "native/source/unbound.txt").write_bytes(
+            (run / "native/source/fixture.txt").read_bytes()
+        )
+    write_json(run / "native/configuration.json", config)
+    with pytest.raises(ValueError, match="[Ss]ource"):
+        score(run)
+
+
+def test_omitting_a_fixture_and_its_calls_cannot_silently_shrink_the_scope(run):
+    config = read_json(run / "native/configuration.json")
+    config["fixtures"] = [f for f in config["fixtures"] if f["type"] != "perimeterx"]
+    write_json(run / "native/configuration.json", config)
+    plan = read_json(run / "native/plan.json")
+    write_json(run / "native/plan.json", [x for x in plan if x["type"] != "perimeterx"])
+    change_rows(
+        run,
+        lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["type"] != "perimeterx"]),
+    )
+    with pytest.raises(ValueError, match="[Ff]ixture"):
+        score(run)
+
+
+@pytest.mark.parametrize("kind", ["chart", "display"])
+def test_release_compares_rendered_numbers_and_bars_with_saved_scores(run, tmp_path, kind):
+    report = build(run, tmp_path / "report")
+    page = report / "index.html"
+    text = page.read_text(encoding="utf-8")
+    if kind == "chart":
+        text = text.replace('style="width:100.0%"', 'style="width:1.0%"', 1)
+    else:
+        text = text.replace("2/2 (100.0%)", "0/2 (0.0%)", 1)
+    page.write_text(text, encoding="utf-8")
+    manifest = read_json(report / "report-manifest.json")
+    manifest["files"][page.name] = file_sha256(page)
+    write_json(report / "report-manifest.json", manifest)
+    with pytest.raises(ValueError):
+        check(report)
+
+
+def measured_contract_inputs():
+    from harness.captcha.contract import pinned_contract
+
+    profile = {
+        "revision": "77b48923eef493769d79476dfead3e69ba4e487e",
+        "excluded_types": {"hcaptcha": "Broken test fixture"},
+    }
+    contract = pinned_contract(profile)
+    config = {
+        "fixtures": contract["fixtures"],
+        "sources": contract["sources"],
+        **contract["settings"],
+    }
+    active = [f["type"] for f in contract["fixtures"] if f["type"] != "hcaptcha"]
+    preflight = {
+        "checked_at": "2026-01-01T00:00:00Z",
+        "excluded_types": ["hcaptcha"],
+        "observations": [{"type": t, "httpStatus": 200} for t in active],
+        "turnstile_invalid_token": {"httpStatus": 200, "success": False, "testSecret": False},
+        "geetest_online": True,
+    }
+    return profile, config, preflight
+
+
+def test_registered_measured_contract_accepts_complete_preflight_and_fixed_threshold():
+    from harness.captcha.contract import validate_protocol
+
+    validate_protocol(*measured_contract_inputs())
+
+
+@pytest.mark.parametrize("damage", ["empty", "missing", "threshold", "fixture", "source", "secret"])
+def test_measured_contract_rejects_incomplete_validation_and_changed_acceptance(damage):
+    from harness.captcha.contract import validate_protocol
+
+    profile, config, preflight = measured_contract_inputs()
+    if damage == "empty":
+        preflight = {}
+    elif damage == "missing":
+        preflight["observations"].pop()
+    elif damage == "threshold":
+        next(f for f in config["fixtures"] if f["type"] == "recaptcha-v3")["minScore"] = 0
+    elif damage == "fixture":
+        config["fixtures"].pop()
+    elif damage == "source":
+        config["sources"].pop("protocol.mjs")
+    else:
+        preflight["turnstile_invalid_token"]["testSecret"] = True
+    with pytest.raises(ValueError):
+        validate_protocol(profile, config, preflight)
