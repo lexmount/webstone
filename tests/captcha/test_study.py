@@ -60,12 +60,15 @@ def test_changed_visible_chart_is_rejected_even_with_refreshed_file_hashes(tmp_p
     content = tmp_path / "content"
     content.mkdir()
     for lang in ("en", "zh"):
-        (content / f"{lang}.md").write_text("Evidence-based selection.")
+        (content / f"{lang}.md").write_text("Evidence-based selection.", encoding="utf-8")
     write_json(content / "study.json", study())
     root = build(run, tmp_path / "report", content=content)
     assert check(root)["identity"]
     page = root / "zh-research.html"
-    page.write_text(page.read_text().replace("width:90.0000%", "width:99.0000%"))
+    page.write_text(
+        page.read_text(encoding="utf-8").replace("width:90.0000%", "width:99.0000%"),
+        encoding="utf-8",
+    )
     manifest = read_json(root / "report-manifest.json")
     manifest["files"][page.name] = file_sha256(page)
     write_json(root / "report-manifest.json", manifest)
@@ -109,9 +112,11 @@ def test_study_charts_do_not_require_either_optional_language_article(tmp_path, 
     content.mkdir()
     write_json(content / "study.json", study())
     for lang in articles:
-        (content / f"{lang}.md").write_text("Selection analysis.")
+        (content / f"{lang}.md").write_text("Selection analysis.", encoding="utf-8")
     root = build(run, tmp_path / "report", content=content)
     for prefix in ("", "zh-"):
-        page = BeautifulSoup((root / (prefix + "research.html")).read_text(), "html.parser")
+        page = BeautifulSoup(
+            (root / (prefix + "research.html")).read_text(encoding="utf-8"), "html.parser"
+        )
         assert len(page.select("[data-benchmark-study]")) == 1
     assert check(root)["identity"]
