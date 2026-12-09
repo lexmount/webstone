@@ -179,6 +179,12 @@ holds in its preparation receipt. This does not alter scoring of saved evidence.
 Clear a hold only through a reviewed dataset revision that supplies its missing
 authority; do not replace historical answers with later live-page values.
 
+When the task itself is redesigned, give its replacement a distinct query ID in
+a new catalog. Its correction receipt names `previous_query_id` and binds the
+retained `before_catalog_path` and hash. The publisher verifies that reversing
+the declared changes restores that exact original catalog. Historical answers
+and scores belong to the old task; a replacement is not a scoring correction.
+
 Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
 collection/certification boundary. Use `source-inventory --catalog` to bind the

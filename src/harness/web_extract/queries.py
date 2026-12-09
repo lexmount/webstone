@@ -1336,8 +1336,17 @@ def validate_distribution(track, files):
                     or not source.get("leaf_evidence")):
                 raise ValueError("Each query correction requires independent source authority")
             identity = change["page_id"], change["query_id"]
-            if identity in changed or change["before"]["id"] != change["query_id"]:
+            previous_id = change.get("previous_query_id", change["query_id"])
+            if (identity in changed or identity not in queries
+                    or change["before"]["id"] != previous_id):
                 raise ValueError("Duplicate or changed query identity in correction")
+            if previous_id != change["query_id"] and (
+                (change["page_id"], previous_id) in queries
+                or not revision.get("before_catalog_path")
+            ):
+                raise ValueError(
+                    "A replacement requires its original catalog and distinct identity"
+                )
             changed.add(identity)
             page, query = queries[identity]
             if query != change["after"] or page["url"] != change["new_url"]:
@@ -1352,6 +1361,18 @@ def validate_distribution(track, files):
             page.clear()
             page.update(change["before"], queries=saved)
         restored = json_dumps(before, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        if "before_catalog_path" in revision:
+            previous_path = Path(revision["before_catalog_path"])
+            if previous_path.is_absolute() or ".." in previous_path.parts:
+                raise ValueError("Unsafe original query catalog path")
+            previous_raw = files.get("definitions/" + previous_path.as_posix())
+            if (previous_raw is None or hashlib.sha256(previous_raw).hexdigest()
+                    != revision.get("before_catalog_sha256")):
+                raise ValueError("Original query catalog differs from its correction binding")
+            original = json_dumps(query_contract.strict_json(previous_raw.decode()),
+                                  sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            if restored != original:
+                raise ValueError("Query replacement does not restore the original catalog")
         if hashlib.sha256(restored.encode()).hexdigest() != revision.get(
                 "base_catalog_canonical_sha256"):
             raise ValueError("Query correction includes an undeclared catalog change")

@@ -93514,6 +93514,172 @@
         },
         "expected": false
       }
+    ],
+    "named-result-record": [
+      {
+        "id": "named-entry-correct-record",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "Research Portal | Example",
+          "url": "https://example.test/research/index.html"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-entry-json-key-order-independent",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "url": "https://example.test/research/index.html",
+          "title": "Research Portal | Example"
+        },
+        "expected": true
+      },
+      {
+        "id": "named-entry-wrong-destination",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "Research Portal | Example",
+          "url": "https://example.test/news/index.html"
+        },
+        "expected": false
+      },
+      {
+        "id": "named-entry-wrong-title",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "title": "News | Example",
+          "url": "https://example.test/research/index.html"
+        },
+        "expected": false
+      },
+      {
+        "id": "named-entry-reject-whole-list",
+        "root_cause": "A named persistent entry is identified by its content, not its changing search rank. Validate its title and destination as one associated record.",
+        "query": {
+          "id": "named-portal-record",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "url"
+            ],
+            "additionalProperties": false
+          },
+          "answer": {
+            "title": "Research Portal | Example",
+            "url": "https://example.test/research/index.html"
+          }
+        },
+        "prediction": {
+          "results": [
+            {
+              "title": "Research Portal | Example",
+              "url": "https://example.test/research/index.html"
+            }
+          ]
+        },
+        "expected": false
+      }
     ]
   }
 }
