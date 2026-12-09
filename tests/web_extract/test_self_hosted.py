@@ -1490,3 +1490,16 @@ def test_nested_violations_do_not_hide_required_native_fields(requested_error, f
     answer = project_crawl4ai_native([record], schema)
     assert answer == (record if requested_error else {"price": "bad"})
     assert Draft202012Validator(schema).is_valid(answer) is False
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_required_flags_survive_an_existing_property_count_failure(flag):
+    from jsonschema import Draft202012Validator
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              "propertyNames": {"enum": ["price", "error", "other"]}, "minProperties": 3}
+    record = {"price": "bad", "error": flag}
+    assert project_crawl4ai_native([record], schema) == record
+    assert Draft202012Validator(schema).is_valid(record) is False

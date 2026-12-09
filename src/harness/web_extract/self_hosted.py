@@ -18,6 +18,7 @@ import sys
 import sysconfig
 import tempfile
 import time
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache, lru_cache
@@ -435,11 +436,14 @@ def schema_requested_fields(schema, fields):
         without_flag = {key: value for key, value in fields.items() if key != "error"}
         def violations(value):
             pending = list(validator.iter_errors(value))
-            found = set()
+            found = Counter()
             while pending:
                 error = pending.pop()
-                found.add((tuple(error.absolute_path), tuple(error.absolute_schema_path),
-                           error.validator, repr(error.validator_value)))
+                count = (len(error.instance) if error.validator == "minProperties"
+                         and isinstance(error.instance, dict) else None)
+                signature = (tuple(error.absolute_path), tuple(error.absolute_schema_path),
+                             error.validator, repr(error.validator_value), count)
+                found[signature] += 1
                 pending.extend(error.context)
             return found
 
