@@ -258,11 +258,13 @@ def build(run_dir, output, *, content=None):
         if research and research.is_file():
             text = research.read_text(encoding="utf-8")
             content_hashes[language] = file_sha256(research)
-            fills["interpretation"] = {
-                "findings": "<article>"
-                + MarkdownIt("commonmark", {"html": False}).enable("table").render(text)
-                + "</article>"
-            }
+            article = BeautifulSoup(
+                MarkdownIt("commonmark", {"html": False}).enable("table").render(text),
+                "html.parser",
+            )
+            for table in article.find_all("table"):
+                table.wrap(article.new_tag("div", attrs={"class": "scroll", "tabindex": "0"}))
+            fills["interpretation"] = {"findings": "<article>" + str(article) + "</article>"}
         else:
             fills["interpretation"] = {
                 "notes": "<p>"

@@ -908,7 +908,14 @@ def test_captcha_mobile_bars_and_every_enabled_sort_control(tmp_path, browser):
     from harness.captcha.example import example
     from harness.captcha.report import build
 
-    report = build(example(tmp_path / "calls"), tmp_path / "report")
+    content = tmp_path / "content"
+    content.mkdir()
+    for language in ("en", "zh"):
+        (content / f"{language}.md").write_text(
+            "| Benchmark | Scope |\n| --- | --- |\n| A | " + "LongBenchmarkName" * 20 + " |\n",
+            encoding="utf-8",
+        )
+    report = build(example(tmp_path / "calls"), tmp_path / "report", content=content)
     page = browser.new_page(viewport={"width": 390, "height": 844})
     try:
         page.goto((report / "index.html").as_uri())
@@ -922,5 +929,7 @@ def test_captcha_mobile_bars_and_every_enabled_sort_control(tmp_path, browser):
         table.locator('[data-sort-column="6"]').click()
         assert table.locator("tbody tr").first.locator("td").last.inner_text() == "1"
         assert table.locator('[data-sort-column="5"]').count() == 0
+        page.goto((report / "research.html").as_uri())
+        assert page.locator("body").evaluate("e=>e.scrollWidth") <= 390
     finally:
         page.close()
