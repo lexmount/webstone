@@ -22,6 +22,16 @@ RUNTIME = {
 OPTIONS = {"endpoint": "https://extract.example", "runtime_identity": RUNTIME}
 
 
+@pytest.fixture(autouse=True)
+def synthetic_playwright_browser(tmp_path, monkeypatch):
+    from harness.web_extract import self_hosted
+
+    browser = tmp_path / "chrome-headless-shell"
+    browser.write_bytes(b"synthetic Playwright browser")
+    monkeypatch.setattr(self_hosted, "playwright_browser_executable", lambda: browser)
+    return browser
+
+
 @pytest.mark.parametrize("method,expected", [("crawl4ai-json", "service_capacity"),
                                              ("firecrawl-oss-json", "service_capacity"),
                                              ("webextract-jev-json", "service_capacity"),
@@ -1045,7 +1055,7 @@ def test_worker_startup_consumes_the_same_deadline(monkeypatch):
 
 @pytest.mark.parametrize("control", json.loads(
     (Path(__file__).resolve().parents[2] /
-     "src/harness/benchmarks/scoring-regressions.json").read_text()
+     "src/harness/benchmarks/scoring-regressions.json").read_text(encoding="utf-8")
 )["web_extract"]["native-answer-extra-fields"])
 def test_native_projection_preserves_answer_fields_through_public_score(control):
     from harness.web_extract.query_contract import score, validate_query
@@ -1064,7 +1074,7 @@ def test_native_projection_preserves_answer_fields_through_public_score(control)
 
 @pytest.mark.parametrize("control", json.loads(
     (Path(__file__).resolve().parents[2] /
-     "src/harness/benchmarks/scoring-regressions.json").read_text()
+     "src/harness/benchmarks/scoring-regressions.json").read_text(encoding="utf-8")
 )["web_extract"]["schema-carrier-literal-json"])
 def test_schema_carrier_preserves_unique_object_arrays_and_original_validation(control):
     from harness.web_extract.query_contract import score, validate_query
@@ -1098,3 +1108,60 @@ def test_sdk_generation_choices_are_forwarded_without_harness_defaults(temperatu
 
     assert stagehand_model_options(SimpleNamespace(
         temperature=temperature, stop_sequences=stop)) == expected
+
+
+@pytest.mark.parametrize("before,after", [(None, "false"), ("false", "true"), ("true", None)])
+def test_chunking_change_rejects_frozen_runtime(monkeypatch, before, after):
+    from harness.web_extract import self_hosted
+
+    monkeypatch.setenv("EXTRACTION_MODEL", "synthetic")
+    monkeypatch.setenv("EXTRACTION_MODEL_BASE", "https://model.example")
+    monkeypatch.setenv("SNAPSHOT_ORIGINS", "https://snapshots.example")
+    monkeypatch.setattr(self_hosted.importlib.metadata, "version", lambda _: "synthetic")
+    monkeypatch.setattr(self_hosted, "installed_environment_sha256", lambda: "a" * 64)
+
+    def select(value):
+        if value is None:
+            monkeypatch.delenv("CRAWL4AI_APPLY_CHUNKING", raising=False)
+        else:
+            monkeypatch.setenv("CRAWL4AI_APPLY_CHUNKING", value)
+        self_hosted.local_runtime_identity.cache_clear()
+
+    try:
+        select(before)
+        frozen = self_hosted.runtime_identity("crawl4ai")
+        request = {"engine": "crawl4ai", "url": "https://snapshots.example/p",
+                   "schema": SCHEMA, "expected_runtime": frozen}
+        assert self_hosted.validate_input(request) == request
+        assert frozen["apply_chunking"] == before
+        select(after)
+        with pytest.raises(ValueError, match="frozen extraction configuration"):
+            self_hosted.validate_input(request)
+    finally:
+        self_hosted.local_runtime_identity.cache_clear()
+
+
+@pytest.mark.parametrize("engine", ["crawl4ai", "scrapegraph"])
+def test_browser_change_rejects_frozen_runtime(
+        synthetic_playwright_browser, monkeypatch, engine):
+    from harness.web_extract import self_hosted
+
+    monkeypatch.setenv("EXTRACTION_MODEL", "synthetic")
+    monkeypatch.setenv("EXTRACTION_MODEL_BASE", "https://model.example")
+    monkeypatch.setenv("SNAPSHOT_ORIGINS", "https://snapshots.example")
+    monkeypatch.setenv("SCRAPEGRAPH_INPUT_MODE", "url")
+    monkeypatch.setenv("CHROME_PATH", str(synthetic_playwright_browser))
+    monkeypatch.setattr(self_hosted.importlib.metadata, "version", lambda _: "synthetic")
+    monkeypatch.setattr(self_hosted, "installed_environment_sha256", lambda: "a" * 64)
+    self_hosted.local_runtime_identity.cache_clear()
+    try:
+        frozen = self_hosted.runtime_identity(engine)
+        request = {"engine": engine, "url": "https://snapshots.example/p",
+                   "schema": SCHEMA, "expected_runtime": frozen}
+        assert self_hosted.validate_input(request) == request
+        synthetic_playwright_browser.write_bytes(b"changed Playwright browser")
+        self_hosted.local_runtime_identity.cache_clear()
+        with pytest.raises(ValueError, match="frozen extraction configuration"):
+            self_hosted.validate_input(request)
+    finally:
+        self_hosted.local_runtime_identity.cache_clear()
