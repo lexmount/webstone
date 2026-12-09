@@ -365,9 +365,39 @@ async def crawl(value):
     return data, {"extracted_content": native, "usage": vars(strategy.total_usage)}
 
 
+def extraction_model(schema):
+    """Expose the original JSON Schema through a native, lossless Pydantic model."""
+    import copy
+
+    from jsonschema import ValidationError
+    from jsonschema.validators import validator_for
+    from pydantic import RootModel, model_validator
+
+    validator_type = validator_for(schema)
+    validator_type.check_schema(schema)
+    validator = validator_type(schema)
+
+    class ExtractionRecord(RootModel[dict]):
+        @classmethod
+        def model_json_schema(cls, *args, **kwargs):
+            return copy.deepcopy(schema)
+
+        @model_validator(mode="before")
+        @classmethod
+        def validate_record(cls, value):
+            if isinstance(value, cls):
+                value = value.root
+            try:
+                validator.validate(value)
+            except ValidationError as error:
+                raise ValueError(error.message) from error
+            return value
+
+    return ExtractionRecord
+
+
 def graph(value):
     import requests
-    from json_schema_to_pydantic import create_model
     from langchain_openai import ChatOpenAI
     from scrapegraphai.graphs import SmartScraperGraph
 
@@ -391,7 +421,7 @@ def graph(value):
     extractor = SmartScraperGraph(
         prompt=value.get("instruction", "Extract the requested fields of the main record."),
         source=response.content.decode("utf-8"),
-        schema=create_model(value["schema"]),
+        schema=extraction_model(value["schema"]),
         config={
             "llm": {
                 "model_instance": model,
@@ -420,7 +450,6 @@ def graph(value):
 
 async def stagehand_extract(value):
     phase_started = time.monotonic()
-    from json_schema_to_pydantic import create_model
     from openai import AsyncOpenAI
     from stagehand import (
         LLMStructuredGenerateParams,
@@ -458,14 +487,15 @@ async def stagehand_extract(value):
                 messages.append(
                     {"role": message.role.value, "content": "\n".join(b["text"] for b in blocks)}
                 )
+            call = {"request": {"model": os.environ["EXTRACTION_MODEL"],
+                                "messages": messages, "schema": schema,
+                                "response_format": {"type": "json_object"},
+                                "temperature": 0, "max_tokens": 8192}}
+            calls.append(call)
             response = await client.chat.completions.create(
-                model=os.environ["EXTRACTION_MODEL"],
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0,
-                max_tokens=8192,
-                    )
-            calls.append(response.model_dump(mode="json"))
+                **{key: item for key, item in call["request"].items() if key != "schema"}
+            )
+            call["response"] = response.model_dump(mode="json")
             text = response.choices[0].message.content
             return LLMStructuredGenerateResult.model_validate(
                 {
@@ -507,7 +537,7 @@ async def stagehand_extract(value):
                 phase_started = time.monotonic()
                 result = await extractor.extract(
                     value.get("instruction", "Extract the fields of the main record."),
-                    create_model(value["schema"]),
+                    extraction_model(value["schema"]),
                 )
                 timings["extraction_seconds"] = time.monotonic() - phase_started
                 return result.data.model_dump(mode="json"), {
@@ -515,6 +545,9 @@ async def stagehand_extract(value):
                     "model_calls": calls,
                     "timings": timings,
                 }
+            except Exception as error:
+                return None, {"error": str(error), "error_type": type(error).__name__,
+                              "model_calls": calls, "timings": timings}
             finally:
                 await extractor.close()
         finally:
@@ -761,6 +794,7 @@ ENGINES.register("stagehand", Engine(
     version=lambda: importlib.metadata.version("stagehand"),
     extract=lambda value: asyncio.run(stagehand_extract(value)),
     identity=lambda identity: stagehand_identity(identity),
+    failure=lambda native: (None, [native["error"]] if native.get("error") else []),
 ))
 ENGINES.register("firecrawl", Engine(
     version=lambda: os.environ["FIRECRAWL_IMAGE"],

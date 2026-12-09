@@ -101,3 +101,186 @@ class NativeExtractionProtocolTests(unittest.TestCase):
     def test_error_named_metadata_does_not_discard_a_real_record(self):
         data, _ = self.extract([{"capacity": "25 seats", "tags": ["error"], "content": "record"}])
         self.assertEqual(data, {"capacity": "25 seats"})
+
+
+@unittest.skipUnless(
+    os.environ.get("WEBSTONE_TEST_NATIVE_SDKS") == "1", "Run make test-extraction-sdk"
+)
+class NativeStagehandSchemaTests(unittest.TestCase):
+    def test_real_extract_serializes_schema_and_preserves_ordered_object_arrays(self):
+        from stagehand import Stagehand
+        from stagehand.stagehand import _ExtractWireResult
+
+        from harness.web_extract.self_hosted import extraction_model
+
+        schema = {
+            "type": "object",
+            "properties": {
+                "records": {
+                    "type": "array",
+                    "uniqueItems": True,
+                    "items": {
+                        "type": "object",
+                        "properties": {"name": {"type": "string"}},
+                        "required": ["name"],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["records"],
+            "additionalProperties": False,
+        }
+        answer = {"records": [{"name": "Zeta"}, {"name": "Alpha"}]}
+        observed = []
+
+        async def send(method, params, response_type):
+            self.assertEqual(method, "stagehand.extract")
+            observed.append(params.schema_.model_dump(by_alias=True, exclude_unset=True))
+            return _ExtractWireResult.model_validate(
+                {
+                    "data": answer,
+                    "metadata": {
+                        "action_id": None,
+                        "cache": {
+                            "status": "DISABLED",
+                            "count": None,
+                            "threshold": None,
+                            "miss_reason": None,
+                            "tokens_saved": None,
+                        },
+                        "usage": {
+                            "input_tokens": 1,
+                            "output_tokens": 1,
+                            "reasoning_tokens": 0,
+                            "cached_input_tokens": 0,
+                            "inference_time_ms": 1,
+                        },
+                    },
+                }
+            )
+
+        sdk = Stagehand.__new__(Stagehand)
+        sdk._initialized = True
+        sdk._rpc_client = SimpleNamespace(send=send)
+        result = asyncio.run(
+            sdk.extract(
+                "Copy the records in displayed order.",
+                extraction_model(schema),
+                page=SimpleNamespace(page_id="synthetic-page"),
+            )
+        )
+        self.assertEqual(result.data.model_dump(mode="json"), answer)
+        self.assertEqual(observed, [schema])
+        referenced = {
+            "type": "object",
+            "$defs": {"record": schema["properties"]["records"]["items"]},
+            "properties": {
+                "records": {
+                    "type": "array",
+                    "uniqueItems": True,
+                    "items": {"$ref": "#/$defs/record"},
+                }
+            },
+            "required": ["records"],
+            "additionalProperties": False,
+        }
+        second = asyncio.run(
+            sdk.extract(
+                "Copy the records in displayed order.",
+                extraction_model(referenced),
+                page=SimpleNamespace(page_id="synthetic-page"),
+            )
+        )
+        self.assertEqual(second.data.model_dump(mode="json"), answer)
+        self.assertEqual(observed[-1], referenced)
+
+    def test_failed_native_model_output_keeps_request_response_and_page_text(self):
+        from unittest.mock import AsyncMock
+
+        from stagehand import LLMStructuredGenerateParams, Stagehand, local_browser
+
+        from harness.web_extract.self_hosted import stagehand_extract
+
+        schema = {
+            "type": "object",
+            "properties": {"value": {"type": "string"}},
+            "required": ["value"],
+            "additionalProperties": False,
+        }
+        params = LLMStructuredGenerateParams.model_validate(
+            {
+                "system_prompt": "Extract one field.",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": {
+                            "type": "text",
+                            "text": "Independent synthetic page: public field",
+                        },
+                    }
+                ],
+                "response_format": {"type": "json_schema", "name": "record", "schema": schema},
+            }
+        )
+        for text in ('{"value":', '{"value":7}'):
+            with self.subTest(text=text):
+                response = SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(message=SimpleNamespace(content=text), finish_reason="stop")
+                    ],
+                    usage=None,
+                    model_dump=lambda text=text, **kw: {
+                        "choices": [{"message": {"content": text}, "finish_reason": "stop"}]
+                    },
+                )
+                client = SimpleNamespace(
+                    chat=SimpleNamespace(
+                        completions=SimpleNamespace(create=AsyncMock(return_value=response))
+                    )
+                )
+                context = AsyncMock()
+                context.__aenter__.return_value = client
+                browser = SimpleNamespace(
+                    context=SimpleNamespace(
+                        pages=AsyncMock(return_value=[SimpleNamespace(goto=AsyncMock())])
+                    ),
+                    close=AsyncMock(),
+                )
+                extractor = SimpleNamespace(close=AsyncMock())
+
+                async def create(extractor=extractor, **kwargs):
+                    async def extract(instruction, model):
+                        result = await kwargs["model"](params)
+                        model.model_validate(result.structured_content)
+                        raise AssertionError("Invalid synthetic output was accepted")
+
+                    extractor.extract = extract
+                    return extractor
+
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "EXTRACTION_MODEL_API_KEY": "synthetic",
+                            "EXTRACTION_MODEL_BASE": "https://model.example",
+                            "EXTRACTION_MODEL": "synthetic",
+                        },
+                    ),
+                    patch("openai.AsyncOpenAI", return_value=context),
+                    patch.object(local_browser, "launch", AsyncMock(return_value=browser)),
+                    patch.object(Stagehand, "create", side_effect=create),
+                ):
+                    data, native = asyncio.run(
+                        stagehand_extract({"url": "https://snapshot.example", "schema": schema})
+                    )
+                self.assertIsNone(data)
+                self.assertTrue(native["error"])
+                call = native["model_calls"][0]
+                self.assertEqual(call["response"]["choices"][0]["message"]["content"], text)
+                self.assertEqual(
+                    call["request"]["messages"][-1]["content"],
+                    "Independent synthetic page: public field",
+                )
+                self.assertEqual(client.chat.completions.create.await_count, 1)
+                self.assertEqual(browser.close.await_count, 1)
+                self.assertEqual(extractor.close.await_count, 1)
