@@ -1382,16 +1382,12 @@ observations. A returned JSON object remains available to the task predicate eve
 when origin metadata reports an error status. This does not make the answer pass;
 the same schema and content checks still apply.
 
-The registered codex-json route reuses the shared Codex CLI process owner and
-source gate. It reads only the initial URL and returned references to that page,
-then captures one final JSON answer. Search, other URLs, repository source and
-local-file/tool calls fail the source gate. Its extraction mode disables shell,
-plugins, apps, memory and delegation. Private diagnostics retain the exact task,
-tool trace, model settings and CLI hash. Select executable, model and
-reasoning_effort through native_options; defaults are codex, gpt-6-luna and low.
-Freeze cli_sha256 in native_options before collection; a missing or changed
-executable hash prevents dispatch.
-Changing this execution contract requires a new cohort, not overwriting an old run.
+Existing external Codex cohorts retain their declared dispatcher/subagent
+protocol, prompts, tool availability, model settings and timing scope. Result
+preservation fixes do not migrate those cohorts to a direct-CLI extraction route.
+Keep their original execution records and scores separate from source-scope audit
+annotations. A future execution change must be declared independently; do not
+silently apply a different tool policy or launch mode to a saved cohort.
 
 For firecrawl-json, native_options.retain_source=true requests html and rawHtml
 alongside the existing JSON format. The default request stays unchanged. See the

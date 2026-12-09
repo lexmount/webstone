@@ -1156,126 +1156,12 @@ def _self_hosted_request(
     )
 
 
-def _codex_request(method, html, source_url, fixture_url, *, timeout, home,
-                   native_options, schema=None, prompt=None):
-    """Use the shared Codex process owner, source gate and immutable diagnostics."""
-    import shutil
-    from types import SimpleNamespace
-
-    from harness import codex_runtime, process_ownership
-    from harness.codex_runtime import CodexRuntime, NativeResult
-    from harness.process_ownership import ProcessCleanupError
-    from harness.record_io import file_sha256
-    from harness.web_extract.query_contract import strict_json
-
-    if not fixture_url:
-        raise ValueError("Codex extraction requires the explicitly selected live or fixture URL")
-    target = fixture_url
-    executable = native_options.get("executable", "codex")
-    cli = shutil.which(executable)
-    if not cli:
-        raise ValueError("Codex CLI executable is unavailable")
-    cli = os.path.abspath(cli)
-    if schema is None:
-        raise ValueError("Codex extraction requires an explicit task schema")
-    expected_hash = native_options.get("cli_sha256")
-    if not isinstance(expected_hash, str) or file_sha256(cli) != expected_hash:
-        raise ValueError("Codex CLI differs from the frozen executable hash")
-    config = {"mode": "same-page", "executable": cli,
-              "model": native_options.get("model", "gpt-6-luna"),
-              "reasoning_effort": native_options.get("reasoning_effort", "low")}
-    request_info = {"endpoint": "codex://exec", "source_url": source_url,
-                    "fixture_url": target, "input": "url", "schema": schema,
-                    "standalone_prompt": prompt, "native_options": native_options,
-                    "runtime": {"cli_sha256": expected_hash,
-                                "implementation_sha256": file_sha256(codex_runtime.__file__),
-                                "process_ownership_sha256": file_sha256(process_ownership.__file__),
-                                **config},
-                    "source_policy": "initial-url-and-returned-page-references"}
-    provider = CodexRuntime(method.name, config)
-    started = time.monotonic()
-    cleanup_error = None
-    fetch_error = None
-    secondary_errors = []
-
-    def secondary(stage, error):
-        secondary_errors.append({"stage": stage, "error_type": type(error).__name__,
-                                 "error": str(error)})
-
-    try:
-        result = provider.fetch(SimpleNamespace(url=target, task_prompt=prompt or ""),
-                                timeout, extraction=schema)
-    except Exception as error:
-        fetch_error = str(error)
-        result = getattr(error, "result", None) or NativeResult(
-            False, "", metadata={"diagnostics_unavailable":
-                                "Native call failed before diagnostics were attached",
-                                "cause_type": type(error.__cause__).__name__,
-                                "cause": str(error.__cause__) if error.__cause__ else None})
-        result.ok = False
-        result.metadata.setdefault("exception_type", type(error).__name__)
-        # Keep the primary call error and record cleanup separately.
-        result.error_message = result.error_message or str(error)
-        if isinstance(error, ProcessCleanupError):
-            cleanup_error = str(error)
-    finally:
-        try:
-            provider.work.cleanup()
-        except Exception as error:
-            secondary("workspace_cleanup", error)
-    post_hash = None
-    try:
-        post_hash = file_sha256(cli)
-        if post_hash != expected_hash:
-            raise ValueError("Codex CLI changed during extraction")
-    except Exception as error:
-        secondary("executable_verification", error)
-    native = dict(result.metadata)
-    diagnostic = native.pop("_diagnostic_log_b64", None)
-    if diagnostic is not None:
-        try:
-            native["execution"] = strict_json(base64.b64decode(diagnostic).decode("utf-8"))
-        except Exception as error:
-            secondary("diagnostic_import", error)
-            native["raw_execution_diagnostic_b64"] = diagnostic
-    native.setdefault("final_answer", result.content)
-    native["error"] = result.error_message
-    if cleanup_error:
-        native["cleanup_error"] = cleanup_error
-    if secondary_errors:
-        native["secondary_errors"] = secondary_errors
-        result.ok = False
-        native["error"] = native["error"] or "Codex execution evidence or runtime validation failed"
-    native["post_execution_cli_sha256"] = post_hash
-    try:
-        data = strict_json(result.content) if result.ok else None
-    except ValueError:
-        data = None
-    payload = {"success": result.ok and isinstance(data, dict), "data": data, "native": native}
-    state = ("call_error" if fetch_error or cleanup_error or secondary_errors
-             else "response_received")
-    return {"state": state,
-            "transport": "process", "http_status": None,
-            **({"error": fetch_error} if fetch_error else {}),
-            **({"cleanup_unresolved": True, "error": cleanup_error} if cleanup_error else {}),
-            **({"execution_blocked": True, "error": cleanup_error or native["error"]}
-               if secondary_errors else {}),
-            "elapsed_seconds": time.monotonic() - started,
-            "response": payload, "response_text": json_dumps(payload),
-            "provider_usage": native.get("usage_delta") or {},
-            "request": request_info}
 
 
 def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
 
 
-register_method(
-    "codex-json", keys=(), input="url", request=_codex_request,
-    project=_self_hosted_project, custom_schema=True, requires_custom_schema=True,
-    options=("executable", "cli_sha256", "model", "reasoning_effort"),
-    task_prompt_location="codex.exec.prompt",
-)
 
 
 def _firecrawl_project(payload, preserve_native_types):
