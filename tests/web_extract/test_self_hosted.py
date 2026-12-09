@@ -1415,3 +1415,91 @@ def test_references_can_target_schema_extension_values(draft, requested_error):
     answer = project_crawl4ai_native([{"price": 12, "error": False}], schema)
     assert answer == ({"price": 12, "error": False} if requested_error else {"price": 12})
     assert validator_for(schema)(schema).is_valid(answer)
+
+
+@pytest.mark.parametrize("draft", ["draft7", "2020"])
+@pytest.mark.parametrize("closed", [False, True])
+def test_reference_siblings_follow_the_selected_dialect(draft, closed):
+    from jsonschema.validators import validator_for
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    record_schema = {"type": "object", "properties": {"price": {"type": "number"}},
+                     "required": ["price"], "additionalProperties": not closed}
+    schema = {"$schema": ("http://json-schema.org/draft-07/schema#" if draft == "draft7"
+                          else "https://json-schema.org/draft/2020-12/schema"),
+              "type": "object", "properties": {"error": {"type": "boolean"}},
+              "required": ["error"], "$ref": "#/definitions/record",
+              "definitions": {"record": record_schema}}
+    record = {"price": 12, "error": False}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if draft == "2020" else {"price": 12})
+    assert validator_for(schema)(schema).is_valid(answer) == (draft != "2020" or not closed)
+
+
+@pytest.mark.parametrize("branch", ["then", "else"])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_conditional_branches_require_an_if_keyword(branch, conditional):
+    from jsonschema import Draft202012Validator
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              branch: {"properties": {"error": {"type": "boolean"}}, "required": ["error"]}}
+    if conditional:
+        schema["if"] = {"properties": {"price": {"const": 12 if branch == "then" else 99}}}
+    else:
+        schema["additionalProperties"] = False
+    record = {"price": 12, "error": False}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if conditional else {"price": 12})
+    assert Draft202012Validator(schema).is_valid(answer)
+
+
+@pytest.mark.parametrize("requested_error,flag", [(True, False), (True, True), (False, False)])
+def test_indirectly_required_flags_survive_unrelated_answer_errors(requested_error, flag):
+    from jsonschema import Draft202012Validator
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              "required": ["price"], "propertyNames": {"enum": ["price"]},
+              "minProperties": 1, "additionalProperties": {"type": "boolean"}}
+    if requested_error:
+        schema["propertyNames"]["enum"].append("error")
+        schema["minProperties"] = 2
+    record = {"price": "bad", "error": flag}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if requested_error else {"price": "bad"})
+    assert Draft202012Validator(schema).is_valid(answer) is False
+
+
+@pytest.mark.parametrize("requested_error,flag", [(True, False), (True, True), (False, False)])
+def test_nested_violations_do_not_hide_required_native_fields(requested_error, flag):
+    from jsonschema import Draft202012Validator
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    names = ["price", "error"] if requested_error else ["price"]
+    schema = {"type": "object", "properties": {"price": {"type": "number"}}, "anyOf": [
+        {"properties": {"price": {"type": "number"}}, "propertyNames": {"enum": names},
+         "minProperties": len(names)},
+        {"const": {"price": 999}},
+    ]}
+    record = {"price": "bad", "error": flag}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == (record if requested_error else {"price": "bad"})
+    assert Draft202012Validator(schema).is_valid(answer) is False
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_required_flags_survive_an_existing_property_count_failure(flag):
+    from jsonschema import Draft202012Validator
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              "propertyNames": {"enum": ["price", "error", "other"]}, "minProperties": 3}
+    record = {"price": "bad", "error": flag}
+    assert project_crawl4ai_native([record], schema) == record
+    assert Draft202012Validator(schema).is_valid(record) is False
