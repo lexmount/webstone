@@ -1080,3 +1080,107 @@ def test_signed_thumbnail_redaction_preserves_outer_record_and_following_text():
     assert scored['stable_unique_record_count']==2
     broken=projected.replace(b')Collection One](https://example.test/boards/1)',b'')
     assert not task_passed(True,score_attempt(case,broken,ok=True))
+
+
+def test_native_stderr_public_view_preserves_bound_score_and_original():
+    from harness.web_fetch.report_saved_matrix import project_record_diagnostics
+    from lexbench_webfetch.models import EvalCase
+    from lexbench_webfetch.scoring import score_attempt
+    case = vars(EvalCase(id='stderr-view', name='stderr-view', url='https://example.test/',
+        category='synthetic', expected_any=['Expected body']))
+    answer = b'Expected body'
+    metadata = {'stderr': 'runtime file /Users/example/private/path.log'}
+    metrics = score_attempt(case, answer, ok=True, metadata=metadata)
+    row = {'ok':True, 'elapsed_ms':123, 'status_code':200, 'metrics':metrics,
+        'provider_metadata':metadata}
+    raw=json.dumps(row).encode()
+    public,receipt=project_record_diagnostics('record.json',raw,case=case,answer=answer)
+    decoded=json.loads(public)
+    assert decoded['metrics']==metrics and decoded['elapsed_ms']==123
+    assert decoded['provider_metadata']['stderr'] != metadata['stderr']
+    assert json.loads(raw)==row
+    assert receipt['changed_fields']==['provider_metadata/stderr']
+    with pytest.raises(ValueError,match='changes task acceptance'):
+        project_record_diagnostics('record.json',raw,case=case,answer=b'Unrelated body')
+    with pytest.raises(ValueError,match='non-diagnostic authority'):
+        project_record_diagnostics('record.json',raw)
+
+
+def test_bound_result_stderr_credential_shape_requires_unchanged_verdict():
+    from harness.web_fetch.report_saved_matrix import project_record_diagnostics
+    from lexbench_webfetch.models import EvalCase
+    from lexbench_webfetch.scoring import score_attempt
+    case=vars(EvalCase(id='bound-stderr', name='bound-stderr', url='https://example.test/',
+        category='synthetic', expected_any=['Expected body']))
+    answer=b'Expected body'
+    secret='ghp_'+'a'*40
+    metadata={'stderr':'diagnostic token '+secret}
+    row={'ok':True,'elapsed_ms':321,'status_code':200,
+        'metrics':score_attempt(case,answer,ok=True,metadata=metadata),
+        'provider_metadata':metadata,'error_message':'failed at /Users/example/private/runtime.log'}
+    raw=json.dumps(row).encode()
+    public,receipt=project_record_diagnostics('record.json',raw,case=case,answer=answer)
+    assert secret not in public.decode() and '/Users/example/' not in public.decode()
+    assert json.loads(public)['metrics']==row['metrics']
+    assert json.loads(public)['elapsed_ms']==321 and json.loads(raw)==row
+    assert receipt['original_sha256']==hashlib.sha256(raw).hexdigest()
+    assert 'stderr' in receipt['embedded_diagnostic_views']
+    with pytest.raises(ValueError):project_record_diagnostics('record.json',raw)
+    with pytest.raises(ValueError,match='changes task acceptance'):
+        project_record_diagnostics('record.json',raw,case=case,answer=b'Unrelated body')
+    row['metrics']['authority_secret']=secret
+    with pytest.raises(ValueError,match='credential-shaped'):
+        project_record_diagnostics('record.json',json.dumps(row).encode(),case=case,answer=answer)
+
+
+def test_credential_shape_in_resource_url_is_only_a_diagnostic_view():
+    from harness.reporting.publication_privacy import project_result_diagnostics
+    secret='sk-'+'b'*30
+    url='https://cdn.example.test/public/'+secret+'.png'
+    row={'metrics':{'content_pass':False,'resource_pass':True,
+        'resource_candidate_urls':[url], 'resource_candidates':[{'url':url,'matched':False}],
+        'unexpected_resource_urls':[url]},'elapsed_ms':456}
+    raw=json.dumps(row).encode()
+    public,receipt=project_result_diagnostics('record.json',raw)
+    decoded=json.loads(public)
+    assert secret not in public.decode() and decoded['metrics']['resource_pass'] is True
+    assert decoded['metrics']['content_pass'] is False and decoded['elapsed_ms']==456
+    assert decoded['metrics']['resource_candidates'][0]['matched'] is False
+    assert json.loads(raw)==row and receipt['original_sha256']==hashlib.sha256(raw).hexdigest()
+    row['metrics']['authority_secret']=secret
+    with pytest.raises(ValueError,match='credential-shaped'):
+        project_result_diagnostics('record.json',json.dumps(row).encode())
+
+
+def test_canonical_api_header_name_is_public_but_values_stay_protected():
+    from harness.reporting.publication_privacy import project_file, publication_risk
+    for value in (b'api-key: X-API-Key', b'"api_key": "X-API-Key"'):
+        assert publication_risk(value) is None
+        assert project_file('guide.txt',value)==(value,None)
+    for value in (b'api-key: X-API-Key-PRIVATE_CANARY',b'password: X-API-Key'):
+        assert publication_risk(value) is not None
+        public,receipt=project_file('guide.txt',value)
+        assert receipt is not None and publication_risk(public) is None
+
+
+def test_call_log_view_rejects_rebound_timing_authority(tmp_path):
+    from harness.reporting.publication_privacy import (project_evidence_view,
+        call_log_authority_sha256, require_public_evidence_view)
+    row={'schema_version':1,'identity':{'call_id':'same'},'timing':{'elapsed_ms':123},
+        'request':{'url':'https://example.test/'},'response':{'status_code':200},
+        'process':{'stderr':'Authorization: Bearer synthetic-secret','exit_code':0},
+        'output':{'sha256':'a'*64},'error':{'message':None,'stack':[]},'events':[],'capture':{}}
+    raw=json.dumps(row).encode()
+    public,receipt=project_evidence_view('public-evidence/log.json',raw,role='native_response',content_format='json')
+    receipt['call_log_authority_sha256']=call_log_authority_sha256(raw)
+    path=tmp_path/'public-evidence/log.json';path.parent.mkdir();path.write_bytes(public)
+    receipt_path=tmp_path/'receipt.json'
+    def bind():
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+        return {'path':'receipt.json','sha256':hashlib.sha256(receipt_path.read_bytes()).hexdigest()}
+    require_public_evidence_view(tmp_path,bind())
+    modified=json.loads(public);modified['timing']['elapsed_ms']=0
+    altered=json.dumps(modified).encode();path.write_bytes(altered)
+    receipt.update(published_sha256=hashlib.sha256(altered).hexdigest(),published_bytes=len(altered))
+    with pytest.raises(ValueError,match='call authority'):
+        require_public_evidence_view(tmp_path,bind())

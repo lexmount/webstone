@@ -335,8 +335,21 @@ def run_log_section(out,record,output, *, ctx):
    from harness.web_fetch.published_snapshot import read_snapshot_public_file
    read_snapshot_public_file(out,binding)
   else:
-   if binding.get('sha256') and binding['sha256']!=observed:raise ValueError(f'Call log hash mismatch: {record["attempt_id"]}')
-   if binding.get('bytes') is not None and binding['bytes']!=len(raw):raise ValueError(f'Call log size mismatch: {record["attempt_id"]}')
+   expected_hash=binding.get('sha256');expected_size=binding.get('bytes')
+   if expected_hash and expected_hash!=observed:
+    from harness.reporting.publication_privacy import bound_public_view
+    declared=metadata.get('publication_evidence_root')
+    if not declared:raise ValueError(f'Call log hash mismatch: {record["attempt_id"]}')
+    local=contained_path(out,declared)
+    try:relative=path.relative_to(local).as_posix()
+    except ValueError:raise ValueError('Call log view escapes its declared evidence root') from None
+    public=bound_public_view(local,{'path':relative,'sha256':expected_hash})
+    if (public is None or not public[1].get('call_log_authority_sha256')
+        or public[1]['published_sha256']!=observed
+        or expected_size is not None and public[1]['original_bytes']!=expected_size):
+     raise ValueError(f'Call log public view binding changed: {record["attempt_id"]}')
+    expected_size=public[1]['published_bytes']
+   if expected_size is not None and expected_size!=len(raw):raise ValueError(f'Call log size mismatch: {record["attempt_id"]}')
   try:payload=json.loads(raw)
   except (UnicodeDecodeError,json.JSONDecodeError):payload={}
   logs.append({'label':label,'path':binding['path'],'sha256':observed,

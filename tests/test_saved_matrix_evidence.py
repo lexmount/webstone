@@ -250,6 +250,31 @@ def report(tmp_path, _default_report):
     return Path(shutil.copytree(source, tmp_path/'report')), spec
 
 
+@pytest.mark.parametrize('diagnostic', [
+    'Authorization: Bearer synthetic-secret',
+    'Fetch error: https://example.test/request?token=synthetic-secret',
+])
+def test_matrix_error_uses_verified_public_diagnostic(tmp_path, diagnostic):
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    record['metrics']['scoring_source_sha256'] = SCORING_SOURCE_SHA256
+    record['error_message'] = diagnostic
+    original = (json.dumps(record)+'\n').encode()
+    (source/'results.jsonl').write_bytes(original)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(original).hexdigest()
+    output = build(tmp_path, spec).parent
+    assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+    matrix = json.loads((output/'matrix.json').read_bytes())
+    row = matrix['rows'][0]
+    public = json.loads((output/row['record_path']).read_bytes())
+    assert row['error'] == public['error_message']
+    assert 'synthetic-secret' not in row['error']
+    assert row['elapsed_ms'] == record['elapsed_ms']
+    assert row['passed'] is True
+    assert (source/'results.jsonl').read_bytes() == original
+
+
 def test_public_result_diagnostics_preserve_measurements_and_original_authority(tmp_path):
     spec, source, record, _ = fixture(tmp_path)
     spec['public_evidence_views'] = True
@@ -481,7 +506,7 @@ def test_native_retry_public_views_require_bound_verdict_invariant_inputs(tmp_pa
     events = write(source/'private_artifacts/early.stderr.log',
                    {'event':'http_response_received','status':200})
     digest = hashlib.sha256(answer).hexdigest()
-    log = write(source/'call-logs/early.json', {'output':{'sha256':digest},
+    log = write(source/'call-logs/early.json', {'schema_version':1, 'identity':{}, 'request':{}, 'process':{}, 'error':{'stack':[]}, 'events':[], 'capture':{}, 'output':{'sha256':digest},
         'timing':{'elapsed_ms':1,'deadline_budget_ms':30000,'deadline_overrun':False},
         'response':{'final_url':case['url']}})
     for binding in (raw,events,log):
@@ -2233,6 +2258,16 @@ def test_saved_records_reject_private_metadata_before_publication(tmp_path, extr
     assert (root/'results.jsonl').read_bytes() == original
 
 
+@pytest.mark.parametrize('field', ['stable_records', 'stable_source_mismatched_records'])
+def test_http_operation_paths_in_record_diagnostics_are_web_routes(field):
+    from harness.web_fetch.report_saved_matrix import _require_public_json
+    _require_public_json({'metrics': {field: [{'fields': {'method': 'GET', 'path': '/pet/{petId}'}}]}})
+    with pytest.raises(ValueError, match='private content'):
+        _require_public_json({'metrics': {field: [{'fields': {'method': 'GET', 'debug_path': '/tmp/private/log'}}]}})
+    with pytest.raises(ValueError, match='private content'):
+        _require_public_json({'execution_log': {'method': 'GET', 'path': '/tmp/private/log'}})
+
+
 def test_site_entry_paths_are_contract_rules_while_local_paths_stay_private():
     from harness.web_fetch.report_saved_matrix import _require_public_json
     for rule in [{'kind':'named_link'}, {'kind':'linked_table'}, {'schema':'named_link'},
@@ -2396,3 +2431,94 @@ def test_plain_matrix_rejects_forged_frozen_source_exceptions(report, field, val
     finally:
         matrix.write_bytes(original)
         audit_path.write_bytes(original_audit)
+
+
+@pytest.mark.parametrize('prefix', ['rendered_html', 'raw_stdout'])
+def test_public_auxiliary_witness_views_keep_original_authority(tmp_path, prefix):
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    original = b'<html><body>answer <a href="https://example.test/?token=synthetic-secret">link</a></body></html>'
+    relative = 'artifacts/witness.html.txt'
+    (source/relative).write_bytes(original)
+    digest = hashlib.sha256(original).hexdigest()
+    record['provider_metadata'].update({prefix+'_path': relative, prefix+'_sha256': digest})
+    raw = (json.dumps(record)+'\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    output = build(tmp_path, spec).parent
+    assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+    assert (source/relative).read_bytes() == original
+    base = output/'evidence/first/method/same'
+    assert b'synthetic-secret' not in (base/relative).read_bytes()
+    assert json.loads((base/'record.json').read_bytes())['provider_metadata'][prefix+'_sha256'] == digest
+    (base/relative).write_bytes(b'tampered')
+    with pytest.raises(ValueError, match='changed|differs'):
+        check_saved_matrix(output, spec_path=tmp_path/'spec.json')
+
+
+
+def test_public_call_log_view_keeps_timing_and_request_authority(tmp_path):
+    from harness.reporting.publication_privacy import call_log_authority_sha256, project_evidence_view
+    spec, source, record, _=fixture(tmp_path)
+    spec['public_evidence_views']=True
+    log=source/'call-logs/call.json'
+    log.parent.mkdir(exist_ok=True)
+    payload={'schema_version':1,'identity':{'call_id':'bound'},'timing':{'elapsed_ms':123},
+        'request':{'url':'https://example.test/'},'response':{'status_code':200},
+        'process':{'stderr':'Authorization: Bearer synthetic-secret','exit_code':0},
+        'output':{'sha256':record['metrics']['content_sha256']},'error':{'message':None,'stack':[]},
+        'events':[],'capture':{}}
+    raw=json.dumps(payload).encode()
+    public,_=project_evidence_view('public-evidence/call.json',raw,role='native_response',content_format='json')
+    assert b'synthetic-secret' not in public
+    assert call_log_authority_sha256(raw)==call_log_authority_sha256(public)
+    altered=json.loads(public);altered['timing']['elapsed_ms']=0
+    assert call_log_authority_sha256(raw)!=call_log_authority_sha256(json.dumps(altered).encode())
+    altered=json.loads(public);altered['request']['url']='https://other.test/'
+    assert call_log_authority_sha256(raw)!=call_log_authority_sha256(json.dumps(altered).encode())
+
+@pytest.mark.parametrize('required_secret', [False, True])
+def test_public_views_project_identical_stdout_aliases(tmp_path, required_secret):
+    from lexbench_webfetch.scoring import score_attempt
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    secret = 'synthetic-csrf-value'
+    answer = ('meta-csrf-token: '+secret+'\nanswer').encode()
+    case = json.loads((source/'dataset.json').read_text(encoding='utf-8'))['cases'][0]
+    if required_secret:
+        case['expected_any'] = [secret]
+        spec['suites'][0]['dataset'] = write(source/'dataset.json', {'cases':[case]})
+    (source/record['artifact_path']).write_bytes(answer)
+    alias = 'artifacts/native.bin'
+    (source/alias).parent.mkdir(parents=True, exist_ok=True)
+    (source/alias).write_bytes(answer)
+    record['metrics'] = score_attempt(case, answer, ok=True)
+    record['provider_metadata'].update(raw_stdout_path=alias,
+        raw_stdout_sha256=hashlib.sha256(answer).hexdigest())
+    spec['sources'][0]['results'] = write(source/'results.jsonl', record)
+    if required_secret:
+        with pytest.raises(ValueError, match='changes task acceptance'):
+            build(tmp_path, spec)
+    else:
+        output = build(tmp_path, spec).parent
+        assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+        target = output/'evidence/first/method/same'
+        assert secret.encode() not in (target/alias).read_bytes()
+        assert (target/alias).read_bytes() == (target/record['artifact_path']).read_bytes()
+    assert (source/alias).read_bytes() == answer
+
+@pytest.mark.parametrize('tamper', [False, True])
+def test_saved_presentation_refresh_keeps_measured_bytes(tmp_path, tamper):
+    from harness.web_fetch.report_saved_matrix import refresh_saved_matrix_presentation
+    spec, source, record, _ = fixture(tmp_path)
+    original = build(tmp_path, spec).parent
+    before = (original/'results.jsonl').read_bytes()
+    if tamper:
+        (original/'results.jsonl').write_bytes(before+b'changed')
+        with pytest.raises(ValueError, match='changed before presentation refresh'):
+            refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed')
+        assert not (tmp_path/'refreshed').exists()
+    else:
+        output = refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed').parent
+        assert (output/'results.jsonl').read_bytes()==before
+        assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
