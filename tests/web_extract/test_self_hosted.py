@@ -409,13 +409,11 @@ def test_graph_extracts_unchanged_snapshot_html_without_native_url_preprocessing
     modules = {
         name: ModuleType(name)
         for name in (
-            "json_schema_to_pydantic",
             "langchain_openai",
             "scrapegraphai",
             "scrapegraphai.graphs",
         )
     }
-    modules["json_schema_to_pydantic"].create_model = lambda schema: schema
     modules["langchain_openai"].ChatOpenAI = Mock()
     constructor = Mock()
     constructor.return_value.run.return_value = {"price": 12}
@@ -1078,13 +1076,13 @@ def test_native_projection_preserves_answer_fields_through_public_score(control)
 )["web_extract"]["schema-carrier-literal-json"])
 def test_schema_carrier_preserves_unique_object_arrays_and_original_validation(control):
     from harness.web_extract.query_contract import score, validate_query
-    from harness.web_extract.self_hosted import extraction_schema_model
+    from harness.web_extract.self_hosted import extraction_model
 
     query = control["query"]
     schema = query["schema"]
     answer = control["prediction"]
 
-    model = extraction_schema_model(schema)
+    model = extraction_model(schema)
     assert model.model_json_schema() == schema
     assert model.model_validate(answer).model_dump(mode="json") == answer
     assert validate_query(query, answer)["accepted"] is control["expected"]
