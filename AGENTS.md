@@ -1,14 +1,18 @@
 Simple is the best; reject over-design.
 
-Internal benchmark production is maintained in an internal repository.
-See [data production ownership](docs/data-production.md) for the boundary with public evaluation and input tooling.
-
 # Code review
 
 Use the [review guidelines](docs/references/review-guidelines.md) that OCR loads. Their shared
 section is copied from `lexmount/ai-template-py` at the commit named in the first
 line; change it there and copy it here. The Webstone supplement at the end is
 maintained in this repository.
+
+# Public repository boundary
+
+All project-authored prerequisites, workflows, examples, dependency declarations
+and skill references must be usable from public sources. Describe the public
+interfaces and supported artifacts directly. Apply this rule during code review
+and run the public-workflow reference checks with `make docs-check`.
 
 # Benchmark ownership
 

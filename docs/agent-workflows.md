@@ -72,12 +72,6 @@ uv run --frozen webstone tracks
 
 Ask the installed **webstone** skill to select and perform the desired workflow. In a checkout, use `uv run --frozen` for repository Python, and read `AGENTS.md` plus the maintained `benchmark-report` skill. Advanced profiles, examples, environment setup and some external reference assets still require a source checkout at the corresponding software release tag. Installing a wheel does not install browsers, Docker sites, provider accounts or evaluation data. Do not use newer main instructions as evidence that an older package supports a stage.
 
-## Data production
-
-Internal acquisition and annotation use an internal data-production repository; see
-[data production ownership](data-production.md). Public input verification,
-evaluation and dataset proposals remain available through the commands below.
-
 ## Supported entry points
 
 All routes below reuse existing implementations. `--help` is the argument authority. Optional extras are installed with `pip install 'webstone[EXTRA]'` after publication or `uv sync --frozen --extra EXTRA` in a checkout; each selected provider may need additional dependencies.

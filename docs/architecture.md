@@ -267,9 +267,3 @@ deployment binding, trajectories and replay-only postconditions belong here.
 A generic evaluator fix belongs in that fork; a temporary compatibility patch
 here needs paired behavioral controls and is removed once the pinned upstream
 commit contains the fix.
-
-## Data production
-
-[Data production ownership](data-production.md) separates private acquisition and
-annotation from public evaluation and input tooling. Webstone has no dependency
-on the private producer.

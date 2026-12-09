@@ -13,12 +13,15 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 
 ## Make a change
 
+Public instructions and dependencies must be self-contained and publicly
+accessible. Describe supported interfaces and inputs directly; contributions
+must not require knowledge of organization-specific systems.
+
 The [repository specification](docs/spec.md) says where each kind of change belongs and which rules it must meet.
 
 | Change | Owner |
 | --- | --- |
 | Provider or browser behavior | Existing execution modules; [provider contract](docs/provider-contract.md) |
-| Internal data production | Internal production tooling; [ownership](docs/data-production.md) |
 | Public tasks and references | [Hugging Face datasets](https://huggingface.co/Lexmount); [benchmark boundaries](docs/benchmarks.md) |
 | Scoring | Shared scorer and scenario regressions; never patch saved verdicts |
 | New method or report instance | Registry/configuration and external evidence/profile; reuse the pipeline |
