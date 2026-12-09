@@ -3137,7 +3137,7 @@ def _saved_renderer_projection(output, model, admission=None):
                 if Path(entry['original_path']).parts[0] == 'call-logs':
                     receipt = _json(local_root/entry['view_receipt']['path'])
                     displayed_logs[prefix+'/'+entry['original_path']] = receipt
-            def display_bindings(value):
+            def display_bindings(value, displayed_logs=displayed_logs):
                 if isinstance(value, dict):
                     value = {k: display_bindings(v) for k, v in value.items()}
                     receipt = displayed_logs.get(value.get('path'))

@@ -16,7 +16,7 @@ from lexbench_webfetch import file_acceptance
 from lexbench_webfetch.paths import contained_path, safe_identifier
 
 from harness.record_io import file_sha256
-from harness.call_diagnostics import PUBLIC_CALL_LOG_ROOT, public_call_log_binding, record_public_call_log_bindings
+from harness.call_diagnostics import public_call_log_binding, record_public_call_log_bindings
 from harness.web_fetch import native_routes
 from harness.reporting.publication_privacy import original_evidence_size, read_evidence_binding
 from harness.web_fetch.reference_lifecycle import (
