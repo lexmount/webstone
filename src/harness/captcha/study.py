@@ -25,8 +25,22 @@ def render(study, language):
             raise ValueError("Study chart needs finite nonnegative numbers")
         if maximum <= 0 or max(values) > maximum:
             raise ValueError("Study chart axis does not cover its population")
-        if "total" in panel and sum(values) != panel["total"]:
-            raise ValueError("Study chart counts disagree with declared population")
+        if "total" in panel:
+            total = panel["total"]
+            if (
+                isinstance(total, bool)
+                or not isinstance(total, (int, float))
+                or not math.isfinite(total)
+            ):
+                raise ValueError("Study total must be finite")
+            exact = all(isinstance(v, int) for v in [total, *values])
+            agrees = (
+                sum(values) == total
+                if exact
+                else math.isclose(math.fsum(values), total, rel_tol=1e-12, abs_tol=1e-12)
+            )
+            if not agrees:
+                raise ValueError("Study chart counts disagree with declared population")
         bars = []
         for row in rows:
             label, value = row["label"][language], row["value"]

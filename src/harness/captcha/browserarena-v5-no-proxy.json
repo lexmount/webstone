@@ -1,5 +1,5 @@
 {
-  "revision": "b6d47a6809b871f5e2c5fd5aadbf267d1f80e70f",
+  "revision": "659ed43d0d6a2ecf7172916483b5a27e6f5257f0",
   "fixtures": [
     {
       "type": "turnstile",
@@ -70,7 +70,7 @@
   "sources": {
     "main.mjs": "32c871abb41ce3d22cf02174311ae91344148def6d5998da2050185e59db858b",
     "protocol.mjs": "53fec2e6d784c33b4d319584ed64b324d54a4630655143317bb41e9ba72344e7",
-    "providers.mjs": "dcab829f7301cf73ddc9b6f58acbd150b4d3b980bfcf8e066f8102695d84be81",
+    "providers.mjs": "1491d3b62d3974321becba8c93fa5778140d503514b66f45289842cd764561e3",
     "run.mjs": "ef8ed7aeda5c02a44a68fec5b43c67870cbb94430ec7dafc0b73d8d7cb83e673"
   },
   "settings": {

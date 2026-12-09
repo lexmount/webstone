@@ -83,9 +83,20 @@ def test_registered_no_proxy_revision_does_not_replace_historical_contract():
     from harness.captcha.contract import pinned_contract
 
     old = pinned_contract({"revision": "77b48923eef493769d79476dfead3e69ba4e487e"})
-    new = pinned_contract({"revision": "b6d47a6809b871f5e2c5fd5aadbf267d1f80e70f"})
+    new = pinned_contract({"revision": "659ed43d0d6a2ecf7172916483b5a27e6f5257f0"})
     assert old["fixtures"] == new["fixtures"]
     assert old["settings"] == new["settings"]
     assert old["sources"] != new["sources"]
     with pytest.raises(ValueError, match="Unsupported"):
         pinned_contract({"revision": "f" * 40})
+
+
+def test_fractional_totals_allow_roundoff_but_not_changed_populations():
+    data = study()
+    panel = data["panels"][0]
+    panel["rows"][0]["value"], panel["rows"][1]["value"] = 0.1, 0.2
+    panel["total"] = 0.3
+    render(data, "en")
+    panel["total"] = 0.31
+    with pytest.raises(ValueError, match="population"):
+        render(data, "en")

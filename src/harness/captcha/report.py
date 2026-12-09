@@ -200,7 +200,8 @@ def build(run_dir, output, *, content=None):
             {"method": p, **model["profile"]["methods"][p]} for p in model["profile"]["providers"]
         ]
         protocol = t(
-            "Native provider solvers only; the harness never supplies an answer. Acceptance can "
+            "Provider-native handling; the harness never supplies an answer. "
+            "Solver-disabled baselines are labeled separately. Acceptance can "
             "include automatic clearance. Risk scoring, protected-page access and fixed local text "
             "checks remain separate from interactive puzzle accuracy. Challenge incidence and "
             "conditional solving accuracy are unavailable: this acquisition protocol does not "

@@ -55,7 +55,7 @@ def export(run_dir, receipt=None, *, benchmark=None):
                 "id": provider,
                 "name": info["name"],
                 "description": info["configuration"],
-                "mode": "native solver",
+                "mode": info.get("mode", "native solver"),
                 "scores": scores,
                 "counts": counts,
                 "confidenceIntervals": intervals,

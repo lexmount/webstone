@@ -1,6 +1,5 @@
 {
   "Each test page is a separate population. All attempted sessions, including setup errors, count in the pass denominator. Timings include session setup, navigation, solving, evidence capture and cleanup for successes and failures. P50 is the median; P95 uses the nearest-rank percentile. Wilson intervals describe repeated visits to this fixture, not generalization across sites. Stars mark unique column extrema, not significance.": "每个测试页面单独统计。通过率分母包含全部已执行会话，包括创建失败。耗时包括会话创建、导航、解题、证据保存和清理，成功与失败都计入。P50 是中位数，P95 按最近秩计算。Wilson 区间只描述该页面的重复访问，不代表跨站点泛化能力。星号表示本列唯一极值，不表示统计显著。",
-  "Native provider solvers only; the harness never supplies an answer. Acceptance can include automatic clearance. Risk scoring, protected-page access and fixed local text checks remain separate from interactive puzzle accuracy. Challenge incidence and conditional solving accuracy are unavailable: this acquisition protocol does not observe every challenge. Remote CPU and memory are not exposed by the providers. No independent result review is recorded in these acquisition receipts.": "只使用服务商自带 solver，测试程序不提供答案。成功可能来自自动放行。风险评分、受保护页面访问和固定文字题的本地校验分别统计，不当成交互题正确率。此协议无法完整观察挑战，因此验证码出现率及触发后的解题正确率暂时不可计算。服务商没有暴露远程 CPU 和内存数据。原始采集记录没有独立结果审查记录。",
   "Results": "结果",
   "Test pages": "测试页面",
   "Methodology": "评测方法",
@@ -28,5 +27,6 @@
   "95% interval": "95% 区间",
   "Errors": "错误数",
   "Excluded fixtures": "未纳入的页面",
-  "Synthetic example; no provider was called.": "合成示例，未调用浏览器服务。"
+  "Synthetic example; no provider was called.": "合成示例，未调用浏览器服务。",
+  "Provider-native handling; the harness never supplies an answer. Solver-disabled baselines are labeled separately. Acceptance can include automatic clearance. Risk scoring, protected-page access and fixed local text checks remain separate from interactive puzzle accuracy. Challenge incidence and conditional solving accuracy are unavailable: this acquisition protocol does not observe every challenge. Remote CPU and memory are not exposed by the providers. No independent result review is recorded in these acquisition receipts.": "使用服务商原生浏览器处理，测试程序不提供答案。关闭解题器的基线单独标注。成功可能来自自动放行。风险评分、受保护页面访问和固定文字题的本地校验分别统计，不当成交互题正确率。此协议无法完整观察挑战，因此验证码出现率及触发后的解题正确率暂时不可计算。服务商没有暴露远程 CPU 和内存数据。原始采集记录没有独立结果审查记录。"
 }
