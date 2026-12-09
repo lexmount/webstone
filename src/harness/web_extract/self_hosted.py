@@ -346,72 +346,94 @@ def extraction_schema_model(schema):
 
 
 def schema_requested_fields(schema, fields):
-    """Find root answer fields without flattening or changing the original schema."""
+    """Find root answer fields with the library's inherited dialect and resource scopes."""
     from jsonschema.validators import validator_for
     from referencing import Registry, Resource
     from referencing.exceptions import Unresolvable
-    from referencing.jsonschema import DRAFT202012
+    from referencing.jsonschema import DRAFT202012, specification_with
 
+    root_validator = validator_for(schema)
     resource = Resource.from_contents(schema, default_specification=DRAFT202012)
-    resolver = Registry().with_resource("urn:webstone:answer", resource).resolver(
-        "urn:webstone:answer"
-    )
+    registry = Registry().with_resource("urn:webstone:answer", resource)
+    resources = {}
+
+    def remember(child, inherited):
+        if id(child.contents) in resources:
+            return
+        validator = validator_for(child.contents, default=inherited)
+        resources[id(child.contents)] = child, validator
+        for nested in child.subresources():
+            remember(nested, validator)
+
+    remember(resource, root_validator)
     requested, visited = set(), set()
 
-    def visit(node, current, *, scoped=False):
+    def visit(node, current, inherited=root_validator, *, scoped=False):
         if not isinstance(node, dict) or id(node) in visited:
             return
         visited.add(id(node))
+        if id(node) not in resources:
+            # A JSON pointer may target a schema under an extension keyword.
+            enclosing = current.lookup("#").contents
+            validator = resources.get(id(enclosing), (None, inherited))[1]
+            validator = validator_for(node, default=validator)
+            meta = validator.META_SCHEMA
+            specification = specification_with(meta.get("$id", meta.get("id")))
+            remember(Resource.from_contents(node, default_specification=specification), validator)
+        child, validator = resources[id(node)]
+        supported = validator.VALIDATORS
         if not scoped:
-            current = current.in_subresource(
-                Resource.from_contents(node, default_specification=DRAFT202012)
-            )
+            current = current.in_subresource(child)
         requested.update(node.get("properties", {}))
-        requested.update(node.get("required", []))
-        for candidate in [node.get("const"), *node.get("enum", [])]:
+        if isinstance(node.get("required"), list):
+            requested.update(node["required"])
+        candidates = node.get("enum", [])
+        if "const" in supported:
+            candidates = [node.get("const"), *candidates]
+        for candidate in candidates:
             if isinstance(candidate, dict):
                 requested.update(candidate)
-        if "propertyNames" in node:
-            names = validator_for(schema)(schema)
-            rule = node["propertyNames"]
-            name_resolver = current.in_subresource(
-                Resource.from_contents(rule, default_specification=DRAFT202012)
-            )
-            for name in fields:
-                try:
-                    allowed = not any(names.descend(name, rule, resolver=name_resolver))
-                except Unresolvable:
-                    allowed = True
-                if allowed:
-                    requested.add(name)
         requested.update(name for name in fields
                          if any(re.search(pattern, name)
                                 for pattern in node.get("patternProperties", {})))
         for key in ("$ref", "$dynamicRef"):
-            if key in node:
+            if key in node and key in supported:
                 try:
                     resolved = current.lookup(node[key])
                 except Unresolvable:
-                    # An unresolved declaration cannot justify deleting answer fields.
                     requested.update(fields)
                 else:
-                    visit(resolved.contents, resolved.resolver, scoped=True)
+                    visit(resolved.contents, resolved.resolver, validator, scoped=True)
         for key in ("allOf", "anyOf", "oneOf"):
-            for branch in node.get(key, []):
-                visit(branch, current)
-        for key in ("if", "then", "else"):
-            visit(node.get(key), current)
-        for names in node.get("dependentRequired", {}).values():
-            requested.update(names)
-        for branch in node.get("dependencies", {}).values():
-            if isinstance(branch, list):
-                requested.update(branch)
-            else:
-                visit(branch, current)
-        for branch in node.get("dependentSchemas", {}).values():
-            visit(branch, current)
+            if key in supported:
+                for branch in node.get(key, []):
+                    visit(branch, current, validator)
+        if "if" in supported:
+            for key in ("if", "then", "else"):
+                visit(node.get(key), current, validator)
+        for key in ("dependentRequired", "dependencies", "dependentSchemas"):
+            if key not in supported:
+                continue
+            dependencies = node.get(key, {})
+            requested.update(dependencies)
+            for branch in dependencies.values():
+                if isinstance(branch, list):
+                    requested.update(branch)
+                elif isinstance(branch, str):
+                    requested.add(branch)
+                else:
+                    visit(branch, current, validator)
 
-    visit(schema, resolver)
+    visit(schema, registry.resolver("urn:webstone:answer"))
+    if "error" in fields and "error" not in requested:
+        # Indirect logical constraints can require a field without naming it in properties.
+        validator = root_validator(schema)
+        without_flag = {key: value for key, value in fields.items() if key != "error"}
+        try:
+            if validator.is_valid(fields) and not validator.is_valid(without_flag):
+                requested.add("error")
+        except Unresolvable:
+            requested.add("error")
     return requested
 
 
