@@ -106,6 +106,16 @@ class NativeExtractionProtocolTests(unittest.TestCase):
         self.assertEqual(data, record)
         self.assertEqual(native["extracted_content"][0]["contact_names"], record["contact_names"])
 
+    def test_requested_error_like_fields_are_preserved(self):
+        from harness.web_extract.self_hosted import project_crawl4ai_native
+
+        record = {"tags": ["error"], "content": "Example"}
+        schema = {"type": "object", "properties": {
+            "tags": {"type": "array", "items": {"type": "string"}},
+            "content": {"type": "string"},
+        }}
+        self.assertEqual(project_crawl4ai_native([{**record, "error": False}], schema), record)
+
     def test_multiple_records_are_not_silently_selected(self):
         data, native = self.extract([{"capacity": "10 seats"}, {"capacity": "25 seats"}])
         self.assertIsNone(data)
