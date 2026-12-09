@@ -100,3 +100,18 @@ def test_fractional_totals_allow_roundoff_but_not_changed_populations():
     panel["total"] = 0.31
     with pytest.raises(ValueError, match="population"):
         render(data, "en")
+
+
+@pytest.mark.parametrize("articles", [(), ("en",), ("zh",)])
+def test_study_charts_do_not_require_either_optional_language_article(tmp_path, articles):
+    run = example(tmp_path / "run")
+    content = tmp_path / "content"
+    content.mkdir()
+    write_json(content / "study.json", study())
+    for lang in articles:
+        (content / f"{lang}.md").write_text("Selection analysis.")
+    root = build(run, tmp_path / "report", content=content)
+    for prefix in ("", "zh-"):
+        page = BeautifulSoup((root / (prefix + "research.html")).read_text(), "html.parser")
+        assert len(page.select("[data-benchmark-study]")) == 1
+    assert check(root)["identity"]

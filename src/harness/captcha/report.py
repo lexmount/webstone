@@ -286,6 +286,8 @@ def build(run_dir, output, *, content=None):
                 + t("No benchmark-selection article is bound to this report.")
                 + "</p>"
             }
+        if study and not (research and research.is_file()):
+            fills["interpretation"]["findings"] = render_study(study, language)
         fills["reproduce"] = {
             "commands": (
                 "<pre>webstone captcha run --help\nwebstone captcha score --help\n"
