@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import re
 import resource
 import signal
 import stat
@@ -344,6 +345,51 @@ def extraction_schema_model(schema):
     return ExtractedJSON
 
 
+def schema_requested_fields(schema, fields):
+    """Find root answer fields without flattening or changing the original schema."""
+    from referencing import Registry, Resource
+    from referencing.exceptions import Unresolvable
+    from referencing.jsonschema import DRAFT202012
+
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    resolver = Registry().with_resource("urn:webstone:answer", resource).resolver(
+        "urn:webstone:answer"
+    )
+    requested, visited = set(), set()
+
+    def visit(node, current):
+        if not isinstance(node, dict) or id(node) in visited:
+            return
+        visited.add(id(node))
+        current = current.in_subresource(
+            Resource.from_contents(node, default_specification=DRAFT202012)
+        )
+        requested.update(node.get("properties", {}))
+        requested.update(node.get("required", []))
+        requested.update(name for name in fields
+                         if any(re.search(pattern, name)
+                                for pattern in node.get("patternProperties", {})))
+        for key in ("$ref", "$dynamicRef"):
+            if key in node:
+                try:
+                    resolved = current.lookup(node[key])
+                except Unresolvable:
+                    # An unresolved declaration cannot justify deleting answer fields.
+                    requested.update(fields)
+                else:
+                    visit(resolved.contents, resolved.resolver)
+        for key in ("allOf", "anyOf", "oneOf"):
+            for branch in node.get(key, []):
+                visit(branch, current)
+        for key in ("if", "then", "else"):
+            visit(node.get(key), current)
+        for branch in node.get("dependentSchemas", {}).values():
+            visit(branch, current)
+
+    visit(schema, resolver)
+    return requested
+
+
 def project_crawl4ai_native(native, schema):
     """Unwrap one native record without hiding unexpected answer fields.
 
@@ -355,12 +401,12 @@ def project_crawl4ai_native(native, schema):
     item = native[0] if isinstance(native, list) and len(native) == 1 else native
     if not isinstance(item, dict):
         return None
-    requested = schema.get("properties", {})
+    requested = schema_requested_fields(schema, item)
     if "error" not in requested and item.get("error") is True:
         return None
     if (item.get("tags") == ["error"]
             and set(item) <= {"index", "error", "tags", "content"}
-            and not (item.keys() & requested.keys())):
+            and not (item.keys() & requested)):
         return None
     data = dict(item)
     if "error" not in requested and data.get("error") is False:
