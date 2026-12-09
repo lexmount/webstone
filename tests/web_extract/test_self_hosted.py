@@ -1165,3 +1165,29 @@ def test_browser_change_rejects_frozen_runtime(
             self_hosted.validate_input(request)
     finally:
         self_hosted.local_runtime_identity.cache_clear()
+
+
+@pytest.mark.parametrize("kind", ["allOf", "anyOf", "oneOf", "$ref", "patternProperties"])
+@pytest.mark.parametrize("flag", [False, True])
+def test_composed_schema_preserves_requested_native_flags(monkeypatch, kind, flag):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}}}
+    fields = {"properties": {"error": {"type": "boolean"}}, "required": ["error"]}
+    if kind == "$ref":
+        schema.update({"$defs": {"flags": fields}, "$ref": "#/$defs/flags"})
+    elif kind == "patternProperties":
+        schema["patternProperties"] = {"^error$": {"type": "boolean"}}
+    else:
+        schema[kind] = [fields]
+    monkeypatch.setenv("SNAPSHOT_ORIGINS", "https://snapshots.example")
+    request = {"engine": "crawl4ai", "url": "https://snapshots.example/p",
+               "schema": schema, "expected_runtime": RUNTIME}
+    with patch("harness.web_extract.self_hosted.runtime_identity", return_value=RUNTIME):
+        assert validate_input(request) == request
+    original = {"price": 12, "error": flag}
+    answer = project_crawl4ai_native([original], schema)
+    assert answer == original
+    validate(answer, schema)
