@@ -259,6 +259,7 @@ def page(
     navigation=None,
     notice=None,
     site_prefix="",
+    sidebar="",
 
     intro="",
 ):
@@ -316,7 +317,7 @@ def page(
     if other not in languages:
         other_route = "index"
     switch = (f"../{other}/{other_route}.html", other)
-    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css">{shell_script}</head><body>{header}<div class="page-head"><p class="eyebrow">{eyebrow}</p><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p></div><main data-page-role="{role}">{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
+    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css">{shell_script}</head><body>{sidebar}{header}<div class="page-head"><p class="eyebrow">{eyebrow}</p><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p></div><main data-page-role="{role}">{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
         part0=language,
         eyebrow=message("report_eyebrow", language),
         part1=esc(title),
@@ -324,6 +325,7 @@ def page(
         part3=state,
         part4=labels[7],
         shell_script=shell.HEAD_SCRIPT,
+        sidebar=sidebar,
         header=shell.header(
             language=language, brand="Web Extract", home="index.html",
             links=[(f'{entry["route"]}.html', esc(entry["label"]), entry.get("primary", True))
@@ -1211,6 +1213,10 @@ def verify_completion_audit(source, profile, *, home=None):
     if profile.is_symlink() or digest(profile.read_bytes()) != manifest["profile_sha256"]:
         raise ValueError("Completion audit frozen profile changed")
     instance = read_json(profile)
+    if manifest.get("mode") == "query-diagnostic":
+        from harness.web_extract.query_report import verify_authority
+
+        return verify_authority(source, profile, home)
     if manifest.get("mode") == "field-extraction-suite":
         from harness.web_extract.report_suite import suite_inputs
 
@@ -4025,7 +4031,7 @@ def validate_release_prices(manifest):
                 )
 
 
-def check_cost_disclosures(output, manifest):
+def check_cost_disclosures(output, manifest, *, plans=None):
     """Bind missing monetary telemetry to its population and frozen source plan."""
     selected = {
         method: value
@@ -4034,12 +4040,12 @@ def check_cost_disclosures(output, manifest):
     }
     if not selected:
         return
-    if manifest.get("mode") == "field-extraction-cohort":
+    if plans is None and manifest.get("mode") == "field-extraction-cohort":
         sources = read_json(output / "public-evidence/sources.json")
         plans = {method: [segment["plan_sha256"]
                           for segment in item.get("segments", [item])]
                  for method, item in sources.items()}
-    else:
+    elif plans is None:
         plans = {
             method: [item.get("source_plan_sha256")]
             for item in manifest.get("source_runs", [])
@@ -6566,4 +6572,16 @@ REPORT_SHAPES.register("field-extraction-cohort", ReportShape(
 REPORT_SHAPES.register("field-extraction-suite", ReportShape(
     build=lambda *args, **kwargs: _build_suite(*args, **kwargs),
     check=lambda *args, **kwargs: _check_suite(*args, **kwargs),
+))
+
+
+def _query_report(operation, *args, **kwargs):
+    from harness.web_extract import query_report
+
+    return getattr(query_report, operation)(*args, **kwargs)
+
+
+REPORT_SHAPES.register("query-diagnostic", ReportShape(
+    build=lambda *args, **kwargs: _query_report("build", *args, **kwargs),
+    check=lambda *args, **kwargs: _query_report("check", *args, **kwargs),
 ))
