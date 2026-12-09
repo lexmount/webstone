@@ -1445,3 +1445,19 @@ records rather than current positions. Dataset revision receipts declare the
 changed catalog, shared cause, independent source authority and paired regression
 controls. The shared publisher validates these bindings before writing a proposal.
 Earlier task catalogs, calls and scores remain frozen.
+
+
+### Access-page diagnostics and scoring
+
+An access gate such as an Anubis rejection page is a source-observation diagnostic,
+not an answer verdict. A blocked source check does not establish that the page
+has changed or that its reference answer is stale. Keep the declared task
+population; do not remove blocked cases or replace their URLs to improve results.
+The existing bounded, independently captured reference policy may qualify an
+unavailable live source. Without valid reference evidence, source preparation
+fails explicitly rather than silently shrinking the cohort.
+
+For measured calls, send any returned native JSON to the existing scorer even
+when origin metadata reports a denial. Missing or wrong answers fail, correct
+answers pass the same task contract, and every declared case stays in the score
+denominator. Access-page recognition does not grant a pass or change acceptance.
