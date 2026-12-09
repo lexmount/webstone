@@ -1945,6 +1945,7 @@ def _record_public_views(source, record, case, approved_policies=None):
     return views
 
 
+@_public_verification_lifecycle
 def project_record_diagnostics(name, data, *, case=None, answer=None):
     """Project saved URL fields only when the original task verdict survives."""
     from harness.reporting.publication_privacy import project_result_diagnostics

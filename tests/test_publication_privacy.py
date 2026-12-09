@@ -1096,6 +1096,8 @@ def test_native_stderr_public_view_preserves_bound_score_and_original():
     raw=json.dumps(row).encode()
     public,receipt=project_record_diagnostics('record.json',raw,case=case,answer=answer)
     decoded=json.loads(public)
+    from harness.web_fetch import report_saved_matrix as owner
+    assert not owner._PUBLIC_ANSWER_CACHE and owner._PUBLIC_ANSWER_CACHE_BYTES == 0
     assert decoded['metrics']==metrics and decoded['elapsed_ms']==123
     assert decoded['provider_metadata']['stderr'] != metadata['stderr']
     assert json.loads(raw)==row
