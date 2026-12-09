@@ -1,0 +1,91 @@
+"""Reader scenarios: unlike populations, uncertainty, sources and altered graphics."""
+
+import pytest
+from bs4 import BeautifulSoup
+
+from harness.captcha.example import example
+from harness.captcha.report import build, check
+from harness.captcha.study import render
+from harness.record_io import file_sha256, read_json, write_json
+
+
+def study():
+    return {
+        "schema": 1,
+        "panels": [
+            {
+                "title": {"en": "Family coverage", "zh": "题型分布"},
+                "unit": {"en": "Independent items", "zh": "独立题目"},
+                "note": {"en": "Two families; repeats excluded.", "zh": "两个题型，不计重复访问。"},
+                "maximum": 10,
+                "total": 12,
+                "rows": [
+                    {"label": {"en": "Click", "zh": "点击"}, "value": 9},
+                    {"label": {"en": "Drag", "zh": "拖动"}, "value": 3},
+                ],
+                "sources": [{"label": "Dataset", "url": "https://example.org/data"}],
+            }
+        ],
+    }
+
+
+def test_chart_preserves_counts_units_and_language():
+    for lang, unit in [("en", "Independent items"), ("zh", "独立题目")]:
+        html = BeautifulSoup(render(study(), lang), "html.parser")
+        assert unit in html.get_text()
+        assert [x.get_text() for x in html.select("b")] == ["9", "3"]
+        assert [x["style"] for x in html.select("i")] == ["width:90.0000%", "width:30.0000%"]
+
+
+@pytest.mark.parametrize("damage", ["total", "axis", "nan", "source", "interval"])
+def test_misleading_chart_is_rejected(damage):
+    data = study()
+    panel = data["panels"][0]
+    if damage == "total":
+        panel["total"] = 11
+    if damage == "axis":
+        panel["maximum"] = 8
+    if damage == "nan":
+        panel["rows"][0]["value"] = float("nan")
+    if damage == "source":
+        panel["sources"][0]["url"] = "javascript:alert(1)"
+    if damage == "interval":
+        panel["rows"][0]["interval"] = [0, 8]
+    with pytest.raises(ValueError):
+        render(data, "en")
+
+
+def test_changed_visible_chart_is_rejected_even_with_refreshed_file_hashes(tmp_path):
+    run = example(tmp_path / "run")
+    content = tmp_path / "content"
+    content.mkdir()
+    for lang in ("en", "zh"):
+        (content / f"{lang}.md").write_text("Evidence-based selection.")
+    write_json(content / "study.json", study())
+    root = build(run, tmp_path / "report", content=content)
+    assert check(root)["identity"]
+    page = root / "zh-research.html"
+    page.write_text(page.read_text().replace("width:90.0000%", "width:99.0000%"))
+    manifest = read_json(root / "report-manifest.json")
+    manifest["files"][page.name] = file_sha256(page)
+    write_json(root / "report-manifest.json", manifest)
+    with pytest.raises(ValueError, match="Displayed study"):
+        check(root)
+
+
+def test_external_labels_cannot_inject_markup():
+    data = study()
+    data["panels"][0]["rows"][0]["label"]["en"] = "<script>alert(1)</script>"
+    assert "<script>" not in render(data, "en")
+
+
+def test_registered_no_proxy_revision_does_not_replace_historical_contract():
+    from harness.captcha.contract import pinned_contract
+
+    old = pinned_contract({"revision": "77b48923eef493769d79476dfead3e69ba4e487e"})
+    new = pinned_contract({"revision": "b6d47a6809b871f5e2c5fd5aadbf267d1f80e70f"})
+    assert old["fixtures"] == new["fixtures"]
+    assert old["settings"] == new["settings"]
+    assert old["sources"] != new["sources"]
+    with pytest.raises(ValueError, match="Unsupported"):
+        pinned_contract({"revision": "f" * 40})

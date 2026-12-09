@@ -70,7 +70,7 @@ def export(run_dir, receipt=None, *, benchmark=None):
         + ". Excluded fixtures: "
         + str(model["excluded_types"])
         + ". "
-        "The declared population is complete for both methods. Demo acceptance does not "
+        "The declared population is complete for all declared methods. Demo acceptance does not "
         "measure challenge avoidance or conditional visual solving accuracy."
     )
     result = submission(

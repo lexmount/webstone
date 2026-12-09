@@ -7,10 +7,11 @@ from harness.record_io import read_json
 
 
 def pinned_contract(profile):
-    contract = read_json(Path(__file__).with_name("browserarena-v5.json"))
-    if profile.get("revision") != contract["revision"]:
-        raise ValueError("Unsupported BrowserArena revision; register its verified protocol first")
-    return contract
+    for name in ("browserarena-v5.json", "browserarena-v5-no-proxy.json"):
+        contract = read_json(Path(__file__).with_name(name))
+        if profile.get("revision") == contract["revision"]:
+            return contract
+    raise ValueError("Unsupported BrowserArena revision; register its verified protocol first")
 
 
 def validate_preflight(record, active, excluded):

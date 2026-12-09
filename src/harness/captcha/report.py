@@ -6,6 +6,7 @@ from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
 
 from harness.captcha.pipeline import SCHEMA, read_scored, summarize
+from harness.captcha.study import render as render_study
 from harness.record_io import file_sha256, read_json, write_json
 from harness.reporting import shell
 from harness.reporting.charts import Bar, ranked_bars
@@ -47,6 +48,13 @@ def build(run_dir, output, *, content=None):
     )
     content_root = Path(content) if content else None
     content_hashes = {}
+    study = None
+    if content_root and (content_root / "study.json").is_file():
+        study = read_json(content_root / "study.json")
+        for language in ("en", "zh"):
+            render_study(study, language)
+        write_json(root / "study.json", study)
+        content_hashes["study"] = file_sha256(content_root / "study.json")
     for language in ("en", "zh"):
         zh = language == "zh"
         translations = read_json(Path(__file__).with_name("messages.json"))
@@ -265,7 +273,12 @@ def build(run_dir, output, *, content=None):
             )
             for table in article.find_all("table"):
                 table.wrap(article.new_tag("div", attrs={"class": "scroll", "tabindex": "0"}))
-            fills["interpretation"] = {"findings": "<article>" + str(article) + "</article>"}
+            fills["interpretation"] = {
+                "findings": (render_study(study, language) if study else "")
+                + "<article>"
+                + str(article)
+                + "</article>"
+            }
         else:
             fills["interpretation"] = {
                 "notes": "<p>"
@@ -345,6 +358,18 @@ def check(root):
                     (directory / (prefix + page.route)).read_text(encoding="utf-8"), "html.parser"
                 )
                 check_page(document, page)
+                if page.key == "interpretation":
+                    study_path = directory / "study.json"
+                    actual_study = document.select_one("[data-benchmark-study]")
+                    if study_path.is_file():
+                        expected_study = BeautifulSoup(
+                            render_study(read_json(study_path), "zh" if prefix else "en"),
+                            "html.parser",
+                        ).select_one("[data-benchmark-study]")
+                        if actual_study != expected_study:
+                            raise ValueError("Displayed study disagrees with bound observations")
+                    elif actual_study:
+                        raise ValueError("Study chart has no bound observations")
                 if page.key == "results":
                     expected = read_json(directory / "results.json")["rows"]
                     actual = [r.find_all("td") for r in document.select("tr[data-attempt]")]
