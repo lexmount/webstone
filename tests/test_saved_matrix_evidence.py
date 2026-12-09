@@ -52,6 +52,44 @@ def test_public_answer_verdict_cache_binds_every_scoring_input(monkeypatch, chan
     _public_answer_verdict.cache_clear()
 
 
+@pytest.mark.parametrize('schema,representation', [
+    ('named_link', None), ('body_text', None), ('table_row', 'markdown'), ('body_text', 'html'),
+])
+def test_public_normalization_delegates_exact_inputs_and_restores_reader(monkeypatch, schema, representation):
+    from harness.web_fetch.report_saved_matrix import _memoized_public_normalization, _public_normalized_text
+    from lexbench_webfetch import stable_tasks, scoring
+    original = stable_tasks._visible
+    text = ('Example &amp; literal \\"quoted\\" [entry](https://example.org/)\n' * 350)
+    expected = original(text, schema, representation=representation)
+    calls = []
+    def reader(*args, **kwargs):
+        calls.append((args, kwargs))
+        return original(*args, **kwargs)
+    monkeypatch.setattr(stable_tasks, '_visible', reader)
+    _public_normalized_text.cache_clear()
+    with _memoized_public_normalization(scoring.SCORING_SOURCE_SHA256):
+        assert stable_tasks._visible(text, schema, representation=representation) == expected
+        assert stable_tasks._visible(text, schema, representation=representation) == expected
+        assert len(calls) == 1
+        changed = original(text, schema, representation='plain_text')
+        assert stable_tasks._visible(text, schema, representation='plain_text') == changed
+        assert len(calls) == 2
+    assert stable_tasks._visible is reader
+    _public_normalized_text.cache_clear()
+
+
+def test_public_normalization_restores_reader_on_error(monkeypatch):
+    from harness.web_fetch.report_saved_matrix import _memoized_public_normalization
+    from lexbench_webfetch import stable_tasks, scoring
+    def reader(*args, **kwargs):
+        raise ValueError('reader error')
+    monkeypatch.setattr(stable_tasks, '_visible', reader)
+    with pytest.raises(ValueError, match='reader error'):
+        with _memoized_public_normalization(scoring.SCORING_SOURCE_SHA256):
+            stable_tasks._visible('x' * 20000)
+    assert stable_tasks._visible is reader
+
+
 def write(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(value), encoding='utf-8')

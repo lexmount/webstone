@@ -7,8 +7,9 @@ and debug files are verified but are not copied into the portable public views.
 from __future__ import annotations
 
 from copy import deepcopy
+from contextlib import contextmanager
 from datetime import datetime, timedelta
-from functools import lru_cache
+from functools import lru_cache, wraps
 import hashlib
 import errno
 from html.parser import HTMLParser
@@ -18,6 +19,7 @@ import os
 import re
 import shutil
 import tempfile
+from threading import RLock
 from pathlib import Path
 from urllib.parse import unquote, urljoin, urlsplit
 
@@ -1738,6 +1740,45 @@ def _native_retry_scoring_record(source, record, call, case, approved_policies=N
             '_public_acceptance_variants':variants}
 
 
+_PUBLIC_NORMALIZATION_LOCK = RLock()
+
+
+@lru_cache(maxsize=32)
+def _public_normalized_text(function, scorer_identity, args, kwargs):
+    return function(*args, **dict(kwargs))
+
+
+@contextmanager
+def _memoized_public_normalization(scorer_identity):
+    """Memoize the unchanged pure text reader only during report verification.
+
+    Long HTML may be read repeatedly under different metadata. Every cache miss
+    delegates to the original frozen function. Its complete arguments, original
+    function and scorer identity are keys; no scorer source or output is changed.
+    """
+    from lexbench_webfetch import stable_tasks
+    with _PUBLIC_NORMALIZATION_LOCK:
+        original = stable_tasks._visible
+
+        @wraps(original)
+        def visible(*args, **kwargs):
+            text = args[0] if args else kwargs.get('text')
+            key = original, scorer_identity, args, tuple(kwargs.items())
+            if not isinstance(text, str) or not 16384 <= len(text) <= 8388608:
+                return original(*args, **kwargs)
+            try:
+                hash(key)
+            except TypeError:
+                return original(*args, **kwargs)
+            return _public_normalized_text(*key)
+
+        stable_tasks._visible = visible
+        try:
+            yield
+        finally:
+            stable_tasks._visible = original
+
+
 @lru_cache(maxsize=1024)
 def _public_answer_verdict(context, answer, scorer_identity):
     """Reuse an exact deterministic verdict within one immutable-input check process.
@@ -1751,7 +1792,8 @@ def _public_answer_verdict(context, answer, scorer_identity):
         raise ValueError('Public answer cache requires the bound scoring version')
     value = json.loads(context)
     case, options = value['case'], value['options']
-    metrics = score_attempt(case, answer, **options)
+    with _memoized_public_normalization(scorer_identity):
+        metrics = score_attempt(case, answer, **options)
     return task_passed(options['ok'], metrics, case.get('task_kind', 'body'))
 
 
@@ -1826,14 +1868,16 @@ def project_record_diagnostics(name, data, *, case=None, answer=None):
                    ('metrics', 'stable_records', '*', 'fields', 'url'), ('final_url',)}
         if any(tuple('*' if isinstance(part, int) else part for part in path) not in allowed for path in paths):
             raise ValueError('Public result diagnostics would change non-diagnostic authority')
-        from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+        from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
         if before['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
             raise ValueError('Changed native URL view requires its bound scoring version')
-        metrics = score_attempt(case, answer, ok=before['ok'], status_code=before.get('status_code'),
-            metadata=after.get('provider_metadata'), previous_metrics=before['metrics'],
-            title=after.get('title'), final_url=after.get('final_url'))
+        context = json.dumps({'case': case, 'options': {
+            'ok': before['ok'], 'status_code': before.get('status_code'),
+            'metadata': after.get('provider_metadata'), 'previous_metrics': before['metrics'],
+            'title': after.get('title'), 'final_url': after.get('final_url'),
+        }}, ensure_ascii=False, separators=(',', ':'))
         kind = case.get('task_kind', 'body')
-        if task_passed(before['ok'], metrics, kind) != task_passed(before['ok'], before['metrics'], kind):
+        if _public_answer_verdict(context, answer, SCORING_SOURCE_SHA256) != task_passed(before['ok'], before['metrics'], kind):
             raise ValueError('Public native URL projection changes task acceptance')
     return project_result_diagnostics(name, data,
         validate_additional=validate if case is not None and answer is not None else None)
