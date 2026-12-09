@@ -16,6 +16,7 @@ from lexbench_webfetch import file_acceptance
 from lexbench_webfetch.paths import contained_path, safe_identifier
 
 from harness.record_io import file_sha256
+from harness.call_diagnostics import PUBLIC_CALL_LOG_ROOT, public_call_log_binding, record_public_call_log_bindings
 from harness.web_fetch import native_routes
 from harness.reporting.publication_privacy import original_evidence_size, read_evidence_binding
 from harness.web_fetch.reference_lifecycle import (
@@ -25,7 +26,6 @@ from harness.web_fetch.reference_lifecycle import (
 from harness.safety import reject_evidence_symlinks
 
 PRIVATE_ARTIFACT_ROOT = "private_artifacts"
-PUBLIC_CALL_LOG_ROOT = "call-logs"
 
 
 def file_scoring_metadata(case, metadata: dict, source: Path) -> dict:
@@ -59,47 +59,6 @@ def file_scoring_metadata(case, metadata: dict, source: Path) -> dict:
         raise ValueError("Delivered file evaluation changed the file count")
     current["files"] = [{**old, **new} for old, new in zip(delivered, current["files"], strict=True)]
     return {**metadata, "file_evaluation": current}
-
-
-def public_call_log_binding(value: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Normalize a public call-log binding and reject partial/unsafe claims."""
-    if value is None:
-        return None
-    if not isinstance(value, dict):
-        raise ValueError("Public call-log binding must be an object")
-    if set(value) != {"path", "sha256", "bytes"}:
-        raise ValueError("Public call-log binding must contain only path, sha256 and bytes")
-    path = Path(str(value.get("path", "")))
-    if not path.parts or path.parts[0] != PUBLIC_CALL_LOG_ROOT:
-        raise ValueError("Public call logs must stay under call-logs")
-    digest, size = value.get("sha256"), value.get("bytes")
-    if (not isinstance(digest, str) or len(digest) != 64
-            or any(char not in "0123456789abcdef" for char in digest)):
-        raise ValueError("Public call log has an invalid SHA-256 binding")
-    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
-        raise ValueError("Public call log has an invalid byte-size binding")
-    return {"path": path.as_posix(), "sha256": digest, "bytes": size}
-
-
-def record_public_call_log_bindings(record: dict[str, Any]) -> list[dict[str, Any]]:
-    """Collect the final and every retained retry call log."""
-    values: list[dict[str, Any]] = []
-    metadata = record.get("provider_metadata", {})
-    for attempt in metadata.get("retry", {}).get("attempts", []):
-        binding = public_call_log_binding(attempt.get("call_log"))
-        if binding:
-            values.append(binding)
-    final = public_call_log_binding(metadata.get("call_log"))
-    if final:
-        values.append(final)
-    seen: dict[str, tuple[str, int]] = {}
-    for binding in values:
-        identity = binding["sha256"], binding["bytes"]
-        if binding["path"] in seen and seen[binding["path"]] != identity:
-            raise ValueError("Public call log has conflicting bindings: " + binding["path"])
-        seen[binding["path"]] = identity
-    return [dict(path=path, sha256=digest, bytes=size)
-            for path, (digest, size) in seen.items()]
 
 
 def verify_public_call_log(root: Path, binding: dict[str, Any], *, allow_public_views=False) -> Path:

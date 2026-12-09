@@ -61,3 +61,12 @@ def test_composed_public_answers_keep_original_profile_authority(tmp_path):
     forged['provider_metadata']['publication_views'] = rows[1]['provider_metadata']['publication_views']
     with pytest.raises(ValueError, match='escapes its original profile'):
         scored_public_view(output, forged, expected)
+
+
+def test_explicit_bound_saved_matrix_packages_without_certification(tmp_path):
+    from harness.web_fetch.report_package import validate_release
+    spec, _, _, _ = fixture(tmp_path)
+    output = build(tmp_path, spec).parent
+    assert validate_release(output, presentation_binding=tmp_path/'spec.json') is False
+    package(output, tmp_path/'bound.zip', presentation_binding=tmp_path/'spec.json')
+    assert (tmp_path/'bound.zip').is_file()

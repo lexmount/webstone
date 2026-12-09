@@ -287,16 +287,18 @@ class MoliWebFetchProvider(Provider):
             or any(character not in "0123456789abcdef" for character in expected_sha256)
         ):
             errors.append("expected_binary_sha256")
-        if self.config.get("native_output") not in {None, "auto", "html", "markdown"}:
+        def valid_output(value):
+            return value is None or isinstance(value, str) and value in {'auto', 'html', 'markdown'}
+        if not valid_output(self.config.get("native_output")):
             errors.append("native_output")
         outputs = self.config.get("native_output_by_track", {})
         if (not isinstance(outputs, dict)
-                or any(track not in TRACKS or value not in {None, "auto", "html", "markdown"}
+                or any(track not in TRACKS or not valid_output(value)
                        for track, value in outputs.items())):
             errors.append("native_output_by_track")
         media_outputs = self.config.get('native_output_by_media_kind', {})
         if (not isinstance(media_outputs, dict)
-                or any(key not in INPUT_MEDIA_KINDS or value not in {None, 'auto', 'html', 'markdown'}
+                or any(key not in INPUT_MEDIA_KINDS or not valid_output(value)
                        for key, value in media_outputs.items())):
             errors.append('native_output_by_media_kind')
         try:

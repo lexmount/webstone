@@ -2522,3 +2522,54 @@ def test_saved_presentation_refresh_keeps_measured_bytes(tmp_path, tamper):
         output = refresh_saved_matrix_presentation(tmp_path/'spec.json', original, tmp_path/'refreshed').parent
         assert (output/'results.jsonl').read_bytes()==before
         assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+
+
+def test_retry_only_auxiliary_public_view_has_strict_hash_and_path_bindings(tmp_path):
+    from harness.reporting.publication_privacy import auxiliary_public_evidence_bindings
+    from harness.web_fetch.report_saved_matrix import _record_public_views
+    spec, source, record, _ = fixture(tmp_path)
+    case = json.loads((source/'dataset.json').read_text())['cases'][0]
+    path = 'artifacts/retry-only-dom.html'
+    raw = b'<html><a href="https://example.test/?token=private-canary">answer</a></html>'
+    (source/path).write_bytes(raw)
+    digest = hashlib.sha256(raw).hexdigest()
+    primary = record['artifact_path']
+    attempt = {'artifact_path':primary, 'content_sha256':record['metrics']['content_sha256'],
+        'artifact_paths':[primary,path], 'artifact_sha256':{path:digest}}
+    record['provider_metadata']['retry'] = {'attempts':[attempt]}
+    assert (path,digest) in auxiliary_public_evidence_bindings(record)
+    views = _record_public_views(source, record, case)
+    projected = next(view for binding,view,_ in views if binding['path'] == path)
+    assert b'private-canary' not in projected and (source/path).read_bytes() == raw
+    attempt['artifact_sha256'][path] = '0'*64
+    with pytest.raises(ValueError, match='original changed'):
+        _record_public_views(source, record, case)
+    attempt['artifact_sha256'].clear()
+    with pytest.raises(ValueError): auxiliary_public_evidence_bindings(record)
+    attempt['artifact_paths'] = ['../outside']
+    attempt['artifact_sha256'] = {'../outside':digest}
+    with pytest.raises(ValueError): auxiliary_public_evidence_bindings(record)
+
+
+def test_equal_content_retry_keeps_its_own_acceptance_context(tmp_path):
+    from harness.web_fetch.report_saved_matrix import _record_public_views
+    from lexbench_webfetch.scoring import score_attempt
+    spec, source, record, _ = fixture(tmp_path)
+    case = json.loads((source/'dataset.json').read_text())['cases'][0]
+    case['forbidden_any'] = ['private-canary']
+    answer = b'answer\nmeta-csrf-token: private-canary'
+    primary = record['artifact_path']
+    (source/primary).write_bytes(answer)
+    retry_path = 'artifacts/prior.txt'
+    (source/retry_path).write_bytes(answer)
+    record.update(ok=False, title=None, final_url=None, status_code=None)
+    record['metrics'] = score_attempt(case, answer, ok=False)
+    prior = dict(artifact_path=retry_path, content_sha256=hashlib.sha256(answer).hexdigest(),
+        artifact_paths=[retry_path], artifact_sha256={}, ok=True, status_code=None,
+        title=None, final_url=None, provider_metadata={}, metrics=score_attempt(case, answer, ok=True))
+    record['provider_metadata']['retry'] = {'attempts':[prior]}
+    with pytest.raises(ValueError, match='changes task acceptance'):
+        _record_public_views(source, record, case)
+    # A retry whose own request failed keeps that failure after projection.
+    prior.update(ok=False, metrics=score_attempt(case, answer, ok=False))
+    assert _record_public_views(source, record, case)

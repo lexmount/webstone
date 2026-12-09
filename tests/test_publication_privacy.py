@@ -1117,7 +1117,7 @@ def test_bound_result_stderr_credential_shape_requires_unchanged_verdict():
     metadata={'stderr':'diagnostic token '+secret}
     row={'ok':True,'elapsed_ms':321,'status_code':200,
         'metrics':score_attempt(case,answer,ok=True,metadata=metadata),
-        'provider_metadata':metadata,'error_message':'failed at /Users/example/private/runtime.log'}
+        'provider_metadata':metadata,'error_message':'failed with '+secret+' at /Users/example/private/runtime.log'}
     raw=json.dumps(row).encode()
     public,receipt=project_record_diagnostics('record.json',raw,case=case,answer=answer)
     assert secret not in public.decode() and '/Users/example/' not in public.decode()
@@ -1154,10 +1154,13 @@ def test_credential_shape_in_resource_url_is_only_a_diagnostic_view():
 
 def test_canonical_api_header_name_is_public_but_values_stay_protected():
     from harness.reporting.publication_privacy import project_file, publication_risk
-    for value in (b'api-key: X-API-Key', b'"api_key": "X-API-Key"'):
+    for value in (b'api-key: X-API-Key', b'"api_key": "X-API-Key"', b'{"api_key":"X-API-Key"}',
+                  b'{"docs":[{"api-key":"X-API-Key"}]}'):
         assert publication_risk(value) is None
         assert project_file('guide.txt',value)==(value,None)
-    for value in (b'api-key: X-API-Key-PRIVATE_CANARY',b'password: X-API-Key'):
+    for value in (b'api-key: X-API-Key-PRIVATE_CANARY',b'password: X-API-Key',
+                  b'{"api_key":"X-API-Key-PRIVATE_CANARY"}',
+                  b'{"password":"X-API-Key"}'):
         assert publication_risk(value) is not None
         public,receipt=project_file('guide.txt',value)
         assert receipt is not None and publication_risk(public) is None
@@ -1184,3 +1187,12 @@ def test_call_log_view_rejects_rebound_timing_authority(tmp_path):
     receipt.update(published_sha256=hashlib.sha256(altered).hexdigest(),published_bytes=len(altered))
     with pytest.raises(ValueError,match='call authority'):
         require_public_evidence_view(tmp_path,bind())
+
+
+def test_structured_header_identifier_evidence_view_keeps_public_value():
+    from harness.reporting.publication_privacy import project_evidence_view, publication_risk
+    raw = b'{"docs":[{"api_key":"X-API-Key","password":"private-canary"}]}'
+    public, _ = project_evidence_view('public-evidence/example.json', raw,
+        role='native_response', content_format='json')
+    assert json.loads(public)['docs'][0]['api_key'] == 'X-API-Key'
+    assert b'private-canary' not in public and publication_risk(public) is None

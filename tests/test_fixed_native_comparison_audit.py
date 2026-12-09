@@ -24,17 +24,18 @@ class NativeFixture(Provider):
             "binary_sha256": config["expected_binary_sha256"],
         }
 
-    def _selected_native_route(self, case):
+    def _native_provider(self):
         from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider._selected_native_route(self, case)
+        return MoliWebFetchProvider(self.name, self.config)
+
+    def _selected_native_route(self, case):
+        return self._native_provider()._selected_native_route(case)
 
     def native_cli_command(self, case):
-        from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider.native_cli_command(self, case)
+        return self._native_provider().native_cli_command(case)
 
     def native_route(self, case):
-        from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider.native_route(self, case)
+        return self._native_provider().native_route(case)
 
     def fetch(self, case, timeout, *, native_route_ledger=None):
         command = self.native_cli_command(case)

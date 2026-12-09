@@ -1801,12 +1801,14 @@ def _public_answer_verdict(context, answer, scorer_identity):
 def _record_public_views(source, record, case, approved_policies=None):
     """Use the shared post-score projection, retaining every original identity."""
     from harness.reporting.publication_privacy import project_evidence_view, auxiliary_public_evidence_bindings, call_log_authority_sha256
-    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
     answers = {record['artifact_path']}
     # Native stdout may also be retained as an identical binary artifact.
     # Every such public alias needs the same verified answer projection.
+    retry_calls = record.get('provider_metadata', {}).get('retry', {}).get('attempts', [])
+    retry_answers = {attempt['artifact_path'] for attempt in retry_calls}
     aliases = {name for name, digest in artifact_bindings(record)
-               if digest == record['metrics']['content_sha256']}
+               if digest == record['metrics']['content_sha256'] and name not in retry_answers}
     answers.update(aliases)
     answers.update(attempt['artifact_path'] for attempt in
                    record.get('provider_metadata', {}).get('retry', {}).get('attempts', []))
@@ -1845,30 +1847,32 @@ def _record_public_views(source, record, case, approved_policies=None):
                 raise ValueError('Public call-log projection changes request or measurement authority')
             receipt['call_log_authority_sha256'] = authority
         if role == 'scored_answer' and public != raw:
-            call = record
-            if binding['path'] not in aliases:
-                calls = [attempt for attempt in record.get('provider_metadata', {}).get('retry', {}).get('attempts', [])
-                         if attempt['artifact_path'] == binding['path']]
-                if len(calls) != 1:
-                    raise ValueError('Changed retry answer requires its original scoring inputs')
-                call = calls[0]
-                if not all(key in call for key in
+            # Equal bytes do not imply equal request/scoring context. Each
+            # physical retry must retain its own acceptance after projection.
+            calls = [attempt for attempt in retry_calls
+                     if attempt['artifact_path'] == binding['path']]
+            if binding['path'] == record['artifact_path'] or binding['path'] in aliases:
+                calls.append(record)
+            if not calls:
+                raise ValueError('Changed retry answer requires its original scoring inputs')
+            for call in calls:
+                if call is not record and not all(key in call for key in
                         ('metrics', 'provider_metadata', 'title', 'final_url', 'ok', 'status_code')):
                     call = _native_retry_scoring_record(source, record, call, case, approved_policies)
-            kind = case.get('task_kind', 'body')
-            if call['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
-                raise ValueError('Changed public answer requires its bound scoring version')
-            before = task_passed(call['ok'], call['metrics'], kind)
-            if 'task_pass' in call and call['task_pass'] is not before:
-                raise ValueError('Retry answer verdict differs from its scoring inputs')
-            for metadata in call.get('_public_acceptance_variants', [call.get('provider_metadata')]):
-                context = json.dumps({'case': case, 'options': {
-                    'ok': call['ok'], 'status_code': call.get('status_code'),
-                    'metadata': metadata, 'previous_metrics': call['metrics'],
-                    'title': call.get('title'), 'final_url': call.get('final_url'),
-                }}, ensure_ascii=False, separators=(',', ':'))
-                if _public_answer_verdict(context, public, SCORING_SOURCE_SHA256) != before:
-                    raise ValueError('Public answer projection changes task acceptance')
+                kind = case.get('task_kind', 'body')
+                if call['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
+                    raise ValueError('Changed public answer requires its bound scoring version')
+                before = task_passed(call['ok'], call['metrics'], kind)
+                if 'task_pass' in call and call['task_pass'] is not before:
+                    raise ValueError('Retry answer verdict differs from its scoring inputs')
+                for metadata in call.get('_public_acceptance_variants', [call.get('provider_metadata')]):
+                    context = json.dumps({'case': case, 'options': {
+                        'ok': call['ok'], 'status_code': call.get('status_code'),
+                        'metadata': metadata, 'previous_metrics': call['metrics'],
+                        'title': call.get('title'), 'final_url': call.get('final_url'),
+                    }}, ensure_ascii=False, separators=(',', ':'))
+                    if _public_answer_verdict(context, public, SCORING_SOURCE_SHA256) != before:
+                        raise ValueError('Public answer projection changes task acceptance')
         views.append((binding, public, receipt))
     return views
 

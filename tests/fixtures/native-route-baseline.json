@@ -121,11 +121,11 @@
   },
   "moli_webfetch:defaults": {
     "cells": 192,
-    "sha256": "7f4f434dee96f4508fc97aadeb9034c30b80eaf9c9f0f7e80d3a7381a1323349"
+    "sha256": "376fb8b490a2e57edb89d9f515036b5692f9aa4ff41a314bef4246b930aa9522"
   },
   "moli_webfetch:configured": {
     "cells": 192,
-    "sha256": "72373346e1a792ab9b7c5bfb327f687f2721aa2c46f7c1024bf0cccad94af347"
+    "sha256": "7a26d2528d38faf8b94704f06df07819f6cb5ff26e6abf56c8133c1938f5aeb1"
   },
   "subprocess_jsonl:defaults": {
     "cells": 192,

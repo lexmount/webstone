@@ -23,3 +23,9 @@ class MediaOptionsTests(unittest.TestCase):
    with self.subTest(cfg=cfg):
     p=MoliWebFetchProvider('moli-webfetch',cfg)
     self.assertTrue(any('media' in x or 'Unsupported native extra argument' in x for x in p.validate()))
+
+ def test_non_string_output_selectors_report_configuration_errors(self):
+  for value in ([], {}, ['markdown'], {'format':'markdown'}):
+   for cfg in ({'native_output':value}, {'native_output_by_track':{'web':value}}, {'native_output_by_media_kind':{'html_page':value}}):
+    with self.subTest(cfg=cfg):
+     self.assertTrue(MoliWebFetchProvider('moli-webfetch',cfg).validate())

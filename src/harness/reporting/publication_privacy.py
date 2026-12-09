@@ -219,6 +219,12 @@ def _public_cors_policy(data):
                 or PUBLIC_HEADER_IDENTIFIER.fullmatch(value))
 
 
+def _public_header_identifier(key, value):
+    return (isinstance(key, str) and isinstance(value, str)
+            and bool(PUBLIC_HEADER_IDENTIFIER.fullmatch(
+                (json.dumps(key) + ': ' + json.dumps(value)).encode('utf-8'))))
+
+
 AUTH_SENSITIVE_VALUE = re.compile(
     rb'(?im)((?:proxy[-_]?authorization|authorization)[ \t]*[:=][ \t]*)'
     rb'(?![A-Za-z][A-Za-z0-9_-]*[ \t]+(?:<|\[)|(?:<|\[))'
@@ -552,7 +558,8 @@ def _scan_publication_risk(data):
                 risk = _plain_publication_risk(key.encode('utf-8'))
                 if risk:
                     return risk
-                sensitive = secret or bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I))
+                sensitive = secret or (bool(re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I))
+                                       and not _public_header_identifier(key, item))
                 risk = inspect(item, secret=sensitive)
                 if risk:
                     return risk
@@ -846,6 +853,7 @@ def project_evidence_view(name, data, *, role, host_prefixes=(), host_names=(), 
                     raise ValueError('Public view would merge distinct native fields')
                 if (re.fullmatch(SENSITIVE_KEY.decode('ascii'), key, re.I)
                         and isinstance(item, str) and item
+                        and not _public_header_identifier(key, item)
                         and not ((item.startswith('<') and item.endswith('>'))
                                  or (item.startswith('[') and item.endswith(']')))):
                     result[public_key] = '[REDACTED]'
@@ -1092,18 +1100,30 @@ def call_log_authority_sha256(data):
 
 def auxiliary_public_evidence_bindings(record):
     """Identify bound DOM/stdout witnesses independently of scored answers."""
+    bindings = {}
+
+    def add(path, digest):
+        binding = EvidenceBinding.from_mapping({'path': path, 'sha256': digest})
+        if PurePosixPath(binding.path).parts[0] != 'artifacts':
+            raise ValueError('Auxiliary public evidence must stay under artifacts')
+        if binding.path in bindings and bindings[binding.path] != binding.sha256:
+            raise ValueError('Auxiliary public evidence has conflicting hash bindings')
+        bindings[binding.path] = binding.sha256
+
     metadata = record.get('provider_metadata', {})
-    bindings = []
     for prefix in ('rendered_html', 'raw_stdout'):
         if metadata.get(prefix + '_path'):
-            binding = EvidenceBinding.from_mapping({'path': metadata[prefix + '_path'],
-                'sha256': metadata.get(prefix + '_sha256')})
-            if PurePosixPath(binding.path).parts[0] != 'artifacts':
-                raise ValueError('Auxiliary public evidence must stay under artifacts')
-            bindings.append((binding.path, binding.sha256))
-    from harness.web_fetch.artifacts import record_public_call_log_bindings
-    bindings.extend((item['path'], item['sha256']) for item in record_public_call_log_bindings(record))
-    return bindings
+            add(metadata[prefix + '_path'], metadata.get(prefix + '_sha256'))
+    for attempt in metadata.get('retry', {}).get('attempts', []):
+        for path in attempt.get('artifact_paths', []):
+            if path != attempt['artifact_path']:
+                add(path, attempt.get('artifact_sha256', {}).get(path))
+    from harness.call_diagnostics import record_public_call_log_bindings
+    for item in record_public_call_log_bindings(record):
+        if item['path'] in bindings and bindings[item['path']] != item['sha256']:
+            raise ValueError('Auxiliary public evidence has conflicting hash bindings')
+        bindings[item['path']] = item['sha256']
+    return list(bindings.items())
 
 
 def require_public_evidence_view_inventory(source, binding, records):
@@ -1200,7 +1220,8 @@ def _project_json(name, data):
                 if public_key in result:
                     raise ValueError('Public projection would merge distinct JSON keys')
                 result[public_key] = project(child,
-                    secret=secret or bool(re.fullmatch(SENSITIVE_KEY,key.encode(),re.I)))
+                    secret=secret or (bool(re.fullmatch(SENSITIVE_KEY,key.encode(),re.I))
+                                      and not _public_header_identifier(key, child)))
             return result
         if isinstance(value, list):
             return [project(child,secret=secret) for child in value]
@@ -1252,7 +1273,7 @@ def project_result_diagnostics(name, data, *, validate_additional=None):
     }
     if validate_additional is not None:
         diagnostic_paths.update({('provider_metadata', 'stderr'),
-                                 ('provider_metadata', 'browser_stderr')})
+                                 ('provider_metadata', 'browser_stderr'), ('error_message',)})
 
     def prepare(value, path=()):
         if isinstance(value, dict):
