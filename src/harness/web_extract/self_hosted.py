@@ -610,6 +610,44 @@ def firecrawl_extract(value):
     return native.get("data", {}).get("json"), native
 
 
+@lru_cache(maxsize=4)
+def playwright_browser_executable(browser="chromium-headless-shell"):
+    """Resolve the locked browser with Playwright's own installation planner."""
+    output = subprocess.check_output(
+        [sys.executable, "-m", "playwright", "install", "--dry-run", browser],
+        text=True, timeout=IDENTITY_TIMEOUT_SECONDS,
+    )
+    locations = [line.split("Install location:", 1)[1].strip()
+                 for line in output.splitlines() if "Install location:" in line]
+    if not locations:
+        raise ValueError("Playwright did not identify its browser installation")
+    names = {"chrome-headless-shell", "headless_shell", "chrome-headless-shell.exe"}
+    candidates = [path for path in Path(locations[0]).rglob("*")
+                  if path.name in names and path.is_file()]
+    if len(candidates) != 1:
+        raise ValueError("Playwright headless browser is missing or ambiguous")
+    return candidates[0].resolve()
+
+
+def crawl4ai_identity(identity):
+    chunking = os.environ.get("CRAWL4AI_APPLY_CHUNKING")
+    if chunking not in (None, "true", "false"):
+        raise ValueError("CRAWL4AI_APPLY_CHUNKING must be true or false")
+    identity.update(
+        llm_output_protocol="xml_blocks", apply_chunking=chunking,
+        browser_sha256=cached_browser_sha256(playwright_browser_executable()),
+    )
+
+
+def scrapegraph_identity(identity):
+    mode = os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
+    identity["native_input"] = mode
+    if mode == "url":
+        executable = (Path(os.environ["CHROME_PATH"]).resolve()
+                      if os.environ.get("CHROME_PATH") else playwright_browser_executable())
+        identity["browser_sha256"] = cached_browser_sha256(executable)
+
+
 def stagehand_identity(identity):
     executable = Path(os.environ["CHROME_PATH"]).resolve()
     with executable.open("rb") as stream:
@@ -808,15 +846,13 @@ def native_failure(engine, native):
 ENGINES.register("crawl4ai", Engine(
     version=lambda: importlib.metadata.version("crawl4ai"),
     extract=lambda value: asyncio.run(crawl(value)),
-    identity=lambda identity: identity.update(llm_output_protocol="xml_blocks"),
+    identity=lambda identity: crawl4ai_identity(identity),
     failure=lambda native: crawl4ai_failure(native),
 ))
 ENGINES.register("scrapegraph", Engine(
     version=lambda: importlib.metadata.version("scrapegraphai"),
     extract=lambda value: graph(value),
-    identity=lambda identity: identity.update(
-        native_input=os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
-    ),
+    identity=lambda identity: scrapegraph_identity(identity),
 ))
 ENGINES.register("stagehand", Engine(
     version=lambda: importlib.metadata.version("stagehand"),

@@ -1384,3 +1384,9 @@ only keys named by the schema. Regression controls are registered under
 `native-answer-extra-fields` and `schema-carrier-literal-json` in the shared
 scoring regression registry. Historical measured cohorts retain their original
 adapters and verdicts; any offline projection correction must declare its scope.
+
+The frozen Crawl4AI runtime records the chunking override as unset, `true` or
+`false`, along with the SHA-256 of its installed Playwright headless browser.
+ScrapeGraph URL mode also records its selected browser SHA-256. Changing these
+settings or browser bytes requires a new frozen configuration; the service rejects
+requests carrying the previous runtime identity.

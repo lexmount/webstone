@@ -77,6 +77,29 @@ class NativeExtractionProtocolTests(unittest.TestCase):
         ):
             return asyncio.run(crawl({"url": "https://snapshot.example/frozen", "schema": schema}))
 
+    def test_browser_identity_resolves_only_the_planned_headless_shell(self):
+        import tempfile
+        from pathlib import Path
+
+        from harness.web_extract.self_hosted import playwright_browser_executable
+
+        with tempfile.TemporaryDirectory() as root:
+            executable = Path(root) / "chrome-headless-shell-linux64" / "chrome-headless-shell"
+            executable.parent.mkdir()
+            executable.write_bytes(b"synthetic browser")
+            output = f"Chrome Headless Shell\n  Install location: {root}\n"
+            playwright_browser_executable.cache_clear()
+            try:
+                with patch("subprocess.check_output", return_value=output) as planner:
+                    self.assertEqual(playwright_browser_executable(), executable.resolve())
+                    self.assertEqual(planner.call_args.args[0][-1], "chromium-headless-shell")
+                    executable.unlink()
+                    playwright_browser_executable.cache_clear()
+                    with self.assertRaisesRegex(ValueError, "missing or ambiguous"):
+                        playwright_browser_executable()
+            finally:
+                playwright_browser_executable.cache_clear()
+
     def test_records_survive_native_prompt_and_output_protocol(self):
         record = {"contact_names": ["Ada", "Grace"], "capacity": "25 seats"}
         data, native = self.extract([record])
