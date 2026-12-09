@@ -13,7 +13,7 @@ For unattended evaluations, use the registered `webstone workflow` owner and an 
 
 Read the repository's `AGENTS.md` first. Project rules override this general skill. Before changing a benchmark, read [evaluation design](references/evaluation-design.md). Before reviewing scores or deciding whether to rerun, read [audit and revision](references/audit-and-revision.md). Before building or publishing a report, read [report and release](references/report-and-release.md) and [presentation quality](references/presentation-quality.md).
 
-For benchmark development, source acquisition and annotation, use the [Webstone authoring workflow](../webstone/SKILL.md#develop-and-annotate-benchmarks). It covers interactive browser fallback and the distinct annotation targets for each track.
+Internal benchmark production, source acquisition and annotation are maintained in an internal data-production repository. Read [ownership](../../../docs/data-production.md) before changing production or public input tooling.
 
 Before expensive collection, follow the shared [execution contract](../../../docs/benchmark-execution.md).
 Plan dependent stages and shared resources, measure a bounded readiness/throughput

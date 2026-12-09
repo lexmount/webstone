@@ -1,5 +1,8 @@
 Simple is the best; reject over-design.
 
+Internal benchmark production is maintained in an internal repository.
+See [data production ownership](docs/data-production.md) for the boundary with public evaluation and input tooling.
+
 # Code review
 
 Use the [review guidelines](docs/references/review-guidelines.md) that OCR loads. Their shared
