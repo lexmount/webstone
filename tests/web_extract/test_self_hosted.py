@@ -1191,3 +1191,45 @@ def test_composed_schema_preserves_requested_native_flags(monkeypatch, kind, fla
     answer = project_crawl4ai_native([original], schema)
     assert answer == original
     validate(answer, schema)
+
+
+@pytest.mark.parametrize("kind", ["dependentRequired", "dependencies"])
+@pytest.mark.parametrize("flag", [False, True])
+def test_dependency_schema_preserves_requested_flags(kind, flag):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    schema = {"type": "object", "properties": {"price": {"type": "number"}},
+              kind: {"price": ["error"]}}
+    if kind == "dependencies":
+        schema["$schema"] = "http://json-schema.org/draft-07/schema#"
+    record = {"price": 12, "error": flag}
+    answer = project_crawl4ai_native([record], schema)
+    assert answer == record
+    validate(answer, schema)
+
+
+@pytest.mark.parametrize("requested_error", [False, True])
+def test_relative_reference_scope_preserves_only_requested_flags(requested_error):
+    from jsonschema import validate
+
+    from harness.web_extract.self_hosted import project_crawl4ai_native
+
+    properties = {"price": {"type": "number"}}
+    if requested_error:
+        properties["error"] = {"type": "boolean"}
+    fields = {"type": "object", "properties": properties,
+              "required": list(properties), "additionalProperties": False}
+    schema = {
+        "$id": "https://schema.example/root.json", "type": "object",
+        "properties": {"price": {"type": "number"}},
+        "$ref": "#/$defs/record",
+        "$defs": {"record": {"$id": "record/", "$ref": "#/$defs/fields",
+                              "$defs": {"fields": fields}}},
+    }
+    original = {"price": 12, "error": False}
+    answer = project_crawl4ai_native([original], schema)
+    assert answer == (original if requested_error else {"price": 12})
+    assert original == {"price": 12, "error": False}
+    validate(answer, schema)
