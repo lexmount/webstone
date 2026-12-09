@@ -142,3 +142,26 @@ def test_release_rejects_changed_result_table_even_with_refreshed_file_hashes(
     save_json(manifest_path, manifest)
     with pytest.raises(ValueError, match="result table differs"):
         report.check(output, profile=profile, home=home, release=release)
+
+
+
+def test_authority_rejects_swapped_labels_even_when_all_tables_and_hashes_match(
+        synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    output, profile, home = synthetic_query_report
+    manifest_path = output / "report-manifest.json"
+    manifest = read_json(manifest_path)
+    first, second = manifest["method_labels"]
+    before, after = manifest["method_labels"][first], manifest["method_labels"][second]
+    manifest["method_labels"][first], manifest["method_labels"][second] = after, before
+    for path in output.rglob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        text = (text.replace(before, "TEMP_LABEL").replace(after, before)
+                .replace("TEMP_LABEL", after))
+        path.write_text(text, encoding="utf-8")
+        manifest["files"][path.relative_to(output).as_posix()] = digest(path.read_bytes())
+    save_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match="method labels differ"):
+        report.check(output, profile=profile, home=home, release=True)
