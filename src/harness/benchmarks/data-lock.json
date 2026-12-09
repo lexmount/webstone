@@ -129862,12 +129862,12 @@
     },
     "web-extract-queries": {
       "repository": "Lexmount/LexBench-Web-Extract",
-      "revision": "35068090af383ee6b47dfd9c41c85a8e9a4f3e13",
-      "source_revision": "c77f32648a92ef9fff687cb2cacf278d3c66d33c",
+      "revision": "d81bb02b327b60cc651b7a058bb988ac81c45735",
+      "source_revision": "cdd954109c5200e69201de9f1518d3a315159ef3",
       "archive": {
         "path": "definitions.tar.gz",
-        "sha256": "0d4310fc07925e134dd55c68c49e215db1f0cb5ed990266f0c974ef72d217422",
-        "size": 854514
+        "sha256": "5933d634d15b53f5579145656c30c67c25a14af20c1512fbb4336e7cf5026c38",
+        "size": 2496037
       },
       "datasets": {
         "frozen": {
@@ -129882,11 +129882,35 @@
           "records_key": "pages",
           "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57"
         },
+        "live-reassessment": {
+          "count": 434,
+          "path": "live-reassessment.json",
+          "records_key": "pages",
+          "sha256": "e1504de8a86015b3801512c7798a3d5f9a6b9ee0ab9def37f5d445b667d5386f"
+        },
+        "live-v1.0.0": {
+          "count": 474,
+          "path": "live-v1.0.0.json",
+          "records_key": "pages",
+          "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57"
+        },
+        "live-v1.1": {
+          "count": 402,
+          "path": "live-v1.1.json",
+          "records_key": "pages",
+          "sha256": "4dad5415bc48506cc2c4f5ef0e77c3b58c194b424996f32353ec8d20ad9cbf87"
+        },
         "snapshot-mirror": {
           "count": 300,
           "path": "snapshot-mirror.json",
           "records_key": "pages",
           "sha256": "6edba9b694e727f0d4e6fdba9b9bb08127225a00b412086769a1a00ba157972d"
+        },
+        "snapshot-v1.1": {
+          "count": 127,
+          "path": "snapshot-v1.1.json",
+          "records_key": "pages",
+          "sha256": "f2fcdaaa64ccf121bec72495c875851626cce2e1d6e4f86ac148fac988a7f447"
         }
       },
       "files": {
@@ -129899,46 +129923,228 @@
           "size": 222
         },
         "VERSIONING.md": {
-          "sha256": "bc30d4021fd62a812f44b381d0af01837d28acc08c1bc130089afd14735833a1",
-          "size": 1156
+          "sha256": "6987d7ebfc12808cc5c99be7df81df8e9cd1113168e9ca97fa66c27cdbb23c7f",
+          "size": 2025
         },
         "definitions/USAGE.md": {
-          "sha256": "0f6e56f56b6803e2c30becaa12ca41e0ea631c5ad660ec160477b83687c5c569",
-          "size": 4326
+          "sha256": "d5f142700e79f20ad1dc93088c233018d105d4362621990c7421381b9c38ce03",
+          "size": 5471
+        },
+        "definitions/coverage-v1.1-revision.json": {
+          "sha256": "17706c87dada90bce29da34428487c96a1b81159522dde18dbbb1a5432828583",
+          "size": 21169
+        },
+        "definitions/evidence/acquisition-incident.json": {
+          "sha256": "cb046fd46fd319b9c45ad3f257c63b5393691701c81aaf24e2d4699d7f5b9c73",
+          "size": 1333
+        },
+        "definitions/evidence/coverage-v1.1-access-static-audit.json": {
+          "sha256": "c7e1d90095b4b7007948b9b8a2da4982641ad276567eab17671b7cdaf785a20c",
+          "size": 17111
+        },
+        "definitions/evidence/coverage-v1.1-dynamic-volatile-audit.json": {
+          "sha256": "f2f7fde1288fa64735a6f357b553bb6fa412977a88e91908e3c371ab4e1dbb20",
+          "size": 87807
+        },
+        "definitions/evidence/coverage-v1.1-stable-splits-2-audit.json": {
+          "sha256": "b5db39136378ca86eaa11375a28f49f33d03fa74074c4aae0f85981ee27b58dc",
+          "size": 20000
+        },
+        "definitions/evidence/coverage-v1.1-stable-splits-audit.json": {
+          "sha256": "4db4ae2009dccd463dd15d0ba47c779342f3fa05603a0fdb516b1f7019dcac8f",
+          "size": 46666
+        },
+        "definitions/evidence/disputed-repair-evidence-review.json": {
+          "sha256": "126ac5e30aa932b3bc1aa5bb9a3c55427dbc7e855d04cb9075e3298a4d171f75",
+          "size": 1462
+        },
+        "definitions/evidence/live-v1.1-audit-correction.json": {
+          "sha256": "c4a10cce0e93f7782eae17ae2a272c2598221f184172bdc1fb5bd586442714cf",
+          "size": 3798
+        },
+        "definitions/evidence/live-v1.1-failure-audit-correction.json": {
+          "sha256": "3dee539980165803ddd9ad4be5738fbbf6a70f16b586233360178ea324b2aea9",
+          "size": 13330
+        },
+        "definitions/evidence/live-v1.1-regression-controls.json": {
+          "sha256": "b413dcdc289cc889d98e6bd43f65ae1c3a33fdff98529a61394787933efd9693",
+          "size": 105595
+        },
+        "definitions/evidence/live-v1.1-retained-query-integrity.json": {
+          "sha256": "a9bb933c5a8f5045a2dbbce7f536b7ca15df77196991140afdf8047edc1f4cac",
+          "size": 4013
+        },
+        "definitions/evidence/repair-source-bindings.json": {
+          "sha256": "4f610e6989669c99c0ffbec8879f5537cbb8c6b653680aac4c90d3af3939803a",
+          "size": 38874
+        },
+        "definitions/evidence/xueqiu-source-query-audit.json": {
+          "sha256": "e4c2a15c4a0e3f6099138132398cc6bd2941649e8a32b88cad114872289f5dea",
+          "size": 1741
         },
         "definitions/frozen.json": {
           "sha256": "bde8f031e563ee472ebfc645c864a3380c83f834a36a66bb57060ae2744f3aef",
           "size": 464764
+        },
+        "definitions/live-reassessment-lineage.json": {
+          "sha256": "92fd4205d07f2e9d6d623ee6f7ec162cdec2fcb594479a4718510422003b3d6e",
+          "size": 683982
+        },
+        "definitions/live-reassessment-validation.json": {
+          "sha256": "a68a840e142396fa1f5f212045b40f45446b773e197a9c3cab559e8a6aea4f4b",
+          "size": 44772
+        },
+        "definitions/live-reassessment.json": {
+          "sha256": "e1504de8a86015b3801512c7798a3d5f9a6b9ee0ab9def37f5d445b667d5386f",
+          "size": 3351222
+        },
+        "definitions/live-v1.0.0.json": {
+          "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57",
+          "size": 3998184
+        },
+        "definitions/live-v1.1-exclusions.json": {
+          "sha256": "42ffa45900017f3281b5c47b1025ef926ebee53270532b9371d4db733a53b4ac",
+          "size": 264389
+        },
+        "definitions/live-v1.1-lineage.json": {
+          "sha256": "f6e6d0d1a0e531cfe933b7bf38e9dc6b252abaa03beb4eafa4ec48610ed1744f",
+          "size": 39743
+        },
+        "definitions/live-v1.1-revision-inputs.json": {
+          "sha256": "9ef58007e26634ed0da61fa77eaee48925d2c56baa79179a106591b807bf6a97",
+          "size": 21272
+        },
+        "definitions/live-v1.1.json": {
+          "sha256": "4dad5415bc48506cc2c4f5ef0e77c3b58c194b424996f32353ec8d20ad9cbf87",
+          "size": 2965321
         },
         "definitions/live.json": {
           "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57",
           "size": 3998184
         },
         "definitions/registry.json": {
-          "sha256": "6b42d7f5b3310f3d9bf8a2ddf992472123c464c345440cc124f4de782afac840",
-          "size": 669
+          "sha256": "0b26e8eb030ea8804892edf089a845a266fc45e0386140241ca1e8e22fe17eb5",
+          "size": 1474
         },
         "definitions/snapshot-mirror.json": {
           "sha256": "6edba9b694e727f0d4e6fdba9b9bb08127225a00b412086769a1a00ba157972d",
           "size": 2118957
         },
+        "definitions/snapshot-v1.1.json": {
+          "sha256": "f2fcdaaa64ccf121bec72495c875851626cce2e1d6e4f86ac148fac988a7f447",
+          "size": 1145080
+        },
         "definitions/source-inputs.json": {
-          "sha256": "6ad39c9489b27dbc6292bd94b93001b47fdf040f5343c237bd90ab8e3c3e438e",
-          "size": 355122
+          "sha256": "9ba5aae07bde3c0ba8c0996c164b93b8ffa561c0084df48e88ea56d84c3e6b44",
+          "size": 384047
+        },
+        "definitions/source-inventory-live-reassessment.json": {
+          "sha256": "6e62376f0f766417c8cadaa8722bc09aa8c852206a067964e17828181bfdf67e",
+          "size": 427109
+        },
+        "definitions/source-inventory-v1.1.json": {
+          "sha256": "3cb71a34ab4cf37052f34e92f945180fe66a4c17c8626da0327e8c67c5ecf473",
+          "size": 406349
         },
         "definitions/source-inventory.json": {
           "sha256": "406aaf47c50509ba06e1d1f55a3df79344ac8fab9cfcbfd86fbb456754b75e26",
           "size": 197019
         },
+        "definitions/source-replacements-v1.1.json": {
+          "sha256": "3b12791d81719643f39e1636bb66d36e9614d42bf846f826c98201567345c8aa",
+          "size": 6130
+        },
         "definitions/validation.json": {
-          "sha256": "5c9215491174de250e2d085b8a97348e861c615afd77744df1e864f5f418f8ef",
-          "size": 4416
+          "sha256": "8eb38e9ec9b2493aa4865ca869124d5a5dcabfcf7f8e562c7d8df7fe2c591c08",
+          "size": 6186
         }
       },
-      "default_dataset": "live",
-      "history": [],
+      "default_dataset": "live-reassessment",
+      "history": [
+        {
+          "repository": "Lexmount/LexBench-Web-Extract",
+          "revision": "35068090af383ee6b47dfd9c41c85a8e9a4f3e13",
+          "source_revision": "c77f32648a92ef9fff687cb2cacf278d3c66d33c",
+          "archive": {
+            "path": "definitions.tar.gz",
+            "sha256": "0d4310fc07925e134dd55c68c49e215db1f0cb5ed990266f0c974ef72d217422",
+            "size": 854514
+          },
+          "datasets": {
+            "frozen": {
+              "count": 55,
+              "path": "frozen.json",
+              "records_key": "pages",
+              "sha256": "bde8f031e563ee472ebfc645c864a3380c83f834a36a66bb57060ae2744f3aef"
+            },
+            "live": {
+              "count": 474,
+              "path": "live.json",
+              "records_key": "pages",
+              "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57"
+            },
+            "snapshot-mirror": {
+              "count": 300,
+              "path": "snapshot-mirror.json",
+              "records_key": "pages",
+              "sha256": "6edba9b694e727f0d4e6fdba9b9bb08127225a00b412086769a1a00ba157972d"
+            }
+          },
+          "files": {
+            "LICENSE": {
+              "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+              "size": 11358
+            },
+            "NOTICE": {
+              "sha256": "f81047829d4552052996e40d941cebd0e7a5a3544b29a6671c67183e7f67b4ff",
+              "size": 222
+            },
+            "VERSIONING.md": {
+              "sha256": "bc30d4021fd62a812f44b381d0af01837d28acc08c1bc130089afd14735833a1",
+              "size": 1156
+            },
+            "definitions/USAGE.md": {
+              "sha256": "0f6e56f56b6803e2c30becaa12ca41e0ea631c5ad660ec160477b83687c5c569",
+              "size": 4326
+            },
+            "definitions/frozen.json": {
+              "sha256": "bde8f031e563ee472ebfc645c864a3380c83f834a36a66bb57060ae2744f3aef",
+              "size": 464764
+            },
+            "definitions/live.json": {
+              "sha256": "23fb206f4e54fa0eb3ace3bbcbd1f2185102adbb9eb5781196b32ae843980f57",
+              "size": 3998184
+            },
+            "definitions/registry.json": {
+              "sha256": "6b42d7f5b3310f3d9bf8a2ddf992472123c464c345440cc124f4de782afac840",
+              "size": 669
+            },
+            "definitions/snapshot-mirror.json": {
+              "sha256": "6edba9b694e727f0d4e6fdba9b9bb08127225a00b412086769a1a00ba157972d",
+              "size": 2118957
+            },
+            "definitions/source-inputs.json": {
+              "sha256": "6ad39c9489b27dbc6292bd94b93001b47fdf040f5343c237bd90ab8e3c3e438e",
+              "size": 355122
+            },
+            "definitions/source-inventory.json": {
+              "sha256": "406aaf47c50509ba06e1d1f55a3df79344ac8fab9cfcbfd86fbb456754b75e26",
+              "size": 197019
+            },
+            "definitions/validation.json": {
+              "sha256": "5c9215491174de250e2d085b8a97348e861c615afd77744df1e864f5f418f8ef",
+              "size": 4416
+            }
+          },
+          "default_dataset": "live",
+          "source_editions": {
+            "c77f32648a92ef9fff687cb2cacf278d3c66d33c": "35068090af383ee6b47dfd9c41c85a8e9a4f3e13"
+          }
+        }
+      ],
       "source_editions": {
-        "c77f32648a92ef9fff687cb2cacf278d3c66d33c": "35068090af383ee6b47dfd9c41c85a8e9a4f3e13"
+        "c77f32648a92ef9fff687cb2cacf278d3c66d33c": "35068090af383ee6b47dfd9c41c85a8e9a4f3e13",
+        "cdd954109c5200e69201de9f1518d3a315159ef3": "d81bb02b327b60cc651b7a058bb988ac81c45735"
       }
     }
   }
