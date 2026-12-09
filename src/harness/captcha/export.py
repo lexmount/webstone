@@ -64,7 +64,7 @@ def export(run_dir, receipt=None, *, benchmark=None):
             }
         )
     scope = (
-        "BrowserArena v5 native solver fixtures, grouped by outcome semantics. "
+        "BrowserArena v5 browser-handling fixtures, grouped by outcome semantics. "
         "Fresh sessions; no harness answers or retries. Active fixtures: "
         + ", ".join(sorted(active))
         + ". Excluded fixtures: "
