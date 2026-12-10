@@ -141,9 +141,12 @@ def verified_matrix(home, profile, model):
             "saved-report": load_report,
         }[binding["kind"]]
         method, value = loader(Path(binding["path"]), binding, home, truth)
-        if method in methods:
+        participant = binding.get("participant", method)
+        if not isinstance(participant, str) or not participant.strip():
+            raise ValueError("Saved query participant must have a nonempty identity")
+        if participant in methods:
             raise ValueError("Duplicate saved query participant")
-        methods[method] = value
+        methods[participant] = value
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
     return {"cases": cases, "methods": methods}
