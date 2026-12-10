@@ -391,7 +391,14 @@ def case_body(cid, case, detail, labels):
         + _disclosure(text("reference"), _json(case["reference"]), attrs="data-task-reference")
         + "</section>"
     )
-    task += _disclosure(text("reference_review"), _json(detail.get("reference_review", {})))
+    reference_review = detail.get("reference_review") or {}
+    task += _disclosure(
+        text("reference_review"),
+        _json(reference_review)
+        if any(item is not None for item in reference_review.values())
+        else "<p>" + text("reference_review_empty") + "</p>",
+        attrs="data-query-reference-review",
+    )
     summary_rows = []
     for method, label in labels.items():
         value = detail["methods"][method]
@@ -446,6 +453,29 @@ def case_body(cid, case, detail, labels):
             )
             + "</p>"
         )
+        if not value["summary"]["accepted"]:
+            stage = value["summary"]["failure_stage"]
+            stage_label = (
+                report.STAGES[stage][0]
+                if stage in report.STAGES
+                else text(
+                    "stage_" + stage
+                    if stage
+                    in {"content_or_runtime", "content_or_schema", "invalid_json", "timeout"}
+                    else "stage_unspecified"
+                )
+            )
+            body += "<p data-failure-diagnosis>" + escape(stage_label) + "</p>"
+            logs = (
+                '<pre data-kind="error">'
+                + escape(json_dumps(value["errors"], ensure_ascii=False, indent=2))
+                + "</pre>"
+                if value.get("errors")
+                else "<p data-log-unavailable>" + text("logs_unavailable") + "</p>"
+            )
+            body += _disclosure(text("errors"), logs, attrs="data-result-logs")
+        if value["actual_available"] and value["actual"] is None:
+            body += "<p data-query-null-answer>" + text("null_answer") + "</p>"
         if value["actual_available"]:
             body += (
                 "<h3>"
@@ -455,21 +485,31 @@ def case_body(cid, case, detail, labels):
                 + "</div>"
             )
             checks = value["field_checks"]
-            rows = [
-                [
+            different_rows = []
+            equal_rows = []
+            for row in checks:
+                cells = [
                     escape(row["path"] or "/"),
                     text(row["state"]),
                     _disclosure(text("reference"), _json(row["expected"])),
                     _disclosure(text("actual"), _json(row["actual"])),
                 ]
-                for row in checks
-            ]
-            body += (
-                "<h3>"
-                + text("field_comparison")
-                + "</h3>"
-                + report.table(text("field_headers"), rows, attrs="data-query-field-checks")
-            )
+                (equal_rows if row["state"] == "equal" else different_rows).append(cells)
+            body += "<h3>" + text("field_comparison") + "</h3>"
+            if different_rows:
+                body += report.table(
+                    text("field_headers"), different_rows, attrs="data-query-field-checks"
+                )
+            else:
+                body += "<p>" + text("fields_match") + "</p>"
+            if equal_rows:
+                body += _disclosure(
+                    text("equal_fields", count=len(equal_rows)),
+                    report.table(
+                        text("field_headers"), equal_rows, attrs="data-query-field-checks"
+                    ),
+                    attrs="data-query-equal-fields",
+                )
             if value.get("request_receipt_matches_task") is False:
                 body += "<p data-query-request-warning>" + text("request_warning") + "</p>"
             if value.get("stored_projection") != value["actual"]:
@@ -498,27 +538,6 @@ def case_body(cid, case, detail, labels):
                 + escape(value["evidence_unavailable"])
                 + "</p>"
             )
-        if not value["summary"]["accepted"]:
-            stage = value["summary"]["failure_stage"]
-            stage_label = (
-                report.STAGES[stage][0]
-                if stage in report.STAGES
-                else text(
-                    "stage_" + stage
-                    if stage
-                    in {"content_or_runtime", "content_or_schema", "invalid_json", "timeout"}
-                    else "stage_unspecified"
-                )
-            )
-            body += "<p data-failure-diagnosis>" + escape(stage_label) + "</p>"
-            logs = (
-                '<pre data-kind="error">'
-                + escape(json_dumps(value["errors"], ensure_ascii=False, indent=2))
-                + "</pre>"
-                if value.get("errors")
-                else "<p data-log-unavailable>" + text("logs_unavailable") + "</p>"
-            )
-            body += _disclosure(text("errors"), logs, attrs="data-result-logs")
         body += _disclosure(
             text("scoring"),
             _json(value["scoring"])
@@ -526,20 +545,34 @@ def case_body(cid, case, detail, labels):
             + text("equality")
             + "</h3>"
             + _json(value["equality"])
-            + (_json(value["diagnostic_replay"]) if value.get("diagnostic_replay") else ""),
+            + (
+                "<p data-query-replay-summary>"
+                + text("replay_matches")
+                + "</p>"
+                + _disclosure(text("replay_record"), _json(value["diagnostic_replay"]))
+                if value.get("diagnostic_replay") and value["replay_matches_saved"]
+                else _json(value["diagnostic_replay"])
+                if value.get("diagnostic_replay")
+                else ""
+            ),
             attrs="data-query-scoring",
         )
         review = value["review"]
         coverage = review.get("coverage") or {}
-        review_body = "<p>" + escape(coverage.get("status", text("unavailable"))) + "</p>"
-        for key in ("scope", "remaining"):
-            if coverage.get(key):
-                review_body += "<p>" + escape(coverage[key]) + "</p>"
         if review["protocol"] == "no_per_result_content_review":
-            review_body += "<p>" + text("content_review_unavailable") + "</p>"
-        review_body += _json(
-            {key: item for key, item in review.items() if key != "coverage" and item is not None}
-        )
+            review_body = "<p>" + text("content_review_unavailable") + "</p>"
+        else:
+            review_body = "<p>" + escape(coverage.get("status", text("unavailable"))) + "</p>"
+            for key in ("scope", "remaining"):
+                if coverage.get(key):
+                    review_body += "<p>" + escape(coverage[key]) + "</p>"
+            review_body += _json(
+                {
+                    key: item
+                    for key, item in review.items()
+                    if key != "coverage" and item is not None
+                }
+            )
         body += _disclosure(text("review"), review_body, attrs="data-query-review")
         body += _disclosure(
             text("sources"),
