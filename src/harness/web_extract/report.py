@@ -65,6 +65,7 @@ from harness.web_extract.product_fields import (
     label_key,
 )
 from harness.web_extract.report_ui import JS
+from harness.web_extract.source_scope import bound_review_path
 from harness.web_extract.template import (
     BODY_SLOTS,
     TEMPLATE,
@@ -702,6 +703,8 @@ def cohort_source(source, selection, home, truth):
                 for r in rows
             ]
         repair_binding = []
+        if selection.get("composed_source_review") and not selection.get("repair"):
+            raise ValueError("A composed source review requires a repaired population")
         if selection.get("repair"):
             from harness.web_extract.repair import load_selection
 
@@ -709,8 +712,10 @@ def cohort_source(source, selection, home, truth):
             _, rows = load_selection(home, selection)
             if selection.get("assessment"):
                 rows = [{**r, "normalized_fields": project(r)} for r in rows]
+            composed_review = bound_review_path(selection.get("composed_source_review"))
+            composed_options = ({"source_review": composed_review} if composed_review else {})
             saved = {**saved, "scores": score_rows(home, truth, rows, contract["methods"],
-                                                     **source_options)}
+                                                 **composed_options)}
             for revision in revisions:
                 directory = Path(revision["path"])
                 receipt = read_json(directory / "certificate.json")

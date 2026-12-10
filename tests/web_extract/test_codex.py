@@ -66,11 +66,14 @@ for line in sys.stdin:
   records=[{"type":"session_meta","payload":meta}, {"type":"turn_context","payload":context}]
   url=task.split("\nURL: ",1)[1].split("\n",1)[0]
   records.extend([
+   {"type":"response_item","payload":{"type":"custom_tool_call",
+    "name":"exec","call_id":"read-target"}},
    {"type":"event_msg","payload":{"type":"item_completed","item":{
     "kind":"web.search","action":{"type":"openPage","url":url},
     "results":[{"url":url,"ref_id":"page"}]}}},
    {"type":"response_item","payload":{"type":"custom_tool_call_output",
-    "output":[{"text":"L0: actual synthetic target page"}]}}
+    "call_id":"read-target",
+    "output":[{"text":"\ue200cite\ue202page\ue201\nL0: actual synthetic target page"}]}}
   ])
   if scenario=="outside":
    records.append({"type":"event_msg","payload":{"type":"item_completed","item":{
@@ -323,3 +326,43 @@ def test_pending_source_review_cannot_write_scores_and_review_resume_makes_no_ne
     scores = pipeline.read_json(target / "scores.json")
     assert scores["scores"]["codex-subagent-json"]["query_accuracy"]["rate"] == 0
     assert scores["source_review"]["sha256"] == pipeline.digest(review.read_bytes())
+
+
+    # Completed resumes must revalidate the same authority without another child.
+    original_review, original_source = review.read_bytes(), evidence.read_bytes()
+    alternate = tmp_path / "alternate-review.json"
+    alternate.write_bytes(original_review)
+    with patch.object(codex, "AppServer") as launch:
+        with pytest.raises(ValueError, match="authority changed"):
+            run(home, plan, "codex-subagent-json", target, source_review=alternate)
+        changed = pipeline.read_json(review)
+        changed["reviews"][0]["reason"] += " changed"
+        pipeline.save_json(review, changed)
+        with pytest.raises(ValueError, match="authority changed"):
+            run(home, plan, "codex-subagent-json", target, source_review=review)
+        review.write_bytes(original_review)
+        evidence.write_text("changed evidence", encoding="utf-8")
+        with pytest.raises(ValueError, match="evidence changed"):
+            run(home, plan, "codex-subagent-json", target, source_review=review)
+        evidence.write_bytes(original_source)
+        review.unlink()
+        with pytest.raises(FileNotFoundError):
+            run(home, plan, "codex-subagent-json", target, source_review=review)
+    launch.assert_not_called()
+
+
+def test_importing_the_transport_does_not_require_optional_query_dependencies():
+    import subprocess
+
+    script = """
+import importlib.abc
+import sys
+class BlockSchema(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname == 'jsonschema' or fullname.startswith('jsonschema.'):
+            raise ImportError('Synthetic missing optional dependency')
+sys.meta_path.insert(0, BlockSchema())
+from harness.web_extract import codex, pipeline
+assert pipeline.METHODS.get('codex-subagent-json').request is codex.request
+"""
+    subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True)

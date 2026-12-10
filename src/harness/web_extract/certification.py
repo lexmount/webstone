@@ -417,11 +417,13 @@ def run(
                 raise ValueError("Completed cohort binding changed: " + field)
         if contract["methods"] != [method] or certificate["method"] != method:
             raise ValueError("Completed cohort method differs")
-        return {
-            "run": str(run_dir),
-            "cases": len(rows),
-            "scores": read_json(run_dir / "scores.json")["scores"],
-        }
+        from harness.web_extract.source_scope import require_verified
+
+        saved = read_json(run_dir / "scores.json")
+        selected_review = require_verified(rows, source_review)
+        if selected_review != saved.get("source_review"):
+            raise ValueError("Completed source review authority changed")
+        return {"run": str(run_dir), "cases": len(rows), "scores": saved["scores"]}
     precall = {
         "schema": "archived-extraction-precall/1",
         "profile_sha256": digest(profile.read_bytes()),

@@ -2931,6 +2931,7 @@ def score_run(
             {cid: original_truth[cid] for cid in contract["case_ids"]},
             original_rows,
             contract["methods"],
+            source_review=source_review,
         )
         if original.get("scores") != expected:
             raise ValueError("Original scores do not reproduce before reference correction")

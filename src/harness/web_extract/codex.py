@@ -19,7 +19,6 @@ from harness.process_ownership import (
 )
 from harness.record_io import file_sha256, json_dumps
 from harness.web_extract import source_scope
-from harness.web_extract.query_contract import strict_json
 
 PROMPT = (
     "Extract according to the query and schema using your available tools. "
@@ -201,6 +200,8 @@ def collect_child(server, parent, timeout, setup_deadline):
 def request(method, html, source_url, fixture_url, *, timeout, home, native_options,
             schema=None, prompt=None):
     """One cold dispatcher per call, with a true fork_turns=none child; no extraction code."""
+    from harness.web_extract.query_contract import strict_json
+
     validate_options(native_options)
     cli = shutil.which("codex")
     if not cli or not identity_signals_available():

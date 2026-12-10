@@ -13,12 +13,16 @@ TARGET = "https://target.example/page"
 
 def page(url=TARGET, actual=None):
     return [
+        {"type": "response_item", "payload": {"type": "custom_tool_call",
+                                              "name": "exec", "call_id": "read:" + url}},
         {"type": "event_msg", "payload": {"type": "item_completed", "item": {
             "kind": "web.search", "action": {"type": "openPage", "url": url},
-            "results": [{"url": actual or url}],
+            "results": [{"url": actual or url, "ref_id": "page"}],
         }}},
         {"type": "response_item", "payload": {"type": "custom_tool_call_output",
-                                              "output": [{"text": "L0: Page content"}]}},
+                                              "call_id": "read:" + url,
+                                              "output": [{"text": ("\ue200cite\ue202page\ue201\n"
+                                                                   "L0: Page content")}]}},
     ]
 
 
@@ -135,3 +139,16 @@ def test_review_identity_keeps_execution_authority_and_ignores_derived_report_fi
     assert source_scope.review_identity(view) == identity
     view["physical_attempt"] = 2
     assert source_scope.review_identity(view) != identity
+
+
+def test_failed_target_read_cannot_borrow_an_orphan_or_other_call_output():
+    retained = page()[:-1]
+    for call in ["orphan", "different-call"]:
+        unrelated = {"type": "response_item", "payload": {
+            "type": "custom_tool_call_output", "call_id": call,
+            "output": [{"text": "\ue200cite\ue202page\ue201\nL0: unrelated text"}],
+        }}
+        row = attempt(retained + [unrelated])
+        assert row["source_check"]["status"] == "review_required"
+        with pytest.raises(ValueError, match="source review required"):
+            source_scope.require_verified([row])

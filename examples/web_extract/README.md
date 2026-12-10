@@ -1483,6 +1483,10 @@ Compute `call_sha256` with `source_scope.review_identity` on the saved call. It
 binds the request, raw answer, attempt identity and actual source evidence, not
 later report decorations. A report selection must explicitly bind the same
 `source_review` with its `path` and `sha256`; report reconstruction checks it again.
+When repairs replace calls, separately bind `composed_source_review` for the
+composed population. The original review still verifies the original scores;
+it is not reused as approval of replacement calls. Completed run resumes also
+revalidate the selected review and all evidence before returning saved scores.
 
 Evidence paths are relative to the explicitly selected review file and cannot
 escape its directory or use symlinks. The score binds the review and all evidence

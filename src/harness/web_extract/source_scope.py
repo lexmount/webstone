@@ -40,6 +40,7 @@ def inspect(target, rollout):
     roots = {target}
     observations, reasons = [], set()
     target_opened = readable_output = False
+    active_calls, target_refs = set(), {}
     for index, row in enumerate(rollout):
         payload = row.get("payload", {})
         item = payload.get("item", {})
@@ -49,6 +50,14 @@ def inspect(target, rollout):
                 url = action.get("url")
                 kind = action.get("type")
                 results = [r["url"] for r in item.get("results", []) if r.get("url")]
+                target_action = kind == "openPage" and url and any(
+                    document(url) == document(root) for root in roots)
+                if target_action and len(active_calls) == 1:
+                    call = next(iter(active_calls))
+                    target_refs.setdefault(call, set()).update(
+                        r["ref_id"] for r in item.get("results", []) if r.get("ref_id"))
+                elif target_action:
+                    reasons.add("unattributed_target_read")
                 if kind == "openPage" and url and any(
                         document(url) == document(root) for root in roots):
                     target_opened = True
@@ -74,10 +83,25 @@ def inspect(target, rollout):
             if payload.get("type") in {"custom_tool_call_output", "function_call_output"}:
                 output = payload.get("output", "")
                 blocks = output if isinstance(output, list) else [{"text": output}]
-                readable_output |= any(isinstance(b, dict) and isinstance(b.get("text"), str)
-                                       and re.search(r"^L\d+(?:@P\d+(?:-\d+)?)?:\s*\S",
-                                                     b["text"], re.M) for b in blocks)
+                call = payload.get("call_id")
+                if call not in active_calls:
+                    reasons.add("unattributed_output_requires_review")
+                refs = target_refs.get(call, set())
+                for block in blocks:
+                    text = block.get("text") if isinstance(block, dict) else None
+                    if not isinstance(text, str):
+                        continue
+                    markers = list(re.finditer("\ue200cite\ue202([^\ue201]+)\ue201", text))
+                    for position, marker in enumerate(markers):
+                        end = (markers[position + 1].start()
+                               if position + 1 < len(markers) else len(text))
+                        if refs.intersection(marker[1].split("\ue202")) and re.search(
+                                r"^L\d+(?:@P\d+(?:-\d+)?)?:\s*\S", text[marker.end():end], re.M):
+                            readable_output = True
+                active_calls.discard(call)
             elif payload.get("type", "").endswith("_call"):
+                if payload.get("call_id"):
+                    active_calls.add(payload["call_id"])
                 if payload.get("name") != "exec":
                     reasons.add("unattributed_tool_requires_review")
     if not target_opened or not readable_output:
@@ -92,6 +116,16 @@ def review_identity(row):
               "finished_at", "request", "response", "response_text", "source_evidence")
     return canonical_json_sha256({key: row[key] for key in fields if key in row},
                                 allow_nan=False)
+
+
+def bound_review_path(binding):
+    """Resolve an explicitly selected review, never discover or substitute one."""
+    if not binding:
+        return None
+    path = Path(binding["path"])
+    if path.is_symlink() or file_sha256(path) != binding["sha256"]:
+        raise ValueError("Extraction source review binding changed")
+    return path.resolve()
 
 
 def require_verified(rows, review_path=None):
