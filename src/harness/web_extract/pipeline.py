@@ -611,22 +611,6 @@ def validate_native_options(method, native_options):
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
-    if "gotoOptions" in native_options:
-        options = native_options["gotoOptions"]
-        if not isinstance(options, dict) or set(options) - {"timeout", "waitUntil"}:
-            raise ValueError("Navigation options must declare timeout or waitUntil")
-        if "timeout" in options and (
-            type(options["timeout"]) not in (int, float)
-            or not 0 < options["timeout"] <= 60000
-        ):
-            raise ValueError("Native navigation timeout must be between 0 and 60000 milliseconds")
-        waits = options.get("waitUntil", "load")
-        waits = waits if isinstance(waits, list) else [waits]
-        if not waits or any(
-            wait not in ("load", "domcontentloaded", "networkidle0", "networkidle2")
-            for wait in waits
-        ):
-            raise ValueError("Unsupported navigation readiness event")
     if "rejectResourceTypes" in native_options:
         types = native_options["rejectResourceTypes"]
         if not isinstance(types, list) or any(
@@ -899,7 +883,7 @@ def _oxylabs_request(
     headers = {"Authorization": "Bearer " + os.environ["OXYLABS_API_KEY"]}
     body = {
         "url": fixture_url,
-        "output": ["json", "html"] if native_options.get("retain_source") else ["json"],
+        "output": ["json"],
         "json": {"schema": schema or SCHEMA},
         "run_js": native_options.get("run_js", False),
     }
@@ -1374,8 +1358,7 @@ register_method(
     keys=("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"),
     input="html",
     custom_schema=True,
-    options=("setJavaScriptEnabled", "rejectResourceTypes", "input_route", "rejectRequestPattern",
-             "gotoOptions"),
+    options=("setJavaScriptEnabled", "rejectResourceTypes", "input_route", "rejectRequestPattern"),
     request=_cloudflare_request,
     task_prompt_location="prompt",
     project=lambda payload, preserve_native_types: payload.get("result"),
@@ -1449,7 +1432,7 @@ register_method(
 register_method(
     "oxylabs-json",
     keys=("OXYLABS_API_KEY",),
-    options=("run_js", "retain_source"),
+    options=("run_js",),
     input="url",
     custom_schema=True,
     request=_oxylabs_request,

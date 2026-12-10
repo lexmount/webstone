@@ -585,51 +585,33 @@ def test_challenge_metadata_does_not_override_answer_acceptance(method, value, a
     assert result["requests"][0]["accepted"] is accepted
 
 
-@pytest.mark.parametrize("retain", [False, True])
-def test_oxylabs_reuses_source_retention_without_changing_scored_fields(monkeypatch, retain):
-    from harness.http_client import HttpResponse
-
-    monkeypatch.setenv("OXYLABS_API_KEY", "synthetic")
-    native = {"results": [{"json": {"value": "requested text"},
-                           "html": "<main>requested text</main>"}]}
-    with patch.object(pipeline, "request", return_value=HttpResponse(
-        200, "https://api.example", {}, json.dumps(native).encode()
-    )) as request:
-        row = pipeline.provider_call("oxylabs-json", "", "https://source.example",
-            "https://source.example", schema={"type": "object"},
-            native_options={"retain_source": retain})
-    assert request.call_args.kwargs["json_body"]["output"] == (
-        ["json", "html"] if retain else ["json"]
-    )
-    assert row["response"] == native
-    assert queries.scored_prediction({"method": "oxylabs-json", **row}, {}) == {
-        "value": "requested text"
-    }
-
-
-def test_cloudflare_plan_options_reach_native_navigation_unchanged(monkeypatch):
-    from harness.http_client import HttpResponse
-
-    monkeypatch.setenv("CLOUDFLARE_ACCOUNT_ID", "synthetic")
-    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "synthetic")
-    options = {"input_route": "url", "setJavaScriptEnabled": True,
-               "gotoOptions": {"timeout": 60000, "waitUntil": "networkidle2"}}
-    with patch.object(pipeline, "request", return_value=HttpResponse(
-        200, "https://api.example", {}, b'{"result":{"value":"requested text"}}'
-    )) as request:
-        row = pipeline.provider_call("cloudflare-json", "", "https://source.example",
-            "https://source.example", schema={"type": "object"}, native_options=options)
-    assert request.call_args.kwargs["json_body"]["gotoOptions"] == options["gotoOptions"]
-    assert row["request"]["native_options"] == options
-
-
-@pytest.mark.parametrize("options", [
-    {"timeout": 60001}, {"timeout": 0}, {"timeout": True},
-    {"waitUntil": "per-site-selector"}, {"waitUntil": []}, {"selector": "#answer"},
+@pytest.mark.parametrize("method,options", [
+    ("cloudflare-json", {"gotoOptions": {"timeout": 60000, "waitUntil": "networkidle2"}}),
+    ("oxylabs-json", {"retain_source": True}),
 ])
-def test_invalid_navigation_options_fail_before_transport(monkeypatch, options):
+def test_unavailable_native_options_fail_before_transport(method, options):
     with patch.object(pipeline, "request") as request:
-        with pytest.raises(ValueError):
-            pipeline.provider_call("cloudflare-json", "", "https://source.example",
-                "https://source.example", native_options={"gotoOptions": options})
+        with pytest.raises(ValueError, match="Unsupported native extraction option"):
+            pipeline.provider_call(method, "", "https://source.example",
+                "https://source.example", native_options=options)
     request.assert_not_called()
+
+
+@pytest.mark.parametrize("method,options", [
+    ("cloudflare-json", {"input_route": "url", "setJavaScriptEnabled": True}),
+    ("oxylabs-json", {"run_js": True}),
+])
+def test_native_requests_keep_original_extraction_outputs(monkeypatch, method, options):
+    from harness.http_client import HttpResponse
+
+    for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "OXYLABS_API_KEY"):
+        monkeypatch.setenv(key, "synthetic")
+    with patch.object(pipeline, "request", return_value=HttpResponse(
+        200, "https://api.example", {}, b'{}'
+    )) as request:
+        pipeline.provider_call(method, "", "https://source.example",
+            "https://source.example", schema={"type": "object"}, native_options=options)
+    body = request.call_args.kwargs["json_body"]
+    assert "gotoOptions" not in body
+    if method == "oxylabs-json":
+        assert body["output"] == ["json"]

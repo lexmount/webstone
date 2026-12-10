@@ -1497,11 +1497,3 @@ Choose budgets and pacing before collection using the supported interface and
 readiness evidence. Unsupported native input/schema features remain capability
 failures; do not strip constraints, repair returned answers or route individual
 cases through alternative methods to improve a score.
-
-The existing native-options file also accepts Cloudflare `gotoOptions` with a
-positive `timeout` in milliseconds (at most 60,000) and a standard `waitUntil`
-event. Freeze one navigation policy for the cohort; selectors and per-case waits
-are not part of this option. Oxylabs supports the existing `retain_source: true`
-switch to request `json` and `html` in the same native call. Its JSON projection
-remains the scored answer; retained HTML is diagnostic evidence only. Both
-options are explicit and leave historical requests and defaults unchanged.
