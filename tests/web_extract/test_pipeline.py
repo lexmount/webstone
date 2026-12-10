@@ -606,7 +606,7 @@ class PipelineScenarios(unittest.TestCase):
                     "<html>synthetic</html>", encoding="utf-8"
                 )
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 return {
                     "state": "response_received",
                     "http_status": 500 if url.endswith("/1") else 200,
@@ -660,7 +660,7 @@ class PipelineScenarios(unittest.TestCase):
             def sleep(seconds):
                 clock[0] += seconds
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 starts.append(clock[0])
                 clock[0] += 5
                 return {

@@ -611,6 +611,22 @@ def validate_native_options(method, native_options):
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
+    if "gotoOptions" in native_options:
+        options = native_options["gotoOptions"]
+        if not isinstance(options, dict) or set(options) - {"timeout", "waitUntil"}:
+            raise ValueError("Navigation options must declare timeout or waitUntil")
+        if "timeout" in options and (
+            type(options["timeout"]) not in (int, float)
+            or not 0 < options["timeout"] <= 60000
+        ):
+            raise ValueError("Native navigation timeout must be between 0 and 60000 milliseconds")
+        waits = options.get("waitUntil", "load")
+        waits = waits if isinstance(waits, list) else [waits]
+        if not waits or any(
+            wait not in ("load", "domcontentloaded", "networkidle0", "networkidle2")
+            for wait in waits
+        ):
+            raise ValueError("Unsupported navigation readiness event")
     if "rejectResourceTypes" in native_options:
         types = native_options["rejectResourceTypes"]
         if not isinstance(types, list) or any(
@@ -883,7 +899,7 @@ def _oxylabs_request(
     headers = {"Authorization": "Bearer " + os.environ["OXYLABS_API_KEY"]}
     body = {
         "url": fixture_url,
-        "output": ["json"],
+        "output": ["json", "html"] if native_options.get("retain_source") else ["json"],
         "json": {"schema": schema or SCHEMA},
         "run_js": native_options.get("run_js", False),
     }
@@ -1358,7 +1374,8 @@ register_method(
     keys=("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"),
     input="html",
     custom_schema=True,
-    options=("setJavaScriptEnabled", "rejectResourceTypes", "input_route", "rejectRequestPattern"),
+    options=("setJavaScriptEnabled", "rejectResourceTypes", "input_route", "rejectRequestPattern",
+             "gotoOptions"),
     request=_cloudflare_request,
     task_prompt_location="prompt",
     project=lambda payload, preserve_native_types: payload.get("result"),
@@ -1432,7 +1449,7 @@ register_method(
 register_method(
     "oxylabs-json",
     keys=("OXYLABS_API_KEY",),
-    options=("run_js",),
+    options=("run_js", "retain_source"),
     input="url",
     custom_schema=True,
     request=_oxylabs_request,
@@ -1532,6 +1549,7 @@ def provider_call(
     schema=None,
     prompt=None,
     task_prompt=None,
+    request_receipt=None,
 ):
     """One native route per provider; no hidden fallback or quality retry."""
     native_options = validate_native_options(method, native_options)
@@ -1570,6 +1588,29 @@ def provider_call(
     if isinstance(prepared, dict):
         return prepared
     url, headers, body = prepared
+    receipt = {
+        "endpoint": url,
+        "input": "url"
+        if native_options.get("input_route") == "url"
+        else spec.input,
+        "html_sha256": digest(html.encode()),
+        "schema": schema or SCHEMA,
+        "instructions": {"text": prompt, "location": "schema.properties.*.description"}
+        if prompt
+        else None,
+        "standalone_prompt": native_prompt if schema else None,
+        **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
+           if task_prompt is not None and spec.task_prompt_location else {}),
+        "fixture_url": fixture_url,
+        "source_url": source_url,
+        "native_options": native_options,
+        **spec.request_settings,
+    }
+    receipt.update(http_method="POST", timeout_seconds=timeout, body_sha256=digest(
+        body if isinstance(body, bytes) else json_dumps(body).encode("utf-8")
+    ))
+    if request_receipt is not None:
+        request_receipt.update(receipt)
     started = time.monotonic()
     response = request(
         url,
@@ -1595,24 +1636,7 @@ def provider_call(
             },
             **native_usage,
         },
-        "request": {
-            "endpoint": url,
-            "input": "url"
-            if native_options.get("input_route") == "url"
-            else spec.input,
-            "html_sha256": digest(html.encode()),
-            "schema": schema or SCHEMA,
-            "instructions": {"text": prompt, "location": "schema.properties.*.description"}
-            if prompt
-            else None,
-            "standalone_prompt": native_prompt if schema else None,
-            **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
-               if task_prompt is not None and spec.task_prompt_location else {}),
-            "fixture_url": fixture_url,
-            "source_url": source_url,
-            "native_options": native_options,
-            **spec.request_settings,
-        },
+        "request": receipt,
     }
 
 
@@ -1961,11 +1985,10 @@ def _execute_collection_call(payload):
                 source_url,
                 public_url,
                 **schema_options,
-                **(
-                    {"home": home, "native_options": native_options, "timeout": 120}
-                    if repair or native_options
-                    else {}
-                ),
+                home=home,
+                native_options=native_options,
+                timeout=row.get("timeout_seconds", 120),
+                request_receipt=row.setdefault("request", {}),
             )
         )
         if "elapsed_seconds" not in row:
@@ -2197,6 +2220,7 @@ def collect_calls(
             if repair
             else ("structured_extraction_attempt" if full else "compatibility_probe"),
             "started_at": datetime.now(UTC).isoformat(),
+            "timeout_seconds": contract.get("timeout_seconds", 120),
         }
         if missing and full:
             raise PermissionError("Missing credentials before dispatch: " + ", ".join(missing))
@@ -2370,6 +2394,11 @@ def collect_calls(
     return records, physical
 
 
+def validate_timeout(seconds):
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise ValueError("Timeout must be an integer between 1 and 3600 seconds")
+
+
 def _probe_unlocked(
     home: Path,
     methods: list[str],
@@ -2386,7 +2415,9 @@ def _probe_unlocked(
     snapshot_manifest=None,
     execution_policy=None,
     sample_case_ids=None,
+    timeout_seconds=120,
 ):
+    validate_timeout(timeout_seconds)
     policy = ExecutionPolicy.from_dict(execution_policy) if execution_policy else None
     if policy and policy.max_in_flight > 1 and policy.backend != "process":
         raise ValueError("Native signal deadlines require the process execution backend")
@@ -2487,7 +2518,7 @@ def _probe_unlocked(
         else ("input_size_boundary_only" if largest else "input_compatibility_only"),
         "case_ids": case_ids,
         "methods": methods,
-        "timeout_seconds": 120,
+        "timeout_seconds": timeout_seconds,
         "retries": 0,
         "access_resume_policy": (
             "Retain every call; after repairing access, retry blocked cases once "
@@ -2567,6 +2598,7 @@ def _probe_unlocked(
             "kind",
             "case_ids",
             "methods",
+            "timeout_seconds",
             "concurrency",
             "minimum_call_interval_seconds",
             "post_call_cooldown_seconds",

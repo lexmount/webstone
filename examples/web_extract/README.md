@@ -1476,3 +1476,32 @@ For measured calls, send any returned native JSON to the existing scorer even
 when origin metadata reports a denial. Missing or wrong answers fail, correct
 answers pass the same task contract, and every declared case stays in the score
 denominator. Access-page recognition does not grant a pass or change acceptance.
+
+
+### Frozen deadlines and pacing
+
+`plan --timeout-seconds 180 --minimum-call-interval-seconds 2` freezes an explicit
+per-call wall-clock budget and minimum start spacing for every participant in
+that plan. Defaults remain 120 seconds and each method's existing minimum
+interval. Preflight, collection and resume must use the same values. Archived
+repairs inherit the parent's deadline; select separate plans for different
+budgets. These options do not retry calls or change answer acceptance.
+
+The native request receipt is prepared before transport and retained when a
+transport timeout is caught. It binds the endpoint, input/schema/options, deadline
+and serialized body hash without authentication headers. Private native answers
+remain unchanged; public redaction happens after scoring. A challenge title or
+origin status is diagnostic metadata and does not override a correct answer.
+
+Choose budgets and pacing before collection using the supported interface and
+readiness evidence. Unsupported native input/schema features remain capability
+failures; do not strip constraints, repair returned answers or route individual
+cases through alternative methods to improve a score.
+
+The existing native-options file also accepts Cloudflare `gotoOptions` with a
+positive `timeout` in milliseconds (at most 60,000) and a standard `waitUntil`
+event. Freeze one navigation policy for the cohort; selectors and per-case waits
+are not part of this option. Oxylabs supports the existing `retain_source: true`
+switch to request `json` and `html` in the same native call. Its JSON projection
+remains the scored answer; retained HTML is diagnostic evidence only. Both
+options are explicit and leave historical requests and defaults unchanged.
