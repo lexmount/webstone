@@ -1487,3 +1487,30 @@ The release gate rejects changed task details even if file hashes are refreshed.
 Per-method `result_reviews` records reviewed/total counts, the actual review scope
 and unresolved work; it must cover every participant. Known-verdict audits do not
 become blind review by composition.
+
+#### Per-query result details
+
+A query diagnostic may bind `query_details: {path, sha256}` to an external
+`web-extract-query-details/1` index. The index must name every participant and bind
+its saved scoring file, original request hashes and frozen standalone diagnostic
+evaluator. Saved scoring and diagnostic replay remain separately identified.
+Sources select existing call files, native-subagent completion/answer receipts,
+or an explicit unavailable state. Saved reviews are optional bound inputs; adding
+views never starts a new review or changes a saved verdict.
+
+Each case gets one comparison page in the current report shell, linked from the
+result matrix to the selected method and from the dataset inventory. It shows the
+original task, schema, reference, exact score-bearing answer, contract-aware field
+comparisons, request settings, native response, errors and retained review scope.
+A missing original response is distinct from a retained empty or malformed answer.
+Intermediate projections and deterministic replay discrepancies remain separate
+from the preserved score. Long records use native keyboard-operable disclosures.
+
+Public detail capsules use the shared post-score evidence-view owner. Original
+files remain private and immutable; the manifest binds public hashes, redactions
+and raw source identities. The external instance retains pre-projection capsules
+alongside its inputs. Packaging freezes the full selected input set. Checks
+reconstruct the evidence-bearing page body, reject altered answers/verdicts and
+broken method targets, and require a unique summary plus exact error evidence or
+an explicit unavailable state for every failed method. Component browser tests
+also check method navigation and usable narrow-screen widths, not just overflow.
