@@ -12,7 +12,6 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
 
 from harness.process_ownership import (
@@ -141,9 +140,6 @@ class AppServer:
 
 
 
-_ACTIVE_SESSION = ContextVar("web_extract_codex_session", default=None)
-
-
 class Session:
     """One run-owned server and dispatcher, with a fresh native child per task."""
 
@@ -226,26 +222,27 @@ def collection_scope(options, policy=None, run=None):
     if policy is not None and (policy.max_in_flight != 1 or policy.backend != "thread"):
         raise ValueError("A shared dispatcher requires a serial thread execution policy")
     session = Session(run)
-    token = _ACTIVE_SESSION.set(session)
     try:
         yield session
     finally:
-        _ACTIVE_SESSION.reset(token)
         session.close()
         if session.receipt["cleanup_error"]:
             raise RuntimeError("Codex process cleanup is unresolved; calls retained")
 
 
 @contextmanager
-def _request_session():
-    existing = _ACTIVE_SESSION.get()
+def _request_session(existing=None):
     if existing is not None:
         if existing.failed:
             raise RuntimeError("Codex session stopped; reconciliation is required")
         yield existing
     else:
-        with collection_scope({}) as session:
+        session = Session()
+        try:
             yield session
+        finally:
+            # The one-call caller still needs its confirmed answer if teardown fails.
+            session.close()
 
 
 def stop_dispatcher(server, parent, turn):
@@ -329,7 +326,7 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
 
 
 def request(method, html, source_url, fixture_url, *, timeout, home, native_options,
-            schema=None, prompt=None):
+            schema=None, prompt=None, collection_context=None):
     """Reuse the collection dispatcher; each task gets one fork_turns=none child."""
     from harness.web_extract.query_contract import strict_json
 
@@ -361,7 +358,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         "sandbox_workspace_write.network_access": True,
     }
     total_started = time.monotonic()
-    with _request_session() as session:
+    with _request_session(collection_context) as session:
         receipt = None
         source_records = []
         parent = None
@@ -473,8 +470,14 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                 measured = sum(r["usage"]["total_tokens"] for r in records)
                 if measured != receipt["child_usage"]["total"]["totalTokens"]:
                     raise ValueError("Child cumulative usage differs from its model ledger")
-            server.rpc("thread/archive", {"threadId": receipt["child_id"]},
-                       time.monotonic() + 5)
+            try:
+                server.rpc("thread/archive", {"threadId": receipt["child_id"]},
+                           time.monotonic() + 5)
+            except Exception as error:
+                receipt["archive_error"] = str(error)
+                receipt["cleanup_unresolved"] = True
+                receipt["stop_admission"] = True
+                session.failed = True
         except Exception as error:
             server = session.server
             receipt = receipt or {"error": str(error), "elapsed_seconds": None,
@@ -501,6 +504,9 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             stderr = ""
     finished = time.monotonic()
     stderr = session.receipt["stderr"] if session.receipt else ""
+    if session.receipt and session.receipt["cleanup_error"]:
+        receipt["cleanup_unresolved"] = True
+        receipt["stop_admission"] = True
     text = receipt.pop("response_text")
     if receipt["error"]:
         receipt["rejected_final_text"] = text
@@ -517,6 +523,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         **({"response_text": text} if text is not None else {}),
         "provider_usage": receipt["child_usage"] or {},
         "stop_admission": receipt.get("stop_admission", False),
+        "cleanup_unresolved": receipt.get("cleanup_unresolved", False),
         "source_evidence": {"policy": source_scope.POLICY, "target_url": url,
                             "attempt_id": receipt.get("child_id"),
                             "rollout": source_records},

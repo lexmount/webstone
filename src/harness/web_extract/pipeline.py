@@ -23,7 +23,7 @@ from concurrent.futures import CancelledError
 from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlsplit
 
@@ -1529,6 +1529,7 @@ def provider_call(
     schema=None,
     prompt=None,
     task_prompt=None,
+    collection_context=None,
 ):
     """One native route per provider; no hidden fallback or quality retry."""
     native_options = validate_native_options(method, native_options)
@@ -1556,6 +1557,7 @@ def provider_call(
         timeout=timeout,
         home=home,
         native_options=native_options,
+        **({"collection_context": collection_context} if spec.collection_scope else {}),
         **(
             {
                 "schema": schema,
@@ -1926,7 +1928,7 @@ def _initialize_collection_clock(lock, clock, interval):
     _COLLECTION_CLOCK = lock, clock, interval
 
 
-def _execute_collection_call(payload):
+def _execute_collection_call(payload, *, collection_contexts=None):
     (
         method,
         html_input,
@@ -1958,6 +1960,8 @@ def _execute_collection_call(payload):
                 source_url,
                 public_url,
                 **schema_options,
+                **({"collection_context": collection_contexts[method]}
+                   if collection_contexts and method in collection_contexts else {}),
                 **(
                     {"home": home, "native_options": native_options, "timeout": 120}
                     if repair or native_options
@@ -1997,9 +2001,10 @@ def _execute_collection_call(payload):
     return row
 
 
-def _execute_admitted_call(value):
+def _execute_admitted_call(value, *, collection_contexts=None):
     admitted, payload = value
-    return _execute_collection_call(payload) if admitted else payload
+    return (_execute_collection_call(payload, collection_contexts=collection_contexts)
+            if admitted else payload)
 
 
 
@@ -2380,12 +2385,16 @@ def collect_calls(
     scopes = []
     try:
         with ExitStack() as stack:
+            contexts = {}
             for method in methods:
                 scope = METHODS.get(method).collection_scope
                 if scope is not None:
-                    scopes.append(stack.enter_context(scope(native_options or {}, policy, run)))
+                    method_context = stack.enter_context(scope(native_options or {}, policy, run))
+                    scopes.append(method_context)
+                    contexts[method] = method_context
             run_jobs(
-                jobs, _execute_admitted_call, commit, policy,
+                jobs, (partial(_execute_admitted_call, collection_contexts=contexts)
+                       if contexts else _execute_admitted_call), commit, policy,
                 prepare=prepare, should_stop=lambda: bool(blocked),
                 ready_at=ready_at,
                 initialize=_initialize_collection_clock,
@@ -2774,6 +2783,8 @@ def verify_retry_history(run, manifest, contract):
         row = read_json(path)
         if digest(path.read_bytes()) != entry["sha256"]:
             raise ValueError("Physical call evidence changed")
+        if row.get("cleanup_unresolved"):
+            raise RuntimeError("Retained cleanup is unresolved; reconciliation required")
         native = row.get("codex", {})
         if (native.get("session_lifecycle") == "shared-dispatcher/1"
                 and native.get("session_id") not in session_ids):

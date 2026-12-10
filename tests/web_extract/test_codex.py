@@ -112,12 +112,12 @@ def native_cli(tmp_path, monkeypatch):
         cli.read_bytes()).hexdigest()}}
 
 
-def call(options, timeout=1):
+def call(options, timeout=1, collection_context=None):
     return pipeline.provider_call(
         "codex-subagent-json", "DO NOT SEND THIS HTML", "https://source.example", "https://source.example",
         schema={"type": "object", "properties": {"value": {"type": "string"}}},
         prompt="shared instruction", task_prompt="original query", native_options=options,
-        timeout=timeout,
+        timeout=timeout, collection_context=collection_context,
     )
 
 
@@ -393,10 +393,10 @@ assert pipeline.METHODS.get('codex-subagent-json').request is codex.request
 def test_shared_session_does_not_restart_after_a_dispatch_error(native_cli, monkeypatch):
     monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "wrong-task")
     with patch.object(codex, "AppServer", wraps=codex.AppServer) as launch:
-        with codex.collection_scope(native_cli):
-            assert call(native_cli)["stop_admission"]
+        with codex.collection_scope(native_cli) as session:
+            assert call(native_cli, collection_context=session)["stop_admission"]
             with pytest.raises(RuntimeError, match="reconciliation"):
-                call(native_cli)
+                call(native_cli, collection_context=session)
     assert launch.call_count == 1
 
 
@@ -467,3 +467,77 @@ def test_shared_session_rejects_incompatible_policy_before_launch(native_cli, ba
             with codex.collection_scope(native_cli, policy):
                 call(native_cli)
     launch.assert_not_called()
+
+
+
+def test_standalone_cleanup_failure_keeps_the_confirmed_answer(native_cli, monkeypatch):
+    original = codex.AppServer.close
+
+    def uncertain(server):
+        stderr = original(server)
+        server.cleanup_error = "Synthetic cleanup uncertainty"
+        return stderr
+
+    monkeypatch.setattr(codex.AppServer, "close", uncertain)
+    row = call(native_cli)
+    assert row["response"] == {"value": "ok"} and row["state"] == "response_received"
+    assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert row["cleanup_unresolved"] and row["stop_admission"]
+    assert row["codex"]["session_cleanup"]["cleanup_error"] == "Synthetic cleanup uncertainty"
+
+
+def test_archive_failure_keeps_the_confirmed_answer_and_stops_admission(native_cli, monkeypatch):
+    original = codex.AppServer.rpc
+
+    def fail_archive(server, method, params, deadline):
+        if method == "thread/archive":
+            raise TimeoutError("Synthetic archive timeout")
+        return original(server, method, params, deadline)
+
+    monkeypatch.setattr(codex.AppServer, "rpc", fail_archive)
+    row = call(native_cli)
+    assert row["response"] == {"value": "ok"} and row["state"] == "response_received"
+    assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert row["cleanup_unresolved"] and row["stop_admission"]
+    assert row["codex"]["archive_error"] == "Synthetic archive timeout"
+
+
+
+def test_archive_failure_is_checkpointed_and_resume_cannot_bypass_it(
+    tmp_path, monkeypatch, native_cli,
+):
+    from harness.web_extract import queries
+    from harness.web_extract.certification import create_plan, run
+    from tests.web_extract.test_queries import catalog
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value["pages"] = value["pages"][:1]
+    value["input_mode"] = "live"
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit="query", live_recheck=True)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    plan, target = tmp_path / "plan.json", tmp_path / "measured"
+    create_plan(home, ["codex-subagent-json"], plan,
+                native_options={"codex-subagent-json": native_cli})
+    original = codex.AppServer.rpc
+
+    def fail_archive(server, method, params, deadline):
+        if method == "thread/archive":
+            raise TimeoutError("Synthetic archive timeout")
+        return original(server, method, params, deadline)
+
+    with patch.object(codex.AppServer, "rpc", fail_archive):
+        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+            run(home, plan, "codex-subagent-json", target)
+    saved = list((target / "calls").glob("*.json"))
+    assert len(saved) == 1
+    row = pipeline.read_json(saved[0])
+    assert row["response"] == {"value": "ok"} and row["cleanup_unresolved"]
+    before = saved[0].read_bytes()
+    with patch.object(codex, "AppServer") as launch:
+        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+            run(home, plan, "codex-subagent-json", target)
+    launch.assert_not_called()
+    assert saved[0].read_bytes() == before and not (target / "scores.json").exists()
