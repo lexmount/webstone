@@ -114,3 +114,11 @@ benchmark’s primary quality measures and denominator visible in the home compa
 do not replace them with a narrow diagnostic or hide them inside disclosure controls.
 Reorganization must account for each substantive finding, calculation and evidence
 entry before retiring a section.
+
+
+For frozen Web Extract query comparisons, use the maintained query renderer's
+`saved_query_runs` composition and preserve each source's measured values and
+review scope. Validate exact request and reference hashes across editions. The
+saved-only presentation path may retain a historical evaluator while acquisition
+continues to require the runtime evaluator. Dataset inventories must expose full
+queries, schemas and references and pass the semantic task-detail release gate.

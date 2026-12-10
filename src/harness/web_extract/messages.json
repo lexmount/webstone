@@ -541,7 +541,27 @@
     "previous_result": "Previous result",
     "next_result": "Next result",
     "chart_structured_output_rate": "Structured output rate",
-    "chart_structured_output_caption": "Ordered by rate; n/N is results that returned structured product fields / planned cases."
+    "chart_structured_output_caption": "Ordered by rate; n/N is results that returned structured product fields / planned cases.",
+    "query_dataset_view_query": "View complete query",
+    "query_dataset_view_schema": "View JSON Schema",
+    "query_dataset_view_reference": "View reference answer",
+    "query_dataset_summary": "{cases} queries covering {pages} original pages.",
+    "query_dataset_headers": [
+      "Case ID",
+      "Page / category",
+      "Original URL",
+      "Query requirements",
+      "Schema and reference"
+    ],
+    "query_dataset_download": "Download complete queries, schemas, references and per-query scores",
+    "query_review_title": "Result review status",
+    "query_review_headers": [
+      "Method",
+      "Status",
+      "Reviewed / total",
+      "Completed review",
+      "Remaining work"
+    ]
   },
   "zh": {
     "stages_client_transport": "客户端连接",
@@ -1085,6 +1105,26 @@
     "previous_result": "上一条",
     "next_result": "下一条",
     "chart_structured_output_rate": "结构化输出比例",
-    "chart_structured_output_caption": "按比例排序；n/N 为返回结构化商品字段的结果数 / 计划用例数。"
+    "chart_structured_output_caption": "按比例排序；n/N 为返回结构化商品字段的结果数 / 计划用例数。",
+    "query_dataset_view_query": "查看完整 query",
+    "query_dataset_view_schema": "查看 JSON Schema",
+    "query_dataset_view_reference": "查看参考答案",
+    "query_dataset_summary": "{cases} 条查询，覆盖 {pages} 个原始网页。",
+    "query_dataset_headers": [
+      "案例 ID",
+      "网页 / 分类",
+      "原始 URL",
+      "查询要求",
+      "Schema 与参考答案"
+    ],
+    "query_dataset_download": "下载完整查询、Schema、参考答案和逐条评分",
+    "query_review_title": "结果审核状态",
+    "query_review_headers": [
+      "方法",
+      "状态",
+      "已审查 / 全部",
+      "已完成的审查",
+      "待处理事项"
+    ]
   }
 }

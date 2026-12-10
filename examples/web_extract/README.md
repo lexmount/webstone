@@ -1461,3 +1461,29 @@ For measured calls, send any returned native JSON to the existing scorer even
 when origin metadata reports a denial. Missing or wrong answers fail, correct
 answers pass the same task contract, and every declared case stays in the score
 denominator. Access-page recognition does not grant a pass or change acceptance.
+
+
+### Frozen query report composition
+
+The `query-diagnostic` report can combine complete frozen methods without new
+provider calls or rescoring historical answers. `saved_query_runs` selects
+`native-subagent`, `saved-calls` or `saved-report` inputs through the existing
+query renderer. Every selection binds immutable inventories or report manifests;
+request and reference hashes must match the report population. A saved-report
+selection retains its original method values and does not claim acquisition or
+common-scorer certification. Saved call segments must be disjoint and reproduce
+their saved scores with the hash-verified historical evaluator.
+
+A composition containing only saved inputs verifies all dataset bytes without
+requiring its historical evaluator to equal current runtime code. Collection and
+current-score report paths retain the strict runtime evaluator check. Publication
+freezes selected evidence alongside the content and profile.
+
+The dataset page exposes every frozen query, Schema and reference through the
+shared searchable inventory. Public task definitions may contain documentation
+examples that resemble credentials; only these exact, authority-verified fields
+are excluded from runtime secret heuristics. Every other field remains scanned.
+The release gate rejects changed task details even if file hashes are refreshed.
+Per-method `result_reviews` records reviewed/total counts, the actual review scope
+and unresolved work; it must cover every participant. Known-verdict audits do not
+become blind review by composition.
