@@ -564,7 +564,8 @@ def _cached_markdown_html_tag_spans(text, excluded_spans):
     source = list(text)
     for left, right in excluded_spans:
         source[left:right] = ['\n' if char == '\n' else ' ' for char in text[left:right]]
-    for escape in re.finditer(r'\\+<', text):
+    # Visit each backslash run once, including a run not followed by a tag.
+    for escape in re.finditer(r'(?<!\\)\\+<', text):
         if (len(escape[0]) - 1) % 2:
             source[escape.end() - 1] = ' '
     source = ''.join(source)
@@ -1030,6 +1031,17 @@ def visible_mixed_html_text(text: str, *, excluded_html_selectors=()) -> str:
     while marker in unescape(text):
         marker += "\ue010"
 
+    def restore_literals(value):
+        # Resolve nested placeholders in creation order, then scan the projected
+        # answer once instead of rescanning it for every escaped character.
+        pattern = re.compile(re.escape(marker) + r'(\d+)' + re.escape(marker))
+        resolved = []
+        def restore(match):
+            return resolved[int(match[1])]
+        for literal in literals:
+            resolved.append(pattern.sub(restore, literal))
+        return pattern.sub(restore, value)
+
     def protect_text(value):
         literals.append(value)
         return f"{marker}{len(literals) - 1}{marker}"
@@ -1132,13 +1144,9 @@ def visible_mixed_html_text(text: str, *, excluded_html_selectors=()) -> str:
         protected, re.I,
     ):
         projected = unescape(protected)
-        for index, literal in reversed(list(enumerate(literals))):
-            projected = projected.replace(f"{marker}{index}{marker}", literal)
-        return projected
+        return restore_literals(projected)
     projected = visible_html_text(protected, preserve_source_whitespace=True)
-    for index, literal in reversed(list(enumerate(literals))):
-        projected = projected.replace(f"{marker}{index}{marker}", literal)
-    return projected
+    return restore_literals(projected)
 
 
 def audit_reference(text, facts, *, normalize):

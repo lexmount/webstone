@@ -88707,6 +88707,54 @@
       "failure_mode": "false-positive"
     },
     {
+      "id": "native-serialization-escape-run-sibling",
+      "artifact": "<span></span>\npayload \\\\x\n[Valid](/item)",
+      "ok": true,
+      "expected_task_pass": true,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.test"
+          ],
+          "entry_path": "^/item$",
+          "stable_text_anchors": []
+        }
+      },
+      "category": "answer-surface",
+      "root_cause": "HTML escape scanning must visit each backslash run once without promoting prose links into records.",
+      "failure_mode": "false-negative"
+    },
+    {
+      "id": "native-serialization-escape-run-prose",
+      "artifact": "<span></span>\nRead payload \\\\x [Entry](/item)",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.test"
+          ],
+          "entry_path": "^/item$",
+          "stable_text_anchors": []
+        }
+      },
+      "category": "answer-surface",
+      "root_cause": "HTML escape scanning must visit each backslash run once without promoting prose links into records.",
+      "failure_mode": "false-positive"
+    },
+    {
       "id": "native-serialization-django-stable-alias",
       "artifact": "[First tutorial](https://docs.djangoproject.com/en/stable/intro/tutorial01/)\n[Second tutorial](https://docs.djangoproject.com/en/stable/intro/tutorial02/)",
       "ok": true,

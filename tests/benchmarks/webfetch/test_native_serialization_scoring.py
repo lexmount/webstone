@@ -100,6 +100,13 @@ def scoring_controls():
     yield row('mixed-directory-lines', intro + '[Alpha](/entry/a)\n[Beta](/entry/b)', True, links, cause)
     yield row('mixed-directory-prose', intro + 'Read [Beta](/entry/b) for more information.', False, links, cause)
 
+    escapes = {'acceptance_contract': {'version': 1, 'schema': 'named_link',
+        'minimum_records': 1, 'hosts': ['example.test'], 'entry_path': '^/item$',
+        'stable_text_anchors': []}}
+    cause = 'HTML escape scanning must visit each backslash run once without promoting prose links into records.'
+    yield row('escape-run-sibling', '<span></span>\n' + r'payload \\x' + '\n[Valid](/item)', True, escapes, cause, 'answer-surface')
+    yield row('escape-run-prose', '<span></span>\nRead ' + r'payload \\x' + ' [Entry](/item)', False, escapes, cause, 'answer-surface')
+
     # This alias is pinned by an independent HTTP capture, not inferred from
     # any provider answer. Accept only the captured release and stable alias.
     directory = {'composite_acceptance': {'version': 1, 'groups': [

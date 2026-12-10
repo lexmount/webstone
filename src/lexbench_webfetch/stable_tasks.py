@@ -335,8 +335,9 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
     # text as ordinary emphasis, without flattening other punctuation.
     text = re.sub(r"(?<!\w)([*_])\s*([^\n]*?\S)\s*\1(?!\w)", r"\2", text)
     # Preserve newlines: flattening them would let one card borrow another's fields.
-    for token, literal in literals.items():
-        text = text.replace(token, literal)
+    if literals:
+        pattern = re.escape(marker) + r'\d+\ue027'
+        text = re.sub(pattern, lambda match: literals[match[0]], text)
     return text.replace("\r\n", "\n")
 
 
