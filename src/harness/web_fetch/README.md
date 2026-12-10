@@ -1452,7 +1452,9 @@ inferred from the latest report. Use them only for an authorized correction or
 history reduction.
 
 `local_revision.revise_local_snapshot(source, configuration)` only rescores a separate saved snapshot.
-Changed contracts require `rule_revision: true`. Its receipt binds the predecessor,
+Changed contracts require `rule_revision: true`. The same allowed scoring fields may
+change inside annotated `main`/`full` requirements; scope evidence, versions and
+acquisition fields remain immutable. Its receipt binds the predecessor,
 selected complete method/task scope, regression IDs, source hashes, explicit contract
 changes, actual scoring time and verdict changes. Physical output bytes, call identities,
 timestamps and latencies remain unchanged. Proven environment defects exclude a

@@ -933,6 +933,19 @@ def _read_input_verdicts(source, binding, input_results_sha256, identifiers):
     return verdicts
 
 
+def _scope_input_identity(case):
+    """Keep scope evidence and input fields immutable during score-only revisions."""
+    profiles = copy.deepcopy(case.get('content_scopes'))
+    if isinstance(profiles, dict):
+        for name in ('main', 'full'):
+            profile = profiles.get(name)
+            if isinstance(profile, dict) and isinstance(profile.get('requirements'), dict):
+                profile['requirements'] = {
+                    key: value for key, value in profile['requirements'].items()
+                    if key not in ALLOWED_FIELDS}
+    return profiles
+
+
 def _require_revision_step(source, receipt, dataset, records, outputs):
     parsed = RevisionStep.from_mapping(receipt)
     if receipt.get('kind') != 'local_offline_score_revision' or receipt.get('provider_calls_added') != 0:
@@ -956,7 +969,11 @@ def _require_revision_step(source, receipt, dataset, records, outputs):
     for identifier, old in old_cases.items():
         new = new_cases[identifier]
         fields = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
-        if fields - (ALLOWED_FIELDS | {'diagnostic_any', 'acceptance_policy_version'}):
+        scoring_fields = ALLOWED_FIELDS | {'diagnostic_any', 'acceptance_policy_version'}
+        if ('content_scopes' in fields
+                and _scope_input_identity(old) == _scope_input_identity(new)):
+            scoring_fields = scoring_fields | {'content_scopes'}
+        if fields - scoring_fields:
             raise ValueError('Local score revision changed source or acquisition inputs')
         if fields:
             changed_cases.add(identifier)
