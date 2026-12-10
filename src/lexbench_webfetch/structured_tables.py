@@ -453,6 +453,25 @@ def parse_table_records(content, visible, contract, *, representation=None):
             # Documentation may mention an inline <table> tag. That mention
             # has no rows and must not hide the actual Markdown table.
             root = None
+    if (root is not None and not explicit_html and scope.get('root_selector') == 'table'
+            and scope.get('root_index') == 0 and scope.get('markdown_table_limit') == 1):
+        source_lines = content.splitlines(keepends=True)
+        markdown_index = next((i for i in range(len(source_lines) - 1)
+                               if _table_header_at(source_lines, i)), None)
+        html_line = getattr(root, 'sourceline', None)
+        if markdown_index is not None and html_line and markdown_index < html_line - 1:
+            # Select the first physical table, including an incomplete or wrong
+            # first table; never fall through to a later correct example.
+            lines = visible.splitlines()
+            start = next((i for i in range(len(lines) - 1)
+                          if _table_header_at(lines, i)), None)
+            if start is None:
+                return []
+            end = start + 2
+            while end < len(lines) and '|' in lines[end] and not _table_header_at(lines, end):
+                end += 1
+            visible = '\n'.join(lines[:end])
+            root = None
     if root is not None:
         from bs4 import Comment
 
@@ -497,6 +516,12 @@ def parse_table_records(content, visible, contract, *, representation=None):
     if root is None:
         # Inline layout breaks do not create new Markdown rows/cells. Preserve
         # a space so split numeric tokens cannot become a different valid value.
+        if not plain:
+            from .reference_quality import markdown_heading_label
+            visible = '\n'.join(
+                match[1] + ' ' + markdown_heading_label(match[2])
+                if (match := re.match(r'^(#{1,6})\s+(.+)$', line)) else line
+                for line in visible.splitlines())
         lines = table_text_surface(visible, representation=representation).splitlines()
         for i in range(0 if plain else len(lines) - 1):
             cells = _pipe_cells(lines[i])

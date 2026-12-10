@@ -187,11 +187,13 @@ def _text_events(content, headings, key_function=_key, *, literal=False):
         level_match = re.match(r'^(#{1,6})\s+(.+?)(?:\s+#+)?$', line) if heading_eligible and not literal else None
         if level_match:
             # Native serializers may append the heading's permalink without a separator.
-            label = re.split(r'https?://\S+#\S*$', level_match[2], maxsplit=1)[0].rstrip()
+            from .reference_quality import markdown_heading_label
+            label = markdown_heading_label(
+                re.split(r'https?://\S+#\S*$', level_match[2], maxsplit=1)[0].rstrip())
             if any(key_function(label) == key_function(h['text']) for h in headings):
                 line = label
             else:
-                line = level_match[2]
+                line = label
         lines.append(line)
         eligible.append((heading_eligible, len(level_match[1]) if level_match else None))
         if not heading_eligible or level_match:

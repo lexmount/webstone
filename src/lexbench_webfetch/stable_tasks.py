@@ -716,6 +716,14 @@ def _operations(lines):
             if path:
                 fields["path"] = path[1]
                 summary = ([path[2]] if path[2] else []) + rest[1:]
+                # A repeated operation identity is a UI control, not summary
+                # prose. Remove only a trailing exact self-echo after real text;
+                # another path/method and a missing summary remain untouched.
+                echo = (r"(?i:authorization button (?:unlocked|locked)\s+)?"
+                        + r"(?i:" + re.escape(fields["method"]) + r")\s+"
+                        + re.escape(fields["path"]))
+                while len(summary) > 1 and re.fullmatch(echo, summary[-1].strip()):
+                    summary.pop()
                 fields["summary"] = " ".join(_field(s, "summary") for s in summary)
         records.append(_record(fields, "api_operation"))
         i = j
@@ -729,6 +737,10 @@ def _descriptions(text, *, literal=False):
         # visible linked title. It is a stronger ownership boundary than blank
         # lines, which may legitimately occur inside a card description.
         prefix, *marked = text.split(_CARD_BOUNDARY)
+        # A leading sort control before explicitly owned cards is page UI.
+        # Preserve other plain/marked prefix records, including incomplete ones.
+        prefix = re.sub(r'(?m)(?:\A|\n[ \t]*\n)[ \t]*Sort by:[^\n]*\n(?:[^\n]+\n)*?(?:[ \t]*\n|\Z)',
+                        '', prefix, count=1, flags=re.I)
         records.extend(_descriptions(prefix, literal=literal))
         for block in marked:
             following = None if literal else re.search(r"(?m)^\s*(?:[-*+]|\d+[.)])[ \t]+\S.*$", block)

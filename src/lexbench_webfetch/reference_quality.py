@@ -139,7 +139,39 @@ def delivered_page_title(content: str, explicit_title: str | None = None) -> str
     return value.split(" #", 1)[0].strip()
 
 
-def markdown_heading_text(text: str) -> str:
+def markdown_heading_label(title: str) -> str:
+    """Read a heading title without its separately identified permalink controls."""
+    # Keep literal delimiters: this title is projected as HTML again later.
+    # Restoring only code text would turn a displayed tag into live markup.
+    literals = {}
+    marker = '\ue012heading-literal'
+    while marker in title:
+        marker += 'X'
+    for start, end in reversed(markdown_literal_spans(title)):
+        token = marker + str(len(literals)) + '\ue013'
+        literals[token] = title[start:end]
+        title = title[:start] + token + title[end:]
+    links = markdown_links(title)
+    marker = bool(re.search(r'<(?:span|a|h[1-6])\b[^>]*\bid\s*=', title, re.I)
+                  or any(link.destination.startswith('#') for link in links))
+    if marker:
+        action = re.compile(
+            r'(?i)^(?:copy (?:anchor(?: link)?|link)(?: to .*)?|导航到标题[:：].*)$')
+        for link in reversed(links):
+            if link.destination.startswith('#') and (
+                    action.fullmatch(link.label.strip()) or link.label.strip() in {'', '¶', '#', '🔗'}):
+                title = title[:link.start] + title[link.end:]
+        title = re.sub(r'<(?:span|a)\b[^>]*>\s*</(?:span|a)\s*>', '', title, flags=re.I)
+    title = visible_markdown_links(visible_mixed_html_text(title))
+    if marker:
+        title = re.sub(r'(?i)\bCopy link to this section\b|\bCopy Anchor Link\b', '', title)
+        title = re.sub(r'(?i)\s+Copy anchor to .+$', '', title)
+    for token, literal in literals.items():
+        title = title.replace(token, literal)
+    return title.strip()
+
+
+def markdown_heading_text(text: str, *, preserve_markers: bool = False) -> str:
     """Remove ATX presentation markers while retaining visible heading words."""
     output = []
     fence = None
@@ -158,7 +190,8 @@ def markdown_heading_text(text: str) -> str:
         if heading:
             suffix = '\r\n' if line.endswith('\r\n') else '\n' if line.endswith('\n') else ''
             title = re.sub(r"[ \t]+#+[ \t]*$", "", heading[1].rstrip('\r\n'))
-            output.append(title + suffix)
+            output.append((line[:heading.start(1)] + markdown_heading_label(title)
+                           if preserve_markers else title) + suffix)
         else:
             output.append(line)
     return ''.join(output)
