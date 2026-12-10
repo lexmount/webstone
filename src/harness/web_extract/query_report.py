@@ -569,7 +569,9 @@ def verify_authority(output, profile, home):
     ):
         raise ValueError("Query report results or population differ from frozen measurements")
     for route in ("index", "review"):
-        document = BeautifulSoup((output / "zh" / (route + ".html")).read_text(), "html.parser")
+        document = BeautifulSoup(
+            (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
+        )
         expected = BeautifulSoup(review_table(model, manifest["method_labels"]), "html.parser")
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
@@ -717,7 +719,7 @@ def check(output, *, release=False, visual_receipt=None):
     if results.select(selector) != expected_results.select(selector):
         raise ValueError("Query report result table differs from the measured results")
     check_dataset_page(
-        BeautifulSoup((output / "zh/dataset.html").read_text(), "html.parser"),
+        BeautifulSoup((output / "zh/dataset.html").read_text(encoding="utf-8"), "html.parser"),
         matrix["cases"],
         manifest.get("query_detail_cases", {}),
     )

@@ -138,7 +138,7 @@ def test_real_api_native_and_missing_detail_sources_preserve_scores(detail_repor
 @pytest.mark.parametrize("damage", ["actual", "verdict", "target", "method", "error"])
 def test_detail_gate_rejects_wrong_evidence_and_broken_targets(detail_report, damage):
     output, path, matrix, labels, *_ = detail_report
-    page = BeautifulSoup(path.read_text(), "html.parser")
+    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     if damage == "actual":
         page.select_one("[data-query-actual] pre").string = '{"invented":true}'
     elif damage == "verdict":
@@ -209,7 +209,9 @@ def test_detail_browser_navigation_keyboard_and_usable_layout(detail_report, wid
         ),
         encoding="utf-8",
     )
-    (output / "style.css").write_text(report.CSS + query_report.STYLE.read_text(), encoding="utf-8")
+    (output / "style.css").write_text(
+        report.CSS + query_report.STYLE.read_text(encoding="utf-8"), encoding="utf-8"
+    )
     (output / "app.js").write_text(report.JS, encoding="utf-8")
     with local_report_server(output) as origin, playwright.sync_playwright() as engine:
         browser = engine.chromium.launch(executable_path=binary, headless=True)

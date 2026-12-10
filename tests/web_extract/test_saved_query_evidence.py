@@ -94,7 +94,7 @@ def test_native_answers_reproduce_and_http_is_not_applicable(tmp_path):
 @pytest.mark.parametrize("artifact", ["answer.json", "request.json", "metadata.json"])
 def test_tampered_native_evidence_is_rejected(tmp_path, artifact):
     source, binding, home, truth = saved_native(tmp_path)
-    (source / "cases/0001" / artifact).write_text("{}")
+    (source / "cases/0001" / artifact).write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         subagent_evidence.load_subagent(source, binding, home, truth)
 
