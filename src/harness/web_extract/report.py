@@ -4686,6 +4686,9 @@ def completion_authorities(profile, home):
                         from harness.web_extract.dataset import reference_revision_authorities
 
                         paths.extend(reference_revision_authorities(Path(home), read_json(path)))
+        if model.get("query_details"):
+            from harness.web_extract.query_details import input_authorities
+            paths.extend(input_authorities(model, content))
         for saved in model.get("saved_query_runs", []):
             from harness.web_extract.saved_query_evidence import authority_inputs
 
