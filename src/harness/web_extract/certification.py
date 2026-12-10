@@ -148,6 +148,8 @@ def create_plan(
     if type(concurrency) is not int or not 1 <= concurrency <= 64:
         raise ValueError("Concurrency must be an integer between 1 and 64")
     for method in methods:
+        if METHODS.get(method).collection_scope and concurrency != 1:
+            raise ValueError("A shared dispatcher requires serial collection")
         cooldown = METHODS.get(method).post_call_cooldown_seconds
         capacity = 1 if cooldown else concurrency
         resource = method
@@ -172,7 +174,7 @@ def create_plan(
             "max_in_flight": capacity,
             "serial_reason": reason,
             "resources": {resource: {"capacity": capacity, "reason": reason}},
-            "backend": "process",
+            "backend": "thread" if METHODS.get(method).collection_scope else "process",
         }
         ExecutionPolicy.from_dict(value)
         execution[method] = value

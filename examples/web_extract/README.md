@@ -1417,11 +1417,22 @@ command. The existing owner saves each call and scores the completed collection;
 `score /absolute/codex-run` can score saved answers again without model calls.
 Frozen-page cohorts use the existing snapshot binding instead of live URLs.
 
-Each call starts a cold App Server and dispatcher in a temporary directory, then
-spawns one child with `fork_turns="none"`. The dispatcher does no extraction.
-A fresh dispatcher prevents previous answers accumulating in later dispatch
-contexts. This lifecycle differs from the earlier experiment's shared dispatcher;
-its startup and operation times are retained separately.
+A serial collection reuses one App Server and dispatcher. Each task gets one new
+child with `fork_turns="none"`; the child does not inherit the dispatcher's history.
+The dispatcher does no extraction and passes each task verbatim. The next task
+starts only after the previous dispatch turn has stopped. Completed children are
+archived. A resumed collection resumes the saved dispatcher ID and skips saved
+calls; a transport or dispatch failure stops admission instead of silently
+starting another dispatcher. This preserves the original 811-case launch pattern.
+The new source instruction and evidence checks are prospective contract changes.
+
+The registered collection scope selects serial inline execution through the common
+scheduler. Concurrent or process-worker policies are rejected before any model
+call because a single dispatcher is the shared mutable resource. Standalone
+single-call diagnostics close their own session. `collection-sessions.jsonl`
+retains startup/resume and final cleanup evidence, bound by the run manifest.
+Unconfirmed cleanup or a missing/changed dispatcher identity blocks resume and
+scoring. Private call records survive a collection cleanup failure unchanged.
 
 Primary `elapsed_seconds` covers the child's start through completion, including
 its retrieval, reasoning and final JSON generation. The child has 120 seconds;

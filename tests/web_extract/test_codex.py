@@ -18,6 +18,9 @@ from pathlib import Path
 scenario = os.getenv("WEBSTONE_FAKE_SCENARIO", "completed")
 model = "gpt-6-luna"
 task = None
+child = "child"
+number = 0
+resumed = False
 def send(m):
  print(json.dumps(m), flush=True)
 def event(method, **params):
@@ -25,38 +28,44 @@ def event(method, **params):
 for line in sys.stdin:
  m=json.loads(line); method=m.get("method"); p=m.get("params",{})
  if method=="initialize": result={}
- elif method=="thread/start":
+ elif method in {"thread/start", "thread/resume"}:
+  resumed = method == "thread/resume"
   target=Path.cwd()/"parent.jsonl"
   args={"fork_turns":"all" if scenario=="inherited" else "none",
         "model":model,"reasoning_effort":"low","message":"synthetic"}
   call={"type":"response_item","payload":{
    "type":"function_call","name":"spawn_agent","arguments":json.dumps(args)}}
-  target.write_text(json.dumps(call)+"\n")
+  target.write_text("")
   result={"thread":{"id":"parent","path":str(target)}}
  elif method=="turn/start":
+  number += 1
+  child = ("child-resumed-" + str(number) if resumed
+           else "child" if number == 1 else "child-" + str(number))
   task=p["input"][0]["text"].split("\n\n",1)[1]
   args["message"]=task+(" changed" if scenario=="wrong-task" else "")
   call["payload"]["arguments"]=json.dumps(args)
-  (Path.cwd()/"parent.jsonl").write_text(json.dumps(call)+"\n")
+  with (Path.cwd()/"parent.jsonl").open("a") as f: f.write(json.dumps(call)+"\n")
   if scenario=="two-spawns":
    with (Path.cwd()/"parent.jsonl").open("a") as f: f.write(json.dumps(call)+"\n")
-  event("turn/started",threadId="child",turn={"id":"child-turn"})
+  event("turn/started",threadId=child,turn={"id":"child-turn"})
   event("thread/tokenUsage/updated",threadId="parent",tokenUsage={"total":{"totalTokens":99999}})
-  event("thread/tokenUsage/updated",threadId="child",tokenUsage={"total":{"totalTokens":123}})
-  event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"commentary","text":'{"wrong":1}'})
+  event("thread/tokenUsage/updated",threadId=child,tokenUsage={"total":{"totalTokens":123}})
+  event("item/completed",threadId=child,turnId="child-turn",item={"type":"agentMessage","phase":"commentary","text":'{"wrong":1}'})
   if scenario != "timeout":
    text='not JSON' if scenario=="invalid" else '{"value":"ok"}'
    if scenario=="nonfinite": text='{"value":NaN}'
    if scenario=="precise": text='{"value":1.0000000000000001}'
-   event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
+   event("item/completed",threadId=child,turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
    if scenario=="duplicate":
-    event("item/completed",threadId="child",turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
+    event("item/completed",threadId=child,turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
    status="failed" if scenario=="failed" else "completed"
-   event("turn/completed",threadId="child",turn={"id":"child-turn","status":status,"durationMs":7})
-  result={"turn":{"id":"parent-turn"}}
+   event("turn/completed",threadId=child,turn={"id":"child-turn","status":status,"durationMs":7})
+  result={"turn":{"id":"parent-turn" if number == 1 else "parent-turn-" + str(number)}}
  elif method=="turn/interrupt":
-  if p["threadId"]=="child":
-   event("turn/completed",threadId="child",turn={"id":"child-turn","status":"interrupted"})
+  if p["threadId"]=="parent":
+   event("turn/completed",threadId="parent",turn={"id":p["turnId"],"status":"interrupted"})
+  if p["threadId"]==child:
+   event("turn/completed",threadId=child,turn={"id":"child-turn","status":"interrupted"})
   result={}
  elif method=="thread/read":
   target=Path.cwd()/"child.jsonl"
@@ -81,7 +90,7 @@ for line in sys.stdin:
     "results":[{"url":"https://other.example/article"}]}}})
   if scenario=="late-child":
    event("turn/started",threadId="second-child",turn={"id":"second-turn"})
-  ledger={"thread_id":"child","response_id":"response-1", "usage":{
+  ledger={"thread_id":child,"response_id":"response-1", "usage":{
    "total_tokens":124 if scenario=="bad-ledger" else 123}}
   records.append({"type":"token_usage_record","payload":ledger})
   target.write_text("".join(json.dumps(r)+"\n" for r in records))
@@ -125,7 +134,7 @@ def test_native_final_is_captured_once_without_child_followup(native_cli):
     messages = [e["message"] for e in row["codex"]["protocol"] if e["direction"] == "client"]
     assert not any("DO NOT SEND THIS HTML" in json.dumps(m) for m in messages)
     assert [m["method"] for m in messages if m.get("params", {}).get("threadId") == "child"] == [
-        "thread/read"]
+        "thread/read", "thread/archive"]
     from harness.web_extract.queries import scored_prediction
     assert scored_prediction({"method": "codex-subagent-json", **row}, {}) == {"value": "ok"}
 
@@ -180,7 +189,6 @@ def test_registered_transport_sources_are_verified_offline(tmp_path):
         pipeline.verify_execution_snapshot(tmp_path, contract)
 
 
-@pytest.mark.usefixtures("stubbed_serial_collection")
 @pytest.mark.parametrize("cleanup_failed", [False, True])
 def test_existing_query_pipeline_plans_resumes_and_scores_codex(
     tmp_path, monkeypatch, native_cli, cleanup_failed,
@@ -210,20 +218,33 @@ def test_existing_query_pipeline_plans_resumes_and_scores_codex(
             return stderr
 
         monkeypatch.setattr(codex.AppServer, "close", unconfirmed_cleanup)
-        with pytest.raises(RuntimeError, match="stopped admission"):
+        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
             run(home, plan, "codex-subagent-json", target)
         saved = list((target / "calls").glob("*.json"))
-        assert len(saved) == 1  # The unfinished matrix must not dispatch the second query.
+        assert len(saved) == 2  # Both answers precede the one collection cleanup.
         row = pipeline.read_json(saved[0])
-        assert row["stop_admission"] is True
+        assert not (target / "scores.json").exists()
         assert row["provider_usage"]["total"]["totalTokens"] == 123
-        assert row["response"] is None
+        assert row["response"] == {"value": "ok"}
+        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+            run(home, plan, "codex-subagent-json", target)
         return
-    run(home, plan, "codex-subagent-json", target)
+    with patch.object(codex, "AppServer", wraps=codex.AppServer) as launch:
+        run(home, plan, "codex-subagent-json", target)
+    assert launch.call_count == 1
     contract, rows = pipeline.load_run(target)
     assert contract["method_sources"] == pipeline.method_sources(["codex-subagent-json"])
     assert contract["extraction_instruction_delivery"] == "standalone-query-and-schema/1"
     assert len(rows) == 2
+    assert len({r["codex"]["parent_id"] for r in rows}) == 1
+    assert len({r["codex"]["child_id"] for r in rows}) == 2
+    assert len({r["codex"]["session_id"] for r in rows}) == 1
+    assert all(len(r["codex"]["dispatch_spawns"]) == 1 for r in rows)
+    assert contract["execution_policy"]["backend"] == "thread"
+    sessions = pipeline.collection_sessions(target)
+    assert len(sessions) == 1 and sessions[0]["calls"] == 2
+    assert (pipeline.read_json(target / "manifest.json")["collection_sessions_sha256"]
+            == pipeline.digest((target / "collection-sessions.jsonl").read_bytes()))
     truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
     for row in rows:
         assert row["request"]["standalone_prompt"] == truth[row["case_id"]]["query"]
@@ -366,3 +387,83 @@ from harness.web_extract import codex, pipeline
 assert pipeline.METHODS.get('codex-subagent-json').request is codex.request
 """
     subprocess.run([sys.executable, "-c", script], check=True, capture_output=True, text=True)
+
+
+
+def test_shared_session_does_not_restart_after_a_dispatch_error(native_cli, monkeypatch):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "wrong-task")
+    with patch.object(codex, "AppServer", wraps=codex.AppServer) as launch:
+        with codex.collection_scope(native_cli):
+            assert call(native_cli)["stop_admission"]
+            with pytest.raises(RuntimeError, match="reconciliation"):
+                call(native_cli)
+    assert launch.call_count == 1
+
+
+def test_partial_resume_keeps_dispatcher_and_does_not_repeat_a_saved_case(
+    tmp_path, monkeypatch, native_cli,
+):
+    from harness.web_extract import queries
+    from harness.web_extract.certification import create_plan, run
+    from tests.web_extract.test_queries import catalog
+
+    source = catalog(tmp_path)
+    value = pipeline.read_json(source)
+    value["pages"] = value["pages"][:1]
+    value["input_mode"] = "live"
+    pipeline.save_json(source, value)
+    home = tmp_path / "home"
+    queries.prepare(home, source, unit="query", live_recheck=True)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    plan, target = tmp_path / "plan.json", tmp_path / "measured"
+    create_plan(home, ["codex-subagent-json"], plan,
+                native_options={"codex-subagent-json": native_cli})
+    original = pipeline.run_jobs
+
+    def pause_after_commit(jobs, execute, commit, policy, **kwargs):
+        def pause(job, row, error):
+            commit(job, row, error)
+            raise RuntimeError("Synthetic stop after a durable case")
+        return original(jobs, execute, pause, policy, **kwargs)
+
+    with patch.object(pipeline, "run_jobs", pause_after_commit):
+        with pytest.raises(RuntimeError, match="Synthetic stop"):
+            run(home, plan, "codex-subagent-json", target)
+    saved = list((target / "calls").glob("*.json"))
+    assert len(saved) == 1
+    before = saved[0].read_bytes()
+    with patch.object(codex, "AppServer", wraps=codex.AppServer) as launch:
+        run(home, plan, "codex-subagent-json", target)
+    assert launch.call_count == 1 and saved[0].read_bytes() == before
+    _, rows = pipeline.load_run(target)
+    assert len(rows) == 2 and all(r["physical_attempt"] == 1 for r in rows)
+    assert len({r["codex"]["parent_id"] for r in rows}) == 1
+    assert len({r["codex"]["child_id"] for r in rows}) == 2
+    receipts = pipeline.collection_sessions(target)
+    assert [r["calls"] for r in receipts] == [1, 1]
+    starts = [[e["message"]["method"] for e in r["startup_protocol"]
+               if e["direction"] == "client"] for r in receipts]
+    assert "thread/start" in starts[0] and "thread/resume" in starts[1]
+    journal = target / "collection-sessions.jsonl"
+    original_bytes = journal.read_bytes()
+    receipts[0]["stderr"] = "Changed evidence"
+    journal.write_text("".join(json.dumps(r) + "\n" for r in receipts), encoding="utf-8")
+    with pytest.raises(ValueError, match="session evidence changed"):
+        pipeline.load_run(target)
+    journal.write_bytes(original_bytes)
+    state = target / "dispatcher.json"
+    state.write_text('{"id":"another-parent"}', encoding="utf-8")
+    with pytest.raises(ValueError, match="Dispatcher identity changed"):
+        pipeline.load_run(target)
+
+
+@pytest.mark.parametrize("backend, workers", [("process", 1), ("thread", 2)])
+def test_shared_session_rejects_incompatible_policy_before_launch(native_cli, backend, workers):
+    from types import SimpleNamespace
+
+    policy = SimpleNamespace(backend=backend, max_in_flight=workers)
+    with patch.object(codex, "AppServer") as launch:
+        with pytest.raises(ValueError, match="serial thread"):
+            with codex.collection_scope(native_cli, policy):
+                call(native_cli)
+    launch.assert_not_called()

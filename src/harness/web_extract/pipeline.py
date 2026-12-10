@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import CancelledError
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import wraps
@@ -680,6 +681,7 @@ class ExtractMethod:
     validate_options: Callable[[dict], None] | None = None
     implementation_files: tuple[str, ...] = ()
     lifecycle_timeout_seconds: float = 0
+    collection_scope: Callable | None = None
 
     @property
     def self_hosted(self):
@@ -745,6 +747,7 @@ register_method(
     implementation_files=("codex.py", "source_scope.py"),
     lifecycle_timeout_seconds=codex_transport.SETUP_SECONDS + codex_transport.CLEANUP_SECONDS + 10,
     engine="codex-native-subagent",
+    collection_scope=codex_transport.collection_scope,
 )
 
 
@@ -1999,6 +2002,36 @@ def _execute_admitted_call(value):
     return _execute_collection_call(payload) if admitted else payload
 
 
+
+def collection_sessions(run):
+    """Verify retained cleanup before resuming or publishing a session-backed run."""
+    path = run / "collection-sessions.jsonl"
+    if not path.exists():
+        return []
+    if path.is_symlink() or unsafe_parents(path):
+        raise ValueError("Unsafe collection session receipt")
+    raw = path.read_bytes()
+    if not raw.endswith(b"\n"):
+        raise ValueError("Incomplete collection session receipt")
+    records = [json.loads(line) for line in raw.splitlines()]
+    if len({r["session_id"] for r in records}) != len(records):
+        raise ValueError("Duplicate collection session receipt")
+    if any(r.get("cleanup_error") for r in records):
+        raise RuntimeError("Collection process cleanup is unresolved; reconciliation required")
+    state = run / "dispatcher.json"
+    if any(r["parent_id"] for r in records) and not state.exists():
+        raise ValueError("Dispatcher state is missing")
+    if state.exists() and (state.is_symlink() or any(
+            r["parent_id"] != read_json(state)["id"] for r in records if r["parent_id"])):
+        raise ValueError("Dispatcher identity changed")
+    return records
+
+
+def collection_session_binding(run):
+    records = collection_sessions(run)
+    return ({"collection_sessions_sha256": digest(
+        (run / "collection-sessions.jsonl").read_bytes())} if records else {})
+
 def collect_calls(
     home,
     methods,
@@ -2015,6 +2048,7 @@ def collect_calls(
     repair=False,
 ):
     """Own dispatch, pacing, checkpoints and retry accounting for every native run."""
+    collection_sessions(run)
     execution_policy = contract.get("execution_policy")
     policy = ExecutionPolicy.from_dict(execution_policy) if execution_policy else None
     concurrency = policy.max_in_flight if policy else contract.get("concurrency", 1)
@@ -2063,7 +2097,8 @@ def collect_calls(
             if record.get("state") not in ("credentials_missing", "input_blocked"):
                 dispatched_attempts[key] = dispatched_attempts.get(key, 0) + 1
         verify_retry_history(
-            run, {"calls": list(prior.values()), "physical_calls": physical}, contract
+            run, {"calls": list(prior.values()), "physical_calls": physical,
+                  **collection_session_binding(run)}, contract
         )
     if {p.relative_to(run).as_posix() for p in (run / "calls").glob("*.json")} - {
         e["path"] for e in physical
@@ -2332,7 +2367,8 @@ def collect_calls(
         "max_in_flight": concurrency,
         "resources": {m: {"capacity": concurrency,
                           "reason": "Retain the declared provider pacing"} for m in methods},
-        "backend": "process",
+        "backend": "thread" if any(METHODS.get(m).collection_scope for m in methods)
+        else "process",
         "serial_reason": "Retain the declared serial call and cooldown policy",
     })
     context = multiprocessing.get_context("spawn")
@@ -2341,14 +2377,28 @@ def collect_calls(
             last_call_started + min_call_interval if last_call_started is not None else 0,
             last_call_finished + post_call_cooldown if last_call_finished is not None else 0,
         )
-    run_jobs(
-        jobs, _execute_admitted_call, commit, policy,
-        prepare=prepare, should_stop=lambda: bool(blocked),
-        ready_at=ready_at,
-        initialize=_initialize_collection_clock,
-        initargs=(context.Lock(), context.Value("d", time.monotonic() - min_call_interval),
-                  min_call_interval),
-    )
+    scopes = []
+    try:
+        with ExitStack() as stack:
+            for method in methods:
+                scope = METHODS.get(method).collection_scope
+                if scope is not None:
+                    scopes.append(stack.enter_context(scope(native_options or {}, policy, run)))
+            run_jobs(
+                jobs, _execute_admitted_call, commit, policy,
+                prepare=prepare, should_stop=lambda: bool(blocked),
+                ready_at=ready_at,
+                initialize=_initialize_collection_clock,
+                initargs=(context.Lock(), context.Value("d", time.monotonic() - min_call_interval),
+                          min_call_interval),
+            )
+    finally:
+        for scope in scopes:
+            if scope.receipt is not None:
+                with (run / "collection-sessions.jsonl").open("a", encoding="utf-8") as stream:
+                    stream.write(json_dumps(scope.receipt) + "\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
     if blocked:
         raise blocked[0]
     positions = {
@@ -2659,6 +2709,7 @@ def _probe_unlocked(
             "contract_sha256": digest((run / "contract.json").read_bytes()),
             "calls": records,
             "physical_calls": physical,
+            **collection_session_binding(run),
             **(
                 {}
                 if live
@@ -2703,6 +2754,11 @@ def verify_execution_snapshot(run, contract):
 
 def verify_retry_history(run, manifest, contract):
     """Require a complete physical sequence and its final logical selection."""
+    sessions = collection_sessions(run)
+    session_ids = {r["session_id"] for r in sessions}
+    if manifest.get("collection_sessions_sha256") != collection_session_binding(run).get(
+            "collection_sessions_sha256"):
+        raise ValueError("Collection session evidence changed")
     entries = manifest.get("physical_calls", manifest["calls"])
     groups, latest = {}, {}
     methods = contract["methods"] if "methods" in contract else [contract["method"]]
@@ -2718,6 +2774,10 @@ def verify_retry_history(run, manifest, contract):
         row = read_json(path)
         if digest(path.read_bytes()) != entry["sha256"]:
             raise ValueError("Physical call evidence changed")
+        native = row.get("codex", {})
+        if (native.get("session_lifecycle") == "shared-dispatcher/1"
+                and native.get("session_id") not in session_ids):
+            raise ValueError("Collection session has no confirmed cleanup receipt")
         key = (row["method"], row["case_id"])
         if key not in scope:
             raise ValueError("Physical call is outside the frozen method/case scope")

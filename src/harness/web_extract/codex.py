@@ -10,6 +10,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import uuid
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from harness.process_ownership import (
@@ -137,7 +140,134 @@ class AppServer:
         return stderr
 
 
-def collect_child(server, parent, timeout, setup_deadline):
+
+_ACTIVE_SESSION = ContextVar("web_extract_codex_session", default=None)
+
+
+class Session:
+    """One run-owned server and dispatcher, with a fresh native child per task."""
+
+    def __init__(self, run=None):
+        self.id = uuid.uuid4().hex
+        self.run = run
+        self.workspace = tempfile.TemporaryDirectory(prefix="webstone-codex-")
+        self.server = self.parent = self.parent_thread = self.config = None
+        self.parent_offset = 0
+        self.children = set()
+        if run is not None and (run / "calls.journal.jsonl").exists():
+            for line in (run / "calls.journal.jsonl").read_text(encoding="utf-8").splitlines():
+                entry = json.loads(line)
+                row = json.loads((run / entry["path"]).read_text(encoding="utf-8"))
+                child = row.get("codex", {}).get("child_id")
+                if child:
+                    self.children.add(child)
+        self.calls = 0
+        self.failed = False
+        self.receipt = None
+        self.startup_protocol = []
+        self.startup_seconds = 0
+
+    def acquire(self, cli, config, deadline):
+        if self.failed:
+            raise RuntimeError("Codex session stopped; reconciliation is required")
+        if self.server is not None:
+            if config != self.config:
+                raise ValueError("Codex configuration changed inside a collection")
+            return
+        started = time.monotonic()
+        self.config = config
+        self.server = AppServer(cli, config, self.workspace.name)
+        server = self.server
+        server.rpc("initialize", {"clientInfo": {"name": "webstone", "version": "1"},
+                                  "capabilities": {"experimentalApi": True}}, deadline)
+        server.send({"method": "initialized", "params": {}})
+        state = self.run / "dispatcher.json" if self.run else None
+        params = {"cwd": self.workspace.name, "model": config["model"],
+                  "approvalPolicy": "never", "sandbox": "workspace-write"}
+        if state is not None and state.exists():
+            if state.is_symlink():
+                raise ValueError("Unsafe dispatcher state")
+            params["threadId"] = json.loads(state.read_text(encoding="utf-8"))["id"]
+        self.parent_thread = server.rpc(
+            "thread/resume" if "threadId" in params else "thread/start", params, deadline)["thread"]
+        self.parent = self.parent_thread["id"]
+        if "threadId" in params and self.parent != params["threadId"]:
+            raise ValueError("Codex resumed a different dispatcher")
+        if state is not None and not state.exists():
+            with state.open("x", encoding="utf-8") as stream:
+                stream.write(json_dumps({"id": self.parent}))
+        self.startup_protocol = list(server.events)
+        self.startup_seconds = time.monotonic() - started
+        self.parent_offset = Path(self.parent_thread["path"]).stat().st_size
+
+    def close(self):
+        started = time.monotonic()
+        stderr, error = "", None
+        try:
+            if self.server is not None:
+                stderr = self.server.close()
+                error = self.server.cleanup_error
+        except Exception as failure:
+            error = str(failure)
+        try:
+            self.workspace.cleanup()
+        except Exception as failure:
+            error = error or str(failure)
+        self.receipt = {"session_id": self.id, "parent_id": self.parent,
+                        "calls": self.calls, "stderr": stderr,
+                        "startup_protocol": self.startup_protocol, "cleanup_error": error,
+                        "startup_seconds": self.startup_seconds,
+                        "cleanup_seconds": time.monotonic() - started}
+
+
+@contextmanager
+def collection_scope(options, policy=None, run=None):
+    """Reuse a single dispatcher for the declared serial collection; never restart silently."""
+    if policy is not None and (policy.max_in_flight != 1 or policy.backend != "thread"):
+        raise ValueError("A shared dispatcher requires a serial thread execution policy")
+    session = Session(run)
+    token = _ACTIVE_SESSION.set(session)
+    try:
+        yield session
+    finally:
+        _ACTIVE_SESSION.reset(token)
+        session.close()
+        if session.receipt["cleanup_error"]:
+            raise RuntimeError("Codex process cleanup is unresolved; calls retained")
+
+
+@contextmanager
+def _request_session():
+    existing = _ACTIVE_SESSION.get()
+    if existing is not None:
+        if existing.failed:
+            raise RuntimeError("Codex session stopped; reconciliation is required")
+        yield existing
+    else:
+        with collection_scope({}) as session:
+            yield session
+
+
+def stop_dispatcher(server, parent, turn):
+    """Wait for the current dispatch turn to end before admitting another task."""
+    def completed():
+        return any(e["direction"] == "server" and e["message"].get("method") == "turn/completed"
+                   and e["message"].get("params", {}).get("threadId") == parent
+                   and e["message"]["params"]["turn"]["id"] == turn for e in server.events)
+
+    deadline = time.monotonic() + 5
+    if completed():
+        return
+    try:
+        server.rpc("turn/interrupt", {"threadId": parent, "turnId": turn}, deadline)
+    except RuntimeError:
+        if not completed():
+            raise
+    while not completed():
+        server.stash.append(server.receive(deadline))
+
+
+def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
     """Accept exactly one native child and one completed final reply, never JSON-looking prose."""
     child = turn = started = completed = None
     usage = None
@@ -164,7 +294,8 @@ def collect_child(server, parent, timeout, setup_deadline):
                 raise ValueError("Expected exactly one fresh subagent turn")
             child, turn, started = tid, params["turn"]["id"], at
         if tid != child or child is None:
-            if method == "turn/completed" and tid == parent and started is None:
+            if (method == "turn/completed" and tid == parent and started is None
+                    and (parent_turn is None or params["turn"]["id"] == parent_turn)):
                 raise ValueError("Dispatcher ended without a native subagent")
             continue
         if method == "thread/tokenUsage/updated":
@@ -199,7 +330,7 @@ def collect_child(server, parent, timeout, setup_deadline):
 
 def request(method, html, source_url, fixture_url, *, timeout, home, native_options,
             schema=None, prompt=None):
-    """One cold dispatcher per call, with a true fork_turns=none child; no extraction code."""
+    """Reuse the collection dispatcher; each task gets one fork_turns=none child."""
     from harness.web_extract.query_contract import strict_json
 
     validate_options(native_options)
@@ -230,21 +361,21 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         "sandbox_workspace_write.network_access": True,
     }
     total_started = time.monotonic()
-    with tempfile.TemporaryDirectory(prefix="webstone-codex-") as cwd:
-        server = AppServer(cli, config, cwd)
+    with _request_session() as session:
         receipt = None
         source_records = []
         parent = None
+        server = session.server
         try:
             deadline = total_started + SETUP_SECONDS
-            server.rpc("initialize", {"clientInfo": {"name": "webstone", "version": "1"},
-                                      "capabilities": {"experimentalApi": True}}, deadline)
-            server.send({"method": "initialized", "params": {}})
-            parent_thread = server.rpc("thread/start", {
-                "cwd": cwd, "model": model, "approvalPolicy": "never",
-                "sandbox": "workspace-write",
-            }, deadline)["thread"]
-            parent = parent_thread["id"]
+            session.acquire(cli, config, deadline)
+            server = session.server
+            # Each row retains its own protocol segment, not the preceding tasks.
+            server.events = []
+            parent = session.parent
+            parent_thread = session.parent_thread
+            cwd = str(Path(session.workspace.name) / str(session.calls + 1))
+            Path(cwd).mkdir()
             dispatcher = (
                 "Spawn exactly one new subagent named extract_case with fork_turns=\"none\", "
                 f"model={json.dumps(model)}, reasoning_effort={json.dumps(effort)}. "
@@ -258,10 +389,13 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                 "sandboxPolicy": {"type": "workspaceWrite", "writableRoots": [cwd],
                                   "networkAccess": True},
             }, deadline)["turn"]["id"]
-            receipt = collect_child(server, parent, timeout, deadline)
+            receipt = collect_child(server, parent, timeout, deadline, parent_turn)
+            session.calls += 1
+            if receipt["child_id"] in session.children:
+                raise ValueError("Dispatcher reused a previous child")
+            session.children.add(receipt["child_id"])
             # The child is already finished. Never send its JSON or a saved acknowledgement back.
-            server.send({"id": "stop-dispatcher", "method": "turn/interrupt",
-                         "params": {"threadId": parent, "turnId": parent_turn}})
+            stop_dispatcher(server, parent, parent_turn)
             child = server.rpc("thread/read", {
                 "threadId": receipt["child_id"], "includeTurns": False,
             }, time.monotonic() + 5)["thread"]
@@ -294,10 +428,18 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             if records and (len({r["response_id"] for r in records}) != len(records)
                             or any(r["thread_id"] != receipt["child_id"] for r in records)):
                 raise ValueError("Invalid child model usage ledger")
-            with Path(parent_thread["path"]).open(encoding="utf-8") as stream:
-                calls = [json.loads(line) for line in stream if line.strip()]
-            calls = [row["payload"] for row in calls if row.get("type") == "response_item"
-                     and row["payload"].get("type", "").endswith("_call")]
+            with Path(parent_thread["path"]).open("rb") as stream:
+                if Path(parent_thread["path"]).stat().st_size < session.parent_offset:
+                    raise ValueError("Dispatcher history was truncated")
+                stream.seek(session.parent_offset)
+                raw = stream.read()
+                session.parent_offset = stream.tell()
+            if raw and not raw.endswith(b"\n"):
+                raise ValueError("Dispatcher receipt is incomplete")
+            parent_records = [json.loads(line) for line in raw.splitlines() if line.strip()]
+            calls = [row["payload"] for row in parent_records
+                     if row.get("type") == "response_item"
+                     and row.get("payload", {}).get("type", "").endswith("_call")]
             spawns = [json.loads(call["arguments"]) for call in calls
                       if call.get("name") == "spawn_agent"]
             if (len(spawns) != 1 or spawns[0].get("message") != task
@@ -305,7 +447,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                     or any(args.get("fork_turns") != "none" or args.get("model") != model
                            or args.get("reasoning_effort") != effort for args in spawns)):
                 raise ValueError("Dispatcher violated the fresh native subagent contract")
-            starts = [e["message"]["params"]["threadId"] for e in server.events
+            starts = [e["message"]["params"]["threadId"] for e in (server.events if server else [])
                       if e["direction"] == "server"
                       and e["message"].get("method") == "turn/started"
                       and e["message"]["params"]["threadId"] != parent]
@@ -331,29 +473,34 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                 measured = sum(r["usage"]["total_tokens"] for r in records)
                 if measured != receipt["child_usage"]["total"]["totalTokens"]:
                     raise ValueError("Child cumulative usage differs from its model ledger")
+            server.rpc("thread/archive", {"threadId": receipt["child_id"]},
+                       time.monotonic() + 5)
         except Exception as error:
+            server = session.server
             receipt = receipt or {"error": str(error), "elapsed_seconds": None,
                                   "response_text": None, "child_usage": None}
             receipt["error"] = str(error)
             # Preserve observed child usage even when the transport cannot confirm completion.
-            starts = [e["message"]["params"]["threadId"] for e in server.events
+            starts = [e["message"]["params"]["threadId"] for e in (server.events if server else [])
                       if e["direction"] == "server"
                       and e["message"].get("method") == "turn/started"
                       and e["message"]["params"]["threadId"] != parent]
             if starts and receipt["child_usage"] is None:
-                updates = [e["message"]["params"]["tokenUsage"] for e in server.events
+                updates = [e["message"]["params"]["tokenUsage"]
+                           for e in (server.events if server else [])
                            if e["direction"] == "server"
                            and e["message"].get("method") == "thread/tokenUsage/updated"
                            and e["message"]["params"]["threadId"] == starts[0]]
                 receipt["child_usage"] = updates[-1] if updates else None
                 receipt["usage_complete"] = False
             receipt["stop_admission"] = True
+            session.failed = True
         finally:
-            stderr = server.close()
-            if server.cleanup_error:
-                receipt["error"] = server.cleanup_error
-                receipt["stop_admission"] = True
-        finished = time.monotonic()
+            if receipt and receipt.get("stop_admission"):
+                session.failed = True
+            stderr = ""
+    finished = time.monotonic()
+    stderr = session.receipt["stderr"] if session.receipt else ""
     text = receipt.pop("response_text")
     if receipt["error"]:
         receipt["rejected_final_text"] = text
@@ -386,5 +533,8 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                              receipt.get("started_monotonic", finished) - total_started),
                          "cleanup_seconds": finished - receipt.get("completed_monotonic", finished),
                          "measurement_scope": "child turn only; dispatcher and scoring excluded",
-                         "protocol": server.events, "stderr": stderr},
+                         "protocol": server.events if server else [], "stderr": stderr,
+                         "session_id": session.id, "parent_id": parent,
+                         "session_lifecycle": "shared-dispatcher/1",
+                         **({"session_cleanup": session.receipt} if session.receipt else {})},
     }

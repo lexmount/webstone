@@ -15,6 +15,7 @@ from harness.web_extract.pipeline import (
     METHODS,
     RECORD_INSTRUCTIONS,
     collect_calls,
+    collection_session_binding,
     digest,
     execution_identity,
     instruction_delivery,
@@ -419,6 +420,7 @@ def collect(home, profile, method, destination):
         "contract_sha256": digest(target.read_bytes()),
         "calls": [logical_entries[cid] for cid in participant["case_ids"]],
         "physical_calls": entries,
+        **collection_session_binding(destination),
         "fixtures": {
             name: digest((destination / name).read_bytes())
             for name in ("fixture-before.json", "fixture-after.json")
