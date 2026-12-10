@@ -94,7 +94,7 @@ def test_native_answers_reproduce_and_http_is_not_applicable(tmp_path):
 @pytest.mark.parametrize("artifact", ["answer.json", "request.json", "metadata.json"])
 def test_tampered_native_evidence_is_rejected(tmp_path, artifact):
     source, binding, home, truth = saved_native(tmp_path)
-    (source / "cases/0001" / artifact).write_text("{}")
+    (source / "cases/0001" / artifact).write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         subagent_evidence.load_subagent(source, binding, home, truth)
 
@@ -172,3 +172,35 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
     binding["sha256"] = digest((source / "report-manifest.json").read_bytes())
     with pytest.raises(ValueError, match="file changed"):
         subagent_evidence.load_report(source, binding, home, truth)
+
+
+@pytest.mark.parametrize("second_participant", ["codex-new", "codex-old", ""])
+def test_saved_configurations_keep_distinct_report_participants(tmp_path, second_participant):
+    source, binding, home, truth = saved_native(tmp_path)
+    saved = {"kind": "native-subagent", "path": str(source), **binding}
+    model = {
+        "dataset_manifest": str(home / "dataset/manifest.json"),
+        "evidence_runs": [],
+        "saved_query_runs": [
+            {**saved, "participant": "codex-old"},
+            {**saved, "participant": second_participant},
+        ],
+        "participants": {"codex-old": {"label": "Old"}, second_participant: {"label": "New"}},
+    }
+    if second_participant != "codex-new":
+        with pytest.raises(ValueError, match="participant"):
+            query_report.verified_matrix(home, home / "profile.json", model)
+        return
+    matrix = query_report.verified_matrix(home, home / "profile.json", model)
+    assert set(matrix["methods"]) == {"codex-old", "codex-new"}
+    _, original = subagent_evidence.load_subagent(source, binding, home, truth)
+    assert matrix["methods"]["codex-old"] == original
+    assert matrix["methods"]["codex-new"] == original
+    document = BeautifulSoup(
+        query_report.metric_table(matrix, {"codex-old": "Old", "codex-new": "New"}),
+        "html.parser",
+    )
+    assert {row.select_one("td").get_text(strip=True) for row in document.select("tbody tr")} == {
+        "Old",
+        "New",
+    }

@@ -1471,8 +1471,12 @@ provider calls or rescoring historical answers. `saved_query_runs` selects
 query renderer. Every selection binds immutable inventories or report manifests;
 request and reference hashes must match the report population. A saved-report
 selection retains its original method values and does not claim acquisition or
-common-scorer certification. Saved call segments must be disjoint and reproduce
-their saved scores with the hash-verified historical evaluator.
+common-scorer certification. A saved selection may set `participant` to a distinct
+report identity when retaining multiple configurations of the same method. Keep
+`method` bound to the original source, declare a separate participant label and
+price disclosure, and never edit historical calls or verdicts to rename them.
+Saved call segments must be disjoint and reproduce their saved scores with the
+hash-verified historical evaluator.
 
 A composition containing only saved inputs verifies all dataset bytes without
 requiring its historical evaluator to equal current runtime code. Collection and

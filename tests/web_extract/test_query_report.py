@@ -236,14 +236,14 @@ def test_query_dataset_release_gate_rejects_changed_tasks(synthetic_query_report
 
     output, profile, home = synthetic_query_report
     path = output / "zh/dataset.html"
-    page = BeautifulSoup(path.read_text(), "html.parser")
+    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     if damage == "remove-row":
         page.select_one("[data-dataset-inventory] tbody tr").decompose()
     else:
         page.select_one(
             "[data-query-" + ("text" if damage == "query" else damage) + "]"
         ).string = "changed"
-    path.write_text(str(page))
+    path.write_text(str(page), encoding="utf-8")
     manifest = read_json(output / "report-manifest.json")
     manifest["files"]["zh/dataset.html"] = digest(path.read_bytes())
     save_json(output / "report-manifest.json", manifest)
