@@ -4686,6 +4686,10 @@ def completion_authorities(profile, home):
                         from harness.web_extract.dataset import reference_revision_authorities
 
                         paths.extend(reference_revision_authorities(Path(home), read_json(path)))
+        for saved in model.get("saved_query_runs", []):
+            from harness.web_extract.saved_query_evidence import authority_inputs
+
+            paths.extend(authority_inputs(saved))
         for group in model.get("evidence_runs", []):
             for source_home, selection in record_source_segments(Path(home), group):
                 paths.extend((source_home / "dataset", resolve_run_path(source_home, selection["run"])))
