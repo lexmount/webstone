@@ -28,15 +28,15 @@ from urllib.parse import quote, quote_plus, urlsplit
 
 from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
-from harness.call_diagnostics import diagnostic_context
 from harness.data_home import data_home as shared_data_home
 from harness.distribution import repository_root
 from harness.http_client import request
 from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
+from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
-from harness.web_extract.call_records import validate_calls
+from harness.web_extract.call_records import response_delivered, validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
     benchmark_config,
@@ -98,7 +98,7 @@ def decoded_response(text):
         finite(value)
         return value
     except ValueError:
-        return {"non_json_response": redact_json_text(text)}
+        return {"non_json_response": text}
 
 
 def read_json(path: Path):
@@ -232,14 +232,12 @@ def data_home() -> Path:
 
 def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
             dataset=None, revision=None, unit=None, draft=False, live_recheck=False,
-            page_ids=None, case_ids=None):
+            page_ids=None):
     config = benchmark_config(name=benchmark)
     benchmark_spec = config["benchmark"]
     task_units = benchmark_spec.task_units
-    if page_ids is not None and case_ids is not None:
-        raise ValueError("Select pages or exact cases, not both")
-    if (page_ids is not None or case_ids is not None) and not live_recheck:
-        raise ValueError("An explicit page or case selection requires live recheck")
+    if page_ids is not None and not live_recheck:
+        raise ValueError("An explicit page selection requires live recheck")
     if live_recheck and (dataset is not None or draft or not task_units):
         raise ValueError("Live recheck requires a live query catalog")
     if unit is not None and unit not in task_units:
@@ -277,8 +275,7 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
         return adapter.prepare(
             destination, Path(source), **options, **({"unit": unit} if unit else {}),
             **({"draft": True} if draft else {}),
-            **({"live_recheck": True, "page_ids": page_ids, "case_ids": case_ids}
-               if live_recheck else {}),
+            **({"live_recheck": True, "page_ids": page_ids} if live_recheck else {}),
         )
     require_external_output(destination)
     contract = read_json(profile)
@@ -299,65 +296,6 @@ def prepare(destination: Path, profile=PROFILE, *, benchmark=None, source=None,
 def selected_profile(home):
     """Resolve only registered dataset adapters; old Zyte homes retain their identity."""
     return benchmark_config(home)["profile"]
-
-
-def _validate_case_selection(manifest, contract, source_versions, truth):
-    """Close a new exact-selection receipt over the materialized population."""
-    selection = manifest.get("selection")
-    manifest_receipt = (
-        selection.get("case_selection") if isinstance(selection, dict) else None
-    )
-    source_receipt = (
-        source_versions.get("case_selection") if isinstance(source_versions, dict) else None
-    )
-    profile_versions = contract.get("source_versions")
-    profile_receipt = (
-        profile_versions.get("case_selection")
-        if isinstance(profile_versions, dict)
-        else None
-    )
-    receipts = (manifest_receipt, source_receipt, profile_receipt)
-    if not any(receipt is not None for receipt in receipts):
-        return
-    if not all(isinstance(receipt, dict) for receipt in receipts) or not (
-        manifest_receipt == source_receipt == profile_receipt
-    ):
-        raise ValueError("Exact case selection receipts differ")
-    expected_keys = {"input_sha256", "case_ids_sha256", "case_count", "task_unit"}
-    input_sha256 = manifest_receipt.get("input_sha256")
-    if (
-        set(manifest_receipt) != expected_keys
-        or not isinstance(input_sha256, str)
-        or not re.fullmatch(r"[0-9a-f]{64}", input_sha256)
-    ):
-        raise ValueError("Exact case selection receipt is incomplete")
-    selected = selection.get("case_ids")
-    expected_ids = sorted(truth)
-    if selected != expected_ids:
-        raise ValueError("Exact case selection differs from the materialized population")
-    if (
-        type(manifest_receipt["case_count"]) is not int
-        or manifest_receipt["case_count"] != len(truth)
-        or manifest_receipt["case_count"] != manifest["cases"]
-    ):
-        raise ValueError("Exact case selection count differs")
-    task_unit = manifest_receipt["task_unit"]
-    truth_units = {
-        case.get("task", {}).get("unit")
-        if isinstance(case, dict) and isinstance(case.get("task"), dict)
-        else None
-        for case in truth.values()
-    }
-    if (
-        not isinstance(task_unit, str)
-        or not task_unit
-        or task_unit != manifest.get("task_unit")
-        or truth_units != {task_unit}
-    ):
-        raise ValueError("Exact case selection task unit differs")
-    case_ids_sha256 = digest(("\n".join(expected_ids) + "\n").encode())
-    if manifest_receipt["case_ids_sha256"] != case_ids_sha256:
-        raise ValueError("Exact case selection hash differs")
 
 
 def validate_dataset(home: Path, profile=None):
@@ -401,13 +339,6 @@ def validate_dataset(home: Path, profile=None):
         if manifest["files"].get(name, {}).get("sha256") != expected:
             raise ValueError("Pinned source binding changed")
     truth = read_json(root / "dataset/ground-truth.json")
-    source_versions_path = root / "source-versions.json"
-    _validate_case_selection(
-        manifest,
-        contract,
-        read_json(source_versions_path) if source_versions_path.is_file() else {},
-        truth,
-    )
     if any(case.get("request_input") for case in truth.values()) and (
         manifest.get("input_mode") != "live" or "live_reference_policy" in manifest
     ):
@@ -513,87 +444,27 @@ def probe_cases(truth: dict):
     return selected
 
 
-def _sensitive_key(key):
+def _sensitive_key(key, *, answer_fields=frozenset()):
+    # Declared page-data names may describe a credential (a label or prefix).
+    # Credential container names themselves remain protected even when requested.
+    end = r"$" if key in answer_fields else r"(?:$|[_-])"
     return re.search(
-        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)(?:$|[_-])",
+        r"(?:^|[_-])(?:token|secret|authorization|password|cookies?|api[_-]?key)" + end,
         re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key),
         re.I,
     )
 
 
-def _redact_credential_values(value):
-    """Remove configured credential values without treating result field names as secrets."""
-    if isinstance(value, dict):
-        return {k: _redact_credential_values(v) for k, v in value.items()}
-    if isinstance(value, list):
-        return [_redact_credential_values(item) for item in value]
-    return redact(value)
+def answer_fields(schema):
+    """Declared page-data keys are not transport credential containers."""
+    from harness.web_extract.query_contract import schema_nodes
+
+    return frozenset(key for node in schema_nodes(schema or {}) if isinstance(node, dict)
+                     for key in node.get("properties", {}))
 
 
-def _redact_declared_output(value, schema):
-    """Preserve explicitly declared result keys while still removing real credentials."""
-    if isinstance(value, dict):
-        properties = schema.get("properties", {}) if isinstance(schema, dict) else {}
-        return {
-            key: (
-                _redact_declared_output(item, properties[key])
-                if key in properties
-                else "[REDACTED]"
-                if _sensitive_key(key)
-                else redact(item)
-            )
-            for key, item in value.items()
-        }
-    if isinstance(value, list):
-        items = schema.get("items", {}) if isinstance(schema, dict) else {}
-        return [_redact_declared_output(item, items) for item in value]
-    return _redact_credential_values(value)
-
-
-def _redact_response_path(value, path, schema):
-    """Apply the schema exception only at one method-declared result path."""
-    if not path:
-        return _redact_declared_output(value, schema)
-    head, *tail = path
-    if isinstance(head, str) and isinstance(value, dict) and head in value:
-        return {
-            key: _redact_response_path(item, tail, schema)
-            if key == head
-            else "[REDACTED]"
-            if _sensitive_key(key)
-            else redact(item)
-            for key, item in value.items()
-        }
-    if isinstance(head, int) and isinstance(value, list) and 0 <= head < len(value):
-        return [
-            _redact_response_path(item, tail, schema) if index == head else redact(item)
-            for index, item in enumerate(value)
-        ]
-    return redact(value)
-
-
-def _redact_provider_response(method, value, schema):
-    spec = METHODS.get(method)
-    if not isinstance(value, dict) or not spec.result_path or spec.project(value, True) is None:
-        return redact(value)
-    return _redact_response_path(value, spec.result_path, schema)
-
-
-def redact_json_text(text, *, method=None, schema=None):
+def redact_json_text(text, *, answer_fields=frozenset()):
     """Redact JSON value spans without reserializing unrelated numeric lexemes."""
-    if method is not None and schema is not None:
-        try:
-            from harness.web_extract.query_contract import strict_json
-
-            value = strict_json(text)
-        except (TypeError, ValueError):
-            pass
-        else:
-            return json_dumps(
-                _redact_provider_response(method, value, schema),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
     decoder = json.JSONDecoder()
     parts, cursor = [], 0
     for token in re.finditer(r'"(?:\\.|[^"\\])*"', text):
@@ -604,8 +475,9 @@ def redact_json_text(text, *, method=None, schema=None):
             key = json.loads(token.group())
         except ValueError:
             continue
-        if colon is None or not _sensitive_key(key):
-            clean = redact(key)
+        if colon is None or not _sensitive_key(key, answer_fields=answer_fields):
+            clean = (redact_json_text(key, answer_fields=answer_fields)
+                     if '"' in key else redact(key))
             if clean != key:
                 parts.extend((text[cursor:token.start()], json_dumps(clean, ensure_ascii=False)))
                 cursor = token.end()
@@ -625,16 +497,18 @@ def redact_json_text(text, *, method=None, schema=None):
     return redact("".join(parts))
 
 
-def redact(value):
+def redact(value, *, answer_fields=frozenset()):
     if isinstance(value, dict):
         return {
             k: "[REDACTED]"
-            if _sensitive_key(k)
-            else redact(v)
+            if _sensitive_key(k, answer_fields=answer_fields)
+            else redact_json_text(v, answer_fields=answer_fields)
+            if k in {"response_text", "non_json_response"} and isinstance(v, str)
+            else redact(v, answer_fields=answer_fields)
             for k, v in value.items()
         }
     if isinstance(value, list):
-        return [redact(x) for x in value]
+        return [redact(x, answer_fields=answer_fields) for x in value]
     if isinstance(value, str):
         credential_keys = {key for _, method in METHODS.items() for key in method.keys}
         basic_auth_keys = {key for _, method in METHODS.items() for key in method.basic_auth_keys}
@@ -649,7 +523,9 @@ def redact(value):
                     and len(secret) >= 8
                 )
             ):
-                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe="")}
+                representations = {secret, quote(secret, safe=""), quote_plus(secret, safe=""),
+                                   json.dumps(secret, ensure_ascii=False)[1:-1],
+                                   json.dumps(secret, ensure_ascii=True)[1:-1]}
                 if key in basic_auth_keys:
                     representations.add(base64.b64encode((secret + ":").encode()).decode())
                 for representation in representations:
@@ -667,21 +543,14 @@ def redact(value):
     return value
 
 
-def redact_call_record(row):
-    """Redact one retained call without corrupting its schema-declared result."""
-    safe = redact(row)
-    request_receipt = row.get("request")
-    schema = request_receipt.get("schema") if isinstance(request_receipt, dict) else None
-    method = row.get("method")
-    if isinstance(schema, dict) and method in METHODS:
-        safe["request"]["schema"] = _redact_credential_values(schema)
-        if "response" in row:
-            safe["response"] = _redact_provider_response(method, row["response"], schema)
-        if "normalized_fields" in row:
-            safe["normalized_fields"] = _redact_declared_output(row["normalized_fields"], schema)
-    if "physical_attempts" in row:
-        safe["physical_attempts"] = [redact_call_record(item) for item in row["physical_attempts"]]
-    return safe
+def capture_public_redactions(row):
+    """Retain the collector's key and active-value policy without changing originals."""
+    fields = answer_fields((row.get("request") or {}).get("schema"))
+    original = {key: value for key, value in row.items()
+                if key not in {"publication_redactions", "physical_attempts", "superseded_result"}}
+    return capture_text_redactions(
+        original, lambda text: redact_json_text(text, answer_fields=fields),
+        project_value=lambda value: redact(value, answer_fields=fields))
 
 
 def total_deadline(function):
@@ -737,7 +606,8 @@ def validate_native_options(method, native_options):
     if native_options.get("input_route", "html") not in ("html", "url"):
         raise ValueError("Native input route must be html or url")
     for key in (
-        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender", "keepalive"
+        "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender",
+        "keepalive", "run_js", "retain_source"
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
@@ -788,8 +658,6 @@ class ExtractMethod:
     request_settings: dict = dataclasses.field(default_factory=dict)
     # Credentials sent as HTTP Basic user names also appear base64-encoded.
     basic_auth_keys: tuple[str, ...] = ()
-    # JSON path to the schema-declared output inside the native response envelope.
-    result_path: tuple[str | int, ...] = ()
     # Projection regression controls run before a reprojection: population kind
     # ("product" for the fixed product schema, "record" for adapter records) ->
     # ``control(method_name)``, which raises when this method's projection regressed.
@@ -992,6 +860,8 @@ def _firecrawl_json_request(
     }
     if prompt:
         body["formats"][0]["prompt"] = prompt
+    if native_options.get("retain_source"):
+        body["formats"].extend(["html", "rawHtml"])
     return "https://api.firecrawl.dev/v2/scrape", headers, body
 
 
@@ -1015,7 +885,7 @@ def _oxylabs_request(
         "url": fixture_url,
         "output": ["json"],
         "json": {"schema": schema or SCHEMA},
-        "run_js": False,
+        "run_js": native_options.get("run_js", False),
     }
     return "https://webapi.oxylabs.io/v1/scrape", headers, body
 
@@ -1221,7 +1091,8 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
             "state": "response_received",
             "http_status": response.status_code,
             "elapsed_seconds": time.monotonic() - started,
-            "response": redact(payload),
+            "response": payload,
+            "response_text": raw.decode("utf-8", "replace"),
             "provider_usage": {
                 k: response.headers.get(k)
                 for k in ("X-Scrapfly-Api-Cost", "X-Scrapfly-Remaining-Api-Credit")
@@ -1285,6 +1156,8 @@ def _self_hosted_request(
     )
 
 
+
+
 _LEXMOUNT_JEV_FORMAT = "json"
 _LEXMOUNT_JEV_ENGINE = "auto"
 _LEXMOUNT_JEV_MAX_TIMEOUT_MS = 60_000
@@ -1323,6 +1196,8 @@ def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
 
 
+
+
 def _firecrawl_project(payload, preserve_native_types):
     return _mapping(payload.get("data")).get("json")
 
@@ -1335,9 +1210,7 @@ def _firecrawl_parse_usage(payload):
 
 
 def _browserbase_project(payload, preserve_native_types):
-    status = payload.get("statusCode")
-    if not isinstance(status, int) or not 200 <= status < 300:
-        return None
+    # Origin status is diagnostic metadata, not the extraction outcome.
     return payload.get("content")
 
 
@@ -1429,7 +1302,6 @@ for _name, _engine in {
         options=("endpoint", "runtime_identity", "keepalive"),
         request=_self_hosted_request,
         project=_self_hosted_project,
-        result_path=("data",),
         deployment=SELF_HOSTED,
         engine=_engine,
         task_prompt_location="instruction",
@@ -1443,7 +1315,6 @@ register_method(
     request=_firecrawl_parse_request,
     task_prompt_location="options.formats[0].prompt",
     project=_firecrawl_project,
-    result_path=("data", "json"),
     usage=_firecrawl_parse_usage,
 )
 register_method(
@@ -1452,9 +1323,9 @@ register_method(
     input="url",
     custom_schema=True,
     request=_firecrawl_json_request,
+    options=("retain_source",),
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
-    result_path=("data", "json"),
 )
 register_method(
     "lexmount-jev-json",
@@ -1465,13 +1336,14 @@ register_method(
     task_prompt_location="extract.options.instruction",
     request=_lexmount_jev_request,
     project=lambda payload, preserve_native_types: payload.get("result"),
-    result_path=("result",),
     request_settings={
         "format": _LEXMOUNT_JEV_FORMAT,
         "engine_preference": _LEXMOUNT_JEV_ENGINE,
         "max_server_timeout_ms": _LEXMOUNT_JEV_MAX_TIMEOUT_MS,
     },
 )
+
+
 def _record_projection_control(method):
     for fields in (
         {"author": ["Ada"], "price": ["12.50"]},
@@ -1490,7 +1362,6 @@ register_method(
     request=_cloudflare_request,
     task_prompt_location="prompt",
     project=lambda payload, preserve_native_types: payload.get("result"),
-    result_path=("result",),
     projection_controls={"record": _record_projection_control},
 )
 register_method(
@@ -1503,7 +1374,6 @@ register_method(
     description_limit=300,
     request=_zyte_custom_request,
     project=_zyte_custom_project,
-    result_path=("customAttributes", "values"),
     usage=_zyte_custom_usage,
     basic_auth_keys=("ZYTE_API_KEY",),
 )
@@ -1536,7 +1406,6 @@ register_method(
     options=("input_route",),
     request=_scrapegraph_request,
     project=lambda payload, preserve_native_types: payload.get("json"),
-    result_path=("json",),
 )
 def _stock_projection_control(method):
     for native, expected in (
@@ -1563,11 +1432,11 @@ register_method(
 register_method(
     "oxylabs-json",
     keys=("OXYLABS_API_KEY",),
+    options=("run_js",),
     input="url",
     custom_schema=True,
     request=_oxylabs_request,
     project=_oxylabs_project,
-    result_path=("results", 0, "json"),
 )
 register_method(
     "browserbase-json",
@@ -1576,7 +1445,6 @@ register_method(
     custom_schema=True,
     request=_browserbase_request,
     project=_browserbase_project,
-    result_path=("content",),
     request_settings={"follow_redirects": True},
 )
 
@@ -1717,10 +1585,8 @@ def provider_call(
         "state": "response_received",
         "http_status": response.status,
         "elapsed_seconds": time.monotonic() - started,
-        "response": _redact_provider_response(method, payload, schema or SCHEMA),
-        "response_text": redact_json_text(
-            response.text(), method=method, schema=schema or SCHEMA
-        ),
+        "response": payload,
+        "response_text": response.text(),
         "provider_usage": {
             **{
                 k: v
@@ -1923,7 +1789,8 @@ def access_blocker(row):
     ):
         return "permission"
     if re.search(
-        r"quota|(?:insufficient|not enough|out of|exhausted|no remaining) credits?|"
+        r"(?<![a-z])quotas?(?![a-z])|"
+        r"(?:insufficient|not enough|out of|exhausted|no remaining) credits?|"
         r"credits? (?:exhausted|depleted|limit)|account balance|insufficient balance|"
         r"credit balance (?:is )?too low|free plan|usage period|"
         r"subscription (?:expired|required|limit)|payment (?:required|failed)|account.*expired",
@@ -2022,7 +1889,6 @@ def probe(home: Path, methods: list[str], **options):
         "execution/pipeline.py",
         "execution/dataset.py",
         "execution/benchmark_execution.py",
-        "execution/http_client.py",
         "calls.journal.jsonl",
         "contract.json",
         "inflight.json",
@@ -2063,28 +1929,6 @@ def _initialize_collection_clock(lock, clock, interval):
     _COLLECTION_CLOCK = lock, clock, interval
 
 
-class ExtractionTransportReceipt:
-    """Observe the HTTP boundary without copying credentials or native response bodies."""
-
-    def __init__(self):
-        self.calls = []
-
-    def emit(self, source, event, **fields):
-        if event == "http_request_started":
-            self.calls.append({
-                key: fields[key]
-                for key in ("url", "method", "timeout", "body_bytes", "body_sha256")
-            })
-        elif self.calls and event == "http_headers_received":
-            self.calls[-1]["http_status"] = fields["status"]
-        elif self.calls and event == "http_response_received":
-            self.calls[-1]["response_body_bytes"] = fields["body_bytes"]
-            self.calls[-1]["response_body_sha256"] = fields["body_sha256"]
-        elif self.calls and event == "http_request_failed":
-            self.calls[-1]["failed_phase"] = fields["phase"]
-            self.calls[-1]["error_type"] = fields["error_type"]
-
-
 def _execute_collection_call(payload):
     (
         method,
@@ -2107,25 +1951,23 @@ def _execute_collection_call(payload):
             if remaining > 0:
                 time.sleep(remaining)
             clock.value = time.monotonic()
-    transport = ExtractionTransportReceipt()
     try:
         last_call_started = time.monotonic()
         row["started_at"] = datetime.now(UTC).isoformat()
-        with diagnostic_context(transport, names=()):
-            row.update(
-                provider_call(
-                    method,
-                    html_input,
-                    source_url,
-                    public_url,
-                    **schema_options,
-                    **(
-                        {"home": home, "native_options": native_options, "timeout": 120}
-                        if repair or native_options
-                        else {}
-                    ),
-                )
+        row.update(
+            provider_call(
+                method,
+                html_input,
+                source_url,
+                public_url,
+                **schema_options,
+                **(
+                    {"home": home, "native_options": native_options, "timeout": 120}
+                    if repair or native_options
+                    else {}
+                ),
             )
+        )
         if "elapsed_seconds" not in row:
             row["elapsed_seconds"] = time.monotonic() - last_call_started
         normalized = normalize(
@@ -2140,20 +1982,21 @@ def _execute_collection_call(payload):
             row["schema_errors"] = [e.message for e in errors]
         row["compatibility"] = (
             "structured_output"
-            if normalized is not None and row.get("http_status") == 200
+            if normalized is not None and response_delivered(row)
             else "no_structured_output"
         )
     except Exception as error:
         row.update(
             state="call_error",
-            error=redact(str(error)),
+            error=str(error),
             elapsed_seconds=time.monotonic() - last_call_started,
             normalized_fields=None,
             compatibility="no_structured_output",
         )
-    if transport.calls:
-        row["transport_attempts"] = transport.calls
     row["finished_at"] = datetime.now(UTC).isoformat()
+    redactions = capture_public_redactions(row)
+    if redactions:
+        row["publication_redactions"] = redactions
     return row
 
 
@@ -2261,7 +2104,14 @@ def collect_calls(
         return len(denied_sites.get(method, ())) >= ACCESS_POLICY["consecutive_403_sites"]
 
     for entry in physical:
-        observe_denial(read_json(run / entry["path"]))
+        retained = read_json(run / entry["path"])
+        if retained.get("cleanup_unresolved"):
+            raise RuntimeError(
+                "Unresolved process cleanup in retained evidence; collection is stopped")
+        if retained.get("execution_blocked"):
+            raise RuntimeError(
+                "Retained execution is blocked; inspect its failure before new calls")
+        observe_denial(retained)
     records = []
     # Conservatively observe the full frozen pause after a cross-process resume.
     last_call_started = time.monotonic() if prior else None
@@ -2426,7 +2276,11 @@ def collect_calls(
             ]
             row["physical_attempts"] = history + [dict(row)]
             row["retry_missing_timers"] = sum(r.get("elapsed_seconds") is None for r in history)
-        save_json(path, redact_call_record(row), exclusive=True)
+        redactions = capture_public_redactions(row)
+        if redactions:
+            row.setdefault("publication_redactions", {}).update(redactions)
+        # Private evidence is immutable. Public views are redacted after scoring.
+        save_json(path, row, exclusive=True)
         entry = {"path": path.relative_to(run).as_posix(), "sha256": digest(path.read_bytes())}
         with journal.open("a", encoding="utf-8") as checkpoint:
             checkpoint.write(json_dumps(entry) + "\n")
@@ -2444,6 +2298,14 @@ def collect_calls(
             row.get("compatibility", ""),
             flush=True,
         )
+        if row.get("cleanup_unresolved"):
+            blocked.append(RuntimeError(
+                "Process cleanup is unresolved; failed call retained; collection stopped"))
+            return
+        if row.get("execution_blocked"):
+            blocked.append(RuntimeError(
+                "Execution validation failed; call retained; collection stopped"))
+            return
         blocker = row["access_denial"]
         if blocker:
             save_json(
@@ -2672,11 +2534,8 @@ def _probe_unlocked(
     if native_options is not None:
         requested["native_options"] = native_options
     scheduler_source = Path(__file__).parents[1] / "benchmark_execution.py"
-    transport_source = scheduler_source.with_name("http_client.py")
     requested["execution_scheduler_sha256"] = digest(scheduler_source.read_bytes())
     requested["execution_scheduler_snapshot"] = "execution/benchmark_execution.py"
-    requested["http_transport_sha256"] = digest(transport_source.read_bytes())
-    requested["http_transport_snapshot"] = "execution/http_client.py"
     # The run keeps copies of the code it ran; later verification reads these copies.
     requested["pipeline_snapshot"] = "execution/pipeline.py"
     requested["dataset_registry_snapshot"] = "execution/dataset.py"
@@ -2722,8 +2581,6 @@ def _probe_unlocked(
             raise ValueError("Resume execution policy changed")
         if contract.get("execution_scheduler_sha256") != requested["execution_scheduler_sha256"]:
             raise ValueError("Resume execution scheduler changed; use the original source")
-        if contract.get("http_transport_sha256") != requested["http_transport_sha256"]:
-            raise ValueError("Resume HTTP transport changed; use the original source")
         verify_execution_snapshot(run, contract)
         if (run / "manifest.json").exists():
             load_run(run)
@@ -2732,7 +2589,6 @@ def _probe_unlocked(
         contract = requested
         for source, relative in (
             (scheduler_source, contract["execution_scheduler_snapshot"]),
-            (transport_source, contract["http_transport_snapshot"]),
             (Path(__file__), contract["pipeline_snapshot"]),
             (registry_source(), contract["dataset_registry_snapshot"]),
         ):
@@ -2807,15 +2663,12 @@ def verify_execution_snapshot(run, contract):
     for field, identity in (
         ("pipeline_snapshot", "pipeline_sha256"),
         ("execution_scheduler_snapshot", "execution_scheduler_sha256"),
-        ("http_transport_snapshot", "http_transport_sha256"),
         ("dataset_registry_snapshot", "dataset_registry_sha256"),
     ):
         relative = contract.get(field)
         if not relative:
             if identity == "execution_scheduler_sha256" and contract.get(identity):
                 raise ValueError("Frozen execution scheduler snapshot is missing")
-            if identity == "http_transport_sha256" and contract.get(identity):
-                raise ValueError("Frozen HTTP transport snapshot is missing")
             continue
         path = Path(relative)
         snapshot = run / path
@@ -2967,10 +2820,8 @@ def score_run(
         raise ValueError("Score revisions must stay outside Git and preserve physical evidence")
     if (reproject or reference_revision is not None) and output is None:
         raise ValueError("A projection or reference correction requires a separate output file")
-    config = benchmark_config(home)
-    adapter = config["adapter"]
-    query_projection = reproject and config["benchmark"].reference_format == "json"
-    if reproject and not query_projection:
+    adapter = benchmark_config(home)["adapter"]
+    if reproject:
         check_projection_controls("record" if adapter else "product")
     contract, rows = load_run(run)
     validate_dataset(home)
@@ -2992,7 +2843,7 @@ def score_run(
     } and set(truth) != set(all_truth):
         raise ValueError("Full-cohort scoring requires all frozen cases")
     original_rows = rows
-    if reproject and not query_projection:
+    if reproject:
         rows = [
             {
                 **r,
@@ -3018,10 +2869,7 @@ def score_run(
                 if tuple(group) in selected_groups
             ],
         }
-    scores = score_rows(
-        home, truth, rows, contract["methods"], reference_policy=reference_policy,
-        native_query_projection=query_projection,
-    )
+    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy)
     result = {
         "kind": contract["kind"],
         "cases": len(truth),
@@ -3029,35 +2877,7 @@ def score_run(
         "call_manifest_sha256": digest((run / "manifest.json").read_bytes()),
         "scorer_sha256": digest((home / "dataset/evaluate.py").read_bytes()),
     }
-    if query_projection:
-        original = read_json(run / "scores.json")
-        frozen = score_rows(home, truth, original_rows, contract["methods"])
-        if original.get("scores") != frozen:
-            raise ValueError("Original query scores do not reproduce before reprojection")
-        from harness.web_extract.queries import query_projection_controls
-
-        result["projection_revision"] = {
-            "schema": "native-query-projection/1",
-            "root_cause": (
-                "The query projection could discard an API's declared structured result "
-                "based on its separate target-page HTTP status"
-            ),
-            "regression_ids": query_projection_controls(home),
-            "pipeline_sha256": digest(Path(__file__).read_bytes()),
-            "original_scores_sha256": digest((run / "scores.json").read_bytes()),
-            "changed_cases": {
-                method: [
-                    after["case_id"]
-                    for before, after in zip(
-                        frozen[method]["queries"], scores[method]["queries"], strict=True
-                    )
-                    if before["accepted"] != after["accepted"]
-                ]
-                for method in contract["methods"]
-            },
-            "provider_calls_added": 0,
-        }
-    elif reproject:
+    if reproject:
         result["projection_revision"] = {
             "schema": "native-field-projection/1",
             "root_cause": {
@@ -3157,7 +2977,7 @@ def score_run(
     return result
 
 
-def score_rows(home, truth, rows, methods, *, reference_policy=None, native_query_projection=False):
+def score_rows(home, truth, rows, methods, *, reference_policy=None):
     """Use the same benchmark scoring hook for original and repaired views."""
     from harness.web_extract.benchmark_adapter import adapter
 
@@ -3166,9 +2986,7 @@ def score_rows(home, truth, rows, methods, *, reference_policy=None, native_quer
         method: hooks.score(
             truth,
             {
-                r["case_id"]: hooks.prediction(
-                    r, truth[r["case_id"]], native_query_projection=native_query_projection
-                )
+                r["case_id"]: hooks.prediction(r, truth[r["case_id"]])
                 for r in rows
                 if r["method"] == method
             },

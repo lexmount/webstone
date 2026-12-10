@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.web_extract import certification, pipeline, queries, query_contract
+from harness.web_extract import pipeline, queries, query_contract
 from harness.web_extract.cli import main
 
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
@@ -629,94 +629,6 @@ def test_source_inventory_keeps_unsupported_pages_and_checks_catalog_url_binding
     pipeline.save_json(source, authored)
     with pytest.raises(ValueError, match="source task URL"):
         queries.source_inventory("synthetic", "pages", tmp_path / "bad.json", catalog=source)
-
-
-def test_source_inventory_accepts_only_exact_evidence_bound_replacements(tmp_path, monkeypatch):
-    from harness.benchmarks import data
-
-    source = catalog(tmp_path)
-    authored = pipeline.read_json(source)
-    for page in authored["pages"]:
-        page["source_task_ids"] = [page["id"]]
-    original = authored["pages"][0]
-    original_id, original_url = original["id"], original["url"]
-    original["id"] = original_id + "--replacement"
-    original["url"] = "https://replacement.example/page"
-    pipeline.save_json(source, authored)
-    tasks = {
-        "cases": [
-            {"id": original_id, "url": original_url, "track": "web"},
-            {
-                "id": authored["pages"][1]["id"],
-                "url": authored["pages"][1]["url"],
-                "track": "web",
-            },
-        ]
-    }
-    task_path = tmp_path / "replacement-tasks.json"
-    pipeline.save_json(task_path, tasks)
-    selected = {
-        "repository": "example/source",
-        "revision": "a" * 40,
-        "datasets": {
-            "pages": {
-                "path": "replacement-tasks.json",
-                "count": 2,
-                "sha256": pipeline.digest(task_path.read_bytes()),
-            }
-        },
-    }
-    monkeypatch.setattr(data, "binding", lambda _: selected)
-    monkeypatch.setattr(data, "definition_path", lambda *args: task_path)
-    receipt = {
-        "schema": "web-extract-source-inventory/1",
-        "source": {
-            "dataset": "synthetic",
-            "population": "pages",
-            "repository": "example/source",
-            "revision": "a" * 40,
-            "tasks_sha256": selected["datasets"]["pages"]["sha256"],
-        },
-        "cases": [{
-            "source_task_id": original_id,
-            "url": original_url,
-            "proposed_replacement": {
-                "original_id": original_id,
-                "original_url": original_url,
-                "replacement_id": original["id"],
-                "replacement_url": original["url"],
-                "capture_sha256": "b" * 64,
-                "observed_at": "2026-12-04T00:00:00+00:00",
-            },
-        }],
-    }
-    receipt_path = tmp_path / "replacement-inventory.json"
-    pipeline.save_json(receipt_path, receipt)
-    output = tmp_path / "replacement-output.json"
-    summary = queries.source_inventory(
-        "synthetic", "pages", output, catalog=source,
-        replacement_inventory=receipt_path,
-    )
-    assert summary["authored_source_tasks"] == 2
-    row = next(
-        item for item in pipeline.read_json(output)["cases"]
-        if item["source_task_id"] == original_id
-    )
-    assert row["state"] == "draft_annotated_replacement"
-    assert row["replacement_url"] == original["url"]
-    main([
-        "source-inventory", "--dataset", "synthetic", "--population", "pages",
-        "--catalog", str(source), "--replacement-inventory", str(receipt_path),
-        "--output", str(tmp_path / "replacement-cli-output.json"),
-    ])
-
-    receipt["cases"][0]["proposed_replacement"]["replacement_url"] += "/wrong"
-    pipeline.save_json(receipt_path, receipt)
-    with pytest.raises(ValueError, match="source task URL"):
-        queries.source_inventory(
-            "synthetic", "pages", tmp_path / "replacement-bad.json", catalog=source,
-            replacement_inventory=receipt_path,
-        )
 
 
 @pytest.mark.parametrize("static_rows,expected,embedded", [
@@ -1730,218 +1642,6 @@ def test_live_recheck_freezes_explicit_page_selection(tmp_path):
 
     with pytest.raises(ValueError, match="Select distinct page IDs"):
         queries.prepare(tmp_path / "unknown", source, live_recheck=True, page_ids=["unknown"])
-
-
-def test_live_recheck_freezes_exact_case_selection_and_plan_population(tmp_path):
-    source = catalog(tmp_path)
-    value = pipeline.read_json(source)
-    value["input_mode"] = "live"
-    pipeline.save_json(source, value)
-    compiled = query_contract.compile_cases(value, "query")
-    selected = compiled[0]["id"]
-    sibling = compiled[1]["id"]
-    selection = tmp_path / "case-ids.json"
-    selection_bytes = json.dumps([selected], indent=2).encode()
-    selection.write_bytes(selection_bytes)
-    home = tmp_path / "selected-case"
-
-    main([
-        "--home", str(home), "prepare", "--benchmark", "queries", "--source", str(source),
-        "--unit", "query", "--live-recheck", "--case-ids", str(selection),
-    ])
-
-    manifest = pipeline.validate_dataset(home)
-    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
-    versions = pipeline.read_json(home / "dataset/source-versions.json")
-    semantic_hash = pipeline.digest((selected + "\n").encode())
-    receipt = {
-        "input_sha256": pipeline.digest(selection_bytes),
-        "case_ids_sha256": semantic_hash,
-        "case_count": 1,
-        "task_unit": "query",
-    }
-    assert set(truth) == {selected}
-    assert sibling not in truth
-    assert manifest["cases"] == 1
-    assert manifest["selection"]["case_ids"] == [selected]
-    assert manifest["selection"]["case_selection"] == receipt
-    assert versions["case_selection"] == receipt
-    assert versions["query_catalog_sha256"] == pipeline.digest(source.read_bytes())
-
-    plan = certification.create_plan(
-        home, ["firecrawl-json", "browserbase-json"], tmp_path / "plan.json"
-    )
-    assert plan["case_count"] == 1
-    assert plan["matrix_size"] == 2
-    assert plan["case_ids_sha256"] == semantic_hash
-
-    alternate = tmp_path / "case-ids-alternate.json"
-    alternate.write_text('[  "' + selected + '"  ]\n', encoding="utf-8")
-    alternate_home = tmp_path / "selected-case-alternate"
-    queries.prepare(alternate_home, source, live_recheck=True, case_ids=alternate)
-    alternate_versions = pipeline.read_json(alternate_home / "dataset/source-versions.json")
-    assert alternate_versions["case_selection"]["case_ids_sha256"] == semantic_hash
-    assert alternate_versions["case_selection"]["input_sha256"] != receipt["input_sha256"]
-
-
-@pytest.mark.parametrize(
-    "defect",
-    [
-        "case_ids",
-        "truth_ids",
-        "case_count",
-        "task_unit",
-        "coordinated_task_unit",
-        "case_ids_sha256",
-        "manifest_receipt",
-        "source_versions_receipt",
-        "profile_receipt",
-    ],
-)
-def test_exact_case_selection_tampering_blocks_plan_at_dataset_boundary(tmp_path, defect):
-    source = catalog(tmp_path)
-    value = pipeline.read_json(source)
-    value["input_mode"] = "live"
-    pipeline.save_json(source, value)
-    compiled = query_contract.compile_cases(value, "query")
-    selected, sibling = compiled[0]["id"], compiled[1]["id"]
-    selection = tmp_path / "case-ids.json"
-    selection.write_text(json.dumps([selected]), encoding="utf-8")
-    home = tmp_path / "selected-case"
-    queries.prepare(home, source, live_recheck=True, case_ids=selection)
-
-    manifest_path = home / "dataset/manifest.json"
-    versions_path = home / "dataset/source-versions.json"
-    truth_path = home / "dataset/dataset/ground-truth.json"
-    profile_path = home / "profile.json"
-    manifest = pipeline.read_json(manifest_path)
-    versions = pipeline.read_json(versions_path)
-    profile = pipeline.read_json(profile_path)
-
-    def rebind_file(path, relative):
-        raw = path.read_bytes()
-        manifest["files"][relative] = {
-            "sha256": pipeline.digest(raw),
-            "bytes": len(raw),
-        }
-        profile["dataset"]["files"][relative] = pipeline.digest(raw)
-        profile["dataset"]["inventory_sha256"] = pipeline.digest(
-            pipeline.json_dumps(
-                manifest["files"], sort_keys=True, separators=(",", ":")
-            ).encode()
-        )
-
-    if defect == "case_ids":
-        manifest["selection"]["case_ids"] = [sibling]
-    elif defect == "truth_ids":
-        truth = pipeline.read_json(truth_path)
-        truth[sibling] = truth.pop(selected)
-        pipeline.save_json(truth_path, truth)
-        rebind_file(truth_path, "dataset/ground-truth.json")
-    elif defect in {
-        "case_count", "task_unit", "coordinated_task_unit", "case_ids_sha256"
-    }:
-        receipt = copy.deepcopy(versions["case_selection"])
-        receipt_field = "task_unit" if defect == "coordinated_task_unit" else defect
-        receipt[receipt_field] = {
-            "case_count": 2,
-            "task_unit": "page",
-            "case_ids_sha256": "0" * 64,
-        }[receipt_field]
-        manifest["selection"]["case_selection"] = copy.deepcopy(receipt)
-        versions["case_selection"] = copy.deepcopy(receipt)
-        profile["source_versions"]["case_selection"] = copy.deepcopy(receipt)
-        if defect == "coordinated_task_unit":
-            manifest["task_unit"] = "page"
-        pipeline.save_json(versions_path, versions)
-        rebind_file(versions_path, "source-versions.json")
-        commit = pipeline.digest(pipeline.json_dumps(versions, sort_keys=True).encode())
-        manifest["commit"] = profile["dataset"]["commit"] = commit
-    elif defect == "manifest_receipt":
-        manifest["selection"]["case_selection"]["case_count"] = 2
-    elif defect == "source_versions_receipt":
-        versions["case_selection"]["case_count"] = 2
-        pipeline.save_json(versions_path, versions)
-        rebind_file(versions_path, "source-versions.json")
-        commit = pipeline.digest(pipeline.json_dumps(versions, sort_keys=True).encode())
-        manifest["commit"] = profile["dataset"]["commit"] = commit
-    else:
-        profile["source_versions"]["case_selection"]["case_count"] = 2
-
-    pipeline.save_json(manifest_path, manifest)
-    pipeline.save_json(profile_path, profile)
-    with pytest.raises(ValueError, match="Exact case selection"):
-        certification.create_plan(
-            home, ["firecrawl-json", "browserbase-json"], tmp_path / "plan.json"
-        )
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        [],
-        {},
-        [1],
-        ["duplicate", "duplicate"],
-        ["query-unknown"],
-    ],
-)
-def test_exact_case_selection_rejects_invalid_population_atomically(tmp_path, payload):
-    source = catalog(tmp_path)
-    value = pipeline.read_json(source)
-    value["input_mode"] = "live"
-    pipeline.save_json(source, value)
-    selection = tmp_path / "case-ids.json"
-    selection.write_text(json.dumps(payload), encoding="utf-8")
-    home = tmp_path / "invalid-selection"
-
-    with pytest.raises(ValueError, match="Case selection|Select case IDs"):
-        queries.prepare(home, source, live_recheck=True, case_ids=selection)
-    assert not home.exists()
-
-
-def test_exact_case_selection_rejects_wrong_unit_and_other_selection_modes(tmp_path):
-    source = catalog(tmp_path)
-    value = pipeline.read_json(source)
-    value["input_mode"] = "live"
-    pipeline.save_json(source, value)
-    query_id = query_contract.compile_cases(value, "query")[0]["id"]
-    page_id = query_contract.compile_cases(value, "page")[0]["id"]
-    selection = tmp_path / "case-ids.json"
-    selection.write_text(json.dumps([page_id]), encoding="utf-8")
-
-    with pytest.raises(ValueError, match="requested task unit"):
-        queries.prepare(
-            tmp_path / "wrong-unit", source, unit="query", live_recheck=True,
-            case_ids=selection,
-        )
-    selection.write_text(json.dumps([query_id]), encoding="utf-8")
-    with pytest.raises(ValueError, match="readable JSON array"):
-        queries.prepare(
-            tmp_path / "malformed", source, live_recheck=True,
-            case_ids=tmp_path / "missing-case-ids.json",
-        )
-    with pytest.raises(ValueError, match="requires live recheck"):
-        pipeline.prepare(
-            tmp_path / "not-live-recheck", benchmark="queries", source=source,
-            case_ids=selection,
-        )
-    with pytest.raises(ValueError, match="not both"):
-        pipeline.prepare(
-            tmp_path / "pipeline-two-selections", benchmark="queries", source=source,
-            live_recheck=True, page_ids=[value["pages"][0]["id"]], case_ids=selection,
-        )
-    with pytest.raises(ValueError, match="not both"):
-        queries.prepare(
-            tmp_path / "two-selections", source, live_recheck=True,
-            page_ids=[value["pages"][0]["id"]], case_ids=selection,
-        )
-    with pytest.raises(SystemExit):
-        main([
-            "--home", str(tmp_path / "cli-two-selections"), "prepare",
-            "--benchmark", "queries", "--source", str(source), "--live-recheck",
-            "--page-id", value["pages"][0]["id"], "--case-ids", str(selection),
-        ])
 
 
 def test_live_recheck_does_not_prepare_a_snapshot(tmp_path):
@@ -3764,8 +3464,8 @@ def test_source_population_pointer_uses_json_pointer_escaping(tmp_path, key):
 
 @pytest.mark.parametrize('unit', ['query', 'page'])
 @pytest.mark.parametrize('group', [
-    'casefold-field-text', 'complete-primitive-array', 'numeric-field-association',
-    'literal-field-text'])
+    'complete-primitive-array', 'numeric-field-association', 'literal-field-text',
+    'literal-percentage-wording'])
 def test_registered_answer_controls_use_the_public_query_scorer(unit, group):
     from pathlib import Path
 
@@ -3956,3 +3656,146 @@ def test_attribute_scope_ignores_attribute_spelling_order_without_ignoring_recor
     pipeline.save_json(source, value)
     with pytest.raises(ValueError, match='scope'):
         queries.prepare(tmp_path / 'changed-records', source, unit=unit)
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize(
+    "mode,live_recheck", [("snapshot", False), ("live", False), ("live", True)]
+)
+def test_execution_hold_blocks_preparation_before_source_access(tmp_path, monkeypatch, unit,
+                                                              mode, live_recheck):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["input_mode"] = mode
+    data["pages"][0]["queries"][0]["execution_hold"] = "Await an independent complete input."
+    pipeline.save_json(source, data)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Held input must not access sources or providers")
+
+    monkeypatch.setattr(queries, "qualify_page", unexpected)
+    monkeypatch.setattr(queries, "_observe_live", unexpected)
+    home = tmp_path / "blocked"
+    with pytest.raises(ValueError, match="execution hold.*Await an independent"):
+        queries.prepare(home, source, unit=unit, live_recheck=live_recheck)
+    assert not home.exists()
+    summary = queries.prepare(tmp_path / "draft", source, unit=unit, draft=True)
+    assert summary["provider_calls"] == 0
+    assert summary["execution_holds"] == [{"page_id": "article", "query_id": "research",
+                                          "reason": "Await an independent complete input."}]
+    assert pipeline.read_json(tmp_path / "draft/catalog.json") == data
+
+
+@pytest.mark.parametrize("reason", [None, "", "  ", False, [], {}])
+def test_execution_hold_cannot_be_empty_or_malformed(tmp_path, reason):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["pages"][0]["queries"][0]["execution_hold"] = reason
+    pipeline.save_json(source, data)
+    with pytest.raises(ValueError, match="hold needs a nonempty reason"):
+        queries.prepare(tmp_path / "draft", source, draft=True)
+
+
+def test_execution_hold_keeps_saved_answer_scoring_unchanged(tmp_path):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["pages"] = data["pages"][:1]
+    pipeline.save_json(source, data)
+    queries.prepare(tmp_path / "old", source)
+    truth = pipeline.read_json(tmp_path / "old/dataset/dataset/ground-truth.json")
+    predictions = {cid: row["values"] for cid, row in truth.items()}
+    before = queries.score(truth, predictions)
+    for row in truth.values():
+        for query in row["task"]["queries"]:
+            query["execution_hold"] = "Historical evidence remains readable."
+    assert queries.score(truth, predictions) == before
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+def test_unselected_execution_hold_does_not_block_other_pages(tmp_path, unit):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    data["input_mode"] = "live"
+    data["pages"][1]["queries"][0]["execution_hold"] = "Incomplete independent source."
+    pipeline.save_json(source, data)
+    home = tmp_path / "selected"
+    queries.prepare(home, source, unit=unit, live_recheck=True, page_ids=["article"])
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    assert {row["task"]["page_id"] for row in truth.values()} == {"article"}
+
+
+@pytest.mark.parametrize("mutation", [None, "old-retained", "wrong-previous-id",
+                                     "unbound-original", "wrong-original-hash", "unsafe-original"])
+def test_source_bound_task_replacement_keeps_historical_identity(tmp_path, mutation):
+    from harness.record_io import json_dumps
+
+    source = catalog(tmp_path)
+    original = pipeline.read_json(source)
+    revised = copy.deepcopy(original)
+    old = copy.deepcopy(revised["pages"][0]["queries"][0])
+    new = revised["pages"][0]["queries"][0]
+    new["id"] = "study-details"
+    new["query"] = "Extract the organization and trial count from the named study."
+    if mutation == "old-retained":
+        revised["pages"][0]["queries"].append(old)
+    def encode(value):
+        return json_dumps(value, ensure_ascii=False).encode()
+    old_raw, new_raw = encode(original), encode(revised)
+    receipt = {
+        "root_cause": "Replace a changing task with independently grounded content.",
+        "catalog_path": "new.json", "before_catalog_path": "old.json",
+        "before_catalog_sha256": pipeline.digest(old_raw),
+        "after_catalog_sha256": pipeline.digest(new_raw),
+        "base_catalog_canonical_sha256": pipeline.digest(json_dumps(
+            original, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()),
+        "regression_ids": ["literal-copy-preserves-qualifier-and-case",
+                           "literal-copy-rejects-omitted-unit"],
+        "changes": [{"page_id": "article", "query_id": "study-details",
+                     "previous_query_id": "research", "before": old,
+                     "after": copy.deepcopy(new), "new_url": revised["pages"][0]["url"],
+                     "root_cause": "Independently scoped replacement task.",
+                     "source_authority": {"url": revised["pages"][0]["url"],
+                                          "source": {"sha256": pipeline.digest(
+                                              (tmp_path / "article.html").read_bytes())},
+                                          "leaf_evidence": old["evidence"]["leaves"]}}],
+    }
+    if mutation == "wrong-previous-id":
+        receipt["changes"][0]["previous_query_id"] = "another-task"
+    elif mutation == "unbound-original":
+        del receipt["before_catalog_path"]
+    elif mutation == "wrong-original-hash":
+        receipt["before_catalog_sha256"] = "0" * 64
+    elif mutation == "unsafe-original":
+        receipt["before_catalog_path"] = "../old.json"
+    receipt_raw = encode(receipt)
+    registry = {"datasets": {"old": {"path": "old.json", "sha256": pipeline.digest(old_raw)},
+                             "new": {"path": "new.json", "sha256": pipeline.digest(new_raw)}},
+                "revisions": [{"path": "replacement.json",
+                               "sha256": pipeline.digest(receipt_raw)}]}
+    files = {"definitions/registry.json": encode(registry), "definitions/old.json": old_raw,
+             "definitions/new.json": new_raw, "definitions/replacement.json": receipt_raw}
+    if mutation:
+        with pytest.raises(ValueError):
+            queries.validate_distribution("web-extract-queries", files)
+        return
+    queries.validate_distribution("web-extract-queries", files)
+    previous = query_contract.compile_cases(original)
+    current = query_contract.compile_cases(revised)
+    assert {r["id"] for r in previous} - {r["id"] for r in current}
+    assert {r["id"] for r in current} - {r["id"] for r in previous}
+    assert files["definitions/old.json"] == old_raw
+
+
+@pytest.mark.parametrize("unit", ["query", "page"])
+@pytest.mark.parametrize("control", pipeline.read_json(
+    Path(__file__).resolve().parents[2] / "src/harness/benchmarks/scoring-regressions.json"
+)["web_extract"]["named-result-record"], ids=lambda c: c["id"])
+def test_named_entry_controls_use_public_scorer(unit, control):
+    query = control["query"]
+    truth = {"case": {"task": {"unit": unit, "page_id": "synthetic-search",
+                               "queries": [query]}}}
+    prediction = control["prediction"]
+    if unit == "page":
+        prediction = {query["id"]: prediction}
+    result = queries.score(truth, {"case": prediction})
+    assert bool(result["query_accuracy"]["accepted"]) is control["expected"]

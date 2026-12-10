@@ -979,7 +979,7 @@ def test_aggregation_reconciles_retry_history_and_final_selection(tmp_path, muta
 
 
 @pytest.mark.parametrize("wire", ["json", "text"])
-def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
+def test_zyte_basic_encoding_is_retained_privately_and_removed_from_public_view(tmp_path, wire):
     import base64
     import json
 
@@ -999,14 +999,19 @@ def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
         row = provider_call("zyte-product", "<html>frozen</html>", "https://example.org")
         path = tmp_path / "retained.json"
         save_json(path, row)
-    assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-        encoding="utf-8"
-    )
-    assert "[REDACTED]" in json.dumps(read_json(path))
+        from harness.web_extract.pipeline import redact
+
+        public = redact(row)
+    assert row["response_text"].encode() == body
+    assert encoded not in json.dumps(public) and secret not in json.dumps(public)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "[REDACTED]" in json.dumps(public)
+    assert read_json(path)["response_text"] == row["response_text"]
 
 
-def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_path):
+def test_zyte_basic_encoding_is_private_and_omitted_from_public_transport_errors(tmp_path):
     import base64
+    import json
 
     from harness.web_extract.pipeline import read_json
 
@@ -1024,10 +1029,15 @@ def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_p
     calls = list((target / "calls").glob("*.json"))
     assert len(calls) == 3
     for path in calls:
-        assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-            encoding="utf-8"
-        )
-        assert read_json(path)["error"] == "Basic [REDACTED]"
+        from harness.web_extract.report import project_evidence_view
+
+        row = read_json(path)
+        assert row["error"] == "Basic " + encoded
+        assert row["publication_redactions"]
+        public, _ = project_evidence_view("public-evidence/transport.json", path.read_bytes(),
+            role="native_response", content_format="json")
+        assert encoded.encode() not in public and secret.encode() not in public
+        assert json.loads(public)["error"] == "Basic [REDACTED]"
 
 
 @pytest.mark.parametrize(
@@ -1635,6 +1645,37 @@ def test_non_object_native_response_is_checkpointed_and_not_replayed(tmp_path, p
         call.assert_not_called()
 
 
+def test_quotation_validation_failure_is_retained_without_stopping_or_retrying(tmp_path):
+    home = create(tmp_path / 'quotation-failure')
+    run = home / 'runs/quotation-failure'
+    method = 'crawl4ai-json'
+    options = {'endpoint': 'https://extract.example', 'runtime_identity': {
+        'engine': 'crawl4ai', 'version': 'synthetic', 'model': 'synthetic',
+        'model_base': 'https://model.example', 'implementation_sha256': 'a' * 64,
+        'environment_sha256': 'b' * 64,
+    }}
+    failure = {'success': False, 'error':
+               'Extract quotation marks. ValidationError: set_item_not_hashable'}
+    success = {'success': True, 'data': {'sku': 'value'}}
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call', side_effect=[
+                {'http_status': 200, 'response': failure},
+                {'http_status': 200, 'response': success},
+                {'http_status': 200, 'response': success},
+            ]) as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        assert call.call_count == 3
+    rows = load_run(run)[1]
+    assert rows[0]['response'] == failure
+    assert rows[0]['access_denial'] is None
+    assert rows[0]['normalized_fields'] is None
+    assert not (run / 'access-blocked.json').exists()
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call') as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        call.assert_not_called()
+
+
 # Account denials pause collection; target-page, extraction and ambiguous 403 errors do not, even
 # when their text mentions accounts, keys, plans or credits. Each row is one distinct wording rule.
 @pytest.mark.parametrize(
@@ -1644,6 +1685,14 @@ def test_non_object_native_response_is_checkpointed_and_not_replayed(tmp_path, p
         (403, {"success": False, "error": "Download failed: forbidden"}, None),
         (429, {"success": False, "error": "Target page mentions credits"}, None),
         (200, {"success": False, "error": "session expired"}, None),
+        (200, {"success": False, "error": "ValidationError after extracting quotation marks"},
+         None),
+        (200, {"success": False, "error": "Failed to extract quotations"}, None),
+        (200, {"success": False, "error": "Failed to extract an aliquota field"}, None),
+        (200, {"success": False, "error": "Quota exceeded"}, "quota_or_permission"),
+        (429, {"error": "insufficient_quota"}, "quota_or_permission"),
+        (429, {"error": "quota_exceeded"}, "quota_or_permission"),
+        (429, {"error": "Account quotas exhausted"}, "quota_or_permission"),
         (
             200,
             {"success": False, "error": "page could not load",

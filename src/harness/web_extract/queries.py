@@ -32,9 +32,9 @@ def exported_evaluator():
     return scoring_sources()[0].read_bytes()
 
 
-def scored_prediction(row, reference, *, native_result=False):
+def scored_prediction(row, reference):
     """Read native JSON before any lossy stored projection; no answer-dependent filtering."""
-    from harness.web_extract.pipeline import METHODS, normalize
+    from harness.web_extract.pipeline import normalize
 
     try:
         payload = (
@@ -44,51 +44,7 @@ def scored_prediction(row, reference, *, native_result=False):
         )
     except (ValueError, TypeError):
         return None
-    if native_result:
-        if not isinstance(payload, dict) or payload.get("success") is False:
-            return None
-        path = METHODS.get(row["method"]).result_path
-        if not path:
-            return None
-        for key in path:
-            if isinstance(key, str) and isinstance(payload, dict):
-                payload = payload.get(key)
-            elif isinstance(key, int) and isinstance(payload, list) and 0 <= key < len(payload):
-                payload = payload[key]
-            else:
-                return None
-        return payload if isinstance(payload, dict) else None
     return normalize(row["method"], payload, preserve_native_types=True)
-
-
-def query_projection_controls(home):
-    """Check a native answer, an adjacent wrong answer, and an API denial."""
-    from harness.web_extract.pipeline import read_json, score_rows
-
-    registry = Path(__file__).resolve().parents[1] / "benchmarks/scoring-regressions.json"
-    controls = read_json(registry)["web_extract"]["native-query-result-projection"]
-    schema = {
-        "type": "object", "properties": {"answer": {"type": "string"}},
-        "required": ["answer"], "additionalProperties": False,
-    }
-    method = "browserbase-json"
-    truth, rows = {}, []
-    for control in controls:
-        cid = control["id"]
-        truth[cid] = {"task": {"unit": "query", "page_id": cid, "queries": [{
-            "id": cid, "schema": schema, "answer": {"answer": "expected"},
-        }]}}
-        rows.append({
-            "case_id": cid, "method": method, "http_status": control["api_status"],
-            "response": {"statusCode": control["source_status"], "content": control["content"]},
-        })
-    scored = score_rows(home, truth, rows, [method], native_query_projection=True)
-    observed = {row["case_id"]: row["accepted"] for row in scored[method]["queries"]}
-    expected = {control["id"]: control["expected"] for control in controls}
-    if (len(controls) != len(expected) or set(expected.values()) != {True, False}
-            or observed != expected):
-        raise ValueError("Native query result projection failed paired controls")
-    return list(expected)
 
 
 def probe_cases(truth):
@@ -1040,7 +996,7 @@ def qualify_live(home, case_ids, *, timeout=30):
 
 
 def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=False,
-            live_recheck=False, page_ids=None, case_ids=None):
+            live_recheck=False, page_ids=None):
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
 
     require_external_output(home)
@@ -1051,8 +1007,6 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         raise ValueError("Live recheck requires a live query catalog")
     compiled = compile_cases(catalog, unit, max_schema_bytes=catalog.get("max_schema_bytes"))
     by_page = {page["id"]: page for page in catalog["pages"]}
-    if page_ids is not None and case_ids is not None:
-        raise ValueError("Select pages or exact cases, not both")
     if page_ids is not None:
         selected = set(page_ids)
         if (
@@ -1062,37 +1016,11 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             raise ValueError("Select distinct page IDs from the live catalog")
         by_page = {pid: page for pid, page in by_page.items() if pid in selected}
         compiled = [case for case in compiled if case["page_id"] in selected]
-    case_selection = None
-    if case_ids is not None:
-        if not live_recheck:
-            raise ValueError("An exact case selection requires live recheck")
-        selection_path = Path(case_ids)
-        try:
-            selection_bytes = selection_path.read_bytes()
-            selected_ids = json.loads(selection_bytes)
-        except (OSError, json.JSONDecodeError) as error:
-            raise ValueError("Case selection must be a readable JSON array") from error
-        if (
-            not isinstance(selected_ids, list)
-            or not selected_ids
-            or any(not isinstance(case_id, str) or not case_id for case_id in selected_ids)
-            or len(set(selected_ids)) != len(selected_ids)
-        ):
-            raise ValueError("Case selection must contain distinct nonempty string IDs")
-        available = {case["id"] for case in compiled}
-        if set(selected_ids) - available:
-            raise ValueError("Select case IDs compiled for the requested task unit")
-        selected = set(selected_ids)
-        compiled = [case for case in compiled if case["id"] in selected]
-        selected_pages = {case["page_id"] for case in compiled}
-        by_page = {pid: page for pid, page in by_page.items() if pid in selected_pages}
-        canonical = ("\n".join(sorted(selected)) + "\n").encode()
-        case_selection = {
-            "input_sha256": digest(selection_bytes),
-            "case_ids_sha256": digest(canonical),
-            "case_count": len(selected),
-            "task_unit": unit,
-        }
+    holds = [
+        {"page_id": page["id"], "query_id": query["id"], "reason": query["execution_hold"]}
+        for page in by_page.values() for query in page["queries"]
+        if "execution_hold" in query
+    ]
     if draft:
         if home.exists():
             raise ValueError("Use a new draft directory")
@@ -1106,9 +1034,14 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             "task_unit": unit,
             "catalog_sha256": catalog_sha256,
             "provider_calls": 0,
+            "execution_holds": holds,
         }
         save_json(home / "preparation.json", summary, exclusive=True)
         return summary
+    if holds:
+        raise ValueError("Selected queries are on execution hold: " + "; ".join(
+            row["page_id"] + "/" + row["query_id"] + ": " + row["reason"] for row in holds
+        ))
     if mode not in {"snapshot", "live"}:
         raise ValueError("Declare snapshot inputs or original live URLs")
     sources = {} if live_recheck else {
@@ -1253,17 +1186,10 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
             **catalog["source_versions"],
             "query_catalog_sha256": catalog_sha256,
             **({"selected_page_ids": sorted(by_page)} if page_ids is not None else {}),
-            **({"case_selection": case_selection} if case_selection is not None else {}),
         },
         "selection": {
             **catalog["selection"],
             **({"page_ids": sorted(by_page)} if page_ids is not None else {}),
-            **(
-                {"case_ids": sorted(case["id"] for case in compiled),
-                 "case_selection": case_selection}
-                if case_selection is not None
-                else {}
-            ),
         },
         "source_license": catalog["source_license"],
         "scoring": {"primary": "query_accuracy", "official_reproduction": False},
@@ -1277,7 +1203,7 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
     )
 
 
-def source_inventory(dataset, population, output, *, catalog=None, replacement_inventory=None):
+def source_inventory(dataset, population, output, *, catalog=None):
     """Keep every locked source task; source labels are hints, never qualified gold."""
     from harness.benchmarks.data import binding, definition_path
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
@@ -1291,7 +1217,6 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
     tasks = read_json(path)["cases"]
     if len(tasks) != descriptor["count"] or len({t["id"] for t in tasks}) != len(tasks):
         raise ValueError("Source task population is incomplete or duplicated")
-    task_ids = {task["id"] for task in tasks}
     urls = defaultdict(list)
     for task in tasks:
         urls[task["url"]].append(task["id"])
@@ -1328,56 +1253,6 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
             for t in tasks
         ],
     }
-    replacements = {}
-    replacement_inventory_sha256 = None
-    if replacement_inventory is not None:
-        receipt_path = Path(replacement_inventory)
-        receipt = read_json(receipt_path)
-        expected_source = result["source"]
-        receipt_source = receipt.get("source", {})
-        if (
-            receipt.get("schema") not in {
-                "web-extract-source-inventory/1",
-                "web-extract-original-source-inventory/1",
-            }
-            or not isinstance(receipt_source, dict)
-            or any(
-                receipt_source.get(key) != expected_source[key]
-                for key in (
-                    "dataset", "population", "repository", "tasks_sha256"
-                )
-            )
-            or not isinstance(receipt_source.get("revision"), str)
-            or not re.fullmatch(r"[0-9a-f]{40}", receipt_source["revision"])
-            or not isinstance(receipt.get("cases"), list)
-        ):
-            raise ValueError("Replacement inventory does not match the locked source population")
-        replacement_inventory_sha256 = digest(receipt_path.read_bytes())
-        for row in receipt["cases"]:
-            replacement = row.get("proposed_replacement")
-            if replacement is None:
-                continue
-            source_id = row.get("source_task_id")
-            if (
-                source_id in replacements
-                or source_id not in task_ids
-                or not isinstance(replacement, dict)
-                or replacement.get("original_id") != source_id
-                or replacement.get("original_url") != row.get("url")
-                or not isinstance(replacement.get("replacement_id"), str)
-                or not replacement["replacement_id"].strip()
-                or not isinstance(replacement.get("replacement_url"), str)
-                or not replacement["replacement_url"].startswith(("http://", "https://"))
-                or not isinstance(replacement.get("observed_at"), str)
-                or not replacement["observed_at"].strip()
-                or not any(
-                    isinstance(replacement.get(key), str)
-                    and re.fullmatch(r"[0-9a-f]{64}", replacement[key])
-                    for key in ("capture_sha256", "source_sha256")
-                )
-            ):
-                raise ValueError("Invalid replacement source receipt")
-            replacements[source_id] = replacement
     if catalog is not None:
         catalogs = [catalog] if isinstance(catalog, (str, Path)) else list(catalog)
         if not catalogs:
@@ -1392,14 +1267,7 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                              "pages": len(authored["pages"])})
             for page in authored["pages"]:
                 for source_id in page["source_task_ids"]:
-                    replacement = replacements.get(source_id)
-                    replacement_matches = replacement is not None and (
-                        replacement["replacement_id"] == page["id"]
-                        and replacement["replacement_url"] == page["url"]
-                    )
-                    if source_id not in cases or (
-                        cases[source_id]["url"] != page["url"] and not replacement_matches
-                    ):
+                    if source_id not in cases or cases[source_id]["url"] != page["url"]:
                         raise ValueError(
                             "Authored page does not match its original source task URL"
                         )
@@ -1408,19 +1276,8 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
                             "Group the same source page before assigning authored queries"
                         )
                     cases[source_id].update(
-                        state=(
-                            "draft_annotated_replacement"
-                            if replacement_matches else "draft_annotated"
-                        ),
-                        page_id=page["id"], catalog_sha256=identity,
+                        state="draft_annotated", page_id=page["id"], catalog_sha256=identity,
                         queries=[q["id"] for q in page["queries"]],
-                        **(
-                            {
-                                "replacement_url": page["url"],
-                                "replacement_inventory_sha256": replacement_inventory_sha256,
-                            }
-                            if replacement_matches else {}
-                        ),
                     )
                 query_count += len(page["queries"])
         if len(bindings) == 1:
@@ -1429,7 +1286,93 @@ def source_inventory(dataset, population, output, *, catalog=None, replacement_i
             result["catalogs"] = bindings
         result["summary"]["authored_source_tasks"] = sum(bool(c["queries"]) for c in cases.values())
         result["summary"]["authored_queries"] = query_count
-        if replacement_inventory_sha256 is not None:
-            result["replacement_inventory_sha256"] = replacement_inventory_sha256
     save_json(output, result, exclusive=True)
     return result["summary"]
+
+
+def validate_distribution(track, files):
+    """Check declared query corrections before the shared publisher writes files."""
+    registry = query_contract.strict_json(files["definitions/registry.json"].decode())
+    for binding in registry["datasets"].values():
+        raw = files["definitions/" + binding["path"]]
+        if hashlib.sha256(raw).hexdigest() != binding["sha256"]:
+            raise ValueError("Query catalog differs from its registry binding")
+    controls = json.loads((Path(__file__).resolve().parents[1]
+                          / "benchmarks/scoring-regressions.json").read_text(encoding="utf-8"))
+    controls = {row["id"]: row for group in controls["web_extract"].values() for row in group}
+    for binding in registry.get("revisions", []):
+        name = binding["path"]
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError("Unsafe query revision path")
+        raw = files["definitions/" + name]
+        if hashlib.sha256(raw).hexdigest() != binding["sha256"]:
+            raise ValueError("Query revision receipt changed")
+        revision = query_contract.strict_json(raw.decode())
+        if not revision.get("root_cause") or not revision.get("changes"):
+            raise ValueError("Query correction requires a shared cause and changed scope")
+        ids = revision.get("regression_ids", [])
+        if not ids or len(set(ids)) != len(ids) or any(i not in controls for i in ids):
+            raise ValueError("Query correction requires known regression controls")
+        if {controls[i]["expected"] for i in ids} != {True, False}:
+            raise ValueError("Query correction requires positive and negative controls")
+        for identity in ids:
+            control = controls[identity]
+            result = query_contract.validate_query(control["query"], control["prediction"])
+            if result["accepted"] is not control["expected"]:
+                raise ValueError("Query correction regression failed: " + identity)
+        catalog_raw = files["definitions/" + revision["catalog_path"]]
+        if hashlib.sha256(catalog_raw).hexdigest() != revision["after_catalog_sha256"]:
+            raise ValueError("Query correction does not bind the proposed catalog")
+        catalog = query_contract.strict_json(catalog_raw.decode())
+        query_contract.validate_dataset(catalog)
+        before = copy.deepcopy(catalog)
+        queries = {(p["id"], q["id"]): (p, q) for p in catalog["pages"] for q in p["queries"]}
+        before_queries = {(p["id"], q["id"]): q for p in before["pages"] for q in p["queries"]}
+        changed = set()
+        for change in revision["changes"]:
+            source = change.get("source_authority", {})
+            if (not change.get("root_cause") or not source.get("url")
+                    or not re.fullmatch(r"[0-9a-f]{64}", source.get("source", {}).get("sha256", ""))
+                    or not source.get("leaf_evidence")):
+                raise ValueError("Each query correction requires independent source authority")
+            identity = change["page_id"], change["query_id"]
+            previous_id = change.get("previous_query_id", change["query_id"])
+            if (identity in changed or identity not in queries
+                    or change["before"]["id"] != previous_id):
+                raise ValueError("Duplicate or changed query identity in correction")
+            if previous_id != change["query_id"] and (
+                (change["page_id"], previous_id) in queries
+                or not revision.get("before_catalog_path")
+            ):
+                raise ValueError(
+                    "A replacement requires its original catalog and distinct identity"
+                )
+            changed.add(identity)
+            page, query = queries[identity]
+            if query != change["after"] or page["url"] != change["new_url"]:
+                raise ValueError("Query correction differs from its declared changed scope")
+            before_queries[identity].clear()
+            before_queries[identity].update(change["before"])
+        for change in revision.get("page_metadata_changes", []):
+            page = next(p for p in before["pages"] if p["id"] == change["page_id"])
+            if {k: v for k, v in page.items() if k != "queries"} != change["after"]:
+                raise ValueError("Page metadata differs from its declared correction")
+            saved = page["queries"]
+            page.clear()
+            page.update(change["before"], queries=saved)
+        restored = json_dumps(before, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        if "before_catalog_path" in revision:
+            previous_path = Path(revision["before_catalog_path"])
+            if previous_path.is_absolute() or ".." in previous_path.parts:
+                raise ValueError("Unsafe original query catalog path")
+            previous_raw = files.get("definitions/" + previous_path.as_posix())
+            if (previous_raw is None or hashlib.sha256(previous_raw).hexdigest()
+                    != revision.get("before_catalog_sha256")):
+                raise ValueError("Original query catalog differs from its correction binding")
+            original = json_dumps(query_contract.strict_json(previous_raw.decode()),
+                                  sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            if restored != original:
+                raise ValueError("Query replacement does not restore the original catalog")
+        if hashlib.sha256(restored.encode()).hexdigest() != revision.get(
+                "base_catalog_canonical_sha256"):
+            raise ValueError("Query correction includes an undeclared catalog change")

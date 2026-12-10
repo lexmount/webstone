@@ -15,10 +15,12 @@ acquisition contracts; a frozen mirror of a live page is an alternate input,
 not an additional independent page. The source inventory retains original tasks
 without qualified questions and their failure dispositions.
 
-`manifest.json` identifies the default catalog and any assigned dataset version.
-[VERSIONING.md](VERSIONING.md) records version history and comparison rules. Pin
-the full dataset commit for reproduction. A versioned pull request proposes a
-release; its release tag is created after review and merge.
+`manifest.json` identifies this distribution's version when assigned.
+[VERSIONING.md](VERSIONING.md) records version history and comparison rules. A
+versioned pull request remains a proposal until reviewed and merged; assigning
+its version does not create a release tag. Pin its full commit when inspecting
+annotations. Merging a proposal and activating a benchmark edition are separate
+decisions.
 
 ## Inputs and source access
 

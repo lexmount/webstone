@@ -144,22 +144,15 @@ body:has(.query-sidebar) {
     .query-sidebar .query-brand,
     .query-sidebar .query-track,
     .query-sidebar .query-leaderboard { padding: 4px 7px; }
-    .query-sidebar ~ :is(.page-head, .shell-top, main, footer) { grid-column: 1; }
-    .query-sidebar ~ .page-head { grid-row: 2; padding-block: 20px; }
+    .query-sidebar ~ .page-head { grid-area: 2 / 1; padding-block: 20px; }
     .query-sidebar ~ .page-head h1 { font-size: 24px; }
-    .query-sidebar ~ .shell-top { grid-row: 3; }
+    .query-sidebar ~ .shell-top { grid-area: 3 / 1; }
     .query-sidebar ~ .shell-top .shell-nav { flex-wrap: nowrap; }
-    .query-sidebar ~ .shell-top .shell-links {
-        order: 0;
-        flex: 1 1 0;
-        flex-wrap: wrap;
-        gap: 2px 14px;
-        margin: 0;
-    }
+    .query-sidebar ~ .shell-top .shell-links { order: 0; flex: 1 1 0; margin: 0; }
     .query-sidebar ~ .shell-top .shell-more { order: 1; }
     .query-sidebar ~ .shell-top .shell-controls { margin-left: 0; }
-    .query-sidebar ~ main { grid-row: 4; }
-    .query-sidebar ~ footer { grid-row: 5; }
+    .query-sidebar ~ main { grid-area: 4 / 1; }
+    .query-sidebar ~ footer { grid-area: 5 / 1; }
 }
 @media print {
     body:has(.query-sidebar) { display: block; }

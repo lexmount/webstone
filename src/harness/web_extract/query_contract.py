@@ -110,10 +110,9 @@ def canonical(value, policy=None, path=""):
         return ("number", number)
     if isinstance(value, str):
         mode = overrides.get("text", policy.get("text", "whitespace"))
-        if mode not in {"casefold", "literal", "whitespace"}:
+        if mode not in {"literal", "whitespace"}:
             raise ValueError("Unsupported text equality policy")
-        normalized = " ".join(value.split()) if mode in {"casefold", "whitespace"} else value
-        return ("string", normalized.casefold() if mode == "casefold" else normalized)
+        return ("string", " ".join(value.split()) if mode == "whitespace" else value)
     if isinstance(value, dict):
         return (
             "object",
@@ -308,6 +307,11 @@ def validate_dataset(dataset):
             ):
                 raise ValueError("Queries need distinct page-local IDs and nonempty instructions")
             query_ids.add(query["id"])
+            if "execution_hold" in query and (
+                not isinstance(query["execution_hold"], str)
+                or not query["execution_hold"].strip()
+            ):
+                raise ValueError("An execution hold needs a nonempty reason")
             selection = query["selection"]
             region = regions.get(selection["region_id"], {})
             if (

@@ -1,6 +1,5 @@
 """A threaded parent can collect concurrently using clean native workers."""
 
-import hashlib
 import json
 import ssl
 import subprocess
@@ -54,10 +53,9 @@ basicConstraints=critical,CA:TRUE
             self.respond((home / 'dataset/html' / self.path.rsplit('/', 1)[-1]).read_bytes())
 
         def do_POST(self):
-            raw = self.rfile.read(int(self.headers['Content-Length']))
-            body = json.loads(raw)
+            body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
             with lock:
-                requests.append((raw, body))
+                requests.append(body)
                 ordinal = len(requests)
             if concurrency > 1 and ordinal <= 2:
                 barrier.wait()
@@ -102,10 +100,4 @@ basicConstraints=critical,CA:TRUE
     _, rows = load_run(target)
     assert len(requests) == len(rows) == 3
     assert all(row['compatibility'] == 'structured_output' for row in rows)
-    assert all(body['expected_runtime'] == RUNTIME for _, body in requests)
-    receipts = [attempt for row in rows for attempt in row["transport_attempts"]]
-    assert sorted(attempt["body_sha256"] for attempt in receipts) == sorted(
-        hashlib.sha256(raw).hexdigest() for raw, _ in requests
-    )
-    assert all(attempt["http_status"] == 200 and attempt["response_body_bytes"]
-               for attempt in receipts)
+    assert all(body['expected_runtime'] == RUNTIME for body in requests)

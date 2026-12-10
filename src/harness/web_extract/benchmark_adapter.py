@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from harness.web_extract import pipeline
+from harness.web_extract.call_records import response_delivered
 from harness.web_extract.dataset import BENCHMARKS, ExtractBenchmark, benchmark_config, input_mode
 
 
@@ -69,13 +70,13 @@ class ExtractBenchmarkAdapter:
             return module.score(truth, predictions, **reference_policy)
         return pipeline.evaluate_predictions(truth, predictions, self._upstream)
 
-    def prediction(self, row, reference, *, native_query_projection=False):
+    def prediction(self, row, reference):
         """A typed-JSON adapter may validate native framing before projecting its answer."""
-        if row.get("http_status") != 200:
+        if not response_delivered(row):
             return None if self.benchmark.reference_format == "json" else {}
         if self.benchmark.reference_format == "json":
             module = benchmark_config(self.home)["adapter"]
-            return module.scored_prediction(row, reference, native_result=native_query_projection)
+            return module.scored_prediction(row, reference)
         return row.get("normalized_fields") or {}
 
     def populations(self) -> list[dict[str, Any]]:

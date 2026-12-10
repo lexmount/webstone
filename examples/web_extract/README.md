@@ -118,14 +118,6 @@ prerequisite.
 For a smaller run, pass `--page-id ID` for each selected page. The prepared
 dataset records that selection and the hash of the full input catalog.
 
-To select exact compiled requests without including other queries from the same
-page, write their case IDs as a nonempty JSON array and pass
-`--case-ids /absolute/path/case-ids.json`. Case and page selection are mutually
-exclusive and apply only to `--live-recheck`. Preparation rejects duplicate,
-unknown or wrong-unit IDs as a whole. The prepared dataset records the sorted IDs,
-the hash of the selection file bytes and a canonical case-ID hash; the plan binds
-the same exact population.
-
 For live cases that need browser rendering, add `--extra headless-eval` to
 preflight and run. Install Chromium once with
 `uv run --frozen --extra headless-eval playwright install chromium`.
@@ -178,6 +170,20 @@ schema whose properties are the exact query IDs, with each original query schema
 nested below its ID. The result is `{"query_id": {...}, ...}`. It is an actual
 request composition change and needs its own measurements. Do not maintain a
 second answer set or relabel standalone measurements as combined calls.
+
+An authored query may declare a nonempty `execution_hold` reason while its
+independent source or execution input is incomplete. Normal preparation, including
+`--live-recheck`, rejects a selected held query before source access or output
+creation. Draft preparation preserves the query, answer and hold, and lists the
+holds in its preparation receipt. This does not alter scoring of saved evidence.
+Clear a hold only through a reviewed dataset revision that supplies its missing
+authority; do not replace historical answers with later live-page values.
+
+When the task itself is redesigned, give its replacement a distinct query ID in
+a new catalog. Its correction receipt names `previous_query_id` and binds the
+retained `before_catalog_path` and hash. The publisher verifies that reversing
+the declared changes restores that exact original catalog. Historical answers
+and scores belong to the old task; a replacement is not a scoring correction.
 
 Draft preparation writes `catalog.json`, input-only `requests.json` and a
 `preparation.json` receipt. It makes no provider calls and cannot enter the
@@ -414,9 +420,7 @@ supplied by this adapter; query results must not be rendered as field-list score
 
 Acceptance is deterministic: strict native JSON, schema validity and exact
 typed-answer equality under declared normalization. Whitespace normalization is
-the default for text; identifiers can select literal matching, and an individual
-semantic text field can explicitly select whitespace-normalized Unicode casefold
-matching when capitalization is not part of the requested fact. Arrays retain
+the default for text; identifiers can select literal matching. Arrays retain
 order unless their JSON Pointer explicitly selects unordered comparison; either
 mode retains record relationships and duplicate multiplicity. All requested
 object keys are required and extra keys rejected. Scalar absence is `null`, no
@@ -747,6 +751,13 @@ the case schema and task query through `extract.options.schema` and
 `extract.options.instruction`, and scores the returned `result`. For live
 cohorts, leave out `--snapshots` and use the prepared live input directory.
 
+The method retains the historical JSON/auto request settings: the server request
+timeout is capped at 60 seconds (or the shorter outer budget), while the shared
+outer deadline defaults to 120 seconds. These are configuration limits, not a
+claim about the hosted service's internal model or browser settings. A changed
+configuration requires a separately declared measurement; retain prior evidence.
+
+
 The candidate plan fixes the sample's configuration. `preflight` selects frozen
 cases across domains, uses the same caller and scheduler as the full run, and
 keeps its calls outside the measured cohort. New CLI plans require the bound
@@ -773,19 +784,10 @@ only after the complete scope and reference checks pass.
 
 A native-field mapping correction can be scored from retained responses with
 `score RUN --reproject --output /absolute/data/scores-revision.json`. This keeps
-collected fields and original scores intact, runs paired projection controls,
+collected fields and original scores intact, runs paired stock-label controls,
 and binds the reason, regression IDs, projection source hash and changed case IDs
 in the separate assessment. No provider calls are made. Report selections must
 bind that assessment's path and hash explicitly.
-
-For URL queries, the separate projection revision scores the API's declared JSON
-result from a successful API response. Keep the target page's status distinct
-from the API response status. The original score still uses its frozen projection.
-
-Collected HTTP receipts record attempted requests, received response headers,
-body byte counts and hashes, and the phase of any transport failure. The run binds
-the HTTP transport source alongside the collector and scheduler. The HTTP client
-rejects a short body when its declared content length establishes truncation.
 
 Native input preflights use the internal collector exercised by the fixture tests.
 Only the certified entry point starts a publishable provider cohort. A changed
@@ -1373,3 +1375,104 @@ The [deployment guide](../../deploy/web-extract/README.md) owns service startup,
 credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
+
+### Native URL extraction settings
+
+For live-page cohorts, set `SCRAPEGRAPH_INPUT_MODE=url` on the existing self-hosted
+service to let `SmartScraperGraph` receive the original URL and use its own loader.
+The default `html` preserves historical frozen-upload cohorts. Runtime identity
+records the selected native input mode; freeze a new configuration before calls.
+The URL mode does not fetch or rewrite page content outside the SDK.
+
+Oxylabs JSON accepts the native Boolean option `run_js` through the per-method
+native-options file. Set it to `true` to enable the provider's JavaScript rendering;
+the default remains `false` for historical compatibility. A changed configuration
+requires its own complete declared cohort; retain prior calls and scores.
+
+
+Native-default diagnostic cohorts use Crawl4AI's default Playwright browser and
+leave model generation limits, sampling, model-request timeouts and retries to the
+SDK/provider defaults. `CRAWL4AI_APPLY_CHUNKING` can select `true` or `false` for a
+predeclared complete diagnostic cohort; omit it to retain the SDK default. Never
+merge answers from the two configurations or retry for a better score.
+
+The common outer call deadline remains 120 seconds. The worker cleanup owner uses
+the same budget, including process startup, instead of an earlier 110-second cap.
+ScrapeGraph and Stagehand no longer receive a harness-imposed 100-second model
+request timeout or 8,192-token generation limit. Firecrawl's native scrape timeout
+is omitted so its own API default applies. Provider-native limits remain active.
+Freeze a new configuration for these changes and retain historical calls.
+
+Native schema adapters preserve JSON arrays, ordering and unexpected fields.
+SDKs requiring a Pydantic-shaped schema receive a carrier whose JSON Schema is
+identical to the task's original schema. The carrier does not coerce values or
+turn unique arrays into Python sets; the independent scorer validates the
+original schema after collection. Crawl4AI removes only its documented injected
+`error=False` flag when the task does not request that field, rather than keeping
+only keys named by the schema. Regression controls are registered under
+`native-answer-extra-fields` and `schema-carrier-literal-json` in the shared
+scoring regression registry. Historical measured cohorts retain their original
+adapters and verdicts; any offline projection correction must declare its scope.
+
+The frozen Crawl4AI runtime records the chunking override as unset, `true` or
+`false`, along with the SHA-256 of its installed Playwright headless browser.
+ScrapeGraph URL mode also records its selected browser SHA-256. Changing these
+settings or browser bytes requires a new frozen configuration; the service rejects
+requests carrying the previous runtime identity.
+
+### Private native evidence and source boundaries
+
+Collection retains native response text, parsed JSON and exact request schemas in
+private call files (mode 0600) before any redaction. Scoring uses that retained
+response. Public diagnostic copies are separate views; use the report's existing
+publication privacy boundary rather than copying a run directory to a public host.
+Collection binds public text replacements to lossless content fingerprints
+and retains only the already-redacted replacements alongside private evidence.
+The shared publication owner can apply those private receipts after credential rotation.
+The receipts themselves are omitted from public views.
+Provider response dictionaries cannot supply publication policy. Scored-field
+projection checks still reject any public copy that changes an extracted answer.
+A public field named cookie_persistence or masked_token_range is still page data.
+Do not replace its value while collecting or scoring.
+
+Origin HTTP status, API transport status and structured extraction are separate
+observations. A returned JSON object remains available to the task predicate even
+when origin metadata reports an error status. This does not make the answer pass;
+the same schema and content checks still apply.
+
+Existing external Codex cohorts retain their declared dispatcher/subagent
+protocol, prompts, tool availability, model settings and timing scope. Result
+preservation fixes do not migrate those cohorts to a direct-CLI extraction route.
+Keep their original execution records and scores separate from source-scope audit
+annotations. A future execution change must be declared independently; do not
+silently apply a different tool policy or launch mode to a saved cohort.
+
+For firecrawl-json, native_options.retain_source=true requests html and rawHtml
+alongside the existing JSON format. The default request stays unchanged. See the
+[official Scrape API](https://docs.firecrawl.dev/api-reference/endpoint/scrape).
+These documents improve source observability; they do not expose a hosted
+provider's internal model prompt or fix its hidden model/build version.
+
+Query data can select equality.text=literal for fields requiring byte-exact code
+or commands. Whitespace remains the default for other text. Declare extraction
+boundaries and source language in the task data; bind moving content to named
+records rather than current positions. Dataset revision receipts declare the
+changed catalog, shared cause, independent source authority and paired regression
+controls. The shared publisher validates these bindings before writing a proposal.
+Earlier task catalogs, calls and scores remain frozen.
+
+
+### Access-page diagnostics and scoring
+
+An access gate such as an Anubis rejection page is a source-observation diagnostic,
+not an answer verdict. A blocked source check does not establish that the page
+has changed or that its reference answer is stale. Keep the declared task
+population; do not remove blocked cases or replace their URLs to improve results.
+The existing bounded, independently captured reference policy may qualify an
+unavailable live source. Without valid reference evidence, source preparation
+fails explicitly rather than silently shrinking the cohort.
+
+For measured calls, send any returned native JSON to the existing scorer even
+when origin metadata reports a denial. Missing or wrong answers fail, correct
+answers pass the same task contract, and every declared case stays in the score
+denominator. Access-page recognition does not grant a pass or change acceptance.

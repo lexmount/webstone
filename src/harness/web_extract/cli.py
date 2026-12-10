@@ -58,15 +58,8 @@ def build_parser(prog=None):
                               help="Validate and export a query catalog for inspection")
     prepare_mode.add_argument("--live-recheck", action="store_true",
                               help="Prepare live queries for current-source verification")
-    selection = p.add_mutually_exclusive_group()
-    selection.add_argument(
-        "--page-id", action="append", dest="page_ids", metavar="ID",
-        help="Select an explicit subset of a live recheck catalog; repeat for each page",
-    )
-    selection.add_argument(
-        "--case-ids", type=Path,
-        help="JSON array selecting exact compiled case IDs from a live recheck catalog",
-    )
+    p.add_argument("--page-id", action="append", dest="page_ids", metavar="ID",
+                   help="Select an explicit subset of a live recheck catalog; repeat for each page")
     p.add_argument("--dataset", help="Registered Hugging Face dataset; see datasets")
     p.add_argument("--revision",
                    help="Full locked commit for a registered dataset or pinned live queries")
@@ -77,10 +70,6 @@ def build_parser(prog=None):
     p.add_argument("--population", required=True)
     p.add_argument("--catalog", type=Path, action="append",
                    help="Bind disjoint authored catalogs to original source IDs; repeat for scopes")
-    p.add_argument(
-        "--replacement-inventory", type=Path,
-        help="Existing source inventory with exact, evidence-bound replacement receipts",
-    )
     p.add_argument("--output", type=Path, required=True)
     sub.add_parser("reproduce")
     for command in ("snapshots-build", "snapshots-verify"):
@@ -335,16 +324,12 @@ def main(argv=None, *, prog=None):
     elif args.command == "prepare":
         prepared = prepare(args.home, benchmark=args.benchmark, source=args.source,
                            dataset=args.dataset, revision=args.revision, unit=args.unit,
-                           draft=args.draft, live_recheck=args.live_recheck,
-                           page_ids=args.page_ids, case_ids=args.case_ids)
+                           draft=args.draft, live_recheck=args.live_recheck, page_ids=args.page_ids)
         print({"state": prepared.get("state", "prepared"), "cases": prepared["cases"]})
     elif args.command == "source-inventory":
         from harness.web_extract.queries import source_inventory
 
-        print(source_inventory(
-            args.dataset, args.population, args.output, catalog=args.catalog,
-            replacement_inventory=args.replacement_inventory,
-        ))
+        print(source_inventory(args.dataset, args.population, args.output, catalog=args.catalog))
     elif args.command == "reproduce":
         print(reproduce(args.home))
     elif args.command == "plan":
