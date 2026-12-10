@@ -1419,7 +1419,9 @@ Frozen-page cohorts use the existing snapshot binding instead of live URLs.
 
 A serial collection reuses one App Server and dispatcher. Each task gets one new
 child with `fork_turns="none"`; the child does not inherit the dispatcher's history.
-The dispatcher does no extraction and passes each task verbatim. The next task
+The dispatcher does no extraction and passes each task verbatim. Visible plaintext dispatch is compared exactly. Native encrypted task envelopes
+are retained with their hashes and explicitly marked as not plaintext-verified;
+opaque transport alone is not evidence that the dispatcher changed a task. The next task
 starts only after the previous dispatch turn has stopped. Completed children are
 archived. A resumed collection resumes the saved dispatcher ID and skips saved
 calls; a transport or dispatch failure stops admission instead of silently

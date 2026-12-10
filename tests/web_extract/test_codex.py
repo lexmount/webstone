@@ -13,7 +13,7 @@ import pytest
 from harness.web_extract import codex, pipeline
 
 FAKE = r'''
-import json, os, sys, time
+import json, os, sys, time, base64
 from pathlib import Path
 scenario = os.getenv("WEBSTONE_FAKE_SCENARIO", "completed")
 model = "gpt-6-luna"
@@ -43,6 +43,7 @@ for line in sys.stdin:
            else "child" if number == 1 else "child-" + str(number))
   task=p["input"][0]["text"].split("\n\n",1)[1]
   args["message"]=task+(" changed" if scenario=="wrong-task" else "")
+  if scenario=="opaque-task": args["message"]=base64.urlsafe_b64encode(b"\x80"+b"\0"*72).decode()
   call["payload"]["arguments"]=json.dumps(args)
   with (Path.cwd()/"parent.jsonl").open("a") as f: f.write(json.dumps(call)+"\n")
   if scenario=="two-spawns":
@@ -585,3 +586,15 @@ def test_new_thread_can_materialize_its_log_only_after_turn_start(native_cli, mo
     row = call(native_cli)
     assert row["response"] == {"value": "ok"} and row["error"] is None
     assert len(row["codex"]["dispatch_spawns"]) == 1
+
+
+
+def test_native_opaque_task_is_retained_without_claiming_plaintext_equality(
+    native_cli, monkeypatch,
+):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "opaque-task")
+    row = call(native_cli)
+    assert row["response"] == {"value": "ok"}
+    assert row["codex"]["task_delivery"]["status"] == (
+        "opaque-native-envelope-not-plaintext-verified")
+    assert row["codex"]["dispatch_records"]

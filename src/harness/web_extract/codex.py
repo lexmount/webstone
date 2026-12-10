@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import queue
 import re
@@ -248,6 +250,33 @@ def _request_session(existing=None):
             session.close()
 
 
+
+def dispatch_receipt(calls, task, model, effort):
+    """Check visible dispatch fields without pretending an opaque envelope is plaintext."""
+    spawns = [json.loads(call["arguments"]) for call in calls if call.get("name") == "spawn_agent"]
+    if (len(spawns) != 1
+            or any(call.get("name") not in {"spawn_agent", "wait_agent"} for call in calls)
+            or any(args.get("fork_turns") != "none" or args.get("model") != model
+                   or args.get("reasoning_effort") != effort for args in spawns)):
+        raise ValueError("Dispatcher violated the fresh native subagent contract")
+    message = spawns[0].get("message")
+    if message == task:
+        status = "plaintext-verified"
+    else:
+        try:
+            token = base64.urlsafe_b64decode(message.encode("ascii"))
+            opaque = (len(token) >= 73 and token[0] == 128 and (len(token) - 57) % 16 == 0)
+        except (AttributeError, ValueError, UnicodeError):
+            opaque = False
+        if not opaque:
+            raise ValueError("Dispatcher changed the visible task")
+        status = "opaque-native-envelope-not-plaintext-verified"
+    return {"spawns": [{k: v for k, v in args.items() if k != "message"} for args in spawns],
+            "task": {"status": status,
+                     "intended_sha256": hashlib.sha256(task.encode()).hexdigest(),
+                     "recorded_sha256": hashlib.sha256(message.encode()).hexdigest()},
+            "calls": calls}
+
 def stop_dispatcher(server, parent, turn):
     """Wait for the current dispatch turn to end before admitting another task."""
     def completed():
@@ -449,22 +478,16 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             calls = [row["payload"] for row in parent_records
                      if row.get("type") == "response_item"
                      and row.get("payload", {}).get("type", "").endswith("_call")]
-            spawns = [json.loads(call["arguments"]) for call in calls
-                      if call.get("name") == "spawn_agent"]
-            if (len(spawns) != 1 or spawns[0].get("message") != task
-                    or any(call.get("name") not in {"spawn_agent", "wait_agent"} for call in calls)
-                    or any(args.get("fork_turns") != "none" or args.get("model") != model
-                           or args.get("reasoning_effort") != effort for args in spawns)):
-                raise ValueError("Dispatcher violated the fresh native subagent contract")
+            dispatch = dispatch_receipt(calls, task, model, effort)
             starts = [e["message"]["params"]["threadId"] for e in (server.events if server else [])
                       if e["direction"] == "server"
                       and e["message"].get("method") == "turn/started"
                       and e["message"]["params"]["threadId"] != parent]
             if starts != [receipt["child_id"]]:
                 raise ValueError("Expected exactly one child throughout receipt collection")
-            receipt["dispatch_spawns"] = [
-                {key: value for key, value in args.items() if key != "message"} for args in spawns
-            ]
+            receipt["dispatch_spawns"] = dispatch["spawns"]
+            receipt["task_delivery"] = dispatch["task"]
+            receipt["dispatch_records"] = dispatch["calls"]
             receipt["parent_id"] = parent
             for context in receipt["runtime_contexts"]:
                 if context.get("model") != model or context.get("effort") != effort:
