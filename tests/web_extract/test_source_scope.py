@@ -152,3 +152,17 @@ def test_failed_target_read_cannot_borrow_an_orphan_or_other_call_output():
         assert row["source_check"]["status"] == "review_required"
         with pytest.raises(ValueError, match="source review required"):
             source_scope.require_verified([row])
+
+
+@pytest.mark.parametrize("completed", [False, True])
+def test_a_verified_target_does_not_hide_an_unattributed_later_read(completed):
+    extra = [{"type": "response_item", "payload": {
+        "type": "custom_tool_call", "name": "exec", "call_id": "unknown-read",
+    }}]
+    if completed:
+        extra.append({"type": "response_item", "payload": {
+            "type": "custom_tool_call_output", "call_id": "unknown-read",
+            "output": "Other content without an attributable source",
+        }})
+    with pytest.raises(ValueError, match="source review required"):
+        source_scope.require_verified([attempt(page() + extra)])

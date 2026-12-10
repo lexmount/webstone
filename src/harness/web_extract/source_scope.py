@@ -87,6 +87,8 @@ def inspect(target, rollout):
                 if call not in active_calls:
                     reasons.add("unattributed_output_requires_review")
                 refs = target_refs.get(call, set())
+                if not refs:
+                    reasons.add("unattributed_output_requires_review")
                 for block in blocks:
                     text = block.get("text") if isinstance(block, dict) else None
                     if not isinstance(text, str):
@@ -104,6 +106,8 @@ def inspect(target, rollout):
                     active_calls.add(payload["call_id"])
                 if payload.get("name") != "exec":
                     reasons.add("unattributed_tool_requires_review")
+    if active_calls:
+        reasons.add("unfinished_tool_requires_review")
     if not target_opened or not readable_output:
         reasons.add("target_read_not_verified")
     return {"policy": POLICY, "status": "review_required" if reasons else "verified",
