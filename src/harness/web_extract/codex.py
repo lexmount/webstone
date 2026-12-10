@@ -408,8 +408,9 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             parent_thread = session.parent_thread
             cwd = str(Path(session.workspace.name) / str(session.calls + 1))
             Path(cwd).mkdir()
+            agent_name = "extract_case_" + str(len(session.children) + 1)
             dispatcher = (
-                "Spawn exactly one new subagent named extract_case with fork_turns=\"none\", "
+                f"Spawn exactly one new subagent named {agent_name} with fork_turns=\"none\", "
                 f"model={json.dumps(model)}, reasoning_effort={json.dumps(effort)}. "
                 "Pass the following task verbatim. Do not solve it, modify its answer, "
                 "send follow-up messages or spawn other agents. Wait for the child; "

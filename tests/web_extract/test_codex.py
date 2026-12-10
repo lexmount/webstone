@@ -247,6 +247,11 @@ def test_existing_query_pipeline_plans_resumes_and_scores_codex(
     assert len(rows) == 2
     assert len({r["codex"]["parent_id"] for r in rows}) == 1
     assert len({r["codex"]["child_id"] for r in rows}) == 2
+    dispatches = [next(e["message"]["params"]["input"][0]["text"]
+                       for e in r["codex"]["protocol"] if e["direction"] == "client"
+                       and e["message"].get("method") == "turn/start") for r in rows]
+    assert "named extract_case_1 " in dispatches[0]
+    assert "named extract_case_2 " in dispatches[1]
     assert len({r["codex"]["session_id"] for r in rows}) == 1
     assert all(len(r["codex"]["dispatch_spawns"]) == 1 for r in rows)
     assert contract["execution_policy"]["backend"] == "thread"
