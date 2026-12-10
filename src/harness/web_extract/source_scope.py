@@ -132,6 +132,31 @@ def bound_review_path(binding):
     return path.resolve()
 
 
+class SourceReviewRequired(ValueError):
+    """Retained attempts need source evidence; this is not a content zero."""
+
+    def __init__(self, pending, binding):
+        self.attempts = pending
+        self.source_review = binding
+        super().__init__(
+            "Extraction source review required; answers retained, not scored as "
+            "content failures: " + ", ".join(item["case_id"] for item in pending)
+        )
+
+
+class SourceReviewRejected(ValueError):
+    """Explicit negative evidence cannot be converted into source approval."""
+
+    def __init__(self, rejected, pending, binding):
+        self.attempts = rejected
+        self.pending = pending
+        self.source_review = binding
+        super().__init__(
+            "Extraction source not supported; answers retained, scoring blocked: "
+            + ", ".join(item["case_id"] for item in rejected)
+        )
+
+
 def require_verified(rows, review_path=None):
     """Block unsupported source claims before scoring, without inventing a zero.
 
@@ -145,12 +170,15 @@ def require_verified(rows, review_path=None):
             raise ValueError("Source review must not be a symlink")
         path = path.resolve()
         value = json.loads(path.read_text(encoding="utf-8"))
-        if value.get("schema") != "webextract.source-review/1":
+        version = value.get("schema")
+        if version not in {"webextract.source-review/1", "webextract.source-review/2"}:
             raise ValueError("Unsupported source review")
+        decisions = ({"target-supported"} if version == "webextract.source-review/1"
+                     else {"target-supported", "not-target-supported", "unresolved"})
         evidence = []
         for entry in value["reviews"]:
             identity = entry["call_sha256"]
-            if identity in reviews or entry.get("decision") != "target-supported":
+            if identity in reviews or entry.get("decision") not in decisions:
                 raise ValueError("Duplicate or unsupported source review decision")
             if not entry.get("reviewer") or not entry.get("reason") or not entry.get("evidence"):
                 raise ValueError("Source review requires an attributed reason and evidence")
@@ -164,7 +192,7 @@ def require_verified(rows, review_path=None):
                 evidence.append({"path": str(source), "sha256": item["sha256"]})
             reviews[identity] = entry
         binding = {"path": str(path), "sha256": file_sha256(path), "evidence": evidence}
-    pending, used = [], set()
+    pending, rejected, used = [], [], set()
     for row in rows:
         policy = row.get("request", {}).get("source_policy")
         if policy != POLICY:
@@ -184,15 +212,28 @@ def require_verified(rows, review_path=None):
         check = inspect(evidence["target_url"], evidence["rollout"])
         if row.get("source_check") != check:
             raise ValueError("Extraction source check differs from retained evidence")
-        if check["status"] == "review_required":
-            identity = review_identity(row)
-            if identity in reviews:
-                used.add(identity)
-            else:
-                pending.append(row.get("case_id", "unidentified attempt"))
+        identity = review_identity(row)
+        entry = reviews.get(identity)
+        if entry is not None:
+            used.add(identity)
+            detail = {"method": row.get("method"),
+                      "case_id": row.get("case_id", "unidentified attempt"),
+                      "call_sha256": identity, "decision": entry["decision"],
+                      "reason": entry["reason"]}
+            if entry["decision"] == "not-target-supported":
+                rejected.append(detail)
+            elif entry["decision"] == "unresolved":
+                pending.append(detail)
+            elif check["status"] != "review_required":
+                raise ValueError("Source approval does not match a pending attempt")
+        elif check["status"] == "review_required":
+            pending.append({"method": row.get("method"),
+                            "case_id": row.get("case_id", "unidentified attempt"),
+                            "call_sha256": identity, "decision": "unreviewed"})
+    if rejected:
+        raise SourceReviewRejected(rejected, pending, binding)
     if pending:
-        raise ValueError("Extraction source review required; answers retained, not scored as "
-                         "content failures: " + ", ".join(pending))
+        raise SourceReviewRequired(pending, binding)
     if set(reviews) != used:
         raise ValueError("Source review does not match the pending attempts")
     return binding

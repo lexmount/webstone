@@ -1475,9 +1475,10 @@ answer substitution, and no task, site or method ID selects an exception.
 A pending source check retains the response, JSON and usage but stops scoring
 before creating a content-failure verdict or completing the measurement receipt.
 Review the retained trace and actual target-page evidence. An explicit source
-review can then finish `score --source-review /absolute/source-review.json` or
-resume `run --source-review /absolute/source-review.json` without repeating
-collected calls. The review is bound to the exact call and separate evidence:
+with a positive finding can then finish
+`score --source-review /absolute/source-review.json` or resume
+`run --source-review /absolute/source-review.json` without repeating collected
+calls. The review is bound to the exact call and separate evidence:
 
 ```json
 {
@@ -1611,3 +1612,30 @@ For measured calls, send any returned native JSON to the existing scorer even
 when origin metadata reports a denial. Missing or wrong answers fail, correct
 answers pass the same task contract, and every declared case stays in the score
 denominator. Access-page recognition does not grant a pass or change acceptance.
+
+
+Source instructions do not restrict which tools the child can call. They are
+not a guarantee that a model will obey the source contract. An observed raw
+answer remains evidence even when its source is unqualified; receiving JSON or
+passing its schema does not establish successful target-page extraction. The
+shared scoring gate, including saved/repaired/composed views, must check source
+evidence before content scoring. Never bypass it by calling a content-only
+adapter and presenting that diagnostic as a qualified result.
+
+Use `webextract.source-review/2` to record all review outcomes with the same
+attempt identity and evidence fields as above:
+
+| Decision | Meaning | Scoring behavior |
+| --- | --- | --- |
+| `target-supported` | The allowed source supports the answer; additional search exposure is not itself substitution. | Resolve the pending source check, then use the unchanged common content scorer. |
+| `not-target-supported` | Evidence establishes the answer does not meet the allowed-source contract. | Raise `SourceReviewRejected`; preserve the response and block scoring. This is a source rejection, not a fabricated content zero. |
+| `unresolved` | Source evidence cannot establish either conclusion. | Raise `SourceReviewRequired`; preserve uncertainty rather than approve or reject the answer. |
+
+A negative or unresolved review also overrides an automatic readability pass:
+a readable page alone does not prove that all answer facts came from it.
+Exceptions retain the affected method/case identities and the hash-bound review;
+a mixed rejected/pending batch retains both lists. Negative findings do not
+turn into positive approvals just to finish a batch. Version 1 remains
+positive-only and keeps its existing meaning. Review data, not case IDs, site
+names or participant names, selects an outcome. No review triggers a provider
+retry or changes the child's model, launch pattern, tools or raw answer.

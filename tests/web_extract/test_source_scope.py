@@ -166,3 +166,117 @@ def test_a_verified_target_does_not_hide_an_unattributed_later_read(completed):
         }})
     with pytest.raises(ValueError, match="source review required"):
         source_scope.require_verified([attempt(page() + extra)])
+
+
+def review_file(tmp_path, rows, decisions, *, version=2):
+    proof = tmp_path / "source-proof.txt"
+    proof.write_text("Retained target/alternative source evidence", encoding="utf-8")
+    path = tmp_path / "review.json"
+    path.write_text(json.dumps({"schema": f"webextract.source-review/{version}", "reviews": [
+        {"call_sha256": source_scope.review_identity(row), "decision": decision,
+         "reviewer": "source reviewer", "reason": "Evidence-specific source judgment",
+         "evidence": [{"path": proof.name, "sha256": file_sha256(proof)}]}
+        for row, decision in zip(rows, decisions, strict=True)
+    ]}), encoding="utf-8")
+    return path
+
+
+@pytest.mark.parametrize("method", ["participant-a", "participant-b"])
+def test_negative_source_review_blocks_scoring_without_changing_correct_json(
+    tmp_path, monkeypatch, method,
+):
+    from harness.web_extract.pipeline import score_rows
+
+    row = attempt(page() + page("https://other.example/article"))
+    row["method"] = method
+    original = copy.deepcopy(row)
+    review = review_file(tmp_path, [row], ["not-target-supported"])
+
+    def forbidden_adapter(*args):
+        pytest.fail("A rejected source cannot enter content scoring")
+
+    monkeypatch.setattr("harness.web_extract.benchmark_adapter.adapter", forbidden_adapter)
+    with pytest.raises(source_scope.SourceReviewRejected, match="scoring blocked") as error:
+        score_rows(None, {}, [row], [method], source_review=review)
+    assert error.value.attempts == [{
+        "method": method, "case_id": "synthetic", "decision": "not-target-supported",
+        "reason": "Evidence-specific source judgment",
+        "call_sha256": source_scope.review_identity(row),
+    }]
+    assert error.value.source_review["sha256"] == file_sha256(review)
+    assert not error.value.pending
+    assert row == original
+
+
+def test_positive_review_after_extra_search_still_reaches_the_common_scorer(tmp_path, monkeypatch):
+    from harness.web_extract.pipeline import score_rows
+
+    row = attempt(page() + page("https://other.example/article"))
+    review = review_file(tmp_path, [row], ["target-supported"])
+
+    class ContentScorer:
+        def prediction(self, actual, reference):
+            assert actual is row
+            return actual["response"]
+
+        def score(self, truth, predictions):
+            assert predictions == {"synthetic": {"value": "ok"}}
+            return {"content_accepted": True}
+
+    monkeypatch.setattr(
+        "harness.web_extract.benchmark_adapter.adapter", lambda home: ContentScorer(),
+    )
+    assert score_rows(None, {"synthetic": {}}, [row], [row["method"]], source_review=review) == {
+        "any-method": {"content_accepted": True},
+    }
+
+
+def test_explicit_uncertainty_is_pending_and_never_a_negative_judgment(tmp_path):
+    row = attempt(page() + page("https://other.example/article"))
+    review = review_file(tmp_path, [row], ["unresolved"])
+    with pytest.raises(source_scope.SourceReviewRequired) as error:
+        source_scope.require_verified([row], review)
+    assert error.value.attempts[0]["decision"] == "unresolved"
+    assert error.value.source_review["sha256"] == file_sha256(review)
+
+
+@pytest.mark.parametrize("decision,exception", [
+    ("not-target-supported", source_scope.SourceReviewRejected),
+    ("unresolved", source_scope.SourceReviewRequired),
+])
+def test_review_can_override_an_automatic_readability_guess(tmp_path, decision, exception):
+    row = attempt(page())
+    assert row["source_check"]["status"] == "verified"
+    review = review_file(tmp_path, [row], [decision])
+    with pytest.raises(exception):
+        source_scope.require_verified([row], review)
+
+
+def test_negative_and_pending_attempts_are_both_retained_in_a_mixed_batch(tmp_path):
+    rejected = attempt(page("https://other.example/article"))
+    pending = attempt([])
+    pending["case_id"] = "pending-case"
+    review = review_file(tmp_path, [rejected, pending], ["not-target-supported", "unresolved"])
+    with pytest.raises(source_scope.SourceReviewRejected) as error:
+        source_scope.require_verified([rejected, pending], review)
+    assert error.value.attempts[0]["case_id"] == "synthetic"
+    assert error.value.pending[0]["case_id"] == "pending-case"
+
+
+def test_negative_review_cannot_be_transferred_to_another_attempt_or_altered_proof(tmp_path):
+    row = attempt(page("https://other.example/article"))
+    review = review_file(tmp_path, [row], ["not-target-supported"])
+    altered = copy.deepcopy(row)
+    altered["response"] = {"value": "different"}
+    with pytest.raises(ValueError):
+        source_scope.require_verified([altered], review)
+    (tmp_path / "source-proof.txt").write_text("changed source", encoding="utf-8")
+    with pytest.raises(ValueError, match="evidence changed"):
+        source_scope.require_verified([row], review)
+
+
+def test_version_one_review_contract_cannot_silently_acquire_new_decisions(tmp_path):
+    row = attempt(page("https://other.example/article"))
+    review = review_file(tmp_path, [row], ["not-target-supported"], version=1)
+    with pytest.raises(ValueError, match="unsupported source review decision"):
+        source_scope.require_verified([row], review)
