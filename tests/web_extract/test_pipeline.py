@@ -26,6 +26,58 @@ from harness.web_extract.report import _check_rendered_report, check, image_widt
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize("outer_timeout,server_timeout_ms", [(30, 30_000), (120, 60_000)])
+def test_lexmount_jev_gateway_sends_native_task_and_extracts_result(
+        monkeypatch, outer_timeout, server_timeout_ms):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("LEXMOUNT_API_KEY", "test-key")
+    monkeypatch.setenv("LEXMOUNT_PROJECT_ID", "test-project")
+    schema = {
+        "type": "object",
+        "properties": {"records": {"type": "array", "items": {"type": "string"}}},
+        "required": ["records"],
+    }
+    fields = {"records": ["A"]}
+    query = "List the names on the page."
+    input_url = "https://snapshot.example/page"
+    endpoint = "https://api.lexmount.com/v1/extract"
+
+    def request(url, *, method, headers, timeout, allow_redirects, json_body):
+        assert url == endpoint
+        assert method == "POST"
+        assert headers == {"X-API-Key": "test-key", "X-Project-Id": "test-project"}
+        assert timeout == outer_timeout
+        assert not allow_redirects
+        assert json_body == {"extract": {
+            "url": input_url,
+            "format": "json",
+            "options": {
+                "engine_preference": "auto",
+                "timeout_ms": server_timeout_ms,
+                "schema": pipeline.instruction_schema(schema, query),
+                "instruction": query,
+            },
+        }}
+        return HttpResponse(200, endpoint, {}, json.dumps({
+            "metadata": {"server_elapsed_ms": 700},
+            "result": fields,
+        }).encode())
+
+    monkeypatch.setattr(pipeline, "request", request)
+    response = pipeline.provider_call(
+        "lexmount-jev-json", "", "https://original.example/page", input_url,
+        schema=schema, task_prompt=query, timeout=outer_timeout,
+    )
+    assert response["request"]["task_prompt"] == {
+        "text": query, "location": "extract.options.instruction",
+    }
+    assert response["request"]["format"] == "json"
+    assert response["request"]["engine_preference"] == "auto"
+    assert normalize("lexmount-jev-json", response["response"], schema=schema) == fields
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',
@@ -837,3 +889,39 @@ def test_oxylabs_native_javascript_option(monkeypatch):
         assert body["run_js"] is enabled
     with pytest.raises(ValueError, match="Boolean"):
         validate_native_options("oxylabs-json", {"run_js": "true"})
+
+
+@pytest.mark.parametrize("actual,expected", [
+    ({"value": "requested text"}, True),
+    ({"value": "wrong text"}, False),
+    ({"value": "requested text", "extra": "unexpected"}, False),
+    ({}, False),
+])
+def test_lexmount_jev_answer_uses_the_shared_query_scorer(actual, expected):
+    from harness.web_extract import queries
+
+    query = {"id": "field", "schema": {
+        "type": "object", "properties": {"value": {"type": "string"}},
+        "required": ["value"], "additionalProperties": False,
+    }, "answer": {"value": "requested text"}}
+    row = {"method": "lexmount-jev-json", "response": {
+        "result": actual, "metadata": {"origin_status": 403},
+    }}
+    prediction = queries.scored_prediction(row, {})
+    assert prediction == actual
+    result = queries.score(
+        {"case": {"task": {"unit": "query", "page_id": "page", "queries": [query]}}},
+        {"case": prediction},
+    )
+    assert result["requests"][0]["accepted"] is expected
+
+
+def test_lexmount_jev_missing_input_url_fails_before_dispatch(monkeypatch):
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("LEXMOUNT_API_KEY", "synthetic-key")
+    monkeypatch.setenv("LEXMOUNT_PROJECT_ID", "synthetic-project")
+    with patch.object(pipeline, "request") as request:
+        with pytest.raises(ValueError, match="requires a benchmark input URL"):
+            pipeline.provider_call("lexmount-jev-json", "", "https://source.example", None)
+    request.assert_not_called()
