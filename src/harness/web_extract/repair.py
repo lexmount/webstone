@@ -494,7 +494,8 @@ def verify_repair(home, source, repair):
     if digest((directory / "contract.json").read_bytes()) != manifest["contract_sha256"]:
         raise ValueError("Repair contract changed")
     for name, expected in contract["code_sha256"].items():
-        if name not in ("repair.py", "pipeline.py", "benchmark_execution.py"):
+        if name not in {"repair.py", "pipeline.py", "benchmark_execution.py",
+                        *METHODS.get(participant["method"]).implementation_files}:
             raise ValueError("Unexpected repair execution source")
         snapshot = directory / "execution" / name
         if (name == "benchmark_execution.py" or contract.get("code_snapshots", True)) and (

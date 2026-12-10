@@ -17,7 +17,9 @@ from harness.process_ownership import (
     owned_environment,
     terminate_process_owner,
 )
-from harness.record_io import file_sha256, json_dumps, precise_float
+from harness.record_io import file_sha256, json_dumps
+from harness.web_extract import source_scope
+from harness.web_extract.query_contract import strict_json
 
 PROMPT = (
     "Extract according to the query and schema using your available tools. "
@@ -208,10 +210,13 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         raise ValueError("Codex CLI differs from the frozen runtime identity")
     if schema is None:
         raise ValueError("Codex extraction requires a schema")
-    url = fixture_url or source_url
+    if not fixture_url:
+        raise ValueError("Codex requires the selected live or fixture URL")
+    url = fixture_url
     model = native_options.get("model", "gpt-6-luna")
     effort = native_options.get("reasoning_effort", "low")
-    task = (PROMPT + "\nURL: " + url + "\nQuery: " + (prompt or "")
+    task = (PROMPT + " " + source_scope.INSTRUCTIONS
+            + "\nURL: " + url + "\nQuery: " + (prompt or "")
             + "\nSchema: " + json_dumps(schema, ensure_ascii=False))
     config = {
         "model": model, "model_reasoning_effort": "high", "web_search": "live",
@@ -227,6 +232,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
     with tempfile.TemporaryDirectory(prefix="webstone-codex-") as cwd:
         server = AppServer(cli, config, cwd)
         receipt = None
+        source_records = []
         parent = None
         try:
             deadline = total_started + SETUP_SECONDS
@@ -260,6 +266,15 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             }, time.monotonic() + 5)["thread"]
             with Path(child["path"]).open(encoding="utf-8") as stream:
                 rollout = [json.loads(line) for line in stream if line.strip()]
+            source_records = [row for row in rollout if (
+                row.get("type") == "response_item"
+                and row.get("payload", {}).get("type") in {
+                    "function_call", "function_call_output", "custom_tool_call",
+                    "custom_tool_call_output"}) or (
+                row.get("type") == "event_msg"
+                and row.get("payload", {}).get("type") == "item_completed"
+                and row["payload"].get("item", {}).get("type", "").lower()
+                not in {"agentmessage", "reasoning"})]
             meta = rollout[0]["payload"]
             contexts = [row["payload"] for row in rollout if row.get("type") == "turn_context"]
             receipt["runtime_contexts"] = [
@@ -284,11 +299,17 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                      and row["payload"].get("type", "").endswith("_call")]
             spawns = [json.loads(call["arguments"]) for call in calls
                       if call.get("name") == "spawn_agent"]
-            if (not spawns or any(call.get("name") not in {"spawn_agent", "wait_agent"}
-                                  for call in calls)
+            if (len(spawns) != 1 or spawns[0].get("message") != task
+                    or any(call.get("name") not in {"spawn_agent", "wait_agent"} for call in calls)
                     or any(args.get("fork_turns") != "none" or args.get("model") != model
                            or args.get("reasoning_effort") != effort for args in spawns)):
                 raise ValueError("Dispatcher violated the fresh native subagent contract")
+            starts = [e["message"]["params"]["threadId"] for e in server.events
+                      if e["direction"] == "server"
+                      and e["message"].get("method") == "turn/started"
+                      and e["message"]["params"]["threadId"] != parent]
+            if starts != [receipt["child_id"]]:
+                raise ValueError("Expected exactly one child throughout receipt collection")
             receipt["dispatch_spawns"] = [
                 {key: value for key, value in args.items() if key != "message"} for args in spawns
             ]
@@ -337,29 +358,32 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         receipt["rejected_final_text"] = text
         text = None
     try:
-        payload = json.loads(text, parse_float=precise_float) if text is not None else None
+        payload = strict_json(text) if text is not None else None
     except ValueError:
         payload = None  # Retain the exact invalid answer for the existing scorer; no repair.
-    from harness.web_extract.pipeline import redact, redact_json_text
-
     return {
         "state": "response_received" if not receipt["error"] else "call_error",
         "http_status": 200 if not receipt["error"] else None,
         "elapsed_seconds": receipt["elapsed_seconds"],
-        "error": receipt["error"], "response": redact(payload),
-        **({"response_text": redact_json_text(text)} if text is not None else {}),
+        "error": receipt["error"], "response": payload,
+        **({"response_text": text} if text is not None else {}),
         "provider_usage": receipt["child_usage"] or {},
         "stop_admission": receipt.get("stop_admission", False),
-        "request": {"source_url": source_url, "fixture_url": fixture_url,
+        "source_evidence": {"policy": source_scope.POLICY, "target_url": url,
+                            "attempt_id": receipt.get("child_id"),
+                            "rollout": source_records},
+        "source_check": source_scope.inspect(url, source_records),
+        "request": {"source_policy": source_scope.POLICY, "source_url": source_url,
+                    "fixture_url": fixture_url,
                     "schema": schema, "standalone_prompt": prompt,
                     "task_prompt": {"text": prompt, "location": "subagent.prompt"},
                     "native_options": native_options, "subagent_prompt": task,
                     "runtime_config": config, "input": "url"},
-        "codex": redact({**receipt, "runtime_identity": identity,
+        "codex": {**receipt, "runtime_identity": identity,
                          "operation_seconds": finished - total_started,
                          "setup_seconds": (
                              receipt.get("started_monotonic", finished) - total_started),
                          "cleanup_seconds": finished - receipt.get("completed_monotonic", finished),
                          "measurement_scope": "child turn only; dispatcher and scoring excluded",
-                         "protocol": server.events, "stderr": stderr}),
+                         "protocol": server.events, "stderr": stderr},
     }

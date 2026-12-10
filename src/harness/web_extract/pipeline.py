@@ -37,6 +37,7 @@ from harness.record_io import read_json as shared_read_json
 from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
 from harness.web_extract import codex as codex_transport
+from harness.web_extract import source_scope
 from harness.web_extract.call_records import response_delivered, validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
@@ -741,7 +742,7 @@ register_method(
     options=("model", "reasoning_effort", "runtime_identity"),
     prerequisites=codex_transport.prerequisites,
     validate_options=codex_transport.validate_options,
-    implementation_files=("codex.py",),
+    implementation_files=("codex.py", "source_scope.py"),
     lifecycle_timeout_seconds=codex_transport.SETUP_SECONDS + codex_transport.CLEANUP_SECONDS + 10,
     engine="codex-native-subagent",
 )
@@ -2826,6 +2827,7 @@ def score_run(
     output=None,
     reference_revision=None,
     verify_existing=False,
+    source_review=None,
 ):
     """Score the declared population; retain empty predictions for failed calls."""
     require_external_output(Path(output) if output else run / "scores.json")
@@ -2841,6 +2843,7 @@ def score_run(
     if reproject:
         check_projection_controls("record" if adapter else "product")
     contract, rows = load_run(run)
+    source_binding = source_scope.require_verified(rows, source_review)
     validate_dataset(home)
     if contract["dataset_manifest_sha256"] != digest((home / "dataset/manifest.json").read_bytes()):
         raise ValueError("Scoring input does not match call contract")
@@ -2886,7 +2889,8 @@ def score_run(
                 if tuple(group) in selected_groups
             ],
         }
-    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy)
+    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy,
+                        source_review=source_review)
     result = {
         "kind": contract["kind"],
         "cases": len(truth),
@@ -2894,6 +2898,8 @@ def score_run(
         "call_manifest_sha256": digest((run / "manifest.json").read_bytes()),
         "scorer_sha256": digest((home / "dataset/evaluate.py").read_bytes()),
     }
+    if source_binding is not None:
+        result["source_review"] = source_binding
     if reproject:
         result["projection_revision"] = {
             "schema": "native-field-projection/1",
@@ -2994,8 +3000,9 @@ def score_run(
     return result
 
 
-def score_rows(home, truth, rows, methods, *, reference_policy=None):
+def score_rows(home, truth, rows, methods, *, reference_policy=None, source_review=None):
     """Use the same benchmark scoring hook for original and repaired views."""
+    source_scope.require_verified(rows, source_review)
     from harness.web_extract.benchmark_adapter import adapter
 
     hooks = adapter(home)

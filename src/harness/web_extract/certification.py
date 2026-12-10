@@ -305,6 +305,7 @@ def run(
     fixture_base=None,
     *,
     sample_case_ids=None,
+    source_review=None,
 ):
     require_external_output(run_dir)
     plan = read_json(profile)
@@ -508,7 +509,8 @@ def run(
         return {"run": str(source), "cases": len(rows), "diagnostic": True}
     if set(contract["case_ids"]) != set(truth) or len(rows) != len(truth):
         raise ValueError("Full cohort is incomplete")
-    result = score_run(home, source)
+    result = score_run(home, source, **(
+        {"source_review": source_review} if source_review is not None else {}))
     certificate = {
         "schema": (
             "web-extract-live-measurement/1"
@@ -630,5 +632,7 @@ def main(argv=None):
     p.add_argument("--method", required=True)
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--fixture-base")
+    p.add_argument("--source-review", type=Path)
     a = p.parse_args(argv)
-    print(run(a.home, a.profile, a.method, a.run_dir, a.fixture_base))
+    print(run(a.home, a.profile, a.method, a.run_dir, a.fixture_base,
+              source_review=a.source_review))

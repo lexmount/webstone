@@ -1442,6 +1442,58 @@ scorer, with no model repair or quality retry. Cleanup failure stops further
 admission after retaining the call. Evidence remains outside Git, and this
 integration does not import or reclassify earlier experiment results.
 
+### Extraction source qualification
+
+The child prompt binds answers to the selected page, the content it actually
+loads, and sources explicitly authorized by the query. Normal page search, partial reads, real redirects, page resources and APIs
+are allowed; the controller does not prescribe a reading tool or require a full
+page dump. It forbids substituting another article, unbound repository revision,
+historical copy or model memory for missing source facts. This adds a source
+instruction to future tasks; it does not change historical prompts or answers.
+
+Private `source_evidence` retains the actual child tool observations and outputs;
+`source_check` records the shared source-policy assessment. A target-only native
+page read with readable output can pass automatically. Additional documents,
+unattributed commands, APIs/frames without a demonstrated page relationship and
+missing readable source evidence require review. This is a source-evidence gate,
+not proof of a model's internal reasoning. Search exposure alone is not labelled
+answer substitution, and no task, site or method ID selects an exception.
+
+A pending source check retains the response, JSON and usage but stops scoring
+before creating a content-failure verdict or completing the measurement receipt.
+Review the retained trace and actual target-page evidence. An explicit source
+review can then finish `score --source-review /absolute/source-review.json` or
+resume `run --source-review /absolute/source-review.json` without repeating
+collected calls. The review is bound to the exact call and separate evidence:
+
+```json
+{
+  "schema": "webextract.source-review/1",
+  "reviews": [{
+    "call_sha256": "SOURCE_REVIEW_IDENTITY_OF_THE_SAVED_CALL",
+    "decision": "target-supported",
+    "reviewer": "IDENTIFIED_INDEPENDENT_REVIEWER",
+    "reason": "Explain why the actual target evidence supports this answer",
+    "evidence": [{"path": "target-page-evidence.html", "sha256": "FILE_SHA256"}]
+  }]
+}
+```
+
+Compute `call_sha256` with `source_scope.review_identity` on the saved call. It
+binds the request, raw answer, attempt identity and actual source evidence, not
+later report decorations. A report selection must explicitly bind the same
+`source_review` with its `path` and `sha256`; report reconstruction checks it again.
+
+Evidence paths are relative to the explicitly selected review file and cannot
+escape its directory or use symlinks. The score binds the review and all evidence
+hashes. A review cannot repair or rewrite the answer, change a content verdict,
+approve a different attempt, or waive a failed source check without evidence.
+Unsupported-source answers stay pending; they are not automatically counted as
+method content failures. Calls without this newly declared source policy retain
+their original contract. Cloud providers with no observable internal trace are
+not silently declared source-verified by this check.
+
+
 ### Native URL extraction settings
 
 For live-page cohorts, set `SCRAPEGRAPH_INPUT_MODE=url` on the existing self-hosted
