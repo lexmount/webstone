@@ -13,11 +13,12 @@ from harness.web_extract.dataset import input_mode, task_bindings
 from harness.web_extract.pipeline import (
     ACCESS_POLICY,
     METHODS,
-    RECORD_INSTRUCTION_DELIVERY,
     RECORD_INSTRUCTIONS,
     collect_calls,
+    collection_session_binding,
     digest,
     execution_identity,
+    instruction_delivery,
     load_run,
     qualify_fixture,
     read_json,
@@ -60,7 +61,7 @@ def create_plan(home, content, output, options, fixture_base, selected=None):
             continue
         if (
             task_bindings(home)
-            and contract.get("extraction_instruction_delivery") != RECORD_INSTRUCTION_DELIVERY
+            and contract.get("extraction_instruction_delivery") != instruction_delivery([method])
         ):
             raise ValueError(
                 "Historical instruction delivery differs; use a new cohort, not a repair"
@@ -279,8 +280,8 @@ def collect(home, profile, method, destination):
     validate_native_options(method, participant["native_options"])
     parent, _ = verify_parent(home, participant)
     if bindings and (
-        parent.get("extraction_instruction_delivery") != RECORD_INSTRUCTION_DELIVERY
-        or participant.get("extraction_instruction_delivery") != RECORD_INSTRUCTION_DELIVERY
+        parent.get("extraction_instruction_delivery") != instruction_delivery([method])
+        or participant.get("extraction_instruction_delivery") != instruction_delivery([method])
         or "extraction_instructions" not in participant
         or participant["extraction_instructions"]
         != parent.get("extraction_instructions", RECORD_INSTRUCTIONS)
@@ -298,6 +299,8 @@ def collect(home, profile, method, destination):
     if plan["dataset_manifest_sha256"] != digest((home / "dataset/manifest.json").read_bytes()):
         raise ValueError("Repair dataset changed")
     code_files = {name: Path(__file__).with_name(name) for name in ("repair.py", "pipeline.py")}
+    code_files.update({name: Path(__file__).with_name(name)
+                       for name in METHODS.get(method).implementation_files})
     code_files["benchmark_execution.py"] = Path(__file__).parents[1] / "benchmark_execution.py"
     code = {name: digest(path.read_bytes()) for name, path in code_files.items()}
     contract = {
@@ -417,6 +420,7 @@ def collect(home, profile, method, destination):
         "contract_sha256": digest(target.read_bytes()),
         "calls": [logical_entries[cid] for cid in participant["case_ids"]],
         "physical_calls": entries,
+        **collection_session_binding(destination),
         "fixtures": {
             name: digest((destination / name).read_bytes())
             for name in ("fixture-before.json", "fixture-after.json")
@@ -492,7 +496,8 @@ def verify_repair(home, source, repair):
     if digest((directory / "contract.json").read_bytes()) != manifest["contract_sha256"]:
         raise ValueError("Repair contract changed")
     for name, expected in contract["code_sha256"].items():
-        if name not in ("repair.py", "pipeline.py", "benchmark_execution.py"):
+        if name not in {"repair.py", "pipeline.py", "benchmark_execution.py",
+                        *METHODS.get(participant["method"]).implementation_files}:
             raise ValueError("Unexpected repair execution source")
         snapshot = directory / "execution" / name
         if (name == "benchmark_execution.py" or contract.get("code_snapshots", True)) and (

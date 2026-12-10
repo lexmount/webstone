@@ -20,9 +20,10 @@ import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import CancelledError
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from functools import wraps
+from functools import partial, wraps
 from pathlib import Path
 from urllib.parse import quote, quote_plus, urlsplit
 
@@ -36,6 +37,8 @@ from harness.record_io import json_dumps
 from harness.record_io import read_json as shared_read_json
 from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
+from harness.web_extract import codex as codex_transport
+from harness.web_extract import source_scope
 from harness.web_extract.call_records import response_delivered, validate_calls
 from harness.web_extract.dataset import (
     EXPORTED_EVALUATOR,
@@ -564,7 +567,10 @@ def total_deadline(function):
         previous = signal.getsignal(signal.SIGALRM)
         started = time.monotonic()
         signal.signal(signal.SIGALRM, expired)
-        old_timer = signal.setitimer(signal.ITIMER_REAL, timeout)
+        key = args[0] if args else kwargs.get("method")
+        overhead = (METHODS.get(key).lifecycle_timeout_seconds
+                    if isinstance(key, str) and key in METHODS else 0)
+        old_timer = signal.setitimer(signal.ITIMER_REAL, timeout + overhead)
         try:
             return function(*args, timeout=timeout, **kwargs)
         finally:
@@ -585,6 +591,8 @@ def validate_native_options(method, native_options):
     spec = METHODS.get(method)
     if set(native_options) - set(spec.options):
         raise ValueError("Unsupported native extraction option")
+    if spec.validate_options:
+        spec.validate_options(native_options)
     if spec.self_hosted:
         identity = native_options.get("runtime_identity")
         if not native_options.get("endpoint") or not isinstance(identity, dict):
@@ -667,6 +675,13 @@ class ExtractMethod:
     # Native channel for an explicit case query; fixed field-list cohorts keep
     # their existing schema-description-only instruction protocol.
     task_prompt_location: str | None = None
+    response_is_answer: bool = False
+    instructions_in_schema: bool = True
+    prerequisites: Callable[[], list[str]] | None = None
+    validate_options: Callable[[dict], None] | None = None
+    implementation_files: tuple[str, ...] = ()
+    lifecycle_timeout_seconds: float = 0
+    collection_scope: Callable | None = None
 
     @property
     def self_hosted(self):
@@ -700,7 +715,9 @@ class ExtractMethod:
         }
 
     def validate(self):
-        return [key for key in self.keys if not os.getenv(key)]
+        return [key for key in self.keys if not os.getenv(key)] + (
+            self.prerequisites() if self.prerequisites else []
+        )
 
 
 SELF_HOSTED = "self-hosted-open-source"
@@ -709,6 +726,29 @@ METHODS: Registry[ExtractMethod] = Registry("Web Extract method")
 
 def register_method(name, **settings):
     return METHODS.register(name, ExtractMethod(name=name, **settings))
+
+
+def method_sources(methods):
+    """Bind transport modules alongside the shared collector, including resume checks."""
+    return {
+        name: digest(Path(__file__).with_name(name).read_bytes())
+        for method in methods for name in METHODS.get(method).implementation_files
+    }
+
+
+register_method(
+    "codex-subagent-json", keys=(), input="url", custom_schema=True,
+    requires_custom_schema=True, task_prompt_location="subagent.prompt",
+    response_is_answer=True, instructions_in_schema=False, request=codex_transport.request,
+    project=lambda payload, preserve: payload,
+    options=("model", "reasoning_effort", "runtime_identity"),
+    prerequisites=codex_transport.prerequisites,
+    validate_options=codex_transport.validate_options,
+    implementation_files=("codex.py", "source_scope.py"),
+    lifecycle_timeout_seconds=codex_transport.SETUP_SECONDS + codex_transport.CLEANUP_SECONDS + 10,
+    engine="codex-native-subagent",
+    collection_scope=codex_transport.collection_scope,
+)
 
 
 def _mapping(value):
@@ -1451,6 +1491,14 @@ register_method(
 
 RECORD_INSTRUCTION_DELIVERY = "schema-property-descriptions/1"
 
+
+def instruction_delivery(methods):
+    """Describe the actual native instruction channel without changing historical contracts."""
+    channels = {method: RECORD_INSTRUCTION_DELIVERY if METHODS.get(method).instructions_in_schema
+                else "standalone-query-and-schema/1" for method in methods}
+    unique = set(channels.values())
+    return next(iter(unique)) if len(unique) == 1 else channels
+
 RECORD_INSTRUCTIONS = (
     "Extract all requested attributes of the main record. Copy text values "
     "exactly, including units and punctuation. Return an empty array for "
@@ -1532,6 +1580,7 @@ def provider_call(
     schema=None,
     prompt=None,
     task_prompt=None,
+    collection_context=None,
 ):
     """One native route per provider; no hidden fallback or quality retry."""
     native_options = validate_native_options(method, native_options)
@@ -1543,12 +1592,13 @@ def provider_call(
             prompt = task_prompt
     native_prompt = (
         task_prompt if task_prompt is not None and spec.task_prompt_location
-        else spec.schema_prompt
+        else prompt if not spec.instructions_in_schema else spec.schema_prompt
     )
     if schema is not None:
         if not spec.custom_schema:
             raise ValueError("Selected native interface does not support arbitrary schemas")
-    schema = instruction_schema(schema, prompt)
+    if spec.instructions_in_schema:
+        schema = instruction_schema(schema, prompt)
     validate_instruction_schema(method, schema)
     prepared = spec.request(
         spec,
@@ -1558,6 +1608,7 @@ def provider_call(
         timeout=timeout,
         home=home,
         native_options=native_options,
+        **({"collection_context": collection_context} if spec.collection_scope else {}),
         **(
             {
                 "schema": schema,
@@ -1618,13 +1669,12 @@ def provider_call(
 
 def normalize(method: str, payload: dict, *, schema=None, preserve_native_types=False):
     """Map exposed fields only. Never infer answers from labels or source URLs."""
-    if not isinstance(payload, dict) or payload.get("success") is False:
+    spec = METHODS.get(method) if method in METHODS else None
+    if not isinstance(payload, dict) or spec is None:
         return None
-    item = (
-        METHODS.get(method).project(payload, preserve_native_types)
-        if method in METHODS
-        else None
-    )
+    if payload.get("success") is False and not spec.response_is_answer:
+        return None
+    item = spec.project(payload, preserve_native_types)
     return normalize_extracted_fields(
         item, schema=schema, preserve_native_types=preserve_native_types
     )
@@ -1929,7 +1979,7 @@ def _initialize_collection_clock(lock, clock, interval):
     _COLLECTION_CLOCK = lock, clock, interval
 
 
-def _execute_collection_call(payload):
+def _execute_collection_call(payload, *, collection_contexts=None):
     (
         method,
         html_input,
@@ -1961,6 +2011,8 @@ def _execute_collection_call(payload):
                 source_url,
                 public_url,
                 **schema_options,
+                **({"collection_context": collection_contexts[method]}
+                   if collection_contexts and method in collection_contexts else {}),
                 **(
                     {"home": home, "native_options": native_options, "timeout": 120}
                     if repair or native_options
@@ -2000,10 +2052,47 @@ def _execute_collection_call(payload):
     return row
 
 
-def _execute_admitted_call(value):
+def _execute_admitted_call(value, *, collection_contexts=None):
     admitted, payload = value
-    return _execute_collection_call(payload) if admitted else payload
+    return (_execute_collection_call(payload, collection_contexts=collection_contexts)
+            if admitted else payload)
 
+
+
+def collection_sessions(run):
+    """Verify retained cleanup before resuming or publishing a session-backed run."""
+    path = run / "collection-sessions.jsonl"
+    if not path.exists():
+        return []
+    if path.is_symlink() or unsafe_parents(path):
+        raise ValueError("Unsafe collection session receipt")
+    raw = path.read_bytes()
+    binding = run / "collection-sessions.binding.json"
+    if (not binding.is_file() or binding.is_symlink() or unsafe_parents(binding)
+            or read_json(binding).get("sha256") != digest(raw)):
+        raise ValueError("Collection session evidence changed or has no retained binding")
+    if not raw.endswith(b"\n"):
+        raise ValueError("Incomplete collection session receipt")
+    records = [json.loads(line) for line in raw.splitlines()]
+    if len({r["session_id"] for r in records}) != len(records):
+        raise ValueError("Duplicate collection session receipt")
+    if any(r.get("cleanup_error") for r in records):
+        raise RuntimeError("Collection process cleanup is unresolved; reconciliation required")
+    state = run / "dispatcher.json"
+    if any(r["parent_id"] for r in records) and not state.exists():
+        raise ValueError("Dispatcher state is missing")
+    if state.exists() and (state.is_symlink() or any(
+            r["parent_id"] != read_json(state)["id"] for r in records if r["parent_id"])):
+        raise ValueError("Dispatcher identity changed")
+    return records
+
+
+def collection_session_binding(run):
+    records = collection_sessions(run)
+    return ({"collection_sessions_sha256": digest(
+        (run / "collection-sessions.jsonl").read_bytes()),
+        "collection_sessions_binding_sha256": digest(
+            (run / "collection-sessions.binding.json").read_bytes())} if records else {})
 
 def collect_calls(
     home,
@@ -2021,6 +2110,7 @@ def collect_calls(
     repair=False,
 ):
     """Own dispatch, pacing, checkpoints and retry accounting for every native run."""
+    collection_sessions(run)
     execution_policy = contract.get("execution_policy")
     policy = ExecutionPolicy.from_dict(execution_policy) if execution_policy else None
     concurrency = policy.max_in_flight if policy else contract.get("concurrency", 1)
@@ -2069,7 +2159,8 @@ def collect_calls(
             if record.get("state") not in ("credentials_missing", "input_blocked"):
                 dispatched_attempts[key] = dispatched_attempts.get(key, 0) + 1
         verify_retry_history(
-            run, {"calls": list(prior.values()), "physical_calls": physical}, contract
+            run, {"calls": list(prior.values()), "physical_calls": physical,
+                  **collection_session_binding(run)}, contract
         )
     if {p.relative_to(run).as_posix() for p in (run / "calls").glob("*.json")} - {
         e["path"] for e in physical
@@ -2187,7 +2278,8 @@ def collect_calls(
             schema_options = {
                 "schema": adapter.task_schema(home, truth[case_id]),
                 "prompt": instructions,
-                **({"task_prompt": instructions} if truth[case_id].get("query") else {}),
+                **({"task_prompt": instructions if METHODS.get(method).instructions_in_schema
+                   else truth[case_id]["query"]} if truth[case_id].get("query") else {}),
             }
         row = {
             "method": method,
@@ -2307,6 +2399,8 @@ def collect_calls(
                 "Execution validation failed; call retained; collection stopped"))
             return
         blocker = row["access_denial"]
+        if row.get("stop_admission"):
+            blocked.append(RuntimeError("Native execution stopped admission; calls retained"))
         if blocker:
             save_json(
                 run / "access-blocked.json",
@@ -2335,7 +2429,8 @@ def collect_calls(
         "max_in_flight": concurrency,
         "resources": {m: {"capacity": concurrency,
                           "reason": "Retain the declared provider pacing"} for m in methods},
-        "backend": "process",
+        "backend": "thread" if any(METHODS.get(m).collection_scope for m in methods)
+        else "process",
         "serial_reason": "Retain the declared serial call and cooldown policy",
     })
     context = multiprocessing.get_context("spawn")
@@ -2344,14 +2439,35 @@ def collect_calls(
             last_call_started + min_call_interval if last_call_started is not None else 0,
             last_call_finished + post_call_cooldown if last_call_finished is not None else 0,
         )
-    run_jobs(
-        jobs, _execute_admitted_call, commit, policy,
-        prepare=prepare, should_stop=lambda: bool(blocked),
-        ready_at=ready_at,
-        initialize=_initialize_collection_clock,
-        initargs=(context.Lock(), context.Value("d", time.monotonic() - min_call_interval),
-                  min_call_interval),
-    )
+    scopes = []
+    try:
+        with ExitStack() as stack:
+            contexts = {}
+            for method in methods:
+                scope = METHODS.get(method).collection_scope
+                if scope is not None:
+                    method_context = stack.enter_context(scope(native_options or {}, policy, run))
+                    scopes.append(method_context)
+                    contexts[method] = method_context
+            run_jobs(
+                jobs, (partial(_execute_admitted_call, collection_contexts=contexts)
+                       if contexts else _execute_admitted_call), commit, policy,
+                prepare=prepare, should_stop=lambda: bool(blocked),
+                ready_at=ready_at,
+                initialize=_initialize_collection_clock,
+                initargs=(context.Lock(), context.Value("d", time.monotonic() - min_call_interval),
+                          min_call_interval),
+            )
+    finally:
+        for scope in scopes:
+            if scope.receipt is not None:
+                journal_path = run / "collection-sessions.jsonl"
+                with journal_path.open("a", encoding="utf-8") as stream:
+                    stream.write(json_dumps(scope.receipt) + "\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                save_json(run / "collection-sessions.binding.json",
+                          {"sha256": digest(journal_path.read_bytes())})
     if blocked:
         raise blocked[0]
     positions = {
@@ -2522,7 +2638,7 @@ def _probe_unlocked(
 
         requested.update(task_bindings(home))
         requested["extraction_instructions"] = record_instructions(home)
-        requested["extraction_instruction_delivery"] = RECORD_INSTRUCTION_DELIVERY
+        requested["extraction_instruction_delivery"] = instruction_delivery(methods)
     if benchmark_config(home)["adapter"] is not None or maximum_physical_calls is not None:
         matrix_size = len(case_ids) * len(methods)
         maximum = matrix_size + 20 if maximum_physical_calls is None else maximum_physical_calls
@@ -2539,8 +2655,12 @@ def _probe_unlocked(
     # The run keeps copies of the code it ran; later verification reads these copies.
     requested["pipeline_snapshot"] = "execution/pipeline.py"
     requested["dataset_registry_snapshot"] = "execution/dataset.py"
+    if sources := method_sources(methods):
+        requested["method_sources"] = sources
     if continuing:
         contract = read_json(run / "contract.json")
+        if contract.get("method_sources", {}) != requested.get("method_sources", {}):
+            raise ValueError("Resume native method implementation changed")
         if contract.get("snapshot_manifest") != requested.get("snapshot_manifest"):
             raise ValueError("Resume dataset snapshot manifest changed")
         if contract.get("input_mode") != requested.get("input_mode"):
@@ -2604,6 +2724,16 @@ def _probe_unlocked(
                     output.write(raw)
                     output.flush()
                     os.fsync(output.fileno())
+        for name, expected in contract.get("method_sources", {}).items():
+            target = run / "execution" / name
+            require_external_output(target)
+            raw = Path(__file__).with_name(name).read_bytes()
+            if digest(raw) != expected:
+                raise ValueError("Native method changed during initialization")
+            if target.exists() and target.read_bytes() != raw:
+                raise ValueError("Frozen native method source changed")
+            if not target.exists():
+                target.write_bytes(raw)
         save_json(run / "contract.json", contract, exclusive=True)
     records, physical = collect_calls(
         home,
@@ -2648,6 +2778,7 @@ def _probe_unlocked(
             "contract_sha256": digest((run / "contract.json").read_bytes()),
             "calls": records,
             "physical_calls": physical,
+            **collection_session_binding(run),
             **(
                 {}
                 if live
@@ -2660,6 +2791,13 @@ def _probe_unlocked(
 
 
 def verify_execution_snapshot(run, contract):
+    for name, expected in contract.get("method_sources", {}).items():
+        if Path(name).name != name:
+            raise ValueError("Unsafe native method snapshot path")
+        target = run / "execution" / name
+        if (target.is_symlink() or unsafe_parents(target) or not target.is_file()
+                or digest(target.read_bytes()) != expected):
+            raise ValueError("Frozen native method source changed")
     for field, identity in (
         ("pipeline_snapshot", "pipeline_sha256"),
         ("execution_scheduler_snapshot", "execution_scheduler_sha256"),
@@ -2685,6 +2823,12 @@ def verify_execution_snapshot(run, contract):
 
 def verify_retry_history(run, manifest, contract):
     """Require a complete physical sequence and its final logical selection."""
+    sessions = collection_sessions(run)
+    session_ids = {r["session_id"] for r in sessions}
+    current_binding = collection_session_binding(run)
+    if any(manifest.get(key) != current_binding.get(key) for key in (
+            "collection_sessions_sha256", "collection_sessions_binding_sha256")):
+        raise ValueError("Collection session evidence changed")
     entries = manifest.get("physical_calls", manifest["calls"])
     groups, latest = {}, {}
     methods = contract["methods"] if "methods" in contract else [contract["method"]]
@@ -2700,6 +2844,12 @@ def verify_retry_history(run, manifest, contract):
         row = read_json(path)
         if digest(path.read_bytes()) != entry["sha256"]:
             raise ValueError("Physical call evidence changed")
+        if row.get("cleanup_unresolved"):
+            raise RuntimeError("Retained cleanup is unresolved; reconciliation required")
+        native = row.get("codex", {})
+        if (native.get("session_lifecycle") == "shared-dispatcher/1"
+                and native.get("session_id") not in session_ids):
+            raise ValueError("Collection session has no confirmed cleanup receipt")
         key = (row["method"], row["case_id"])
         if key not in scope:
             raise ValueError("Physical call is outside the frozen method/case scope")
@@ -2809,6 +2959,7 @@ def score_run(
     output=None,
     reference_revision=None,
     verify_existing=False,
+    source_review=None,
 ):
     """Score the declared population; retain empty predictions for failed calls."""
     require_external_output(Path(output) if output else run / "scores.json")
@@ -2824,6 +2975,7 @@ def score_run(
     if reproject:
         check_projection_controls("record" if adapter else "product")
     contract, rows = load_run(run)
+    source_binding = source_scope.require_verified(rows, source_review)
     validate_dataset(home)
     if contract["dataset_manifest_sha256"] != digest((home / "dataset/manifest.json").read_bytes()):
         raise ValueError("Scoring input does not match call contract")
@@ -2869,7 +3021,8 @@ def score_run(
                 if tuple(group) in selected_groups
             ],
         }
-    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy)
+    scores = score_rows(home, truth, rows, contract["methods"], reference_policy=reference_policy,
+                        source_review=source_review)
     result = {
         "kind": contract["kind"],
         "cases": len(truth),
@@ -2877,6 +3030,8 @@ def score_run(
         "call_manifest_sha256": digest((run / "manifest.json").read_bytes()),
         "scorer_sha256": digest((home / "dataset/evaluate.py").read_bytes()),
     }
+    if source_binding is not None:
+        result["source_review"] = source_binding
     if reproject:
         result["projection_revision"] = {
             "schema": "native-field-projection/1",
@@ -2903,11 +3058,14 @@ def score_run(
         }
     if reference_revision is not None:
         original = read_json(run / "scores.json")
+        if source_binding != original.get("source_review"):
+            raise ValueError("Original source-review authority changed before reference correction")
         expected = score_rows(
             home,
             {cid: original_truth[cid] for cid in contract["case_ids"]},
             original_rows,
             contract["methods"],
+            source_review=source_review,
         )
         if original.get("scores") != expected:
             raise ValueError("Original scores do not reproduce before reference correction")
@@ -2977,8 +3135,9 @@ def score_run(
     return result
 
 
-def score_rows(home, truth, rows, methods, *, reference_policy=None):
+def score_rows(home, truth, rows, methods, *, reference_policy=None, source_review=None):
     """Use the same benchmark scoring hook for original and repaired views."""
+    source_scope.require_verified(rows, source_review)
     from harness.web_extract.benchmark_adapter import adapter
 
     hooks = adapter(home)

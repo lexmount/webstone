@@ -21,6 +21,7 @@ from harness.web_extract.pipeline import (
     digest,
     instruction_schema,
     load_run,
+    method_sources,
     probe,
     read_json,
     record_instructions,
@@ -92,6 +93,7 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
         owner = Path(__file__)
         execution_sources = {
             "pipeline_sha256": digest(owner.with_name("pipeline.py").read_bytes()),
+            "method_sources": method_sources([method]),
             "execution_scheduler_sha256": digest(
                 (owner.parents[1] / "benchmark_execution.py").read_bytes()
             ),
@@ -101,6 +103,8 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
         for key in ("pipeline_sha256", "execution_scheduler_sha256")
     ):
         raise ValueError("Execution preflight implementation differs from the collection")
+    if contract.get("method_sources", {}) != execution_sources.get("method_sources", {}):
+        raise ValueError("Execution preflight native method implementation changed")
     if (
         contract["kind"] != "execution_preflight"
         or contract["methods"] != [method]
@@ -144,6 +148,8 @@ def create_plan(
     if type(concurrency) is not int or not 1 <= concurrency <= 64:
         raise ValueError("Concurrency must be an integer between 1 and 64")
     for method in methods:
+        if METHODS.get(method).collection_scope and concurrency != 1:
+            raise ValueError("A shared dispatcher requires serial collection")
         cooldown = METHODS.get(method).post_call_cooldown_seconds
         capacity = 1 if cooldown else concurrency
         resource = method
@@ -168,7 +174,7 @@ def create_plan(
             "max_in_flight": capacity,
             "serial_reason": reason,
             "resources": {resource: {"capacity": capacity, "reason": reason}},
-            "backend": "process",
+            "backend": "thread" if METHODS.get(method).collection_scope else "process",
         }
         ExecutionPolicy.from_dict(value)
         execution[method] = value
@@ -301,6 +307,7 @@ def run(
     fixture_base=None,
     *,
     sample_case_ids=None,
+    source_review=None,
 ):
     require_external_output(run_dir)
     plan = read_json(profile)
@@ -412,11 +419,13 @@ def run(
                 raise ValueError("Completed cohort binding changed: " + field)
         if contract["methods"] != [method] or certificate["method"] != method:
             raise ValueError("Completed cohort method differs")
-        return {
-            "run": str(run_dir),
-            "cases": len(rows),
-            "scores": read_json(run_dir / "scores.json")["scores"],
-        }
+        from harness.web_extract.source_scope import require_verified
+
+        saved = read_json(run_dir / "scores.json")
+        selected_review = require_verified(rows, source_review)
+        if selected_review != saved.get("source_review"):
+            raise ValueError("Completed source review authority changed")
+        return {"run": str(run_dir), "cases": len(rows), "scores": saved["scores"]}
     precall = {
         "schema": "archived-extraction-precall/1",
         "profile_sha256": digest(profile.read_bytes()),
@@ -504,7 +513,8 @@ def run(
         return {"run": str(source), "cases": len(rows), "diagnostic": True}
     if set(contract["case_ids"]) != set(truth) or len(rows) != len(truth):
         raise ValueError("Full cohort is incomplete")
-    result = score_run(home, source)
+    result = score_run(home, source, **(
+        {"source_review": source_review} if source_review is not None else {}))
     certificate = {
         "schema": (
             "web-extract-live-measurement/1"
@@ -626,5 +636,7 @@ def main(argv=None):
     p.add_argument("--method", required=True)
     p.add_argument("--run-dir", type=Path, required=True)
     p.add_argument("--fixture-base")
+    p.add_argument("--source-review", type=Path)
     a = p.parse_args(argv)
-    print(run(a.home, a.profile, a.method, a.run_dir, a.fixture_base))
+    print(run(a.home, a.profile, a.method, a.run_dir, a.fixture_base,
+              source_review=a.source_review))

@@ -1376,6 +1376,157 @@ credentials, runtime identity capture, API examples, timeouts and the Firecrawl
 backend topology. Its six-service Compose recipe is the deployment authority;
 this guide owns dataset qualification and certified benchmark execution.
 
+## Codex native subagent participant
+
+`codex-subagent-json` uses the installed Codex CLI App Server and a real native
+subagent for every query. It reuses this track's `prepare`, `plan`, `preflight`,
+`run`, `score` and resume owners. It supplies the selected URL, original query and
+original schema; it does not fetch the page or supply extraction code. The child
+chooses its retrieval tools and may write its own code. No submission MCP tool is
+added. The final reply must contain only JSON.
+
+Install and authenticate Codex separately using its official CLI instructions:
+[Codex CLI](https://developers.openai.com/codex/cli/). Authentication uses the
+installed CLI's normal credentials. No additional extraction service key is
+required. Use a Codex configuration without third-party extraction MCP servers;
+this participant disables apps, plugins, memories, skill instructions and the
+known computer-use/node-repl MCP integrations. Core instructions, native tool
+definitions and applicable personal `AGENTS.md` rules still come from Codex.
+
+Freeze the installed executable identity in an external options file. Replace the
+identity fields below with `codex --version` and the SHA-256 of the executable
+resolved by `command -v codex`; the adapter rejects changed executable bytes.
+
+```json
+{
+  "codex-subagent-json": {
+    "model": "gpt-6-luna",
+    "reasoning_effort": "low",
+    "runtime_identity": {
+      "version": "EXACT_CODEX_VERSION",
+      "cli_sha256": "EXECUTABLE_SHA256"
+    }
+  }
+}
+```
+
+For an already prepared live-query data home:
+
+```sh
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live plan --methods codex-subagent-json \
+  --native-options /absolute/codex-options.json --concurrency 1 \
+  --execution-purpose latency --serial-reason 'Isolated Codex model-account lane' \
+  --output /absolute/codex-plan.json
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live preflight --profile /absolute/codex-plan.json \
+  --method codex-subagent-json --run-dir /absolute/codex-preflight \
+  --assessment-output /absolute/codex-assessment.json --sample-size 2
+```
+
+Bind that assessment into the final plan using `plan --execution-assessment
+/absolute/codex-assessment.json`, retaining the same options and execution policy.
+Use `run --profile /absolute/final-plan.json --method codex-subagent-json
+--run-dir /absolute/codex-run` with the same `--home`. Resume with that exact
+command. The existing owner saves each call and scores the completed collection;
+`score /absolute/codex-run` can score saved answers again without model calls.
+Frozen-page cohorts use the existing snapshot binding instead of live URLs.
+
+A serial collection reuses one App Server and dispatcher. Each task gets one new
+child with `fork_turns="none"`; the child does not inherit the dispatcher's history.
+The dispatcher does no extraction and passes each task verbatim. Visible plaintext dispatch is compared exactly. Native encrypted task envelopes
+are retained with their hashes and explicitly marked as not plaintext-verified;
+opaque transport alone is not evidence that the dispatcher changed a task. The next task
+starts only after the previous dispatch turn has stopped. Completed children are
+archived. A resumed collection resumes the saved dispatcher ID and skips saved
+calls; a transport or dispatch failure stops admission instead of silently
+starting another dispatcher. This preserves the original 811-case launch pattern.
+The new source instruction and evidence checks are prospective contract changes.
+
+The registered collection scope selects serial inline execution through the common
+scheduler. Concurrent or process-worker policies are rejected before any model
+call because a single dispatcher is the shared mutable resource. Standalone
+single-call diagnostics close their own session. `collection-sessions.jsonl`
+retains startup/resume and final cleanup evidence, bound by the run manifest.
+Unconfirmed cleanup or a missing/changed dispatcher identity blocks resume and
+scoring. Private call records survive a collection cleanup failure unchanged.
+
+Primary `elapsed_seconds` covers the child's start through completion, including
+its retrieval, reasoning and final JSON generation. The child has 120 seconds;
+startup/dispatch has a separate 90-second bound, followed by bounded interruption
+and process cleanup. `codex.operation_seconds`, `setup_seconds` and
+`cleanup_seconds` retain the excluded stages. Missing child timing is unavailable,
+not zero. `provider_usage` contains only native child token totals; the protocol
+receipt retains parent events separately without adding their usage to that field.
+The source receipt verifies native parent/depth, actual child model and reasoning
+effort, and retains the child's per-response token ledger when exposed by the CLI.
+The adapter source is frozen and checked alongside the shared collector on resume.
+
+The controller accepts exactly one `final_answer` and the matching child's
+`completed` event. It never sends the answer or a saved acknowledgement back to
+the child. Only an unfinished child is interrupted on timeout; successful children
+end naturally. Invalid JSON and schema/content failures are saved for the existing
+scorer, with no model repair or quality retry. Cleanup failure stops further
+admission after retaining the call. Evidence remains outside Git, and this
+integration does not import or reclassify earlier experiment results.
+
+### Extraction source qualification
+
+The child prompt binds answers to the selected page, the content it actually
+loads, and sources explicitly authorized by the query. Normal page search, partial reads, real redirects, page resources and APIs
+are allowed; the controller does not prescribe a reading tool or require a full
+page dump. It forbids substituting another article, unbound repository revision,
+historical copy or model memory for missing source facts. This adds a source
+instruction to future tasks; it does not change historical prompts or answers.
+
+Private `source_evidence` retains the actual child tool observations and outputs;
+`source_check` records the shared source-policy assessment. A target-only native
+page read with readable output can pass automatically. Additional documents,
+unattributed commands, APIs/frames without a demonstrated page relationship and
+missing readable source evidence require review. This is a source-evidence gate,
+not proof of a model's internal reasoning. Search exposure alone is not labelled
+answer substitution, and no task, site or method ID selects an exception.
+
+A pending source check retains the response, JSON and usage but stops scoring
+before creating a content-failure verdict or completing the measurement receipt.
+Review the retained trace and actual target-page evidence. An explicit source
+with a positive finding can then finish
+`score --source-review /absolute/source-review.json` or resume
+`run --source-review /absolute/source-review.json` without repeating collected
+calls. The review is bound to the exact call and separate evidence:
+
+```json
+{
+  "schema": "webextract.source-review/1",
+  "reviews": [{
+    "call_sha256": "SOURCE_REVIEW_IDENTITY_OF_THE_SAVED_CALL",
+    "decision": "target-supported",
+    "reviewer": "IDENTIFIED_INDEPENDENT_REVIEWER",
+    "reason": "Explain why the actual target evidence supports this answer",
+    "evidence": [{"path": "target-page-evidence.html", "sha256": "FILE_SHA256"}]
+  }]
+}
+```
+
+Compute `call_sha256` with `source_scope.review_identity` on the saved call. It
+binds the request, raw answer, attempt identity and actual source evidence, not
+later report decorations. A report selection must explicitly bind the same
+`source_review` with its `path` and `sha256`; report reconstruction checks it again.
+When repairs replace calls, separately bind `composed_source_review` for the
+composed population. The original review still verifies the original scores;
+it is not reused as approval of replacement calls. Completed run resumes also
+revalidate the selected review and all evidence before returning saved scores.
+
+Evidence paths are relative to the explicitly selected review file and cannot
+escape its directory or use symlinks. The score binds the review and all evidence
+hashes. A review cannot repair or rewrite the answer, change a content verdict,
+approve a different attempt, or waive a failed source check without evidence.
+Unsupported-source answers stay pending; they are not automatically counted as
+method content failures. Calls without this newly declared source policy retain
+their original contract. Cloud providers with no observable internal trace are
+not silently declared source-verified by this check.
+
+
 ### Native URL extraction settings
 
 For live-page cohorts, set `SCRAPEGRAPH_INPUT_MODE=url` on the existing self-hosted
@@ -1476,3 +1627,30 @@ For measured calls, send any returned native JSON to the existing scorer even
 when origin metadata reports a denial. Missing or wrong answers fail, correct
 answers pass the same task contract, and every declared case stays in the score
 denominator. Access-page recognition does not grant a pass or change acceptance.
+
+
+Source instructions do not restrict which tools the child can call. They are
+not a guarantee that a model will obey the source contract. An observed raw
+answer remains evidence even when its source is unqualified; receiving JSON or
+passing its schema does not establish successful target-page extraction. The
+shared scoring gate, including saved/repaired/composed views, must check source
+evidence before content scoring. Never bypass it by calling a content-only
+adapter and presenting that diagnostic as a qualified result.
+
+Use `webextract.source-review/2` to record all review outcomes with the same
+attempt identity and evidence fields as above:
+
+| Decision | Meaning | Scoring behavior |
+| --- | --- | --- |
+| `target-supported` | The allowed source supports the answer; additional search exposure is not itself substitution. | Resolve the pending source check, then use the unchanged common content scorer. |
+| `not-target-supported` | Evidence establishes the answer does not meet the allowed-source contract. | Raise `SourceReviewRejected`; preserve the response and block scoring. This is a source rejection, not a fabricated content zero. |
+| `unresolved` | Source evidence cannot establish either conclusion. | Raise `SourceReviewRequired`; preserve uncertainty rather than approve or reject the answer. |
+
+A negative or unresolved review also overrides an automatic readability pass:
+a readable page alone does not prove that all answer facts came from it.
+Exceptions retain the affected method/case identities and the hash-bound review;
+a mixed rejected/pending batch retains both lists. Negative findings do not
+turn into positive approvals just to finish a batch. Version 1 remains
+positive-only and keeps its existing meaning. Review data, not case IDs, site
+names or participant names, selects an outcome. No review triggers a provider
+retry or changes the child's model, launch pattern, tools or raw answer.

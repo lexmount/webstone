@@ -1435,6 +1435,7 @@ def test_partial_labels_need_field_role_adjudication_not_suffix_matching():
 def test_custom_schema_projection_retains_fields_and_invalid_types(method):
     value = {"author": ["Ada"], "year": "invalid scalar", "extra": 123}
     payload = {
+        "codex-subagent-json": value,
         "crawl4ai-json": {"success": True, "data": value},
         "scrapegraph-oss-json": {"success": True, "data": value},
         "stagehand-local-json": {"success": True, "data": value},
@@ -2788,3 +2789,132 @@ def test_certified_report_rejects_misidentified_receipts(source_revision_run, tm
         with pytest.raises(ValueError, match="Certificate|population"):
             cohort_source(run, selection, home, truth)
     assert len(calls) == 2
+
+
+def _source_review_for_rows(path, rows):
+    from harness.web_extract import source_scope
+
+    evidence = path.parent / "independent-source.html"
+    evidence.write_text("<p>Independent synthetic source: Ada Lovelace</p>", encoding="utf-8")
+    pipeline.save_json(path, {"schema": "webextract.source-review/1", "reviews": [{
+        "call_sha256": source_scope.review_identity(row), "decision": "target-supported",
+        "reviewer": "Independent synthetic reviewer", "reason": "Target source was checked",
+        "evidence": [{"path": evidence.name, "sha256": pipeline.digest(evidence.read_bytes())}],
+    } for row in rows if row.get("source_evidence")]})
+    return {"path": str(path), "sha256": pipeline.digest(path.read_bytes())}
+
+
+def _pending_source(row):
+    from harness.web_extract import source_scope
+
+    row = {**row, "request": {**row.get("request", {}),
+                             "fixture_url": "https://target.example/page",
+                             "source_policy": source_scope.POLICY}}
+    row["source_evidence"] = {"policy": source_scope.POLICY,
+                              "target_url": "https://target.example/page", "rollout": []}
+    row["source_check"] = source_scope.inspect("https://target.example/page", [])
+    return row
+
+
+@pytest.mark.parametrize("change", [None, "replacement", "review-bytes", "proof-bytes"])
+def test_reference_correction_preserves_an_explicit_source_review(
+    source_revision_run, tmp_path, change,
+):
+    home, run, authority, calls = source_revision_run
+    manifest = pipeline.read_json(run / "manifest.json")
+    hashes, rows = {}, []
+    for entry in manifest["calls"]:
+        path = run / entry["path"]
+        row = _pending_source(pipeline.read_json(path))
+        pipeline.save_json(path, row)
+        rows.append(row)
+        hashes[entry["path"]] = pipeline.digest(path.read_bytes())
+    for key in ("calls", "physical_calls"):
+        for entry in manifest.get(key, []):
+            entry["sha256"] = hashes[entry["path"]]
+    pipeline.save_json(run / "manifest.json", manifest)
+    (run / "calls.journal.jsonl").write_text(
+        "".join(json.dumps(entry) + "\n" for entry in manifest["physical_calls"]),
+        encoding="utf-8")
+    review = tmp_path / "source-review.json"
+    _source_review_for_rows(review, rows)
+    original = tmp_path / "reviewed-original.json"
+    pipeline.score_run(home, run, source_review=review, output=original)
+    original.replace(run / "scores.json")
+    raw = {p: p.read_bytes() for p in (run / "calls").glob("*.json")}
+    if change:
+        value = pipeline.read_json(review)
+        if change == "proof-bytes":
+            proof = review.parent / value["reviews"][0]["evidence"][0]["path"]
+            proof.write_text("Changed source proof", encoding="utf-8")
+        else:
+            value["reviews"][0]["reason"] = "Another otherwise valid review"
+            if change == "replacement":
+                review = tmp_path / "replacement-review.json"
+            pipeline.save_json(review, value)
+        with pytest.raises(ValueError, match="source-review authority changed|evidence changed"):
+            pipeline.score_run(home, run, reference_revision=authority, source_review=review,
+                               output=tmp_path / "refused-correction.json")
+        assert not (tmp_path / "refused-correction.json").exists()
+        assert all(p.read_bytes() == value for p, value in raw.items())
+        return
+    result = pipeline.score_run(home, run, reference_revision=authority, source_review=review,
+                                output=tmp_path / "corrected.json")
+    assert result["scores"]["cloudflare-json"]["value_micro"]["f1"] == 1
+    assert len(calls) == 2 and all(p.read_bytes() == value for p, value in raw.items())
+
+
+@pytest.mark.parametrize("original_reviewed", [False, True])
+def test_composed_population_has_its_own_source_review(
+    source_revision_run, tmp_path, monkeypatch, original_reviewed,
+):
+    from harness.web_extract import repair, report
+
+    home, source, _, _ = source_revision_run
+    if original_reviewed:
+        manifest = pipeline.read_json(source / "manifest.json")
+        hashes, staged = {}, []
+        for entry in manifest["calls"]:
+            path = source / entry["path"]
+            row = _pending_source(pipeline.read_json(path))
+            pipeline.save_json(path, row)
+            staged.append(row)
+            hashes[entry["path"]] = pipeline.digest(path.read_bytes())
+        for key in ("calls", "physical_calls"):
+            for entry in manifest.get(key, []):
+                entry["sha256"] = hashes[entry["path"]]
+        pipeline.save_json(source / "manifest.json", manifest)
+        (source / "calls.journal.jsonl").write_text(
+            "".join(json.dumps(entry) + "\n" for entry in manifest["physical_calls"]),
+            encoding="utf-8")
+        original_review = tmp_path / "original-source-review.json"
+        original_binding = _source_review_for_rows(original_review, staged)
+        path = tmp_path / "original-reviewed-scores.json"
+        pipeline.score_run(home, source, source_review=original_review, output=path)
+        path.replace(source / "scores.json")
+        certificate = pipeline.read_json(source / "certificate.json")
+        certificate.update(manifest_sha256=pipeline.digest((source / "manifest.json").read_bytes()),
+                           scores_sha256=pipeline.digest((source / "scores.json").read_bytes()))
+        pipeline.save_json(source / "certificate.json", certificate)
+    _, rows = pipeline.load_run(source)
+    replacement = _pending_source(rows[0])
+    replacement["source_evidence"] = {**replacement["source_evidence"], "attempt_id": "replacement"}
+    composed = [replacement, *rows[1:]]
+    monkeypatch.setattr(repair, "load_selection", lambda *a, **k: (source, composed))
+    directory = tmp_path / "repair"
+    directory.mkdir()
+    pipeline.save_json(directory / "certificate.json", {
+        "profile_sha256": "a" * 64, "manifest_sha256": "b" * 64, "case_count": 1,
+    })
+    plan = tmp_path / "original-plan.json"
+    selection = {"plan": str(plan), "plan_sha256": pipeline.digest(plan.read_bytes()),
+                 "repair": [{"path": str(directory), "sha256": "c" * 64}]}
+    if original_reviewed:
+        selection["source_review"] = original_binding
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    with pytest.raises(ValueError, match="source review required"):
+        report.cohort_source(source, selection, home, truth)
+    selection["composed_source_review"] = _source_review_for_rows(
+        tmp_path / "composed-source-review.json", composed)
+    _, observed, metadata = report.cohort_source(source, selection, home, truth)
+    assert len(observed) == 2 and metadata["scores"]

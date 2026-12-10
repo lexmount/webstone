@@ -65,6 +65,7 @@ from harness.web_extract.product_fields import (
     label_key,
 )
 from harness.web_extract.report_ui import JS
+from harness.web_extract.source_scope import bound_review_path
 from harness.web_extract.template import (
     BODY_SLOTS,
     TEMPLATE,
@@ -655,11 +656,22 @@ def cohort_source(source, selection, home, truth):
         ):
             raise ValueError("Completion population, profile, method or dataset differs")
         saved = read_json(source / "scores.json")
+        source_review = selection.get("source_review")
+        if saved.get("source_review"):
+            if (not source_review
+                    or source_review.get("sha256") != saved["source_review"]["sha256"]
+                    or digest(Path(source_review["path"]).read_bytes()) != source_review["sha256"]):
+                raise ValueError("Report requires its hash-bound extraction source review")
+        elif source_review is not None:
+            raise ValueError("Report source review differs from the scored authority")
+        source_options = ({"source_review": Path(source_review["path"])}
+                          if source_review else {})
         # Recompute through the original scoring boundary, without provider calls.
         import tempfile
 
         with tempfile.TemporaryDirectory(prefix="web-extract-score-check-") as temporary:
-            recalculated = score_run(home, source, output=Path(temporary) / "scores.json")
+            recalculated = score_run(home, source, output=Path(temporary) / "scores.json",
+                                     **source_options)
         if saved != recalculated:
             raise ValueError("Certified scores do not reproduce")
         physical = read_json(source / "manifest.json").get("physical_calls", [])
@@ -678,7 +690,8 @@ def cohort_source(source, selection, home, truth):
             if digest(assessment_path.read_bytes()) != assessment["sha256"]:
                 raise ValueError("Field projection assessment changed")
             saved = score_run(
-                home, source, reproject=True, output=assessment_path, verify_existing=True
+                home, source, reproject=True, output=assessment_path, verify_existing=True,
+                **source_options
             )
             rows = [
                 {
@@ -690,6 +703,8 @@ def cohort_source(source, selection, home, truth):
                 for r in rows
             ]
         repair_binding = []
+        if selection.get("composed_source_review") and not selection.get("repair"):
+            raise ValueError("A composed source review requires a repaired population")
         if selection.get("repair"):
             from harness.web_extract.repair import load_selection
 
@@ -697,7 +712,10 @@ def cohort_source(source, selection, home, truth):
             _, rows = load_selection(home, selection)
             if selection.get("assessment"):
                 rows = [{**r, "normalized_fields": project(r)} for r in rows]
-            saved = {**saved, "scores": score_rows(home, truth, rows, contract["methods"])}
+            composed_review = bound_review_path(selection.get("composed_source_review"))
+            composed_options = ({"source_review": composed_review} if composed_review else {})
+            saved = {**saved, "scores": score_rows(home, truth, rows, contract["methods"],
+                                                 **composed_options)}
             for revision in revisions:
                 directory = Path(revision["path"])
                 receipt = read_json(directory / "certificate.json")

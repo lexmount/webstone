@@ -159,6 +159,7 @@ def build_parser(prog=None):
     p.add_argument(
         "--reference-revision", type=Path, help="Source-bound record reference correction"
     )
+    p.add_argument("--source-review", type=Path, help="Hash-bound extraction source adjudication")
     p = sub.add_parser("report")
     p.add_argument("--content", type=Path,
                    help="Bound authored content; without it the report renders generated defaults")
@@ -388,6 +389,7 @@ def main(argv=None, *, prog=None):
                 reproject=args.reproject,
                 output=args.output,
                 reference_revision=args.reference_revision,
+                source_review=args.source_review,
             )
         )
     elif args.command == "report":

@@ -19,7 +19,10 @@ def test_method_adapters_declare_request_projection_and_identity(name):
     assert method.capabilities().value("input") == method.input
     assert method.implementation_identity()["method"] == name
     assert not method.requires_custom_schema or method.custom_schema
-    assert method.project({}, False) is None
+    if method.response_is_answer:
+        assert method.project({}, False) == {}
+    else:
+        assert method.project({}, False) is None
     if method.self_hosted:
         assert method.engine in ENGINES
 
