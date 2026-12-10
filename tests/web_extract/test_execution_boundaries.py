@@ -363,7 +363,7 @@ def test_interrupted_finalization_resumes_without_repeating_provider_calls(tmp_p
 
 @pytest.mark.parametrize(
     "field,value",
-    [("timeout_seconds", 60), ("quality_retries", 1), ("access_retries_after_repair", 0)],
+    [("quality_retries", 1), ("access_retries_after_repair", 0)],
 )
 def test_unsupported_frozen_policy_fails_before_collection(tmp_path, field, value):
     profile = tmp_path / "plan.json"

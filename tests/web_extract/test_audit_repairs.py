@@ -525,3 +525,93 @@ def test_anubis_source_diagnostic_cannot_skip_or_decide_a_query(unit, actual, mo
     assert result["request_accuracy"]["total"] == 2
     assert result["query_accuracy"]["accepted"] == 1 + (actual == {"value": "requested text"})
     assert result["requests"][1]["accepted"] is (actual == {"value": "requested text"})
+
+
+@pytest.mark.parametrize("method", ["cloudflare-json", "oxylabs-json"])
+def test_transport_timeout_checkpoints_request_identity_and_frozen_deadline(
+    tmp_path, monkeypatch, stubbed_serial_collection, method
+):
+    from harness.web_extract.example import create
+    from tests.web_extract.test_execution_boundaries import collection_context
+
+    home = create(tmp_path / "example")
+    run = home / "runs/timeout"
+    monkeypatch.setenv("OXYLABS_API_KEY", "synthetic")
+    bodies = []
+
+    def timeout(url, **kwargs):
+        assert kwargs["timeout"] == 180
+        bodies.append(pipeline.json_dumps(kwargs["json_body"]).encode("utf-8"))
+        raise TimeoutError("synthetic transport timeout")
+
+    with (collection_context(),
+          patch.object(pipeline, "qualify_fixture", return_value={}),
+          patch("harness.web_extract.snapshots.verify_resources", return_value=[]),
+          patch.object(pipeline, "request", side_effect=timeout)):
+        pipeline.probe(home, [method], full=True, run_dir=run,
+                       fixture_base="https://fixture.example", timeout_seconds=180)
+        with pytest.raises(ValueError, match="contract"):
+            pipeline.probe(home, [method], full=True, run_dir=run,
+                           fixture_base="https://fixture.example", timeout_seconds=120)
+    contract, rows = pipeline.load_run(run)
+    assert contract["timeout_seconds"] == 180
+    assert len(rows) == len(bodies) == 3
+    for row, body in zip(rows, bodies, strict=True):
+        assert row["state"] == "call_error"
+        assert row["request"]["timeout_seconds"] == 180
+        assert row["request"]["http_method"] == "POST"
+        assert row["request"]["body_sha256"] == pipeline.digest(body)
+        assert row["request"]["source_url"]
+        assert "Authorization" not in row["request"]
+        assert row["normalized_fields"] is None
+
+
+@pytest.mark.parametrize("method", ["cloudflare-json", "oxylabs-json"])
+@pytest.mark.parametrize("value,accepted", [("requested text", True), ("wrong text", False)])
+def test_challenge_metadata_does_not_override_answer_acceptance(method, value, accepted):
+    query = {"id": "field", "schema": {"type": "object",
+        "properties": {"value": {"type": "string"}}, "required": ["value"],
+        "additionalProperties": False}, "answer": {"value": "requested text"}}
+    answer = {"value": value}
+    payload = ({"success": True, "result": answer,
+                "meta": {"status": 403, "title": "Making sure you're not a bot!"}}
+               if method == "cloudflare-json" else
+               {"results": [{"json": answer, "metadata": {"statuses": {
+                   "http_request": {"code": 403}}}}]})
+    prediction = queries.scored_prediction({"method": method, "response": payload}, {})
+    result = queries.score({"case": {"task": {"unit": "query", "page_id": "page",
+                            "queries": [query]}}}, {"case": prediction})
+    assert prediction == answer
+    assert result["requests"][0]["accepted"] is accepted
+
+
+@pytest.mark.parametrize("method,options", [
+    ("cloudflare-json", {"gotoOptions": {"timeout": 60000, "waitUntil": "networkidle2"}}),
+    ("oxylabs-json", {"retain_source": True}),
+])
+def test_unavailable_native_options_fail_before_transport(method, options):
+    with patch.object(pipeline, "request") as request:
+        with pytest.raises(ValueError, match="Unsupported native extraction option"):
+            pipeline.provider_call(method, "", "https://source.example",
+                "https://source.example", native_options=options)
+    request.assert_not_called()
+
+
+@pytest.mark.parametrize("method,options", [
+    ("cloudflare-json", {"input_route": "url", "setJavaScriptEnabled": True}),
+    ("oxylabs-json", {"run_js": True}),
+])
+def test_native_requests_keep_original_extraction_outputs(monkeypatch, method, options):
+    from harness.http_client import HttpResponse
+
+    for key in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "OXYLABS_API_KEY"):
+        monkeypatch.setenv(key, "synthetic")
+    with patch.object(pipeline, "request", return_value=HttpResponse(
+        200, "https://api.example", {}, b'{}'
+    )) as request:
+        pipeline.provider_call(method, "", "https://source.example",
+            "https://source.example", schema={"type": "object"}, native_options=options)
+    body = request.call_args.kwargs["json_body"]
+    assert "gotoOptions" not in body
+    if method == "oxylabs-json":
+        assert body["output"] == ["json"]
