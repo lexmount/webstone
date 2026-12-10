@@ -1,0 +1,183 @@
+import pytest
+from bs4 import BeautifulSoup
+
+from harness.reporting.presentation import check_presentation
+from harness.web_extract import query_report
+
+
+def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
+    cases = {"one": {"page_id": "page"}, "two": {"page_id": "page"}}
+
+    def method(accepted, statuses):
+        return {
+            "page_all_correct": {"accepted": 0, "total": 1},
+            "results": {
+                case: {"accepted": case in accepted, "structured": status == 200,
+                       "http_status": status}
+                for case, status in zip(cases, statuses, strict=True)
+            },
+        }
+
+    matrix = {
+        "cases": cases,
+        "methods": {
+            "no-answer": method(set(), [200, None]),
+            "accepted": method({"one"}, [200, 200]),
+        },
+    }
+    labels = {"no-answer": "No correct answer", "accepted": "One correct answer"}
+    document = BeautifulSoup(query_report.metric_table(matrix, labels), "html.parser")
+    check_presentation(document)
+    rows = [[cell.get_text(strip=True) for cell in row.select("td")]
+            for row in document.select("tbody tr")]
+    assert rows == [
+        ["One correct answer", "1 / 2", "50.00%", "2", "0 / 1", "0"],
+        ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
+    ]
+    assert [cell.get_text(strip=True)
+            for cell in document.select(".comparison-winner")] == ["50.00%"]
+
+
+def test_revision_shows_frozen_and_recalculated_acceptance():
+    matrix = {
+        "cases": {"one": {}, "two": {}},
+        "methods": {
+            "corrected": {
+                "results": {"one": {"accepted": True}, "two": {"accepted": False}},
+                "revision": {"previous_accepted": 0, "changed_cases": ["one"]},
+            },
+            "unrevised": {},
+        },
+    }
+    labels = {"corrected": "Corrected", "unrevised": "Unrevised"}
+    document = BeautifulSoup(query_report.revision_table(matrix, labels), "html.parser")
+    rows = document.select("[data-query-revision] tbody tr")
+    assert [[cell.get_text(strip=True) for cell in row.select("td")] for row in rows] == [
+        ["Corrected", "0 / 2 (0.00%)", "1 / 2 (50.00%)", "one"],
+    ]
+
+
+
+@pytest.fixture
+def synthetic_query_report(tmp_path, monkeypatch):
+    """Use real rendering/checks with an independently frozen synthetic matrix."""
+    from harness.web_extract import report
+    from harness.web_extract.example import create
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    home = create(tmp_path / "initial", mode="field-extraction-cohort")
+    content = home / "content.json"
+    model = read_json(content)
+    cases = {"case-1": {"page_id": "page", "query_id": "title"},
+             "case-2": {"page_id": "page", "query_id": "authors"}}
+    methods = {}
+    for number, method in enumerate(model["participants"]):
+        methods[method] = {
+            "results": {cid: {
+                "accepted": index == 0 and number == 0, "schema_valid": True,
+                "structured": index == 0, "http_status": 200 if index == 0 else 503,
+                "elapsed_seconds": 1.25 + index,
+                "failure_stage": "navigation" if index else "",
+            } for index, cid in enumerate(cases)},
+            "page_all_correct": {"accepted": 0, "total": 1},
+            "execution_policy": {"max_in_flight": 1}, "physical_calls": 2,
+            "retry_seconds": 0, "plan_sha256": model["evidence_runs"][number]["plan_sha256"],
+        }
+    frozen = tmp_path / "frozen-matrix.json"
+    save_json(frozen, {"cases": cases, "methods": methods})
+    monkeypatch.setattr(query_report, "verified_matrix", lambda *_: read_json(frozen))
+    model["mode"] = "query-diagnostic"
+    save_json(content, model)
+    profile = home / "profile.json"
+    instance = read_json(profile)
+    instance["research_report"]["content"] = {
+        "path": "content.json", "sha256": digest(content.read_bytes())}
+    save_json(profile, instance)
+    output = tmp_path / "report"
+    report.build(output, content, home=home, profile=profile, language="zh")
+    report.check(output, profile=profile, home=home)
+    return output, profile, home
+
+
+@pytest.mark.parametrize("release", [False, True])
+@pytest.mark.parametrize("damage", [
+    "query", "verdict", "http", "elapsed", "failure-stage", "method-label",
+    "case-id", "missing-row", "duplicate-table",
+])
+def test_release_rejects_changed_result_table_even_with_refreshed_file_hashes(
+        synthetic_query_report, damage, release):
+    from copy import deepcopy
+
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    output, profile, home = synthetic_query_report
+    path = output / "zh/results.html"
+    document = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
+    table = document.select_one("[data-query-inventory]")
+    rows = table.select("tbody tr")
+    if damage == "duplicate-table":
+        table.insert_after(deepcopy(table))
+    elif damage == "missing-row":
+        rows[0].decompose()
+    elif damage == "method-label":
+        table.select("thead th")[2].string = "Different method"
+    else:
+        row = rows[1] if damage == "failure-stage" else rows[0]
+        column = 0 if damage == "case-id" else 1 if damage == "query" else 2
+        cell = row.select("td")[column]
+        if damage in ("case-id", "query"):
+            cell.string = "different-identifier"
+        else:
+            before, after = {
+                "verdict": ("正确", "未通过"), "http": ("200", "403"),
+                "elapsed": ("1.25", "99.99"), "failure-stage": ("navigation", "extraction"),
+            }[damage]
+            assert before in cell.get_text()
+            cell.string = cell.get_text().replace(before, after)
+    path.write_text(str(document), encoding="utf-8")
+    manifest_path = output / "report-manifest.json"
+    manifest = read_json(manifest_path)
+    manifest["files"]["zh/results.html"] = digest(path.read_bytes())
+    save_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match="result table differs"):
+        report.check(output, profile=profile, home=home, release=release)
+
+
+
+def test_authority_rejects_swapped_labels_even_when_all_tables_and_hashes_match(
+        synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    output, profile, home = synthetic_query_report
+    manifest_path = output / "report-manifest.json"
+    manifest = read_json(manifest_path)
+    first, second = manifest["method_labels"]
+    before, after = manifest["method_labels"][first], manifest["method_labels"][second]
+    manifest["method_labels"][first], manifest["method_labels"][second] = after, before
+    for path in output.rglob("*.html"):
+        text = path.read_text(encoding="utf-8")
+        text = (text.replace(before, "TEMP_LABEL").replace(after, before)
+                .replace("TEMP_LABEL", after))
+        path.write_text(text, encoding="utf-8")
+        manifest["files"][path.relative_to(output).as_posix()] = digest(path.read_bytes())
+    save_json(manifest_path, manifest)
+    with pytest.raises(ValueError, match="method labels differ"):
+        report.check(output, profile=profile, home=home, release=True)
+
+
+
+def test_tied_query_accuracy_obeys_shared_method_name_order():
+    from harness.web_extract.report import check_ranked_comparisons
+
+    matrix = {"cases": {"one": {}}, "methods": {
+        method: {"results": {"one": {"accepted": False, "structured": False,
+                                    "http_status": None}},
+                 "page_all_correct": {"accepted": 0, "total": 1}}
+        for method in ("z", "a")}}
+    document = BeautifulSoup(query_report.metric_table(matrix, {"z": "Zeta", "a": "Alpha"}),
+                             "html.parser")
+    check_ranked_comparisons(document)
+    assert [cell.get_text(strip=True) for cell in document.select("tbody td:first-child")] == [
+        "Alpha", "Zeta"]
