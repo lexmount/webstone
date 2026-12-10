@@ -13,7 +13,7 @@ import pytest
 from harness.web_extract import codex, pipeline
 
 FAKE = r'''
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 scenario = os.getenv("WEBSTONE_FAKE_SCENARIO", "completed")
 model = "gpt-6-luna"
@@ -51,6 +51,7 @@ for line in sys.stdin:
   event("thread/tokenUsage/updated",threadId="parent",tokenUsage={"total":{"totalTokens":99999}})
   event("thread/tokenUsage/updated",threadId=child,tokenUsage={"total":{"totalTokens":123}})
   event("item/completed",threadId=child,turnId="child-turn",item={"type":"agentMessage","phase":"commentary","text":'{"wrong":1}'})
+  if scenario == "stashed-overdue": time.sleep(.08)
   if scenario != "timeout":
    text='not JSON' if scenario=="invalid" else '{"value":"ok"}'
    if scenario=="nonfinite": text='{"value":NaN}'
@@ -60,6 +61,7 @@ for line in sys.stdin:
     event("item/completed",threadId=child,turnId="child-turn",item={"type":"agentMessage","phase":"final_answer","text":text})
    status="failed" if scenario=="failed" else "completed"
    event("turn/completed",threadId=child,turn={"id":"child-turn","status":status,"durationMs":7})
+  if scenario == "stashed-timely": time.sleep(.08)
   result={"turn":{"id":"parent-turn" if number == 1 else "parent-turn-" + str(number)}}
  elif method=="turn/interrupt":
   if p["threadId"]=="parent":
@@ -226,8 +228,14 @@ def test_existing_query_pipeline_plans_resumes_and_scores_codex(
         assert not (target / "scores.json").exists()
         assert row["provider_usage"]["total"]["totalTokens"] == 123
         assert row["response"] == {"value": "ok"}
-        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
-            run(home, plan, "codex-subagent-json", target)
+        journal = target / "collection-sessions.jsonl"
+        altered = [json.loads(line) for line in journal.read_text().splitlines()]
+        altered[-1]["cleanup_error"] = None
+        journal.write_text("".join(json.dumps(r) + "\n" for r in altered), encoding="utf-8")
+        with patch.object(codex, "AppServer") as launch:
+            with pytest.raises(ValueError, match="session evidence changed"):
+                run(home, plan, "codex-subagent-json", target)
+        launch.assert_not_called()
         return
     with patch.object(codex, "AppServer", wraps=codex.AppServer) as launch:
         run(home, plan, "codex-subagent-json", target)
@@ -541,3 +549,31 @@ def test_archive_failure_is_checkpointed_and_resume_cannot_bypass_it(
             run(home, plan, "codex-subagent-json", target)
     launch.assert_not_called()
     assert saved[0].read_bytes() == before and not (target / "scores.json").exists()
+
+
+
+@pytest.mark.parametrize("scenario, late", [("stashed-overdue", True), ("stashed-timely", False)])
+def test_stashed_completion_uses_its_actual_event_budget(native_cli, monkeypatch, scenario, late):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", scenario)
+    row = call(native_cli, timeout=.04)
+    assert row["codex"]["timed_out"] is late
+    assert row["codex"]["child_interrupt_requests"] == 0
+    if late:
+        assert row["response"] is None
+        assert row["codex"]["rejected_final_text"] == '{"value":"ok"}'
+    else:
+        assert row["response"] == {"value": "ok"}
+
+
+@pytest.mark.parametrize("error", [
+    RuntimeError("interrupt failed"), TimeoutError("parent completion absent"),
+])
+def test_dispatcher_teardown_uncertainty_keeps_answer_and_usage(native_cli, monkeypatch, error):
+    def fail(*args):
+        raise error
+    monkeypatch.setattr(codex, "stop_dispatcher", fail)
+    row = call(native_cli)
+    assert row["response"] == {"value": "ok"}
+    assert row["provider_usage"]["total"]["totalTokens"] == 123
+    assert row["cleanup_unresolved"] and row["stop_admission"]
+    assert row["codex"]["dispatcher_cleanup_error"] == str(error)

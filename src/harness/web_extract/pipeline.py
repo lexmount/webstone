@@ -2016,6 +2016,10 @@ def collection_sessions(run):
     if path.is_symlink() or unsafe_parents(path):
         raise ValueError("Unsafe collection session receipt")
     raw = path.read_bytes()
+    binding = run / "collection-sessions.binding.json"
+    if (not binding.is_file() or binding.is_symlink() or unsafe_parents(binding)
+            or read_json(binding).get("sha256") != digest(raw)):
+        raise ValueError("Collection session evidence changed or has no retained binding")
     if not raw.endswith(b"\n"):
         raise ValueError("Incomplete collection session receipt")
     records = [json.loads(line) for line in raw.splitlines()]
@@ -2035,7 +2039,9 @@ def collection_sessions(run):
 def collection_session_binding(run):
     records = collection_sessions(run)
     return ({"collection_sessions_sha256": digest(
-        (run / "collection-sessions.jsonl").read_bytes())} if records else {})
+        (run / "collection-sessions.jsonl").read_bytes()),
+        "collection_sessions_binding_sha256": digest(
+            (run / "collection-sessions.binding.json").read_bytes())} if records else {})
 
 def collect_calls(
     home,
@@ -2404,10 +2410,13 @@ def collect_calls(
     finally:
         for scope in scopes:
             if scope.receipt is not None:
-                with (run / "collection-sessions.jsonl").open("a", encoding="utf-8") as stream:
+                journal_path = run / "collection-sessions.jsonl"
+                with journal_path.open("a", encoding="utf-8") as stream:
                     stream.write(json_dumps(scope.receipt) + "\n")
                     stream.flush()
                     os.fsync(stream.fileno())
+                save_json(run / "collection-sessions.binding.json",
+                          {"sha256": digest(journal_path.read_bytes())})
     if blocked:
         raise blocked[0]
     positions = {
@@ -2765,8 +2774,9 @@ def verify_retry_history(run, manifest, contract):
     """Require a complete physical sequence and its final logical selection."""
     sessions = collection_sessions(run)
     session_ids = {r["session_id"] for r in sessions}
-    if manifest.get("collection_sessions_sha256") != collection_session_binding(run).get(
-            "collection_sessions_sha256"):
+    current_binding = collection_session_binding(run)
+    if any(manifest.get(key) != current_binding.get(key) for key in (
+            "collection_sessions_sha256", "collection_sessions_binding_sha256")):
         raise ValueError("Collection session evidence changed")
     entries = manifest.get("physical_calls", manifest["calls"])
     groups, latest = {}, {}
@@ -2997,6 +3007,8 @@ def score_run(
         }
     if reference_revision is not None:
         original = read_json(run / "scores.json")
+        if source_binding != original.get("source_review"):
+            raise ValueError("Original source-review authority changed before reference correction")
         expected = score_rows(
             home,
             {cid: original_truth[cid] for cid in contract["case_ids"]},

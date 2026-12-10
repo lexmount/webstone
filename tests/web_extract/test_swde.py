@@ -2815,7 +2815,10 @@ def _pending_source(row):
     return row
 
 
-def test_reference_correction_preserves_an_explicit_source_review(source_revision_run, tmp_path):
+@pytest.mark.parametrize("change", [None, "replacement", "review-bytes", "proof-bytes"])
+def test_reference_correction_preserves_an_explicit_source_review(
+    source_revision_run, tmp_path, change,
+):
     home, run, authority, calls = source_revision_run
     manifest = pipeline.read_json(run / "manifest.json")
     hashes, rows = {}, []
@@ -2838,6 +2841,22 @@ def test_reference_correction_preserves_an_explicit_source_review(source_revisio
     pipeline.score_run(home, run, source_review=review, output=original)
     original.replace(run / "scores.json")
     raw = {p: p.read_bytes() for p in (run / "calls").glob("*.json")}
+    if change:
+        value = pipeline.read_json(review)
+        if change == "proof-bytes":
+            proof = review.parent / value["reviews"][0]["evidence"][0]["path"]
+            proof.write_text("Changed source proof", encoding="utf-8")
+        else:
+            value["reviews"][0]["reason"] = "Another otherwise valid review"
+            if change == "replacement":
+                review = tmp_path / "replacement-review.json"
+            pipeline.save_json(review, value)
+        with pytest.raises(ValueError, match="source-review authority changed|evidence changed"):
+            pipeline.score_run(home, run, reference_revision=authority, source_review=review,
+                               output=tmp_path / "refused-correction.json")
+        assert not (tmp_path / "refused-correction.json").exists()
+        assert all(p.read_bytes() == value for p, value in raw.items())
+        return
     result = pipeline.score_run(home, run, reference_revision=authority, source_review=review,
                                 output=tmp_path / "corrected.json")
     assert result["scores"]["cloudflare-json"]["value_micro"]["f1"] == 1

@@ -270,6 +270,7 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
     usage = None
     finals = []
     timed_out = False
+    interrupt_requests = 0
     while completed is None:
         deadline = setup_deadline if started is None else started + timeout
         if timed_out:
@@ -282,6 +283,7 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
             server.send({"id": "timeout-interrupt", "method": "turn/interrupt",
                          "params": {"threadId": child, "turnId": turn}})
             timed_out = True
+            interrupt_requests += 1
             continue
         params = message.get("params", {})
         method = message.get("method")
@@ -303,6 +305,7 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
                 finals.append(item["text"])
         if method == "turn/completed" and params["turn"]["id"] == turn:
             completed = at
+            timed_out = timed_out or completed > started + timeout
             status = params["turn"]["status"]
             duration_ms = params["turn"].get("durationMs")
             native_error = params["turn"].get("error")
@@ -316,12 +319,12 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
         "elapsed_seconds": completed - started, "native_duration_ms": duration_ms,
         "started_monotonic": started, "completed_monotonic": completed,
         "child_usage": usage, "final_message_count": len(finals),
-        "response_text": finals[0] if error is None else None,
+        "response_text": finals[0] if len(finals) == 1 else None,
         "error": error, "native_error": native_error, "timed_out": timed_out,
         "stop_admission": bool(native_error and re.search(
             r"usage.?limit|quota|rate.?limit|unauthorized|permission.?denied|authentication|credit",
             json.dumps(native_error), re.I)),
-        "child_interrupt_requests": int(timed_out), "child_followups": 0,
+        "child_interrupt_requests": interrupt_requests, "child_followups": 0,
     }
 
 
@@ -392,7 +395,13 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                 raise ValueError("Dispatcher reused a previous child")
             session.children.add(receipt["child_id"])
             # The child is already finished. Never send its JSON or a saved acknowledgement back.
-            stop_dispatcher(server, parent, parent_turn)
+            try:
+                stop_dispatcher(server, parent, parent_turn)
+            except Exception as error:
+                receipt["dispatcher_cleanup_error"] = str(error)
+                receipt["cleanup_unresolved"] = True
+                receipt["stop_admission"] = True
+                session.failed = True
             child = server.rpc("thread/read", {
                 "threadId": receipt["child_id"], "includeTurns": False,
             }, time.monotonic() + 5)["thread"]
