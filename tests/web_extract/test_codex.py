@@ -35,7 +35,7 @@ for line in sys.stdin:
         "model":model,"reasoning_effort":"low","message":"synthetic"}
   call={"type":"response_item","payload":{
    "type":"function_call","name":"spawn_agent","arguments":json.dumps(args)}}
-  target.write_text("")
+  if scenario != "lazy-parent-log": target.write_text("")
   result={"thread":{"id":"parent","path":str(target)}}
  elif method=="turn/start":
   number += 1
@@ -577,3 +577,11 @@ def test_dispatcher_teardown_uncertainty_keeps_answer_and_usage(native_cli, monk
     assert row["provider_usage"]["total"]["totalTokens"] == 123
     assert row["cleanup_unresolved"] and row["stop_admission"]
     assert row["codex"]["dispatcher_cleanup_error"] == str(error)
+
+
+
+def test_new_thread_can_materialize_its_log_only_after_turn_start(native_cli, monkeypatch):
+    monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", "lazy-parent-log")
+    row = call(native_cli)
+    assert row["response"] == {"value": "ok"} and row["error"] is None
+    assert len(row["codex"]["dispatch_spawns"]) == 1

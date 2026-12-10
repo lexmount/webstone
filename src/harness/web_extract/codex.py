@@ -194,7 +194,10 @@ class Session:
                 stream.write(json_dumps({"id": self.parent}))
         self.startup_protocol = list(server.events)
         self.startup_seconds = time.monotonic() - started
-        self.parent_offset = Path(self.parent_thread["path"]).stat().st_size
+        # A new App Server thread may not materialize its rollout until turn/start.
+        # Resumed threads must retain their existing history; a missing file is an error.
+        self.parent_offset = (Path(self.parent_thread["path"]).stat().st_size
+                              if "threadId" in params else 0)
 
     def close(self):
         started = time.monotonic()
