@@ -17,6 +17,27 @@ def scoring_controls():
                     category=category, root_cause=cause,
                     failure_mode='false-negative' if expected else 'false-positive')
 
+    prose = {'acceptance_contract': {'version': 1, 'schema': 'body_text',
+        'minimum_records': 0, 'stable_text_role': 'required', 'stable_text_anchors': [
+            {'id': 'credit-heading', 'alternatives': ['Alice Example Science Review A New Finding']}]}}
+    credit_heading = 'Alice Example *Science Review*\n\n## **A New Finding**\n\nIndependent example prose.'
+    cause = 'Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.'
+    for name, text, expected in [
+        ('prose-heading-markdown', credit_heading, True),
+        ('prose-heading-empty-span', credit_heading + '\n<span id="end"></span>', True),
+        ('prose-heading-visible-span', credit_heading + '\n<span>End</span>', True),
+        ('prose-heading-missing-words', credit_heading.replace('New Finding', 'Different Result') + '\n<span id="end"></span>', False),
+        ('prose-heading-hidden-words', 'Alice Example *Science Review*\n\n## <span hidden>A New Finding</span>', False),
+        ('prose-heading-fenced-literal', 'Alice Example *Science Review*\n\n```text\n## A New Finding\n```\n<span id="end"></span>', False),
+        ('prose-heading-escaped-literal', 'Alice Example *Science Review*\n\n\\#\\# A New Finding\n<span id="end"></span>', False),
+        ('prose-heading-html-literal', 'Alice Example *Science Review*\n\n<pre>\n## A New Finding\n</pre>\n<span id="end"></span>', False),
+    ]:
+        yield row(name, text, expected, prose, cause)
+    scoped_prose = deepcopy(prose)
+    scoped_prose['acceptance_contract']['text_exclusions'] = {'html_selectors': ['aside']}
+    yield row('prose-heading-excluded-aside', credit_heading + '\n<aside>Extra material</aside>', True, scoped_prose, cause)
+    yield row('prose-heading-only-in-excluded-aside', 'Alice Example *Science Review*\n\n<aside>\n## A New Finding\n</aside>', False, scoped_prose, cause)
+
     table = {'acceptance_contract': {'version': 1, 'schema': 'table_row',
         'minimum_records': 2, 'record_identity_fields': ['name'],
         'table_columns': [{'name': 'name', 'label': 'Name', 'type': 'text'},

@@ -175,7 +175,13 @@ def markdown_heading_text(text: str, *, preserve_markers: bool = False) -> str:
     """Remove ATX presentation markers while retaining visible heading words."""
     output = []
     fence = None
+    html_blocks = _markdown_html_block_spans(text, excluded_spans=markdown_literal_spans(text))
+    offset = 0
     for line in text.splitlines(keepends=True):
+        start, offset = offset, offset + len(line)
+        if any(left <= start < right for left, right in html_blocks):
+            output.append(line)
+            continue
         opening = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", line)
         if fence is not None:
             output.append(line)

@@ -1855,15 +1855,24 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
             from .dynamic_lists import visible_html_text
             anchor_visible = visible_html_text(html_candidate)
     original_markdown_visible = None
-    if anchor_visible is None and representation != 'plain_text':
+    heading_text = content
+    if not native_html and representation != 'plain_text':
         from .reference_quality import markdown_heading_text
         heading_text = markdown_heading_text(content)
-        if heading_text != content:
+        if heading_text != content and anchor_visible is None:
             anchor_visible = _visible(heading_text, schema)
             # An unfenced code comment is indistinguishable from an ATX
             # heading. Keep literal evidence on its original visible surface
             # as well; never add this fallback to an HTML projection.
             original_markdown_visible = visible
+        elif heading_text != content and schema in {'body_text', 'page_identity'}:
+            # Strip Markdown headings before projecting inline HTML, so an
+            # unrelated tag cannot change prose equivalence. Never fall back
+            # to unprojected HTML, which could admit hidden text.
+            from .reference_quality import visible_mixed_html_text
+            anchor_visible = _visible(visible_mixed_html_text(heading_text), schema,
+                                      normalized_html=True, representation=representation,
+                                      anchor_layout=True)
     non_record_content = content
     exclusions = dict(contract.get('text_exclusions', {}))
     if contract.get('content_scope') == 'target_content':
@@ -2011,10 +2020,14 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
     if completed_body_view and not native_html and representation != 'plain_text':
         visible = _visible(content, schema, representation=representation, anchor_layout=True)
         if exclusions:
-            from .reference_quality import markdown_heading_text
+            from .reference_quality import markdown_heading_text, visible_mixed_html_text
             anchor_source = (markdown_heading_text(non_record_content)
-                             if original_markdown_visible is not None else non_record_content)
-            anchor_visible = _visible(anchor_source, schema, representation=representation, anchor_layout=True)
+                             if original_markdown_visible is not None or anchor_text is not None
+                             else non_record_content)
+            if anchor_text is not None:
+                anchor_source = visible_mixed_html_text(anchor_source)
+            anchor_visible = _visible(anchor_source, schema, normalized_html=anchor_text is not None,
+                                      representation=representation, anchor_layout=True)
             if original_markdown_visible is not None:
                 original_markdown_visible = visible
             for pattern in exclusions.get('text_patterns', []):

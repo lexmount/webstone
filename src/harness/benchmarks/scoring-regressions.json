@@ -88893,6 +88893,296 @@
       "category": "reference-evidence",
       "root_cause": "Independent reference HTTP metadata and canonical URL bind stable to Django 6.1; other versions, hosts and incomplete directories remain invalid.",
       "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-markdown",
+      "artifact": "Alice Example *Science Review*\n\n## **A New Finding**\n\nIndependent example prose.",
+      "ok": true,
+      "expected_task_pass": true,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-negative"
+    },
+    {
+      "id": "native-serialization-prose-heading-empty-span",
+      "artifact": "Alice Example *Science Review*\n\n## **A New Finding**\n\nIndependent example prose.\n<span id=\"end\"></span>",
+      "ok": true,
+      "expected_task_pass": true,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-negative"
+    },
+    {
+      "id": "native-serialization-prose-heading-visible-span",
+      "artifact": "Alice Example *Science Review*\n\n## **A New Finding**\n\nIndependent example prose.\n<span>End</span>",
+      "ok": true,
+      "expected_task_pass": true,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-negative"
+    },
+    {
+      "id": "native-serialization-prose-heading-missing-words",
+      "artifact": "Alice Example *Science Review*\n\n## **A Different Result**\n\nIndependent example prose.\n<span id=\"end\"></span>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-hidden-words",
+      "artifact": "Alice Example *Science Review*\n\n## <span hidden>A New Finding</span>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-fenced-literal",
+      "artifact": "Alice Example *Science Review*\n\n```text\n## A New Finding\n```\n<span id=\"end\"></span>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-escaped-literal",
+      "artifact": "Alice Example *Science Review*\n\n\\#\\# A New Finding\n<span id=\"end\"></span>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-html-literal",
+      "artifact": "Alice Example *Science Review*\n\n<pre>\n## A New Finding\n</pre>\n<span id=\"end\"></span>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ]
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
+    },
+    {
+      "id": "native-serialization-prose-heading-excluded-aside",
+      "artifact": "Alice Example *Science Review*\n\n## **A New Finding**\n\nIndependent example prose.\n<aside>Extra material</aside>",
+      "ok": true,
+      "expected_task_pass": true,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "html_selectors": [
+              "aside"
+            ]
+          }
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-negative"
+    },
+    {
+      "id": "native-serialization-prose-heading-only-in-excluded-aside",
+      "artifact": "Alice Example *Science Review*\n\n<aside>\n## A New Finding\n</aside>",
+      "ok": true,
+      "expected_task_pass": false,
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "credit-heading",
+              "alternatives": [
+                "Alice Example Science Review A New Finding"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "html_selectors": [
+              "aside"
+            ]
+          }
+        }
+      },
+      "category": "format-normalization",
+      "root_cause": "Inline HTML must not prevent Markdown heading normalization; literal heading markers and hidden words cannot supply an equivalent prose anchor.",
+      "failure_mode": "false-positive"
     }
   ],
   "web_search": {
