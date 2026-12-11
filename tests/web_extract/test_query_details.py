@@ -283,3 +283,59 @@ def test_public_projection_keeps_private_response_and_saved_score_unchanged(deta
     assert "/Users/example" not in actual["raw_response"]
     assert "/Users/example" in read_json(call)["response_text"]
     assert receipts[0]["redactions"]["local_path"] > 0
+
+
+def test_reader_summary_preserves_uniform_review_and_collapses_duplicate_evidence(detail_report):
+    _, _, matrix, labels, records, *_ = detail_report
+    cid = next(iter(records))
+    detail = records[cid]
+    detail["reference_review"] = {"case_specific_adjudication": None, "contract_conflict": None}
+    api = detail["methods"]["api"]
+    api["review"] = {
+        "protocol": "no_per_result_content_review",
+        "coverage": {"status": "duplicate status", "scope": "duplicate scope"},
+    }
+    api["field_checks"] = [
+        {"path": "/same", "state": "equal", "expected": 1, "actual": 1},
+        {"path": "/changed", "state": "different", "expected": 2, "actual": 3},
+    ]
+
+    def render():
+        return BeautifulSoup(
+            query_details.case_body(cid, matrix["cases"][cid], detail, labels), "html.parser"
+        )
+
+    page = render()
+    review = page.select_one("[data-query-reference-review]")
+    assert review is not None and not review.select("pre")
+    assert "本题没有专项参考答案审查记录" in review.get_text()
+    panel = page.select_one('[data-method="api"]')
+    assert panel.select_one("[data-query-replay-summary]") is not None
+    assert len(panel.select("[data-query-scoring] > pre")) == 2
+    assert panel.select_one("[data-query-scoring] details pre") is not None
+    assert len(panel.select("[data-query-review] p")) == 1
+    assert not panel.select("[data-query-review] pre")
+    assert "duplicate" not in panel.select_one("[data-query-review]").get_text()
+    same = panel.select_one("[data-query-equal-fields]")
+    assert not same.has_attr("open")
+    assert "/same" in same.get_text() and "/changed" not in same.get_text()
+    assert "/changed" in panel.select_one("[data-query-field-checks]").get_text()
+    detail["reference_review"]["case_specific_adjudication"] = "Retained case-specific finding"
+    api["replay_matches_saved"] = False
+    api["actual"] = None
+    api["summary"]["accepted"] = False
+    page = render()
+    assert (
+        "Retained case-specific finding"
+        in page.select_one("[data-query-reference-review]").get_text()
+    )
+    panel = page.select_one('[data-method="api"]')
+    assert not panel.select("[data-query-replay-summary]")
+    assert len(panel.select("[data-query-scoring] > pre")) == 3
+    nodes = list(panel.descendants)
+    assert nodes.index(panel.select_one("[data-failure-diagnosis]")) < nodes.index(
+        panel.select_one("[data-query-actual]")
+    )
+    assert nodes.index(panel.select_one("[data-query-null-answer]")) < nodes.index(
+        panel.select_one("[data-query-actual]")
+    )
