@@ -88123,6 +88123,306 @@
           }
         ]
       }
+    },
+    {
+      "id": "source-plan-label-current",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "Source wording revisions need independently evidenced current alternatives while preserving the intended detail requirement; navigation labels cannot replace details.",
+      "case": {
+        "url": "https://example.test/plans",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "plan-detail",
+            "alternatives": [
+              "Current plan description",
+              "Previous plan description"
+            ]
+          }
+        ],
+        "min_content_chars": 25
+      },
+      "artifact": "Plans\nCurrent plan description\nPublic subscription information.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "source-plan-label-historical",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "Source wording revisions need independently evidenced current alternatives while preserving the intended detail requirement; navigation labels cannot replace details.",
+      "case": {
+        "url": "https://example.test/plans",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "plan-detail",
+            "alternatives": [
+              "Current plan description",
+              "Previous plan description"
+            ]
+          }
+        ],
+        "min_content_chars": 25
+      },
+      "artifact": "Plans\nPrevious plan description\nPublic subscription information.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "source-plan-label-missing-detail",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "Source wording revisions need independently evidenced current alternatives while preserving the intended detail requirement; navigation labels cannot replace details.",
+      "case": {
+        "url": "https://example.test/plans",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "plan-detail",
+            "alternatives": [
+              "Current plan description",
+              "Previous plan description"
+            ]
+          }
+        ],
+        "min_content_chars": 25
+      },
+      "artifact": "Plans\nPublic subscription information without any plan descriptions.",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "source-plan-label-script-only",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "Source wording revisions need independently evidenced current alternatives while preserving the intended detail requirement; navigation labels cannot replace details.",
+      "case": {
+        "url": "https://example.test/plans",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "plan-detail",
+            "alternatives": [
+              "Current plan description",
+              "Previous plan description"
+            ]
+          }
+        ],
+        "min_content_chars": 25
+      },
+      "artifact": "<html><body>Plans<script>Current plan description</script></body></html>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "quote-author-association-complete",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "Global quotation and author presence can accept wrong associations; visible per-record quotation/author bindings must reject swapped or missing authors while allowing formatting changes.",
+      "case": {
+        "url": "https://example.test/quotes",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "quote-one",
+            "alternatives": [
+              "First complete quotation"
+            ]
+          },
+          {
+            "id": "quote-two",
+            "alternatives": [
+              "Second complete quotation"
+            ]
+          },
+          {
+            "id": "author-one",
+            "alternatives": [
+              "Ada Example"
+            ]
+          },
+          {
+            "id": "author-two",
+            "alternatives": [
+              "Bo Example"
+            ]
+          }
+        ],
+        "required_patterns": [
+          {
+            "id": "pair-one",
+            "pattern": "First\\s+complete\\s+quotation\\W*(?:by\\W+)?Ada\\s+Example\\b",
+            "minimum": 1
+          },
+          {
+            "id": "pair-two",
+            "pattern": "Second\\s+complete\\s+quotation\\W*(?:by\\W+)?Bo\\s+Example\\b",
+            "minimum": 1
+          }
+        ],
+        "min_content_chars": 20
+      },
+      "artifact": "First complete quotation\nAda Example\nSecond complete quotation\nBo Example",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "quote-author-association-markdown-reordered",
+      "failure_mode": "false-negative",
+      "category": "reference-evidence",
+      "root_cause": "Global quotation and author presence can accept wrong associations; visible per-record quotation/author bindings must reject swapped or missing authors while allowing formatting changes.",
+      "case": {
+        "url": "https://example.test/quotes",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "quote-one",
+            "alternatives": [
+              "First complete quotation"
+            ]
+          },
+          {
+            "id": "quote-two",
+            "alternatives": [
+              "Second complete quotation"
+            ]
+          },
+          {
+            "id": "author-one",
+            "alternatives": [
+              "Ada Example"
+            ]
+          },
+          {
+            "id": "author-two",
+            "alternatives": [
+              "Bo Example"
+            ]
+          }
+        ],
+        "required_patterns": [
+          {
+            "id": "pair-one",
+            "pattern": "First\\s+complete\\s+quotation\\W*(?:by\\W+)?Ada\\s+Example\\b",
+            "minimum": 1
+          },
+          {
+            "id": "pair-two",
+            "pattern": "Second\\s+complete\\s+quotation\\W*(?:by\\W+)?Bo\\s+Example\\b",
+            "minimum": 1
+          }
+        ],
+        "min_content_chars": 20
+      },
+      "artifact": "> Second complete quotation\n\n**Bo Example**\n\n> First complete quotation\n\n**Ada Example**",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "quote-author-association-swapped",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "Global quotation and author presence can accept wrong associations; visible per-record quotation/author bindings must reject swapped or missing authors while allowing formatting changes.",
+      "case": {
+        "url": "https://example.test/quotes",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "quote-one",
+            "alternatives": [
+              "First complete quotation"
+            ]
+          },
+          {
+            "id": "quote-two",
+            "alternatives": [
+              "Second complete quotation"
+            ]
+          },
+          {
+            "id": "author-one",
+            "alternatives": [
+              "Ada Example"
+            ]
+          },
+          {
+            "id": "author-two",
+            "alternatives": [
+              "Bo Example"
+            ]
+          }
+        ],
+        "required_patterns": [
+          {
+            "id": "pair-one",
+            "pattern": "First\\s+complete\\s+quotation\\W*(?:by\\W+)?Ada\\s+Example\\b",
+            "minimum": 1
+          },
+          {
+            "id": "pair-two",
+            "pattern": "Second\\s+complete\\s+quotation\\W*(?:by\\W+)?Bo\\s+Example\\b",
+            "minimum": 1
+          }
+        ],
+        "min_content_chars": 20
+      },
+      "artifact": "First complete quotation\nBo Example\nSecond complete quotation\nAda Example",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "quote-author-association-missing-author",
+      "failure_mode": "false-positive",
+      "category": "reference-evidence",
+      "root_cause": "Global quotation and author presence can accept wrong associations; visible per-record quotation/author bindings must reject swapped or missing authors while allowing formatting changes.",
+      "case": {
+        "url": "https://example.test/quotes",
+        "task_kind": "body",
+        "required_facts": [
+          {
+            "id": "quote-one",
+            "alternatives": [
+              "First complete quotation"
+            ]
+          },
+          {
+            "id": "quote-two",
+            "alternatives": [
+              "Second complete quotation"
+            ]
+          },
+          {
+            "id": "author-one",
+            "alternatives": [
+              "Ada Example"
+            ]
+          },
+          {
+            "id": "author-two",
+            "alternatives": [
+              "Bo Example"
+            ]
+          }
+        ],
+        "required_patterns": [
+          {
+            "id": "pair-one",
+            "pattern": "First\\s+complete\\s+quotation\\W*(?:by\\W+)?Ada\\s+Example\\b",
+            "minimum": 1
+          },
+          {
+            "id": "pair-two",
+            "pattern": "Second\\s+complete\\s+quotation\\W*(?:by\\W+)?Bo\\s+Example\\b",
+            "minimum": 1
+          }
+        ],
+        "min_content_chars": 20
+      },
+      "artifact": "First complete quotation\nSecond complete quotation\nBo Example",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
