@@ -34,6 +34,10 @@ RETIRED_NAMES = {
 FROZEN_SOURCE_COPIES = {
     ('lexbench/resource_matrix.py', 'sha'),
     ('lexbench/resource_profiles.py', 'sha256'),
+    # This supplement is already bound by an active immutable admission receipt.
+    # Its exact source is checked below; changing it would break frozen resumes.
+    ('web_extract/admission_correction.py', 'digest'),
+    ('web_extract/admission_correction.py', 'read'),
 }
 # The one atomic JSON document writer; every other wrapper of this form is a copy.
 ATOMIC_JSON_OWNER = ('web_search/core.py', 'write_json')
@@ -495,3 +499,10 @@ def test_write_diagnostic_keeps_document_bytes_and_refuses_an_existing_file(tmp_
 def test_legacy_sorted_json_hash_keeps_its_spaced_wire_encoding():
     raw = json.dumps(VALUE, ensure_ascii=False, sort_keys=True).encode('utf-8')
     assert canonical_json_sha256(VALUE, separators=None) == bytes_sha256(raw)
+
+
+def test_frozen_admission_supplement_source_remains_byte_identical():
+    source = SOURCE / 'web_extract/admission_correction.py'
+    assert hashlib.sha256(source.read_bytes()).hexdigest() == (
+        'c25a0357c5c6c9666e74cf4a30a95e1d15858a8d6e9f8758cff5577f7fa7f992'
+    )
