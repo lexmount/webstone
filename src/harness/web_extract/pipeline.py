@@ -2706,6 +2706,9 @@ def load_run(run: Path):
     from harness.web_extract.admission_correction import verify as verify_admission_correction
 
     verify_admission_correction(run, manifest=manifest)
+    from harness.web_extract.resource_admission import verify as verify_resource_admission
+
+    verify_resource_admission(run, manifest=manifest)
     contract = read_json(run / "contract.json")
     verify_execution_snapshot(run, contract)
     if digest((run / "contract.json").read_bytes()) != manifest["contract_sha256"]:
