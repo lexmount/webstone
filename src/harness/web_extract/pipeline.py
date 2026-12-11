@@ -2703,6 +2703,9 @@ def verify_retry_history(run, manifest, contract):
 
 def load_run(run: Path):
     manifest = read_json(run / "manifest.json")
+    from harness.web_extract.admission_correction import verify as verify_admission_correction
+
+    verify_admission_correction(run, manifest=manifest)
     contract = read_json(run / "contract.json")
     verify_execution_snapshot(run, contract)
     if digest((run / "contract.json").read_bytes()) != manifest["contract_sha256"]:

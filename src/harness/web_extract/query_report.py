@@ -121,6 +121,11 @@ def verified_matrix(home, profile, model):
             "execution_policy": contract["execution_policy"],
             "physical_calls": sum(len(row.get("physical_attempts", [row])) for row in rows),
             "retry_seconds": sum(row.get("retry_execution_seconds", 0) for row in rows),
+            **(
+                {"admission_correction": receipt["admission_correction"]}
+                if receipt.get("admission_correction")
+                else {}
+            ),
         }
         if receipt.get("assessment"):
             original = read_json(source / "scores.json")["scores"][method]
