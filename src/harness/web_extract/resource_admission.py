@@ -261,7 +261,7 @@ def _needs_gate(row):
     native = row.get("response", {})
     return (
         row.get("state") == "call_error"
-        or row.get("http_status") == 504
+        or row.get("http_status") in {502, 503, 504}
         or (
             isinstance(native, dict)
             and (

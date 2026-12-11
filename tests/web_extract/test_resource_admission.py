@@ -251,6 +251,8 @@ def test_idle_does_not_hide_genuine_quota_denial(prepared):
     "row,expected",
     [
         ({"state": "call_error"}, True),
+        ({"http_status": 502}, True),
+        ({"http_status": 503}, True),
         ({"http_status": 504}, True),
         ({"http_status": 200, "response": {"http_status": 504}}, True),
         ({"http_status": 429, "response": {"detail": "Extraction worker capacity reached"}}, True),
