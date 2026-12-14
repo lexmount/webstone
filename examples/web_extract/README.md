@@ -743,6 +743,21 @@ uv run --frozen python -m harness.web_extract.cli score /absolute/data/runs/fire
 
 The comparison includes complete native extraction APIs.
 
+Select `--methods lexmount-jev-json` to measure the Lexmount gateway's Jev JSON
+mode. Set `LEXMOUNT_API_KEY` and `LEXMOUNT_PROJECT_ID` in the checkout's `.env`.
+The adapter posts to `https://api.lexmount.com/v1/extract` with
+`extract.format: json` and `extract.options.engine_preference: auto`. It sends
+the case schema and task query through `extract.options.schema` and
+`extract.options.instruction`, and scores the returned `result`. For live
+cohorts, leave out `--snapshots` and use the prepared live input directory.
+
+The method retains the historical JSON/auto request settings: the server request
+timeout is capped at 60 seconds (or the shorter outer budget), while the shared
+outer deadline defaults to 120 seconds. These are configuration limits, not a
+claim about the hosted service's internal model or browser settings. A changed
+configuration requires a separately declared measurement; retain prior evidence.
+
+
 The candidate plan fixes the sample's configuration. `preflight` selects frozen
 cases across domains, uses the same caller and scheduler as the full run, and
 keeps its calls outside the measured cohort. New CLI plans require the bound
@@ -1514,3 +1529,23 @@ reconstruct the evidence-bearing page body, reject altered answers/verdicts and
 broken method targets, and require a unique summary plus exact error evidence or
 an explicit unavailable state for every failed method. Component browser tests
 also check method navigation and usable narrow-screen widths, not just overflow.
+
+### Frozen deadlines and pacing
+
+`plan --timeout-seconds 180 --minimum-call-interval-seconds 2` freezes an explicit
+per-call wall-clock budget and minimum start spacing for every participant in
+that plan. Defaults remain 120 seconds and each method's existing minimum
+interval. Preflight, collection and resume must use the same values. Archived
+repairs inherit the parent's deadline; select separate plans for different
+budgets. These options do not retry calls or change answer acceptance.
+
+The native request receipt is prepared before transport and retained when a
+transport timeout is caught. It binds the endpoint, input/schema/options, deadline
+and serialized body hash without authentication headers. Private native answers
+remain unchanged; public redaction happens after scoring. A challenge title or
+origin status is diagnostic metadata and does not override a correct answer.
+
+Choose budgets and pacing before collection using the supported interface and
+readiness evidence. Unsupported native input/schema features remain capability
+failures; do not strip constraints, repair returned answers or route individual
+cases through alternative methods to improve a score.

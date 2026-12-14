@@ -94,7 +94,7 @@ def test_native_answers_reproduce_and_http_is_not_applicable(tmp_path):
 @pytest.mark.parametrize("artifact", ["answer.json", "request.json", "metadata.json"])
 def test_tampered_native_evidence_is_rejected(tmp_path, artifact):
     source, binding, home, truth = saved_native(tmp_path)
-    (source / "cases/0001" / artifact).write_text("{}")
+    (source / "cases/0001" / artifact).write_text("{}", encoding="utf-8")
     with pytest.raises(ValueError, match="changed"):
         subagent_evidence.load_subagent(source, binding, home, truth)
 
@@ -172,3 +172,34 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
     binding["sha256"] = digest((source / "report-manifest.json").read_bytes())
     with pytest.raises(ValueError, match="file changed"):
         subagent_evidence.load_report(source, binding, home, truth)
+
+
+@pytest.mark.parametrize("name", ["strict_json", "score"])
+def test_native_replay_uses_saved_evaluator(tmp_path, name):
+    source, binding, home, truth = saved_native(tmp_path)
+    evaluator = home / "dataset/evaluate.py"
+    with evaluator.open("a", encoding="utf-8") as stream:
+        stream.write(f"\ndef {name}(*args):\n    raise RuntimeError('historical evaluator')\n")
+    with pytest.raises(RuntimeError, match="historical evaluator"):
+        subagent_evidence.load_subagent(source, binding, home, truth)
+
+
+def test_saved_call_rejects_changed_dataset_even_before_score_comparison(tmp_path):
+    _, _, home, truth = saved_native(tmp_path)
+
+    def bind(name, value):
+        path = tmp_path / name
+        save_json(path, value)
+        return {"path": name, "sha256": digest(path.read_bytes())}
+
+    inventory = bind("inventory.json", {"calls": []})
+    binding = {
+        "method": "api",
+        "inventory": inventory["path"],
+        "sha256": inventory["sha256"],
+        "summary": bind("summary.json", {}),
+        "scores": bind("scores.json", {"api": {}}),
+        "contracts": [bind("contract.json", {"dataset_manifest_sha256": "a" * 64})],
+    }
+    with pytest.raises(ValueError, match="dataset manifest differs"):
+        subagent_evidence.load_calls(tmp_path, binding, home, truth)
