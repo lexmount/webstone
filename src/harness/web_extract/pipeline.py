@@ -1158,6 +1158,40 @@ def _self_hosted_request(
 
 
 
+_LEXMOUNT_JEV_FORMAT = "json"
+_LEXMOUNT_JEV_ENGINE = "auto"
+_LEXMOUNT_JEV_MAX_TIMEOUT_MS = 60_000
+
+
+def _lexmount_jev_request(
+    method, html, source_url, fixture_url, *, timeout, home, native_options,
+    schema=None, prompt=None,
+):
+    if not fixture_url:
+        raise ValueError("Lexmount Jev requires a benchmark input URL")
+    return (
+        "https://api.lexmount.com/v1/extract",
+        {
+            "X-API-Key": os.environ["LEXMOUNT_API_KEY"],
+            "X-Project-Id": os.environ["LEXMOUNT_PROJECT_ID"],
+        },
+        {
+            "extract": {
+                "url": fixture_url,
+                "format": _LEXMOUNT_JEV_FORMAT,
+                "options": {
+                    "engine_preference": _LEXMOUNT_JEV_ENGINE,
+                    "timeout_ms": min(_LEXMOUNT_JEV_MAX_TIMEOUT_MS, max(1, int(timeout * 1000))),
+                    "schema": schema if schema is not None else SCHEMA,
+                    "instruction": prompt or (
+                        method.schema_prompt if schema is not None else PRODUCT.instructions
+                    ),
+                },
+            },
+        },
+    )
+
+
 def _self_hosted_project(payload, preserve_native_types):
     return payload.get("data") if payload.get("success") is True else None
 
@@ -1293,6 +1327,23 @@ register_method(
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
 )
+register_method(
+    "lexmount-jev-json",
+    keys=("LEXMOUNT_API_KEY", "LEXMOUNT_PROJECT_ID"),
+    input="url",
+    custom_schema=True,
+    schema_prompt="Extract the fields defined by the schema from the main record.",
+    task_prompt_location="extract.options.instruction",
+    request=_lexmount_jev_request,
+    project=lambda payload, preserve_native_types: payload.get("result"),
+    request_settings={
+        "format": _LEXMOUNT_JEV_FORMAT,
+        "engine_preference": _LEXMOUNT_JEV_ENGINE,
+        "max_server_timeout_ms": _LEXMOUNT_JEV_MAX_TIMEOUT_MS,
+    },
+)
+
+
 def _record_projection_control(method):
     for fields in (
         {"author": ["Ada"], "price": ["12.50"]},
@@ -1481,6 +1532,7 @@ def provider_call(
     schema=None,
     prompt=None,
     task_prompt=None,
+    request_receipt=None,
 ):
     """One native route per provider; no hidden fallback or quality retry."""
     native_options = validate_native_options(method, native_options)
@@ -1519,6 +1571,29 @@ def provider_call(
     if isinstance(prepared, dict):
         return prepared
     url, headers, body = prepared
+    receipt = {
+        "endpoint": url,
+        "input": "url"
+        if native_options.get("input_route") == "url"
+        else spec.input,
+        "html_sha256": digest(html.encode()),
+        "schema": schema or SCHEMA,
+        "instructions": {"text": prompt, "location": "schema.properties.*.description"}
+        if prompt
+        else None,
+        "standalone_prompt": native_prompt if schema else None,
+        **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
+           if task_prompt is not None and spec.task_prompt_location else {}),
+        "fixture_url": fixture_url,
+        "source_url": source_url,
+        "native_options": native_options,
+        **spec.request_settings,
+    }
+    receipt.update(http_method="POST", timeout_seconds=timeout, body_sha256=digest(
+        body if isinstance(body, bytes) else json_dumps(body).encode("utf-8")
+    ))
+    if request_receipt is not None:
+        request_receipt.update(receipt)
     started = time.monotonic()
     response = request(
         url,
@@ -1544,24 +1619,7 @@ def provider_call(
             },
             **native_usage,
         },
-        "request": {
-            "endpoint": url,
-            "input": "url"
-            if native_options.get("input_route") == "url"
-            else spec.input,
-            "html_sha256": digest(html.encode()),
-            "schema": schema or SCHEMA,
-            "instructions": {"text": prompt, "location": "schema.properties.*.description"}
-            if prompt
-            else None,
-            "standalone_prompt": native_prompt if schema else None,
-            **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
-               if task_prompt is not None and spec.task_prompt_location else {}),
-            "fixture_url": fixture_url,
-            "source_url": source_url,
-            "native_options": native_options,
-            **spec.request_settings,
-        },
+        "request": receipt,
     }
 
 
@@ -1910,11 +1968,10 @@ def _execute_collection_call(payload):
                 source_url,
                 public_url,
                 **schema_options,
-                **(
-                    {"home": home, "native_options": native_options, "timeout": 120}
-                    if repair or native_options
-                    else {}
-                ),
+                home=home,
+                native_options=native_options,
+                timeout=row.get("timeout_seconds", 120),
+                request_receipt=row.setdefault("request", {}),
             )
         )
         if "elapsed_seconds" not in row:
@@ -2146,6 +2203,7 @@ def collect_calls(
             if repair
             else ("structured_extraction_attempt" if full else "compatibility_probe"),
             "started_at": datetime.now(UTC).isoformat(),
+            "timeout_seconds": contract.get("timeout_seconds", 120),
         }
         if missing and full:
             raise PermissionError("Missing credentials before dispatch: " + ", ".join(missing))
@@ -2319,6 +2377,11 @@ def collect_calls(
     return records, physical
 
 
+def validate_timeout(seconds):
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise ValueError("Timeout must be an integer between 1 and 3600 seconds")
+
+
 def _probe_unlocked(
     home: Path,
     methods: list[str],
@@ -2335,7 +2398,9 @@ def _probe_unlocked(
     snapshot_manifest=None,
     execution_policy=None,
     sample_case_ids=None,
+    timeout_seconds=120,
 ):
+    validate_timeout(timeout_seconds)
     policy = ExecutionPolicy.from_dict(execution_policy) if execution_policy else None
     if policy and policy.max_in_flight > 1 and policy.backend != "process":
         raise ValueError("Native signal deadlines require the process execution backend")
@@ -2436,7 +2501,7 @@ def _probe_unlocked(
         else ("input_size_boundary_only" if largest else "input_compatibility_only"),
         "case_ids": case_ids,
         "methods": methods,
-        "timeout_seconds": 120,
+        "timeout_seconds": timeout_seconds,
         "retries": 0,
         "access_resume_policy": (
             "Retain every call; after repairing access, retry blocked cases once "
@@ -2516,6 +2581,7 @@ def _probe_unlocked(
             "kind",
             "case_ids",
             "methods",
+            "timeout_seconds",
             "concurrency",
             "minimum_call_interval_seconds",
             "post_call_cooldown_seconds",
