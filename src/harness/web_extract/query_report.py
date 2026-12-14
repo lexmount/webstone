@@ -145,7 +145,8 @@ def verified_matrix(home, profile, model):
             "saved-calls": load_calls,
             "saved-report": load_report,
         }[binding["kind"]]
-        method, value = loader(Path(binding["path"]), binding, home, truth)
+        options = {"scoring": read_json(profile)["scoring"]} if loader is load_report else {}
+        method, value = loader(Path(binding["path"]), binding, home, truth, **options)
         participant = binding.get("participant", method)
         if not isinstance(participant, str) or not participant.strip():
             raise ValueError("Saved query participant must have a nonempty identity")
@@ -371,11 +372,11 @@ def check_dataset_page(document, cases, detail_pages=()):
         ),
         "html.parser",
     )
-    if document.select_one("[data-query-dataset]") != expected.select_one("[data-query-dataset]"):
+    if document.select("[data-query-dataset]") != expected.select("[data-query-dataset]"):
         raise ValueError("Query dataset inventory or task details differ from frozen inputs")
 
 
-def review_table(model, labels):
+def review_table(model, labels, methods):
     reviews = model.get("result_reviews")
     if not reviews:
         return ""
@@ -384,7 +385,12 @@ def review_table(model, labels):
     rows = []
     for method, label in labels.items():
         item = reviews[method]
-        if not 0 <= item["reviewed"] <= item["total"]:
+        if (
+            type(item["total"]) is not int
+            or type(item["reviewed"]) is not int
+            or item["total"] != len(methods[method]["results"])
+            or not 0 <= item["reviewed"] <= item["total"]
+        ):
             raise ValueError("Invalid review coverage")
         rows.append(
             [
@@ -480,7 +486,7 @@ def pages(evidence, language, write):
         + "<p>准确率越高越好。耗时以秒计，包含失败请求，越低越好。"
         "同一网页的查询全部通过才计为全对网页。</p>"
         + timing_table(matrix, labels, evidence.prices)
-        + review_table(model, labels),
+        + review_table(model, labels, methods),
         "dataset": dataset_page(cases, detail_pages),
         "results": result_table(matrix, labels, detail_pages),
         "protocol": report.table(
@@ -503,7 +509,7 @@ def pages(evidence, language, write):
         '<a href="review.html">查看审计与评分修正</a></p>',
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
         "review": f"<p>机器评分 {evidence.observations:,} 条。独立结果复核覆盖 0 条。</p>"
-        + review_table(model, labels)
+        + review_table(model, labels, methods)
         + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
         + comparison
@@ -566,18 +572,21 @@ def verify_authority(output, profile, home):
         method: item["label"] for method, item in model["participants"].items()
     }:
         raise ValueError("Query report method labels differ from the selected profile")
+    matrix = verified_matrix(home, profile, model)
     if (
         manifest["content_sha256"] != digest(content.read_bytes())
         or manifest["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
-        or read_json(output / DATA) != verified_matrix(home, profile, model)
+        or read_json(output / DATA) != matrix
     ):
         raise ValueError("Query report results or population differ from frozen measurements")
     for route in ("index", "review"):
         document = BeautifulSoup(
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
-        expected = BeautifulSoup(review_table(model, manifest["method_labels"]), "html.parser")
+        expected = BeautifulSoup(
+            review_table(model, manifest["method_labels"], matrix["methods"]), "html.parser"
+        )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
     from harness.web_extract import query_details
@@ -623,11 +632,15 @@ def file_risk(name, raw):
         raw = json_dumps(value, ensure_ascii=False).encode()
     elif name == "zh/dataset.html" or name.startswith("zh/case-"):
         page = BeautifulSoup(raw, "html.parser")
-        for detail in page.select(
-            "[data-query-text], [data-query-schema], [data-query-reference], "
-            "[data-task-query], [data-task-schema], [data-task-reference]"
-        ):
-            detail.decompose()
+        if name == "zh/dataset.html":
+            section = page.select_one("[data-query-dataset]")
+            fields = "[data-query-text], [data-query-schema], [data-query-reference]"
+        else:
+            section = page.select_one("[data-query-detail]")
+            fields = "[data-task-query], [data-task-schema], [data-task-reference]"
+        if section:
+            for detail in section.select(fields):
+                detail.decompose()
         raw = str(page).encode()
     return report.public_risk(raw)
 
