@@ -213,7 +213,7 @@ def load_calls(source, binding, home, truth):
     }
 
 
-def load_report(source, binding, home, truth):
+def load_report(source, binding, home, truth, *, scoring):
     """Retain measured values from a frozen report when run-local manifests retired."""
     from harness.web_extract.dataset import case_input_relative
 
@@ -233,6 +233,13 @@ def load_report(source, binding, home, truth):
     matrix = verified("data/query-results.json")
     profile = verified(manifest["input_profile"]["path"])
     current = json.loads((home / "dataset/manifest.json").read_bytes())
+    evaluator = current["files"]["evaluate.py"]["sha256"]
+    if (
+        not evaluator
+        or profile["dataset"]["files"].get("evaluate.py") != evaluator
+        or profile.get("scoring") != scoring
+    ):
+        raise ValueError("Frozen report scoring authority differs")
     if set(matrix["cases"]) != set(truth):
         raise ValueError("Frozen report population differs")
     for cid, value in truth.items():
