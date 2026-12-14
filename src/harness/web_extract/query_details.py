@@ -176,23 +176,50 @@ def revised_measurement(home, truth, previous, spec):
     original = previous["results"]
     for item in replay["requests"]:
         results[item["id"]].update(accepted=item["accepted"], schema_valid=item["schema_valid"])
+    # Anchor the original inventory in the saved measurement, independently of
+    # the revised selection. A replacement must not hide a displaced call or retry.
+    measurement = spec.get("original_measurement", {})
+    manifest = spec.get("original_manifest", {})
+    if not measurement or measurement["sha256"] != previous["measurement_sha256"]:
+        raise ValueError("Original measurement binding differs")
+    _, receipt = read_bound(measurement, cache)
+    if (
+        receipt["method"] != spec["method"]
+        or not manifest
+        or manifest["sha256"] != receipt["manifest_sha256"]
+    ):
+        raise ValueError("Original call manifest binding differs")
+    _, inventory = read_bound(manifest, cache)
+    attempts = inventory.get("physical_calls", inventory["calls"])
+    required = {item["sha256"] for item in attempts}
     extras = []
     seen = {item["sha256"] for item in spec["calls"].values()}
+    if len(seen) != len(results):
+        raise ValueError("Duplicate selected call in revised query evidence")
     for binding in spec["prior_calls"]:
         _, row = read_bound(binding, cache)
         cid = row["case_id"]
-        if (row["method"] != spec["method"] or cid not in truth
-                or row["input_sha256"] != spec["request_hashes"][cid]
-                or binding["sha256"] in seen):
+        if (
+            row["method"] != spec["method"]
+            or cid not in truth
+            or row["input_sha256"] != spec["request_hashes"][cid]
+            or binding["sha256"] in seen
+        ):
             raise ValueError("Invalid prior call in revised query evidence")
         seen.add(binding["sha256"])
         extras.append(row["elapsed_seconds"])
+    if (
+        len(required) != len(attempts)
+        or len(required) != previous["physical_calls"]
+        or not required <= seen
+    ):
+        raise ValueError("Incomplete original call inventory in revised query evidence")
     return {
         **previous,
         "results": results,
         "page_all_correct": replay["page_all_correct"],
         "measurement_sha256": spec["scores"]["sha256"],
-        "physical_calls": len(results) + len(extras),
+        "physical_calls": len(seen),
         "retry_seconds": sum(extras),
         "revision": {
             "previous_accepted": sum(r["accepted"] for r in original.values()),

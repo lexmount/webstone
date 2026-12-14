@@ -375,7 +375,9 @@ def test_detail_checks_delivered_schema_without_hiding_input_changes(detail_repo
     assert result["replay_matches_saved"]
 
 
-@pytest.mark.parametrize("damage", [None, "input", "score", "source", "duplicate"])
+@pytest.mark.parametrize(
+    "damage", [None, "input", "score", "source", "duplicate", "omit", "substitute", "manifest"]
+)
 def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
     _, _, matrix, _, _, _, _, content, home, call = detail_report
     truth = read_json(home / "dataset/dataset/ground-truth.json")
@@ -390,24 +392,54 @@ def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
     row["method"] = spec["method"] = "crawl4ai-json"
     spec["answer_projection"] = "native-replay"
     row["request"]["native_options"] = {"runtime_identity": runtime}
-    row["response_text"] = json.dumps({
-        "success": False, "data": None,
-        "runtime": {} if damage == "source" else runtime,
-        "native": {"extracted_content": json.dumps([{**answer, "error": False}])},
-    })
+    row["response_text"] = json.dumps(
+        {
+            "success": False,
+            "data": None,
+            "runtime": {} if damage == "source" else runtime,
+            "native": {"extracted_content": json.dumps([{**answer, "error": False}])},
+        }
+    )
     save_json(call, row)
     binding = spec["calls"][cid]
     binding["sha256"] = digest(call.read_bytes())
-    spec["prior_calls"] = [binding] if damage == "duplicate" else []
+
+    def bind(name, value):
+        path = call.parent / name
+        save_json(path, value)
+        return {"path": str(path), "sha256": digest(path.read_bytes())}
+
+    retry = bind("retry.json", {**row, "elapsed_seconds": 2})
+    displaced = bind("old.json", {**row, "elapsed_seconds": 3})
+    manifest = bind("manifest.json", {"calls": [displaced], "physical_calls": [retry, displaced]})
+    receipt = bind(
+        "measurement.json", {"method": row["method"], "manifest_sha256": manifest["sha256"]}
+    )
+    previous = matrix["methods"]["api"]
+    previous.update(physical_calls=2, measurement_sha256=receipt["sha256"])
+    spec.update(
+        original_measurement=receipt, original_manifest=manifest, prior_calls=[retry, displaced]
+    )
+    if damage == "omit":
+        spec["prior_calls"].pop()
+    if damage == "substitute":
+        spec["prior_calls"][0] = bind("other.json", {**row, "elapsed_seconds": 4})
+    if damage == "manifest":
+        spec["original_manifest"] = bind("other-manifest.json", {"calls": [retry, binding]})
+    if damage == "duplicate":
+        spec["prior_calls"].append(binding)
     if damage == "input":
         spec["request_hashes"][cid] = "wrong"
     if damage == "score":
         spec["scores"] = index["methods"]["missing"]["scores"]
     if damage:
-        with pytest.raises(ValueError, match="input|reproduce|projection|prior call"):
-            query_details.revised_measurement(home, truth, matrix["methods"]["api"], spec)
+        with pytest.raises(
+            ValueError, match="input|reproduce|projection|prior call|original call|manifest"
+        ):
+            query_details.revised_measurement(home, truth, previous, spec)
         return
-    result = query_details.revised_measurement(home, truth, matrix["methods"]["api"], spec)
+    result = query_details.revised_measurement(home, truth, previous, spec)
     assert result["results"][cid]["accepted"]
-    assert result["physical_calls"] == 1
+    assert result["physical_calls"] == 3
+    assert result["retry_seconds"] == 5
     assert result["revision"]["changed_cases"] == []
