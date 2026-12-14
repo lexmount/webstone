@@ -92,23 +92,127 @@ def _audit(index, cache):
     return {row["case_id"]: row for row in rows}
 
 
-def _call_evidence(cid, spec, case, cache, expected_prompt):
-    binding = spec["calls"].get(cid)
-    if not binding:
-        return None
-    raw, row = read_bound(binding, cache)
+def _answer(cid, spec, cache):
+    binding = spec["calls"][cid]
+    _, row = read_bound(binding, cache)
     if row["case_id"] != cid or row["method"] != spec["method"]:
         raise ValueError("Query detail call identity differs")
     if row["input_sha256"] != spec["request_hashes"][cid]:
         raise ValueError("Query detail input binding differs")
+    sources = [_source(binding, "original_call")]
+    projection = spec.get("answer_projection", "stored")
+    if projection in {"native", "native-replay"}:
+        from harness.web_extract.queries import scored_prediction
+
+        actual = scored_prediction(row, {})
+        if projection == "native-replay" and actual is None:
+            actual = _replay_record(row)
+            if actual is not None:
+                sources.append(_source(binding, "offline_projection"))
+    elif projection == "stored":
+        actual = row.get("normalized_fields")
+    else:
+        raise ValueError("Unknown query answer projection")
+    return row, actual, sources
+
+
+def _replay_record(row):
+    """Only decode the engine's own output, never a diagnostic or an intermediate model call."""
+    from harness.web_extract.pipeline import METHODS
+    from harness.web_extract.query_contract import strict_json
+    from harness.web_extract.self_hosted import ENGINES
+
+    method = METHODS.get(row["method"])
+    if not method.self_hosted or row.get("http_status") != 200:
+        return None
+    project = ENGINES.get(method.engine).project_record
+    if project is None:
+        return None
+    request = row["request"]
+    payload = strict_json(row["response_text"])
+    runtime = request["native_options"]["runtime_identity"]
+    if (
+        payload.get("success") is not False
+        or payload.get("data") is not None
+        or payload.get("runtime") != runtime
+        or runtime.get("engine") != method.engine
+    ):
+        return None
+    raw = (payload.get("native") or {}).get("extracted_content")
+    if not isinstance(raw, str):
+        return None
+    try:
+        record = strict_json(raw)
+    except ValueError:
+        return None
+    return project(record, request["schema"])
+
+
+def revised_measurement(home, truth, previous, spec):
+    """Replay a complete hash-bound selection with the retained evaluator before rendering."""
+    import runpy
+
+    if set(spec["calls"]) != set(truth):
+        raise ValueError("Revised selection must cover the complete query population")
+    cache, predictions, results = {}, {}, {}
+    for cid in truth:
+        row, predictions[cid], _ = _answer(cid, spec, cache)
+        request = home / "dataset/requests" / (cid + ".json")
+        if row["input_sha256"] != digest(request.read_bytes()):
+            raise ValueError("Revised request differs from the frozen input")
+        results[cid] = {
+            "http_status": row.get("http_status"),
+            "elapsed_seconds": row["elapsed_seconds"],
+            "structured": row.get("compatibility") == "structured_output",
+            "failure_stage": report.failure_stage(row),
+        }
+    raw, _ = read_bound(spec["scores"], cache)
+    saved = parse_utf8_json(raw)
+    for key in spec["scores"].get("selector", []):
+        saved = saved[key]
+    replay = runpy.run_path(str(home / "dataset/evaluate.py"))["score"](truth, predictions)
+    if replay != saved:
+        raise ValueError("Revised query scores do not reproduce")
+    original = previous["results"]
+    for item in replay["requests"]:
+        results[item["id"]].update(accepted=item["accepted"], schema_valid=item["schema_valid"])
+    extras = []
+    seen = {item["sha256"] for item in spec["calls"].values()}
+    for binding in spec["prior_calls"]:
+        _, row = read_bound(binding, cache)
+        cid = row["case_id"]
+        if (row["method"] != spec["method"] or cid not in truth
+                or row["input_sha256"] != spec["request_hashes"][cid]
+                or binding["sha256"] in seen):
+            raise ValueError("Invalid prior call in revised query evidence")
+        seen.add(binding["sha256"])
+        extras.append(row["elapsed_seconds"])
+    return {
+        **previous,
+        "results": results,
+        "page_all_correct": replay["page_all_correct"],
+        "measurement_sha256": spec["scores"]["sha256"],
+        "physical_calls": len(results) + len(extras),
+        "retry_seconds": sum(extras),
+        "revision": {
+            "previous_accepted": sum(r["accepted"] for r in original.values()),
+            "changed_cases": [
+                cid for cid in truth if results[cid]["accepted"] != original[cid]["accepted"]
+            ],
+        },
+    }
+
+
+def _call_evidence(cid, spec, case, cache, expected_prompt):
+    if not spec["calls"].get(cid):
+        return None
+    row, actual, sources = _answer(cid, spec, cache)
     request = row.get("request", {})
     prompt = (request.get("instructions") or {}).get("text")
     expected = instruction_schema(case["schema"], expected_prompt if prompt else None)
     if not request.get("source_url") or not request.get("schema"):
         request_status = "missing"
-    elif request["source_url"] != case["url"] or (
-        prompt and prompt != expected_prompt
-    ):
+    elif request["source_url"] != case["url"] or (prompt and prompt != expected_prompt):
         request_status = "warning"
     elif request["schema"] == expected:
         request_status = "match"
@@ -116,12 +220,6 @@ def _call_evidence(cid, spec, case, cache, expected_prompt):
         request_status = "redacted"
     else:
         request_status = "warning"
-    if spec.get("answer_projection", "stored") == "native":
-        from harness.web_extract.queries import scored_prediction
-
-        actual = scored_prediction(row, {})
-    else:
-        actual = row.get("normalized_fields")
     return {
         "actual_available": True,
         "actual": actual,
@@ -157,7 +255,7 @@ def _call_evidence(cid, spec, case, cache, expected_prompt):
             )
             if request.get(key) is not None
         },
-        "sources": [_source(binding, "original_call")],
+        "sources": sources,
     }
 
 

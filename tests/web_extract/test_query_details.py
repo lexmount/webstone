@@ -373,3 +373,41 @@ def test_detail_checks_delivered_schema_without_hiding_input_changes(detail_repo
     assert result["request_status"] == status
     assert result["request_receipt_matches_task"] is {"match": True, "warning": False}.get(status)
     assert result["replay_matches_saved"]
+
+
+@pytest.mark.parametrize("damage", [None, "input", "score", "source", "duplicate"])
+def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
+    _, _, matrix, _, _, _, _, content, home, call = detail_report
+    truth = read_json(home / "dataset/dataset/ground-truth.json")
+    cid = next(iter(truth))
+    index = read_json(content.parent / "detail-inputs.json")
+    spec = index["methods"]["api"]
+    row = read_json(call)
+    import json
+
+    answer = row.pop("normalized_fields")
+    runtime = {"engine": "crawl4ai", "version": "test"}
+    row["method"] = spec["method"] = "crawl4ai-json"
+    spec["answer_projection"] = "native-replay"
+    row["request"]["native_options"] = {"runtime_identity": runtime}
+    row["response_text"] = json.dumps({
+        "success": False, "data": None,
+        "runtime": {} if damage == "source" else runtime,
+        "native": {"extracted_content": json.dumps([{**answer, "error": False}])},
+    })
+    save_json(call, row)
+    binding = spec["calls"][cid]
+    binding["sha256"] = digest(call.read_bytes())
+    spec["prior_calls"] = [binding] if damage == "duplicate" else []
+    if damage == "input":
+        spec["request_hashes"][cid] = "wrong"
+    if damage == "score":
+        spec["scores"] = index["methods"]["missing"]["scores"]
+    if damage:
+        with pytest.raises(ValueError, match="input|reproduce|projection|prior call"):
+            query_details.revised_measurement(home, truth, matrix["methods"]["api"], spec)
+        return
+    result = query_details.revised_measurement(home, truth, matrix["methods"]["api"], spec)
+    assert result["results"][cid]["accepted"]
+    assert result["physical_calls"] == 1
+    assert result["revision"]["changed_cases"] == []
