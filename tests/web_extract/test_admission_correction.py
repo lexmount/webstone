@@ -132,6 +132,36 @@ def test_correction_retains_failure_skips_retry_and_preserves_real_quota_stop(
     with pytest.raises(ValueError, match="Unbound"):
         correction.verify(run, manifest=manifest)
 
+    # Rebind every reference to a genuine denial, keeping receipts consistent.
+    receipt = pipeline.read_json(run / correction.RECEIPT)
+    initial = receipt["call"]
+    denied = pipeline.read_json(call_path)
+    denied["response"]["error"] = "Quota exceeded"
+    pipeline.save_json(call_path, denied)
+    replacement = correction.binding(run, initial["path"])
+    receipt["call"] = replacement
+    blocked = pipeline.read_json(run / receipt["blocked"]["path"])
+    blocked["call"] = replacement
+    pipeline.save_json(run / receipt["blocked"]["path"], blocked)
+    receipt["blocked"] = correction.binding(run, receipt["blocked"]["path"])
+    pipeline.save_json(run / correction.RECEIPT, receipt)
+    for field in ("calls", "physical_calls"):
+        manifest[field] = [replacement if item == initial else item for item in manifest[field]]
+    journal = run / "calls.journal.jsonl"
+    journal.write_bytes(
+        journal.read_bytes().replace(initial["sha256"].encode(), replacement["sha256"].encode())
+    )
+    manifest["admission_correction"] = correction.binding(run, correction.RECEIPT)
+    pipeline.save_json(run / "manifest.json", manifest)
+    completion.update(
+        admission_correction=manifest["admission_correction"],
+        manifest_sha256=correction.binding(run, "manifest.json")["sha256"],
+    )
+    pipeline.save_json(run / "measurement.json", completion)
+    for loader in (correction.verify, pipeline.load_run):
+        with pytest.raises(ValueError, match="quota-token false positive"):
+            loader(run)
+
 
 @pytest.mark.parametrize(
     "status,error",

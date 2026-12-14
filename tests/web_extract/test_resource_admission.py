@@ -91,7 +91,16 @@ def prepared(tmp_path, request):
     return home, run, observation
 
 
-def test_busy_waits_before_prepare_deadline_rearms_and_success_does_not_probe(prepared):
+def test_no_dispatch_after_prepare_needs_no_observations(prepared):
+    _, run, _ = prepared
+    assert (run / gate.OBSERVATIONS).read_bytes() == b""
+    assert gate.verify(run)
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "empty", "no-initial", "no-rearm", "no-idle", "wrong-job"]
+)
+def test_busy_waits_before_prepare_deadline_rearms_and_success_does_not_probe(prepared, damage):
     home, run, observation = prepared
     contract = (run / "contract.json").read_bytes()
     precall = (run / "certification-precall.json").read_bytes()
@@ -145,6 +154,34 @@ def test_busy_waits_before_prepare_deadline_rearms_and_success_does_not_probe(pr
     assert len([row for row in rows if row["event"] == "wait_finished"]) == 2
     assert all(row["wait_seconds"] >= 0 for row in rows if row["event"] == "wait_finished")
     completion = read_json(run / "measurement.json")
+    if damage:
+        if damage == "empty":
+            rows = []
+        elif damage == "no-initial":
+            rows = rows[5:]
+        elif damage == "no-rearm":
+            rows = rows[:5]
+        elif damage == "no-idle":
+            rows.pop(-2)
+        else:
+            rows[0]["job"] = rows[4]["job"] = "other/job"
+        previous = None
+        for index, event in enumerate(rows):
+            event.update(previous_sha256=previous, sequence=index)
+            previous = bytes_sha256(json_bytes(event))
+        raw = b"".join(json_bytes(event).replace(b"\n", b"") + b"\n" for event in rows)
+        (run / gate.OBSERVATIONS).write_bytes(raw)
+        manifest["resource_admission"]["observations"]["sha256"] = bytes_sha256(raw)
+        (run / "manifest.json").write_bytes(json_bytes(manifest))
+        completion.update(
+            resource_admission=manifest["resource_admission"],
+            manifest_sha256=bytes_sha256(json_bytes(manifest)),
+        )
+        (run / "measurement.json").write_bytes(json_bytes(completion))
+        for loader in (gate.verify, pipeline.load_run):
+            with pytest.raises(ValueError, match="resource wait"):
+                loader(run)
+        return
     completion.pop("resource_admission")
     with pytest.raises(ValueError, match="Unbound"):
         gate.verify(run, completion=completion)
