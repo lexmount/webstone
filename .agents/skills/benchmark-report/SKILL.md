@@ -132,3 +132,8 @@ retain original/public hashes. The release gate must reject wrong answers,
 verdicts, missing method panels, broken targets and missing error evidence even
 when distributable file hashes were refreshed. Check usable element widths during
 responsive browser tests; absence of horizontal overflow alone is insufficient.
+
+Keep a consistent reference-review location on case pages; state when no case-specific
+review is recorded instead of displaying empty JSON fields. Summarize matching
+scoring rechecks and retain their complete records behind a disclosure. Put failure
+context before long answers and keep matching-field comparisons collapsed.

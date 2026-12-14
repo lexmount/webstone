@@ -615,7 +615,13 @@
     "query_detail_stage_invalid_json": "Unparseable JSON",
     "query_detail_stage_timeout": "Extraction timeout",
     "query_detail_stage_unspecified": "Failure stage not further classified in the saved record",
-    "query_detail_content_review_unavailable": "No per-result content review is retained for this method. Collection completeness and machine scoring checks are separate from answer review."
+    "query_detail_content_review_unavailable": "No per-result answer content review is recorded for this method; collection completeness and machine scoring have been checked.",
+    "query_detail_reference_review_empty": "No case-specific reference review is recorded for this case.",
+    "query_detail_null_answer": "The saved answer is null, rather than the JSON object required by this task.",
+    "query_detail_fields_match": "All compared fields match under the saved scoring rules.",
+    "query_detail_equal_fields": "Show {count} matching fields",
+    "query_detail_replay_matches": "The scoring recheck agrees with the saved result.",
+    "query_detail_replay_record": "View the complete scoring recheck record"
   },
   "zh": {
     "stages_client_transport": "客户端连接",
@@ -1233,6 +1239,12 @@
     "query_detail_stage_invalid_json": "JSON 无法解析",
     "query_detail_stage_timeout": "提取超时",
     "query_detail_stage_unspecified": "原记录未进一步细分失败阶段",
-    "query_detail_content_review_unavailable": "此方法尚无逐条答案内容审核记录；采集完整性与机器评分核验另行记录。"
+    "query_detail_content_review_unavailable": "此方法尚未逐条审核答案内容；已完成采集完整性与机器评分核验。",
+    "query_detail_reference_review_empty": "本题没有专项参考答案审查记录。",
+    "query_detail_null_answer": "已存答案为 null，没有返回题目要求的 JSON 对象。",
+    "query_detail_fields_match": "按原判分规则，所有参与比较的字段均符合。",
+    "query_detail_equal_fields": "查看 {count} 个相同字段的对照",
+    "query_detail_replay_matches": "重新核验的判定与原记录一致。",
+    "query_detail_replay_record": "查看完整核验记录"
   }
 }
