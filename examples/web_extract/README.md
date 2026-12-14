@@ -1534,6 +1534,85 @@ broken method targets, and require a unique summary plus exact error evidence or
 an explicit unavailable state for every failed method. Component browser tests
 also check method navigation and usable narrow-screen widths, not just overflow.
 
+
+### Correcting a retained admission false positive
+
+A frozen run must keep its original pipeline, contract, precall receipt and call
+bytes. The narrowly scoped `harness.web_extract.admission_correction` owner can
+correct the historical bare-`quota` classifier matching `quotation` in an
+HTTP-200 native extraction failure. It retains that failed result without retry
+and applies the quota-word boundary fix to future admission decisions. It does
+not change native requests, the 120-second outer deadline, output, scoring,
+resource admission or retry budgets.
+
+Load the trusted correction owner from its explicitly selected source revision
+in the **original collection environment**, then use its Python interface:
+
+```python
+from harness.web_extract import pipeline, certification
+
+correction.prepare(run, pipeline, reason="Quota classifier matched quotation in a native error")
+correction.run_with_correction(
+    run, pipeline, certification,
+    lambda: certification.run(home, profile, method, run_dir=run),
+)
+```
+
+`prepare` is an offline, one-time operation. Resume with `run_with_correction`
+again if a genuine account or capacity denial subsequently interrupts the run.
+The supplement records its own immutable source snapshot and the original
+classifier's exact one-line change. It binds the retained call, original
+contract/precall and an immutable copy of the original stop receipt. New
+manifests and completion receipts bind the correction receipt. The current
+`load_run` verifies those bindings and rejects a later attempt for the corrected
+failed case. A historical source-compatible renderer must explicitly call the
+trusted correction owner's `verify(run)` before reading a corrected run; it
+must not execute source files supplied by an untrusted evidence directory.
+Retain the returned binding in downstream report provenance. Neither preparing
+nor loading a correction authorizes provider calls, publication or re-evaluation
+of completed cohorts.
+
+### Waiting for a remote native worker slot
+
+The native service holds its capacity-one lease until subprocess cleanup ends.
+A client deadline can therefore finish before the service releases its slot.
+Use `harness.web_extract.resource_admission` as an explicitly bound supplement
+in the original collector environment when a read-only container probe is
+available. It wraps the existing shared scheduler's `ready_at` boundary, before
+request preparation. It does not add an extraction caller or change the native
+method, outer deadline, original failure, scorer, capacity or physical-call budget.
+
+```python
+gate.prepare(
+    run, pipeline, probe_script=probe_path, identity=verified_identity,
+    visibility_validation=known_busy_receipt,
+)
+gate.run_with_gate(
+    run, pipeline, certification,
+    lambda: certification.run(home, profile, method, run),
+    probe=read_only_observer,
+)
+```
+
+Preparation is offline and one-time. The mandatory visibility receipt must prove
+that the exact script and container identity observed a held lock during a known
+in-flight call, without extraction API calls or container changes. The observer
+receives the frozen script path and returns only `state` (`busy` or `idle`),
+`identity`, `probe_script_sha256` and `lock_records`. Identity includes the platform
+target, container boot/PID namespace and slot device/inode, plus the observer
+adapter's source hash. Missing, unknown or foreign observations stop admission.
+The supplement contains no platform client or credentials.
+
+Each resume checks the slot. Deadline/transport failures and native capacity
+rejections rearm the gate; normal successful calls do not probe. Busy observations
+wait through the existing scheduler without reserving or dispatching a new case.
+Append-only observations retain source bindings, preceding call identity, polling
+and resource waiting time. The wait is outside each original request's 120-second
+timer. Immutable supplement/probe/visibility snapshots and the observation log
+are bound by the final manifest and completion receipt. `verify(run)` validates
+these bindings offline, including for a historical source-compatible renderer.
+The current report owner carries the resource-admission binding in its provenance.
+
 ### Frozen deadlines and pacing
 
 `plan --timeout-seconds 180 --minimum-call-interval-seconds 2` freezes an explicit

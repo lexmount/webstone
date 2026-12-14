@@ -121,6 +121,16 @@ def verified_matrix(home, profile, model):
             "execution_policy": contract["execution_policy"],
             "physical_calls": sum(len(row.get("physical_attempts", [row])) for row in rows),
             "retry_seconds": sum(row.get("retry_execution_seconds", 0) for row in rows),
+            **(
+                {"resource_admission": receipt["resource_admission"]}
+                if receipt.get("resource_admission")
+                else {}
+            ),
+            **(
+                {"admission_correction": receipt["admission_correction"]}
+                if receipt.get("admission_correction")
+                else {}
+            ),
         }
         if receipt.get("assessment"):
             original = read_json(source / "scores.json")["scores"][method]
@@ -147,6 +157,20 @@ def verified_matrix(home, profile, model):
             raise ValueError("Saved query participant must have a nonempty identity")
         if participant in methods:
             raise ValueError("Duplicate saved query participant")
+        if binding.get("revised"):
+            from harness.web_extract.query_details import read_bound, revised_measurement
+
+            detail = model["query_details"]
+            relative = Path(detail["path"])
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("Unsafe query detail index")
+            content = read_json(profile)["research_report"]["content"]["path"]
+            path = (profile.parent / content).parent / relative
+            _, index = read_bound({**detail, "path": str(path)}, {})
+            spec = index["methods"][participant]
+            if spec["kind"] != "calls" or spec["method"] != method:
+                raise ValueError("Revised participant and detail method differ")
+            value = revised_measurement(home, truth, value, spec)
         methods[participant] = value
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
