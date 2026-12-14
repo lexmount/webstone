@@ -133,7 +133,12 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
     home = tmp_path / "home"
     (home / "dataset").mkdir(parents=True)
     truth = {"case": {"request_input": "requests/case.json"}}
-    files = {"requests/case.json": "a" * 64, "dataset/ground-truth.json": "b" * 64}
+    scoring = {"primary": "query_accuracy"}
+    files = {
+        "evaluate.py": "d" * 64,
+        "requests/case.json": "a" * 64,
+        "dataset/ground-truth.json": "b" * 64,
+    }
     save_json(
         home / "dataset/manifest.json",
         {"files": {key: {"sha256": value} for key, value in files.items()}},
@@ -148,7 +153,7 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
         },
     }
     save_json(source / "data/query-results.json", frozen)
-    save_json(source / "profile.json", {"dataset": {"files": files}})
+    save_json(source / "profile.json", {"dataset": {"files": files}, "scoring": scoring})
     manifest = {
         "files": {
             name: digest((source / name).read_bytes())
@@ -163,15 +168,24 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
         "source_label": "One",
         "sha256": digest((source / "report-manifest.json").read_bytes()),
     }
-    assert subagent_evidence.load_report(source, binding, home, truth) == (
+    assert subagent_evidence.load_report(source, binding, home, truth, scoring=scoring) == (
         "one",
         frozen["methods"]["one"],
     )
+    with pytest.raises(ValueError, match="scoring authority"):
+        subagent_evidence.load_report(
+            source, binding, home, truth, scoring={**scoring, "revision": 2}
+        )
+    selected = read_json(home / "dataset/manifest.json")
+    selected["files"]["evaluate.py"]["sha256"] = "e" * 64
+    save_json(home / "dataset/manifest.json", selected)
+    with pytest.raises(ValueError, match="scoring authority"):
+        subagent_evidence.load_report(source, binding, home, truth, scoring=scoring)
     manifest["files"]["data/query-results.json"] = "c" * 64
     save_json(source / "report-manifest.json", manifest)
     binding["sha256"] = digest((source / "report-manifest.json").read_bytes())
     with pytest.raises(ValueError, match="file changed"):
-        subagent_evidence.load_report(source, binding, home, truth)
+        subagent_evidence.load_report(source, binding, home, truth, scoring=scoring)
 
 
 @pytest.mark.parametrize("second_participant", ["codex-new", "codex-old", ""])
