@@ -135,11 +135,14 @@ def test_real_api_native_and_missing_detail_sources_preserve_scores(detail_repor
     assert all(receipt["provider_calls_added"] == 0 for receipt in receipts)
 
 
-@pytest.mark.parametrize("damage", ["actual", "verdict", "target", "method", "error"])
+@pytest.mark.parametrize("damage", ["actual", "verdict", "target", "method", "error", "duplicate"])
 def test_detail_gate_rejects_wrong_evidence_and_broken_targets(detail_report, damage):
     output, path, matrix, labels, *_ = detail_report
     page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
-    if damage == "actual":
+    if damage == "duplicate":
+        article = page.select_one("[data-query-detail]")
+        article.insert_after(BeautifulSoup(str(article), "html.parser"))
+    elif damage == "actual":
         page.select_one("[data-query-actual] pre").string = '{"invented":true}'
     elif damage == "verdict":
         page.select_one("[data-query-detail-summary] tbody tr td:nth-child(2)").string = "Wrong"
