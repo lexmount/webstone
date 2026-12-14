@@ -9,7 +9,15 @@ from bs4 import BeautifulSoup
 
 from harness.record_io import json_bytes, json_dumps, parse_utf8_json
 from harness.web_extract import report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    digest,
+    instruction_schema,
+    read_json,
+    record_instructions,
+    redact,
+    save_json,
+    task_instructions,
+)
 
 
 def case_route(cid):
@@ -84,31 +92,168 @@ def _audit(index, cache):
     return {row["case_id"]: row for row in rows}
 
 
-def _call_evidence(cid, spec, case, cache, evaluator):
-    binding = spec["calls"].get(cid)
-    if not binding:
-        return None
-    raw, row = read_bound(binding, cache)
+def _answer(cid, spec, cache):
+    binding = spec["calls"][cid]
+    _, row = read_bound(binding, cache)
     if row["case_id"] != cid or row["method"] != spec["method"]:
         raise ValueError("Query detail call identity differs")
     if row["input_sha256"] != spec["request_hashes"][cid]:
         raise ValueError("Query detail input binding differs")
-    request = row.get("request", {})
-    request_matches = (
-        request.get("source_url") == case["url"] and request.get("schema") == case["schema"]
-    )
-    if spec.get("answer_projection", "stored") == "native":
+    sources = [_source(binding, "original_call")]
+    projection = spec.get("answer_projection", "stored")
+    if projection in {"native", "native-replay"}:
         from harness.web_extract.queries import scored_prediction
 
         actual = scored_prediction(row, {})
-    else:
+        if projection == "native-replay" and actual is None:
+            actual = _replay_record(row)
+            if actual is not None:
+                sources.append(_source(binding, "offline_projection"))
+    elif projection == "stored":
         actual = row.get("normalized_fields")
+    else:
+        raise ValueError("Unknown query answer projection")
+    return row, actual, sources
+
+
+def _replay_record(row):
+    """Only decode the engine's own output, never a diagnostic or an intermediate model call."""
+    from harness.web_extract.pipeline import METHODS
+    from harness.web_extract.query_contract import strict_json
+    from harness.web_extract.self_hosted import ENGINES
+
+    method = METHODS.get(row["method"])
+    if not method.self_hosted or row.get("http_status") != 200:
+        return None
+    project = ENGINES.get(method.engine).project_record
+    if project is None:
+        return None
+    request = row["request"]
+    payload = strict_json(row["response_text"])
+    runtime = request["native_options"]["runtime_identity"]
+    if (
+        payload.get("success") is not False
+        or payload.get("data") is not None
+        or payload.get("runtime") != runtime
+        or runtime.get("engine") != method.engine
+    ):
+        return None
+    raw = (payload.get("native") or {}).get("extracted_content")
+    if not isinstance(raw, str):
+        return None
+    try:
+        record = strict_json(raw)
+    except ValueError:
+        return None
+    return project(record, request["schema"])
+
+
+def revised_measurement(home, truth, previous, spec):
+    """Replay a complete hash-bound selection with the retained evaluator before rendering."""
+    import runpy
+
+    if set(spec["calls"]) != set(truth):
+        raise ValueError("Revised selection must cover the complete query population")
+    cache, predictions, results = {}, {}, {}
+    for cid in truth:
+        row, predictions[cid], _ = _answer(cid, spec, cache)
+        request = home / "dataset/requests" / (cid + ".json")
+        if row["input_sha256"] != digest(request.read_bytes()):
+            raise ValueError("Revised request differs from the frozen input")
+        results[cid] = {
+            "http_status": row.get("http_status"),
+            "elapsed_seconds": row["elapsed_seconds"],
+            "structured": row.get("compatibility") == "structured_output",
+            "failure_stage": report.failure_stage(row),
+        }
+    raw, _ = read_bound(spec["scores"], cache)
+    saved = parse_utf8_json(raw)
+    for key in spec["scores"].get("selector", []):
+        saved = saved[key]
+    replay = runpy.run_path(str(home / "dataset/evaluate.py"))["score"](truth, predictions)
+    if replay != saved:
+        raise ValueError("Revised query scores do not reproduce")
+    original = previous["results"]
+    for item in replay["requests"]:
+        results[item["id"]].update(accepted=item["accepted"], schema_valid=item["schema_valid"])
+    # Anchor the original inventory in the saved measurement, independently of
+    # the revised selection. A replacement must not hide a displaced call or retry.
+    measurement = spec.get("original_measurement", {})
+    manifest = spec.get("original_manifest", {})
+    if not measurement or measurement["sha256"] != previous["measurement_sha256"]:
+        raise ValueError("Original measurement binding differs")
+    _, receipt = read_bound(measurement, cache)
+    if (
+        receipt["method"] != spec["method"]
+        or not manifest
+        or manifest["sha256"] != receipt["manifest_sha256"]
+    ):
+        raise ValueError("Original call manifest binding differs")
+    _, inventory = read_bound(manifest, cache)
+    attempts = inventory.get("physical_calls", inventory["calls"])
+    required = {item["sha256"] for item in attempts}
+    extras = []
+    seen = {item["sha256"] for item in spec["calls"].values()}
+    if len(seen) != len(results):
+        raise ValueError("Duplicate selected call in revised query evidence")
+    for binding in spec["prior_calls"]:
+        _, row = read_bound(binding, cache)
+        cid = row["case_id"]
+        if (
+            row["method"] != spec["method"]
+            or cid not in truth
+            or row["input_sha256"] != spec["request_hashes"][cid]
+            or binding["sha256"] in seen
+        ):
+            raise ValueError("Invalid prior call in revised query evidence")
+        seen.add(binding["sha256"])
+        extras.append(row["elapsed_seconds"])
+    if (
+        len(required) != len(attempts)
+        or len(required) != previous["physical_calls"]
+        or not required <= seen
+    ):
+        raise ValueError("Incomplete original call inventory in revised query evidence")
+    return {
+        **previous,
+        "results": results,
+        "page_all_correct": replay["page_all_correct"],
+        "measurement_sha256": spec["scores"]["sha256"],
+        "physical_calls": len(seen),
+        "retry_seconds": sum(extras),
+        "revision": {
+            "previous_accepted": sum(r["accepted"] for r in original.values()),
+            "changed_cases": [
+                cid for cid in truth if results[cid]["accepted"] != original[cid]["accepted"]
+            ],
+        },
+    }
+
+
+def _call_evidence(cid, spec, case, cache, expected_prompt):
+    if not spec["calls"].get(cid):
+        return None
+    row, actual, sources = _answer(cid, spec, cache)
+    request = row.get("request", {})
+    prompt = (request.get("instructions") or {}).get("text")
+    expected = instruction_schema(case["schema"], expected_prompt if prompt else None)
+    if not request.get("source_url") or not request.get("schema"):
+        request_status = "missing"
+    elif request["source_url"] != case["url"] or (prompt and prompt != expected_prompt):
+        request_status = "warning"
+    elif request["schema"] == expected:
+        request_status = "match"
+    elif request["schema"] == redact(expected):
+        request_status = "redacted"
+    else:
+        request_status = "warning"
     return {
         "actual_available": True,
         "actual": actual,
         "stored_projection": row.get("normalized_fields"),
         "errors": report.native_error(row),
-        "request_receipt_matches_task": request_matches,
+        "request_receipt_matches_task": {"match": True, "warning": False}.get(request_status),
+        "request_status": request_status,
         "raw_response": row.get("response_text", row.get("response")),
         "call": {
             key: row.get(key)
@@ -137,7 +282,7 @@ def _call_evidence(cid, spec, case, cache, evaluator):
             )
             if request.get(key) is not None
         },
-        "sources": [_source(binding, "original_call")],
+        "sources": sources,
     }
 
 
@@ -233,8 +378,10 @@ def assemble(matrix, model, content, home, *, output=None):
     score_rows = {method: _scores(spec, cache) for method, spec in index["methods"].items()}
     if any(set(rows) != set(matrix["cases"]) for rows in score_rows.values()):
         raise ValueError("Query detail scoring population differs")
+    shared = record_instructions(home)
     records, receipts = {}, []
     for cid, case in matrix["cases"].items():
+        expected_prompt = task_instructions(home, case, shared=shared)
         record = {
             "schema": "web-extract-query-detail/1",
             "case_id": cid,
@@ -260,8 +407,11 @@ def assemble(matrix, model, content, home, *, output=None):
             kind = spec["kind"]
             if kind not in {"calls", "native-subagent", "unavailable"}:
                 raise ValueError("Unknown query detail source kind")
-            loader = {"calls": _call_evidence, "native-subagent": _native_evidence}.get(kind)
-            details = loader(cid, spec, case, cache, evaluator) if loader else None
+            details = None
+            if kind == "calls":
+                details = _call_evidence(cid, spec, case, cache, expected_prompt)
+            elif kind == "native-subagent":
+                details = _native_evidence(cid, spec, case, cache, evaluator)
             if details is None:
                 if not spec.get("unavailable_reason"):
                     raise ValueError("Missing query detail evidence needs an explicit reason")
@@ -510,8 +660,9 @@ def case_body(cid, case, detail, labels):
                     ),
                     attrs="data-query-equal-fields",
                 )
-            if value.get("request_receipt_matches_task") is False:
-                body += "<p data-query-request-warning>" + text("request_warning") + "</p>"
+            status = value.get("request_status")
+            if status and status != "match":
+                body += "<p data-query-request-warning>" + text("request_" + status) + "</p>"
             if value.get("stored_projection") != value["actual"]:
                 body += _disclosure(
                     text("stored_projection"), _json(value.get("stored_projection"))
