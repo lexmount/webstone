@@ -6,7 +6,13 @@ import pytest
 from bs4 import BeautifulSoup
 
 from harness.web_extract import query_contract, query_details, report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    digest,
+    instruction_schema,
+    read_json,
+    save_json,
+    task_instructions,
+)
 from tests.web_extract.test_saved_query_evidence import saved_native
 
 
@@ -342,3 +348,101 @@ def test_reader_summary_preserves_uniform_review_and_collapses_duplicate_evidenc
     assert nodes.index(panel.select_one("[data-query-null-answer]")) < nodes.index(
         panel.select_one("[data-query-actual]")
     )
+
+
+@pytest.mark.parametrize("status", ["match", "missing", "warning", "redacted"])
+def test_detail_checks_delivered_schema_without_hiding_input_changes(detail_report, status):
+    _, _, matrix, _, _, _, model, content, home, call = detail_report
+    cid, case = next(iter(matrix["cases"].items()))
+    row = read_json(call)
+    prompt = task_instructions(home, case)
+    if status == "warning":
+        prompt = "Different instructions.\n\n" + case["query"]
+    if status == "redacted":
+        case["schema"]["properties"]["api_key"] = {"type": "string"}
+    request = row["request"]
+    request["instructions"] = {"text": prompt}
+    request["schema"] = instruction_schema(case["schema"], prompt)
+    if status == "missing":
+        row.pop("request")
+    if status == "redacted":
+        request["schema"]["properties"]["api_key"] = "[REDACTED]"
+    save_json(call, row)
+    index = read_json(content.parent / "detail-inputs.json")
+    del index["methods"]["native"], matrix["methods"]["native"]
+    _refresh_detail_binding(model, content, index, call, index["methods"]["api"]["calls"][cid])
+    records, _ = query_details.assemble(matrix, model, content, home)
+    result = records[cid]["methods"]["api"]
+    assert result["request_status"] == status
+    assert result["request_receipt_matches_task"] is {"match": True, "warning": False}.get(status)
+    assert result["replay_matches_saved"]
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "input", "score", "source", "duplicate", "omit", "substitute", "manifest"]
+)
+def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
+    _, _, matrix, _, _, _, _, content, home, call = detail_report
+    truth = read_json(home / "dataset/dataset/ground-truth.json")
+    cid = next(iter(truth))
+    index = read_json(content.parent / "detail-inputs.json")
+    spec = index["methods"]["api"]
+    row = read_json(call)
+    import json
+
+    answer = row.pop("normalized_fields")
+    runtime = {"engine": "crawl4ai", "version": "test"}
+    row["method"] = spec["method"] = "crawl4ai-json"
+    spec["answer_projection"] = "native-replay"
+    row["request"]["native_options"] = {"runtime_identity": runtime}
+    row["response_text"] = json.dumps(
+        {
+            "success": False,
+            "data": None,
+            "runtime": {} if damage == "source" else runtime,
+            "native": {"extracted_content": json.dumps([{**answer, "error": False}])},
+        }
+    )
+    save_json(call, row)
+    binding = spec["calls"][cid]
+    binding["sha256"] = digest(call.read_bytes())
+
+    def bind(name, value):
+        path = call.parent / name
+        save_json(path, value)
+        return {"path": str(path), "sha256": digest(path.read_bytes())}
+
+    retry = bind("retry.json", {**row, "elapsed_seconds": 2})
+    displaced = bind("old.json", {**row, "elapsed_seconds": 3})
+    manifest = bind("manifest.json", {"calls": [displaced], "physical_calls": [retry, displaced]})
+    receipt = bind(
+        "measurement.json", {"method": row["method"], "manifest_sha256": manifest["sha256"]}
+    )
+    previous = matrix["methods"]["api"]
+    previous.update(physical_calls=2, measurement_sha256=receipt["sha256"])
+    spec.update(
+        original_measurement=receipt, original_manifest=manifest, prior_calls=[retry, displaced]
+    )
+    if damage == "omit":
+        spec["prior_calls"].pop()
+    if damage == "substitute":
+        spec["prior_calls"][0] = bind("other.json", {**row, "elapsed_seconds": 4})
+    if damage == "manifest":
+        spec["original_manifest"] = bind("other-manifest.json", {"calls": [retry, binding]})
+    if damage == "duplicate":
+        spec["prior_calls"].append(binding)
+    if damage == "input":
+        spec["request_hashes"][cid] = "wrong"
+    if damage == "score":
+        spec["scores"] = index["methods"]["missing"]["scores"]
+    if damage:
+        with pytest.raises(
+            ValueError, match="input|reproduce|projection|prior call|original call|manifest"
+        ):
+            query_details.revised_measurement(home, truth, previous, spec)
+        return
+    result = query_details.revised_measurement(home, truth, previous, spec)
+    assert result["results"][cid]["accepted"]
+    assert result["physical_calls"] == 3
+    assert result["retry_seconds"] == 5
+    assert result["revision"]["changed_cases"] == []

@@ -719,6 +719,8 @@ def cohort_source(source, selection, home, truth):
                 ("certificate_sha256" if certified else "measurement_sha256"):
                     digest(completion.read_bytes()),
                 "repair": repair_binding,
+                **({"resource_admission": read_json(source / "manifest.json")["resource_admission"]}
+                   if read_json(source / "manifest.json").get("resource_admission") else {}),
                 **({"admission_correction": read_json(source / "manifest.json")["admission_correction"]}
                    if read_json(source / "manifest.json").get("admission_correction") else {}),
                 "assessment": {"artifact_id": assessment_path.name, "sha256": assessment["sha256"]}
