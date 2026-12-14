@@ -140,7 +140,8 @@ def verified_matrix(home, profile, model):
             "saved-calls": load_calls,
             "saved-report": load_report,
         }[binding["kind"]]
-        method, value = loader(Path(binding["path"]), binding, home, truth)
+        options = {"scoring": read_json(profile)["scoring"]} if loader is load_report else {}
+        method, value = loader(Path(binding["path"]), binding, home, truth, **options)
         if method in methods:
             raise ValueError("Duplicate saved query participant")
         methods[method] = value
