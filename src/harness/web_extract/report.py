@@ -719,6 +719,10 @@ def cohort_source(source, selection, home, truth):
                 ("certificate_sha256" if certified else "measurement_sha256"):
                     digest(completion.read_bytes()),
                 "repair": repair_binding,
+                **({"resource_admission": read_json(source / "manifest.json")["resource_admission"]}
+                   if read_json(source / "manifest.json").get("resource_admission") else {}),
+                **({"admission_correction": read_json(source / "manifest.json")["admission_correction"]}
+                   if read_json(source / "manifest.json").get("admission_correction") else {}),
                 "assessment": {"artifact_id": assessment_path.name, "sha256": assessment["sha256"]}
                 if assessment
                 else None,
@@ -4686,6 +4690,9 @@ def completion_authorities(profile, home):
                         from harness.web_extract.dataset import reference_revision_authorities
 
                         paths.extend(reference_revision_authorities(Path(home), read_json(path)))
+        if model.get("query_details"):
+            from harness.web_extract.query_details import input_authorities
+            paths.extend(input_authorities(model, content))
         for saved in model.get("saved_query_runs", []):
             from harness.web_extract.saved_query_evidence import authority_inputs
 
