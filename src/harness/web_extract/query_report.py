@@ -350,11 +350,11 @@ def check_dataset_page(document, cases):
         ),
         "html.parser",
     )
-    if document.select_one("[data-query-dataset]") != expected.select_one("[data-query-dataset]"):
+    if document.select("[data-query-dataset]") != expected.select("[data-query-dataset]"):
         raise ValueError("Query dataset inventory or task details differ from frozen inputs")
 
 
-def review_table(model, labels):
+def review_table(model, labels, methods):
     reviews = model.get("result_reviews")
     if not reviews:
         return ""
@@ -363,7 +363,12 @@ def review_table(model, labels):
     rows = []
     for method, label in labels.items():
         item = reviews[method]
-        if not 0 <= item["reviewed"] <= item["total"]:
+        if (
+            type(item["total"]) is not int
+            or type(item["reviewed"]) is not int
+            or item["total"] != len(methods[method]["results"])
+            or not 0 <= item["reviewed"] <= item["total"]
+        ):
             raise ValueError("Invalid review coverage")
         rows.append(
             [
@@ -446,7 +451,7 @@ def pages(evidence, language, write):
         + "<p>准确率越高越好。耗时以秒计，包含失败请求，越低越好。"
         "同一网页的查询全部通过才计为全对网页。</p>"
         + timing_table(matrix, labels, evidence.prices)
-        + review_table(model, labels),
+        + review_table(model, labels, methods),
         "dataset": dataset_page(cases),
         "results": result_table(matrix, labels),
         "protocol": report.table(
@@ -469,7 +474,7 @@ def pages(evidence, language, write):
         '<a href="review.html">查看审计与评分修正</a></p>',
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
         "review": f"<p>机器评分 {evidence.observations:,} 条。独立结果复核覆盖 0 条。</p>"
-        + review_table(model, labels)
+        + review_table(model, labels, methods)
         + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
         + comparison
@@ -518,16 +523,21 @@ def verify_authority(output, profile, home):
         method: item["label"] for method, item in model["participants"].items()
     }:
         raise ValueError("Query report method labels differ from the selected profile")
+    matrix = verified_matrix(home, profile, model)
     if (
         manifest["content_sha256"] != digest(content.read_bytes())
         or manifest["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
-        or read_json(output / DATA) != verified_matrix(home, profile, model)
+        or read_json(output / DATA) != matrix
     ):
         raise ValueError("Query report results or population differ from frozen measurements")
     for route in ("index", "review"):
-        document = BeautifulSoup((output / "zh" / (route + ".html")).read_text(), "html.parser")
-        expected = BeautifulSoup(review_table(model, manifest["method_labels"]), "html.parser")
+        document = BeautifulSoup(
+            (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
+        )
+        expected = BeautifulSoup(
+            review_table(model, manifest["method_labels"], matrix["methods"]), "html.parser"
+        )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
     for asset in model.get("assets", []):
@@ -554,8 +564,12 @@ def file_risk(name, raw):
         raw = json_dumps(value, ensure_ascii=False).encode()
     elif name == "zh/dataset.html":
         page = BeautifulSoup(raw, "html.parser")
-        for detail in page.select("[data-query-text], [data-query-schema], [data-query-reference]"):
-            detail.decompose()
+        inventory = page.select_one("[data-query-dataset]")
+        if inventory:
+            for detail in inventory.select(
+                "[data-query-text], [data-query-schema], [data-query-reference]"
+            ):
+                detail.decompose()
         raw = str(page).encode()
     return report.public_risk(raw)
 
@@ -643,7 +657,8 @@ def check(output, *, release=False, visual_receipt=None):
     if results.select(selector) != expected_results.select(selector):
         raise ValueError("Query report result table differs from the measured results")
     check_dataset_page(
-        BeautifulSoup((output / "zh/dataset.html").read_text(), "html.parser"), matrix["cases"]
+        BeautifulSoup((output / "zh/dataset.html").read_text(encoding="utf-8"), "html.parser"),
+        matrix["cases"],
     )
     for route in report.PAGES:
         path = output / "zh" / (route + ".html")

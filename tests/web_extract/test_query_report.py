@@ -236,14 +236,14 @@ def test_query_dataset_release_gate_rejects_changed_tasks(synthetic_query_report
 
     output, profile, home = synthetic_query_report
     path = output / "zh/dataset.html"
-    page = BeautifulSoup(path.read_text(), "html.parser")
+    page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     if damage == "remove-row":
         page.select_one("[data-dataset-inventory] tbody tr").decompose()
     else:
         page.select_one(
             "[data-query-" + ("text" if damage == "query" else damage) + "]"
         ).string = "changed"
-    path.write_text(str(page))
+    path.write_text(str(page), encoding="utf-8")
     manifest = read_json(output / "report-manifest.json")
     manifest["files"]["zh/dataset.html"] = digest(path.read_bytes())
     save_json(output / "report-manifest.json", manifest)
@@ -263,9 +263,19 @@ def test_review_scope_requires_every_participant_and_valid_counts():
             }
         }
     }
-    assert "2 / 2" in query_report.review_table(model, {"one": "One"})
+    methods = {"one": {"results": {"a": {}, "b": {}}}}
+    with pytest.raises(ValueError, match="Invalid review"):
+        query_report.review_table(model, {"one": "One"}, {"one": {"results": [{}] * 3}})
+    assert "2 / 2" in query_report.review_table(model, {"one": "One"}, methods)
     with pytest.raises(ValueError, match="every participant"):
-        query_report.review_table(model, {"one": "One", "two": "Two"})
+        query_report.review_table(model, {"one": "One", "two": "Two"}, methods)
     model["result_reviews"]["one"]["reviewed"] = 3
     with pytest.raises(ValueError, match="Invalid review"):
-        query_report.review_table(model, {"one": "One"})
+        query_report.review_table(model, {"one": "One"}, methods)
+
+
+def test_dataset_exemption_is_scoped_to_verified_inventory():
+    raw = (
+        b'<section data-query-dataset></section><p data-query-text>{"api_key":"PRIVATE_CANARY"}</p>'
+    )
+    assert query_report.file_risk("zh/dataset.html", raw)
