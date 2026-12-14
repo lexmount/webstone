@@ -805,5 +805,5 @@ def check_pages(output, matrix, labels):
 
         check_presentation(page)
         # The shared shell rewrites anchors relative to the logical route.
-        if page.select_one("[data-query-detail]") != expected.select_one("[data-query-detail]"):
+        if page.select("[data-query-detail]") != expected.select("[data-query-detail]"):
             raise ValueError("Query detail evidence, verdict or target differs")
