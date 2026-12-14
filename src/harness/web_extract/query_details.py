@@ -9,7 +9,15 @@ from bs4 import BeautifulSoup
 
 from harness.record_io import json_bytes, json_dumps, parse_utf8_json
 from harness.web_extract import report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    digest,
+    instruction_schema,
+    read_json,
+    record_instructions,
+    redact,
+    save_json,
+    task_instructions,
+)
 
 
 def case_route(cid):
@@ -84,7 +92,7 @@ def _audit(index, cache):
     return {row["case_id"]: row for row in rows}
 
 
-def _call_evidence(cid, spec, case, cache, evaluator):
+def _call_evidence(cid, spec, case, cache, expected_prompt):
     binding = spec["calls"].get(cid)
     if not binding:
         return None
@@ -94,9 +102,20 @@ def _call_evidence(cid, spec, case, cache, evaluator):
     if row["input_sha256"] != spec["request_hashes"][cid]:
         raise ValueError("Query detail input binding differs")
     request = row.get("request", {})
-    request_matches = (
-        request.get("source_url") == case["url"] and request.get("schema") == case["schema"]
-    )
+    prompt = (request.get("instructions") or {}).get("text")
+    expected = instruction_schema(case["schema"], expected_prompt if prompt else None)
+    if not request.get("source_url") or not request.get("schema"):
+        request_status = "missing"
+    elif request["source_url"] != case["url"] or (
+        prompt and prompt != expected_prompt
+    ):
+        request_status = "warning"
+    elif request["schema"] == expected:
+        request_status = "match"
+    elif request["schema"] == redact(expected):
+        request_status = "redacted"
+    else:
+        request_status = "warning"
     if spec.get("answer_projection", "stored") == "native":
         from harness.web_extract.queries import scored_prediction
 
@@ -108,7 +127,8 @@ def _call_evidence(cid, spec, case, cache, evaluator):
         "actual": actual,
         "stored_projection": row.get("normalized_fields"),
         "errors": report.native_error(row),
-        "request_receipt_matches_task": request_matches,
+        "request_receipt_matches_task": {"match": True, "warning": False}.get(request_status),
+        "request_status": request_status,
         "raw_response": row.get("response_text", row.get("response")),
         "call": {
             key: row.get(key)
@@ -233,8 +253,10 @@ def assemble(matrix, model, content, home, *, output=None):
     score_rows = {method: _scores(spec, cache) for method, spec in index["methods"].items()}
     if any(set(rows) != set(matrix["cases"]) for rows in score_rows.values()):
         raise ValueError("Query detail scoring population differs")
+    shared = record_instructions(home)
     records, receipts = {}, []
     for cid, case in matrix["cases"].items():
+        expected_prompt = task_instructions(home, case, shared=shared)
         record = {
             "schema": "web-extract-query-detail/1",
             "case_id": cid,
@@ -260,8 +282,11 @@ def assemble(matrix, model, content, home, *, output=None):
             kind = spec["kind"]
             if kind not in {"calls", "native-subagent", "unavailable"}:
                 raise ValueError("Unknown query detail source kind")
-            loader = {"calls": _call_evidence, "native-subagent": _native_evidence}.get(kind)
-            details = loader(cid, spec, case, cache, evaluator) if loader else None
+            details = None
+            if kind == "calls":
+                details = _call_evidence(cid, spec, case, cache, expected_prompt)
+            elif kind == "native-subagent":
+                details = _native_evidence(cid, spec, case, cache, evaluator)
             if details is None:
                 if not spec.get("unavailable_reason"):
                     raise ValueError("Missing query detail evidence needs an explicit reason")
@@ -510,8 +535,9 @@ def case_body(cid, case, detail, labels):
                     ),
                     attrs="data-query-equal-fields",
                 )
-            if value.get("request_receipt_matches_task") is False:
-                body += "<p data-query-request-warning>" + text("request_warning") + "</p>"
+            status = value.get("request_status")
+            if status and status != "match":
+                body += "<p data-query-request-warning>" + text("request_" + status) + "</p>"
             if value.get("stored_projection") != value["actual"]:
                 body += _disclosure(
                     text("stored_projection"), _json(value.get("stored_projection"))

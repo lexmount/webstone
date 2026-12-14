@@ -6,7 +6,13 @@ import pytest
 from bs4 import BeautifulSoup
 
 from harness.web_extract import query_contract, query_details, report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    digest,
+    instruction_schema,
+    read_json,
+    save_json,
+    task_instructions,
+)
 from tests.web_extract.test_saved_query_evidence import saved_native
 
 
@@ -339,3 +345,31 @@ def test_reader_summary_preserves_uniform_review_and_collapses_duplicate_evidenc
     assert nodes.index(panel.select_one("[data-query-null-answer]")) < nodes.index(
         panel.select_one("[data-query-actual]")
     )
+
+
+@pytest.mark.parametrize("status", ["match", "missing", "warning", "redacted"])
+def test_detail_checks_delivered_schema_without_hiding_input_changes(detail_report, status):
+    _, _, matrix, _, _, _, model, content, home, call = detail_report
+    cid, case = next(iter(matrix["cases"].items()))
+    row = read_json(call)
+    prompt = task_instructions(home, case)
+    if status == "warning":
+        prompt = "Different instructions.\n\n" + case["query"]
+    if status == "redacted":
+        case["schema"]["properties"]["api_key"] = {"type": "string"}
+    request = row["request"]
+    request["instructions"] = {"text": prompt}
+    request["schema"] = instruction_schema(case["schema"], prompt)
+    if status == "missing":
+        row.pop("request")
+    if status == "redacted":
+        request["schema"]["properties"]["api_key"] = "[REDACTED]"
+    save_json(call, row)
+    index = read_json(content.parent / "detail-inputs.json")
+    del index["methods"]["native"], matrix["methods"]["native"]
+    _refresh_detail_binding(model, content, index, call, index["methods"]["api"]["calls"][cid])
+    records, _ = query_details.assemble(matrix, model, content, home)
+    result = records[cid]["methods"]["api"]
+    assert result["request_status"] == status
+    assert result["request_receipt_matches_task"] is {"match": True, "warning": False}.get(status)
+    assert result["replay_matches_saved"]
