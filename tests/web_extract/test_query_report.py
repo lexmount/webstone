@@ -53,6 +53,26 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     assert set(current["methods"]) == {"current"}
     assert board["cases"] == current["cases"]
     check_presentation(document)
+    source_view = current["leaderboard_reports"][0]
+    current["dataset_edition"] = "v1.0"
+    with pytest.raises(ValueError, match="dataset edition"):
+        query_report.leaderboard_view(current, {"current": "Current"}, {})
+    source_view["dataset_edition"] = "v2.0"
+    source_view["replaces"] = {"other-edition": "current"}
+    board, labels, prices = query_report.leaderboard_view(
+        current, {"current": "Current"}, {"current": {}}
+    )
+    assert set(board["methods"]) == set(labels) == set(prices) == {"other-edition"}
+    assert set(current["methods"]) == {"current"}
+    document = BeautifulSoup(query_report.metric_table(board, labels), "html.parser")
+    assert document.select_one("sup.dataset-edition").get_text() == "v2.0"
+    assert len(document.select("tbody tr")) == 1
+    source_view["reviews"] = {"other-edition": {
+        "reviewed": 0, "total": 2, "scope": "Machine only", "status": "New", "remaining": "All"
+    }}
+    model["result_reviews"] = {"current": {"status": "Obsolete"}}
+    review = query_report.home_reviews(model, current, {"current": "Current"})
+    assert "Machine only" in review and "Obsolete" not in review
     model["leaderboard_reports"][0]["methods"]["engine"]["participant"] = "current"
     with pytest.raises(ValueError, match="participant or population"):
         query_report.archived_leaderboard_reports(model)

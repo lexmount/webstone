@@ -177,6 +177,9 @@ def verified_matrix(home, profile, model):
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
     matrix = {"cases": cases, "methods": methods}
+    if model.get("dataset_edition"):
+        matrix["dataset_edition"] = model["dataset_edition"]
+        matrix["result_reviews"] = model.get("result_reviews", {})
     if model.get("leaderboard_reports"):
         matrix["leaderboard_reports"] = archived_leaderboard_reports(model)
     return matrix
@@ -223,6 +226,16 @@ def archived_leaderboard_reports(model):
                 raise ValueError("Archived leaderboard page scores differ")
             if manifest["method_labels"][method] != selection["source_label"]:
                 raise ValueError("Archived leaderboard source method differs")
+            if selection.get("replace_current"):
+                if method not in model["participants"]:
+                    raise ValueError("Replacement requires the same original method")
+                source.setdefault("replaces", {})[participant] = method
+                if model.get("result_reviews"):
+                    if method not in matrix.get("result_reviews", {}):
+                        raise ValueError("Replacement requires its own review coverage")
+                    source.setdefault("reviews", {})[participant] = matrix["result_reviews"][method]
+            if matrix.get("dataset_edition"):
+                source["dataset_edition"] = matrix["dataset_edition"]
             source["methods"][participant] = value
             source["labels"][participant] = selection["label"]
             source["prices"][participant] = manifest["prices"][method]
@@ -233,11 +246,22 @@ def archived_leaderboard_reports(model):
 def leaderboard_view(matrix, labels, prices):
     """Compose summary rows only; each edition keeps its original case-detail authority."""
     methods, labels, prices = dict(matrix["methods"]), dict(labels), dict(prices)
+    editions = dict.fromkeys(methods, matrix.get("dataset_edition"))
     for source in matrix.get("leaderboard_reports", []):
+        for participant, previous in source.get("replaces", {}).items():
+            if previous not in methods or participant not in source["methods"]:
+                raise ValueError("Missing or duplicate leaderboard replacement")
+            for mapping in (methods, labels, prices, editions):
+                mapping.pop(previous)
+        editions.update(dict.fromkeys(source["methods"], source.get("dataset_edition")))
         methods.update(source["methods"])
         labels.update(source["labels"])
         prices.update(source["prices"])
-    return {**matrix, "methods": methods}, labels, prices
+    if any(editions.values()) and not all(
+        isinstance(v, str) and v.strip() for v in editions.values()
+    ):
+        raise ValueError("Each ranked configuration needs a dataset edition")
+    return {**matrix, "methods": methods, "editions": editions}, labels, prices
 
 
 def metric_table(matrix, labels):
@@ -247,11 +271,18 @@ def metric_table(matrix, labels):
         total = len(value["results"])
         accepted = sum(row["accepted"] for row in results)
         pages = value["page_all_correct"]
+        label = escape(labels[method])
+        edition = matrix.get("editions", {}).get(method)
+        if edition:
+            label = (
+                f'<span class="edition-label"><span>{label}</span> '
+                f'<sup class="dataset-edition" title="题集版本">{escape(edition)}</sup></span>'
+            )
         records.append(
             (
                 accepted / total,
                 [
-                    escape(labels[method]),
+                    label,
                     f"{accepted} / {total}",
                     f"{accepted / total:.2%}",
                     str(sum(row["structured"] for row in results)),
@@ -293,7 +324,8 @@ def timing_table(matrix, labels, prices):
         timing_rows(matrix),
         prices,
         "zh",
-        labels,
+        {key: f"{name} · {edition}" if (edition := matrix.get("editions", {}).get(key)) else name
+         for key, name in labels.items()},
         compared=(),
     )
 
@@ -458,6 +490,23 @@ def check_dataset_page(document, cases, detail_pages=()):
         raise ValueError("Query dataset inventory or task details differ from frozen inputs")
 
 
+def home_reviews(model, matrix, labels):
+    """Keep historical reviews on the audit page and show the selected run on the home page."""
+    reviews = dict(model.get("result_reviews") or {})
+    methods = dict(matrix["methods"])
+    labels = dict(labels)
+    for source in matrix.get("leaderboard_reports", []):
+        for current, previous in source.get("replaces", {}).items():
+            if reviews:
+                reviews.pop(previous)
+                reviews[current] = source["reviews"][current]
+            methods.pop(previous)
+            labels.pop(previous)
+            methods[current] = source["methods"][current]
+            labels[current] = source["labels"][current]
+    return review_table({"result_reviews": reviews}, labels, methods)
+
+
 def review_table(model, labels, methods):
     reviews = model.get("result_reviews")
     if not reviews:
@@ -569,7 +618,7 @@ def pages(evidence, language, write):
         + "<p>准确率越高越好。耗时以秒计，包含失败请求，越低越好。"
         "同一网页的查询全部通过才计为全对网页。</p>"
         + timing_table(board, board_labels, board_prices)
-        + review_table(model, labels, methods),
+        + home_reviews(model, matrix, labels),
         "dataset": dataset_page(cases, detail_pages),
         "results": result_table(matrix, labels, detail_pages),
         "protocol": report.table(
@@ -668,7 +717,9 @@ def verify_authority(output, profile, home):
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
         expected = BeautifulSoup(
-            review_table(model, manifest["method_labels"], matrix["methods"]), "html.parser"
+            home_reviews(model, matrix, manifest["method_labels"])
+            if route == "index" else review_table(model, manifest["method_labels"], matrix["methods"]),
+            "html.parser",
         )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")

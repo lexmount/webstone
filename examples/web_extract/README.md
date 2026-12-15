@@ -1507,6 +1507,13 @@ Per-method `result_reviews` records reviewed/total counts, the actual review sco
 and unresolved work; it must cover every participant. Known-verdict audits do not
 become blind review by composition.
 
+For a mixed-edition leaderboard, set `dataset_edition` in each report's external
+content. The archived report supplies its own edition. Use `replace_current: true`
+on an archived method selection only when it supersedes the same method on the
+board. Give the new run a distinct participant ID. The summary, latency and home
+review tables then select the complete replacement run together. The historical
+case inventory and review page keep their original inputs and judgments.
+
 #### Per-query result details
 
 A query diagnostic may bind `query_details: {path, sha256}` to an external
