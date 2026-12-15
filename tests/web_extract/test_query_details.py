@@ -483,3 +483,27 @@ def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
     assert result["physical_calls"] == 3
     assert result["retry_seconds"] == 5
     assert result["revision"]["changed_cases"] == []
+
+
+@pytest.mark.parametrize(("response", "expected"), [
+    ({"error": {"type": "llm_failed"}}, "generation"),
+    ({"error": {"type": "fetch_provider_config"}}, "fetch_configuration"),
+    ({"result": {"error": {"code": "ERR::ASP::SHIELD_PROTECTION_FAILED"}}}, "challenge"),
+    ({"result": {"error": {"code": "ERR::EXTRACTION::DATA_ERROR"}}}, "extraction"),
+    ({"result": {"content": "llm_failed"}}, "provider_response"),
+])
+def test_saved_failure_explanation_keeps_original_stage(response, expected):
+    value = {"summary": {"accepted": False, "failure_stage": "provider_response"},
+             "actual_available": True, "actual": None, "raw_response": response}
+    assert query_details.diagnostic_stage(value) == expected
+    assert value["summary"]["failure_stage"] == "provider_response"
+    value["summary"]["accepted"] = True
+    assert query_details.diagnostic_stage(value) == ""
+
+
+def test_prompt_in_task_channel_verifies_enriched_schema():
+    case = {"url": "https://example.org", "schema": {"properties": {"name": {"type": "string"}}}}
+    settings = {"source_url": case["url"], "task_prompt": {"text": "Find the name"},
+                "schema": instruction_schema(case["schema"], "Find the name")}
+    assert query_details.receipt_status(settings, case, "Find the name") == "match"
+    assert query_details.receipt_status(settings, case, "Another question") == "warning"

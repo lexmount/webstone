@@ -177,6 +177,9 @@ def verified_matrix(home, profile, model):
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
     matrix = {"cases": cases, "methods": methods}
+    instructions = read_json(profile).get("extraction_instructions")
+    if instructions:
+        matrix["instructions"] = instructions
     if model.get("dataset_edition"):
         matrix["dataset_edition"] = model["dataset_edition"]
         matrix["result_reviews"] = model.get("result_reviews", {})
@@ -660,7 +663,7 @@ def pages(evidence, language, write):
                 language,
                 "results",
                 report.message("query_detail_title", language, query=cases[cid]["query_id"]),
-                case_body(cid, cases[cid], record, labels),
+                case_body(cid, cases[cid], record, labels, instructions=matrix.get("instructions")),
                 detail_file=detail_pages[cid],
             )
 
@@ -718,7 +721,8 @@ def verify_authority(output, profile, home):
         )
         expected = BeautifulSoup(
             home_reviews(model, matrix, manifest["method_labels"])
-            if route == "index" else review_table(model, manifest["method_labels"], matrix["methods"]),
+            if route == "index"
+            else review_table(model, manifest["method_labels"], matrix["methods"]),
             "html.parser",
         )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):

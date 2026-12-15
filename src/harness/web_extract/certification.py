@@ -21,6 +21,7 @@ from harness.web_extract.pipeline import (
     digest,
     instruction_schema,
     load_run,
+    native_failure_stage,
     probe,
     read_json,
     record_instructions,
@@ -580,9 +581,16 @@ def execution_preflight(
         ):
             raise ValueError("Execution assessment already binds a different plan")
     groups = {}
+    representatives = {}
     for case_id in sorted(truth):
-        groups.setdefault(truth[case_id].get("domain", "product"), []).append(case_id)
-    selected = []
+        case = truth[case_id]
+        representatives.setdefault(case.get("source_media_type", "text/html"), case_id)
+        groups.setdefault(case.get("domain", "product"), []).append(case_id)
+    if sample_size < len(representatives):
+        raise ValueError("Preflight sample must cover every source media type")
+    selected = list(representatives.values()) if len(representatives) > 1 else []
+    for cid in selected:
+        groups[truth[cid].get("domain", "product")].remove(cid)
     while len(selected) < min(sample_size, len(truth)):
         for group in groups.values():
             if group and len(selected) < sample_size:
@@ -623,6 +631,8 @@ def execution_preflight(
             "evidence_sha256": digest(receipt_path.read_bytes()),
         },
     }
+    if any(native_failure_stage(row) == "fetch_configuration" for row in rows):
+        raise ValueError("Provider rejected the fetch configuration during preflight")
     summary = assess_execution(assessment, evidence_root=assessment_output.parent)
     if assessment_output.exists() and read_json(assessment_output) != assessment:
         raise ValueError("Execution assessment already exists with different contents")

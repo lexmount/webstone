@@ -239,3 +239,34 @@ def test_preflight_cannot_authorize_a_changed_collector_but_frozen_evidence_stay
         certification.verify_execution_assessment(
             read_json(final), "cloudflare-json", execution_sources=contract
         )
+
+
+def test_preflight_covers_distinct_media_and_rejects_incompatible_fetch(tmp_path):
+    from harness.web_extract.pipeline import save_json
+
+    home = create(tmp_path / "example")
+    make_live(home)
+    candidate = tmp_path / "plan.json"
+    with patch("harness.web_extract.certification.validate_dataset"):
+        create_plan(home, ["firecrawl-json"], candidate)
+    source = home / "dataset/dataset/ground-truth.json"
+    truth = read_json(source)
+    document = sorted(truth)[-1]
+    truth[document]["source_media_type"] = "application/pdf"
+    save_json(source, truth)
+    sample = tmp_path / "sample"
+    sample.mkdir()
+    assessment = tmp_path / "assessment.json"
+    args = (home, candidate, "firecrawl-json", sample, assessment)
+    with patch("harness.web_extract.certification.run") as run:
+        with pytest.raises(ValueError, match="media type"):
+            execution_preflight(*args, sample_size=1)
+        run.assert_not_called()
+        save_json(sample / "manifest.json", {})
+        save_json(sample / "certification-precall.json", {"started_at_unix": 0})
+        failure = {"response": {"error": {"type": "fetch_provider_config"}}}
+        with patch("harness.web_extract.certification.load_run", return_value=({}, [{}, failure])):
+            with pytest.raises(ValueError, match="rejected the fetch configuration"):
+                execution_preflight(*args, sample_size=2)
+        assert document in run.call_args.kwargs["sample_case_ids"]
+        assert not assessment.exists()

@@ -1514,6 +1514,13 @@ board. Give the new run a distinct participant ID. The summary, latency and home
 review tables then select the complete replacement run together. The historical
 case inventory and review page keep their original inputs and judgments.
 
+For live request files the dispatcher verifies the public URL, query and schema
+before calling the native interface. Media overrides use frozen source metadata.
+Preflight samples must cover all declared media types. A native configuration
+rejection blocks readiness. Keep native errors and field-level diagnostics
+separate from the saved acceptance decision. The reader compares an instructed
+schema to its reconstructed request while preserving historical evidence bytes.
+
 #### Per-query result details
 
 A query diagnostic may bind `query_details: {path, sha256}` to an external
