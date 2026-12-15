@@ -1516,6 +1516,12 @@ case inventory and review page keep their original inputs and judgments.
 
 For live request files the dispatcher verifies the public URL, query and schema
 before calling the native interface. Media overrides use frozen source metadata.
+New preflights sample from the end of the ordered population to reduce immediate
+repetition. Resumes retain the frozen selection. The completion receipt lists
+matches between preflight and formal calls with identical requests and complete
+response text including an identifier. A match flags possible reuse without
+changing the score or latency. It cannot identify the caching layer.
+
 Preflight samples must cover all declared media types. A native configuration
 rejection blocks readiness. Keep native errors and field-level diagnostics
 separate from the saved acceptance decision. The reader compares an instructed
