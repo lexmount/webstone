@@ -1,5 +1,7 @@
 """Native hosted routes preserve questions, schemas and provider answers."""
 
+import gzip
+import io
 import json
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -121,6 +123,8 @@ def test_native_configuration_rejects_unsupported_overrides(method, options):
 
 def test_large_response_retains_answer_after_html(monkeypatch, object_schema):
     monkeypatch.setenv("SCRAPFLY_API_KEY", "synthetic")
+    from urllib3.response import HTTPResponse
+
     body = json.dumps({"result": {
         "content": "a" * 10_000_001,
         "extracted_data": {"data": {"value": "last"}},
@@ -129,7 +133,12 @@ def test_large_response_retains_answer_after_html(monkeypatch, object_schema):
     class Reply:
         status_code = 200
         headers = {}
-        raw = SimpleNamespace(read=lambda *, decode_content: body)
+
+        def __init__(self):
+            self.raw = HTTPResponse(
+                body=io.BytesIO(gzip.compress(body, compresslevel=1)),
+                headers={"Content-Encoding": "gzip"}, preload_content=False,
+            )
 
         def __enter__(self):
             return self
@@ -145,6 +154,14 @@ def test_large_response_retains_answer_after_html(monkeypatch, object_schema):
     assert pipeline.normalize("scrapfly-json", row["response"], schema=object_schema) == {
         "value": "last"
     }
+
+    monkeypatch.setattr(pipeline, "PROVIDER_RESPONSE_BYTES", len(body) - 1)
+    row = pipeline._execute_collection_call((
+        "scrapfly-json", "", "https://example.org", "https://example.org",
+        {"schema": object_schema}, None, {}, False, True, {},
+    ))
+    assert row["execution_blocked"] and row["state"] == "call_error"
+    assert "max_bytes" in row["error"] and "response" not in row
 
 
 def test_media_routing_uses_public_request_without_answers(tmp_path, monkeypatch, object_schema):

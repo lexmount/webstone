@@ -99,10 +99,7 @@ def test_invalid_body_configuration_never_opens_a_connection(monkeypatch, body, 
     opener.assert_not_called()
 
 
-def test_only_explicit_full_read_removes_limit(endpoint):
+def test_incomplete_response_is_a_collection_error(endpoint):
     url, _ = endpoint
-    with pytest.raises(ValueError, match="max_bytes"):
+    with pytest.raises(http_client.ResponseTooLarge, match="max_bytes"):
         http_client.request(url, method="POST", body=b"test", max_bytes=3)
-    assert http_client.request(url, method="POST", body=b"test", max_bytes=None).json() == {
-        "ok": True
-    }

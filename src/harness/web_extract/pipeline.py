@@ -30,7 +30,7 @@ from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
 from harness.data_home import data_home as shared_data_home
 from harness.distribution import repository_root
-from harness.http_client import request
+from harness.http_client import ResponseTooLarge, request
 from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps, parse_utf8_json
 from harness.record_io import read_json as shared_read_json
@@ -55,6 +55,7 @@ PROFILE = Path(__file__).resolve().parents[1] / "benchmarks/cards" / PRODUCT.pro
 PRODUCT_FIELDS = PRODUCT.fields
 FIELDS = (*PRODUCT_FIELDS, *PRODUCT.derived_fields)
 SCHEMA = PRODUCT.schema
+PROVIDER_RESPONSE_BYTES = 64 * 1024 * 1024
 _RAW_SESSIONS = {}
 _COLLECTION_CLOCK = None
 _CAPTURE_METADATA_UNSET = object()
@@ -1132,7 +1133,9 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
         stream=True,
         allow_redirects=False,
     ) as response:
-        raw = response.raw.read(decode_content=True)
+        raw = response.raw.read(PROVIDER_RESPONSE_BYTES + 1, decode_content=True)
+        if len(raw) > PROVIDER_RESPONSE_BYTES:
+            raise ResponseTooLarge(f"response exceeded max_bytes={PROVIDER_RESPONSE_BYTES}")
         payload = decoded_response(raw.decode("utf-8", "replace"))
         return {
             "state": "response_received",
@@ -1672,7 +1675,7 @@ def provider_call(
         headers=headers,
         timeout=timeout,
         allow_redirects=False,
-        max_bytes=None,
+        max_bytes=PROVIDER_RESPONSE_BYTES,
         **({"body": body} if isinstance(body, bytes) else {"json_body": body}),
     )
     payload = decoded_response(response.text())
@@ -2096,6 +2099,8 @@ def _execute_collection_call(payload):
             else "no_structured_output"
         )
     except Exception as error:
+        if isinstance(error, ResponseTooLarge):
+            row["execution_blocked"] = True
         row.update(
             state="call_error",
             error=str(error),

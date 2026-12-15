@@ -1522,6 +1522,10 @@ matches between preflight and formal calls with identical requests and complete
 response text including an identifier. A match flags possible reuse without
 changing the score or latency. It cannot identify the caching layer.
 
+Both HTTP transports limit provider responses to 64 MiB per call, measured
+after decoding on the compressed transport. Exceeding this collection budget
+retains an execution error and blocks completion instead of scoring a partial answer.
+
 Preflight samples must cover all declared media types. A native configuration
 rejection blocks readiness. Keep native errors and field-level diagnostics
 separate from the saved acceptance decision. The reader compares an instructed

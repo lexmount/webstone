@@ -43,6 +43,11 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     current = {"cases": {"old": {}}, "methods": {"current": {
         "results": {"old": {"accepted": False, "structured": False, "http_status": None}},
         "page_all_correct": {"accepted": 0, "total": 1}}}}
+    selection = model["leaderboard_reports"][0]["methods"]["engine"]
+    selection["replace_current"] = "false"
+    with pytest.raises(ValueError, match="replace_current"):
+        query_report.archived_leaderboard_reports(model)
+    del selection["replace_current"]
     current["leaderboard_reports"] = query_report.archived_leaderboard_reports(model)
     board, labels, _ = query_report.leaderboard_view(current, {"current": "Current"}, {})
     document = BeautifulSoup(query_report.metric_table(board, labels), "html.parser")

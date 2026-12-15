@@ -229,6 +229,8 @@ def archived_leaderboard_reports(model):
                 raise ValueError("Archived leaderboard page scores differ")
             if manifest["method_labels"][method] != selection["source_label"]:
                 raise ValueError("Archived leaderboard source method differs")
+            if not isinstance(selection.get("replace_current", False), bool):
+                raise ValueError("replace_current must be a boolean")
             if selection.get("replace_current"):
                 if method not in model["participants"]:
                     raise ValueError("Replacement requires the same original method")

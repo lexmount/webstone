@@ -45,7 +45,7 @@ def test_lexmount_jev_gateway_sends_native_task_and_extracts_result(
     endpoint = "https://api.lexmount.com/v1/extract"
 
     def request(url, *, method, headers, timeout, allow_redirects, json_body, max_bytes):
-        assert max_bytes is None
+        assert max_bytes == 64 * 1024 * 1024
         assert url == endpoint
         assert method == "POST"
         assert headers == {"X-API-Key": "test-key", "X-Project-Id": "test-project"}
