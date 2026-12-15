@@ -643,7 +643,7 @@ def pages(evidence, language, write):
         '<p><a href="interpretation.html">查看结果解读</a> · '
         '<a href="review.html">查看审计与评分修正</a></p>',
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
-        "review": f"<p>机器评分 {evidence.observations:,} 条。独立结果复核覆盖 0 条。</p>"
+        "review": f"<p>机器评分 {evidence.observations:,} 条。</p>"
         + review_table(model, labels, methods)
         + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
