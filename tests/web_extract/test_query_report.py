@@ -399,7 +399,7 @@ def test_release_scans_task_content_even_with_refreshed_hash(synthetic_query_rep
     path = output / query_report.DATA
     data = read_json(path)
     case = data["cases"]["case-1"]
-    secret = "/Users/private-example/.config/private-input.txt"
+    secret = "/Users/fixture/.config/private-input.txt"
     if field == "query":
         case[field] = secret
     else:
