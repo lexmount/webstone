@@ -111,6 +111,7 @@ class ExtractBenchmark:
     capabilities: Capabilities = Capabilities()
     reference_format: str = "string-lists"
     task_units: tuple[str, ...] = ()
+    live_catalog_track: str | None = None
 
 
 # Prepared record datasets must hold the evaluator exported by this runtime.
@@ -260,6 +261,7 @@ BENCHMARKS.register("records", ExtractBenchmark(
 ))
 BENCHMARKS.register("queries", ExtractBenchmark(
     name="queries",
+    live_catalog_track="web-extract-queries",
     module="harness.web_extract.queries",
     reference_format="json",
     task_units=("query", "page"),

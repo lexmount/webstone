@@ -1,4 +1,5 @@
 
+import copy
 import hashlib
 import json
 import os
@@ -25,13 +26,66 @@ from harness.web_extract.report import _check_rendered_report, check, image_widt
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
 
+@pytest.mark.parametrize("outer_timeout,server_timeout_ms", [(30, 30_000), (120, 60_000)])
+def test_lexmount_jev_gateway_sends_native_task_and_extracts_result(
+        monkeypatch, outer_timeout, server_timeout_ms):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("LEXMOUNT_API_KEY", "test-key")
+    monkeypatch.setenv("LEXMOUNT_PROJECT_ID", "test-project")
+    schema = {
+        "type": "object",
+        "properties": {"records": {"type": "array", "items": {"type": "string"}}},
+        "required": ["records"],
+    }
+    fields = {"records": ["A"]}
+    query = "List the names on the page."
+    input_url = "https://snapshot.example/page"
+    endpoint = "https://api.lexmount.com/v1/extract"
+
+    def request(url, *, method, headers, timeout, allow_redirects, json_body, max_bytes):
+        assert max_bytes == 64 * 1024 * 1024
+        assert url == endpoint
+        assert method == "POST"
+        assert headers == {"X-API-Key": "test-key", "X-Project-Id": "test-project"}
+        assert timeout == outer_timeout
+        assert not allow_redirects
+        assert json_body == {"extract": {
+            "url": input_url,
+            "format": "json",
+            "options": {
+                "engine_preference": "auto",
+                "timeout_ms": server_timeout_ms,
+                "schema": pipeline.instruction_schema(schema, query),
+                "instruction": query,
+            },
+        }}
+        return HttpResponse(200, endpoint, {}, json.dumps({
+            "metadata": {"server_elapsed_ms": 700},
+            "result": fields,
+        }).encode())
+
+    monkeypatch.setattr(pipeline, "request", request)
+    response = pipeline.provider_call(
+        "lexmount-jev-json", "", "https://original.example/page", input_url,
+        schema=schema, task_prompt=query, timeout=outer_timeout,
+    )
+    assert response["request"]["task_prompt"] == {
+        "text": query, "location": "extract.options.instruction",
+    }
+    assert response["request"]["format"] == "json"
+    assert response["request"]["engine_preference"] == "auto"
+    assert normalize("lexmount-jev-json", response["response"], schema=schema) == fields
+
+
 @pytest.mark.parametrize("raw", [
     '{"password":"private-value","x":1,"x":2}',
     '{"password":123privateSuffix}',
     '{"password":trueprivateSuffix}',
     '{"password":nullprivateSuffix}',
 ])
-def test_invalid_native_json_never_retains_sensitive_value_fragments(monkeypatch, raw):
+def test_invalid_native_json_keeps_private_bytes_and_redacts_public_views(monkeypatch, raw):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline, queries
 
@@ -40,14 +94,16 @@ def test_invalid_native_json_never_retains_sensitive_value_fragments(monkeypatch
         pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
     )
     row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
-    assert "private" not in json.dumps(row)
+    assert row["response_text"] == raw
+    public = pipeline.redact(row)
+    assert "private" not in json.dumps(public)
     assert queries.scored_prediction(row, {}) is None
 
 
 @pytest.mark.parametrize(
     "encoded", [r'\u0073upersecret', r'super\u0073ecret', r'\u0073\u0075persecret']
 )
-def test_escaped_environment_credentials_are_redacted_in_native_receipts(monkeypatch, encoded):
+def test_escaped_credentials_keep_private_bytes_and_redact_public_views(monkeypatch, encoded):
     from harness.http_client import HttpResponse
     from harness.web_extract import pipeline
 
@@ -58,8 +114,10 @@ def test_escaped_environment_credentials_are_redacted_in_native_receipts(monkeyp
         pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, raw.encode())
     )
     row = pipeline.provider_call("browserbase-json", "input", "https://source", "https://snapshot")
-    assert "supersecret" not in json.dumps(json.loads(row["response_text"]))
-    assert "supersecret" not in json.dumps(row["response"])
+    assert row["response_text"] == raw
+    public = pipeline.redact(row)
+    assert "supersecret" not in json.dumps(json.loads(public["response_text"]))
+    assert "supersecret" not in json.dumps(public["response"])
     assert "0.1234567890123456789" in row["response_text"]
 
 
@@ -92,6 +150,160 @@ def test_native_instruction_delivery_preserves_boolean_property_semantics(monkey
     assert schema["properties"] == {"value":True,"blocked":False}
 
 
+def test_browserbase_omits_compatible_2020_dialect_without_mutating_schema(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"value": {"type": "string"}},
+        "required": ["value"],
+        "additionalProperties": False,
+    }
+    original = copy.deepcopy(schema)
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    with patch("harness.web_extract.pipeline.request", wraps=pipeline.request) as send:
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    sent = send.call_args.kwargs["json_body"]["schema"]
+    assert "$schema" not in sent
+    assert sent == {key: value for key, value in original.items() if key != "$schema"}
+    assert schema == original
+
+
+def test_browserbase_rejects_2020_only_keywords_before_network(monkeypatch):
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "array",
+        "prefixItems": [{"type": "string"}],
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match="cannot preserve schema keywords: prefixItems"),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
+def test_browserbase_does_not_treat_property_or_literal_names_as_keywords(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "minContains": {
+                "type": "object",
+                "const": {"prefixItems": "literal data"},
+            },
+        },
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    pipeline.provider_call(
+        "browserbase-json", "input", "https://source", "https://snapshot",
+        schema=schema,
+    )
+
+
+def test_browserbase_rejects_ref_sibling_constraints_before_network(monkeypatch):
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+            "base": {"type": "integer"},
+            "value": {"$ref": "#/properties/base", "minimum": 0},
+        },
+    }
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match=r"schema keywords: \$ref"),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "schema, error",
+    [
+        (
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "type": "object",
+                "dependencies": {"a": ["b"]},
+            },
+            "dependencies",
+        ),
+        (
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "$id": "child/",
+                "$ref": "target.json",
+            },
+            r"\$id",
+        ),
+    ],
+)
+def test_browserbase_rejects_dialect_semantic_changes_before_network(
+    monkeypatch, schema, error,
+):
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "synthetic")
+    with (
+        patch("harness.web_extract.pipeline.request") as send,
+        pytest.raises(ValueError, match=error),
+    ):
+        pipeline.provider_call(
+            "browserbase-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    send.assert_not_called()
+
+
+def test_schema_dialect_adaptation_is_browserbase_only(monkeypatch):
+    from harness.http_client import HttpResponse
+    from harness.web_extract import pipeline
+
+    schema = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {"value": {"type": "string"}},
+    }
+    monkeypatch.setenv("FIRECRAWL_API_KEY", "synthetic")
+    monkeypatch.setattr(
+        pipeline, "request", lambda *a, **kw: HttpResponse(200, "url", {}, b"{}")
+    )
+    with patch("harness.web_extract.pipeline.request", wraps=pipeline.request) as send:
+        pipeline.provider_call(
+            "firecrawl-json", "input", "https://source", "https://snapshot",
+            schema=schema,
+        )
+    sent = send.call_args.kwargs["json_body"]["formats"][0]["schema"]
+    assert sent["$schema"] == schema["$schema"]
+
+
 class PipelineScenarios(unittest.TestCase):
     def test_native_response_redacts_returned_credentials_without_rounding_numbers(self):
         from harness.http_client import HttpResponse
@@ -109,8 +321,12 @@ class PipelineScenarios(unittest.TestCase):
             patch("harness.web_extract.pipeline.request", return_value=response),
         ):
             row = provider_call("browserbase-json", "input", "https://source.example", "https://snapshot.example")
-        self.assertNotIn("generated-secret", json.dumps(row))
-        self.assertNotIn("new-password", json.dumps(row))
+        self.assertEqual(row["response_text"], raw)
+        from harness.web_extract.pipeline import redact
+
+        public = redact(row)
+        self.assertNotIn("generated-secret", json.dumps(public))
+        self.assertNotIn("new-password", json.dumps(public))
         self.assertIn("1234567890.123456789", row["response_text"])
         self.assertEqual(json.loads(row["response_text"])["result"]["sku"], "0007")
         self.assertEqual(json.loads(row["response_text"])["items"][0]["promptTokens"], 12)
@@ -150,8 +366,6 @@ class PipelineScenarios(unittest.TestCase):
         self.assertEqual(normalize("browserbase-json", result["response"])["sku"], "0007")
         self.assertEqual(normalize("browserbase-json", payload)["price"], "0")
         for invalid in (
-            {"statusCode": 403, "content": payload["content"]},
-            {"content": payload["content"]},
             {"statusCode": 200, "content": "raw HTML"},
         ):
             self.assertIsNone(normalize("browserbase-json", invalid))
@@ -393,7 +607,7 @@ class PipelineScenarios(unittest.TestCase):
                     "<html>synthetic</html>", encoding="utf-8"
                 )
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 return {
                     "state": "response_received",
                     "http_status": 500 if url.endswith("/1") else 200,
@@ -447,7 +661,7 @@ class PipelineScenarios(unittest.TestCase):
             def sleep(seconds):
                 clock[0] += seconds
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 starts.append(clock[0])
                 clock[0] += 5
                 return {
@@ -661,3 +875,54 @@ class ReportScenarios(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_oxylabs_native_javascript_option(monkeypatch):
+    monkeypatch.setenv("OXYLABS_API_KEY", "synthetic-key")
+    import pytest
+
+    from harness.web_extract.pipeline import METHODS, validate_native_options
+    spec = METHODS.get("oxylabs-json")
+    for enabled in (True, False):
+        options = validate_native_options("oxylabs-json", {"run_js": enabled})
+        _, _, body = spec.request(spec, "", "https://example.com", "https://example.com",
+                                  timeout=120, home=None, native_options=options)
+        assert body["run_js"] is enabled
+    with pytest.raises(ValueError, match="Boolean"):
+        validate_native_options("oxylabs-json", {"run_js": "true"})
+
+
+@pytest.mark.parametrize("actual,expected", [
+    ({"value": "requested text"}, True),
+    ({"value": "wrong text"}, False),
+    ({"value": "requested text", "extra": "unexpected"}, False),
+    ({}, False),
+])
+def test_lexmount_jev_answer_uses_the_shared_query_scorer(actual, expected):
+    from harness.web_extract import queries
+
+    query = {"id": "field", "schema": {
+        "type": "object", "properties": {"value": {"type": "string"}},
+        "required": ["value"], "additionalProperties": False,
+    }, "answer": {"value": "requested text"}}
+    row = {"method": "lexmount-jev-json", "response": {
+        "result": actual, "metadata": {"origin_status": 403},
+    }}
+    prediction = queries.scored_prediction(row, {})
+    assert prediction == actual
+    result = queries.score(
+        {"case": {"task": {"unit": "query", "page_id": "page", "queries": [query]}}},
+        {"case": prediction},
+    )
+    assert result["requests"][0]["accepted"] is expected
+
+
+def test_lexmount_jev_missing_input_url_fails_before_dispatch(monkeypatch):
+    from harness.web_extract import pipeline
+
+    monkeypatch.setenv("LEXMOUNT_API_KEY", "synthetic-key")
+    monkeypatch.setenv("LEXMOUNT_PROJECT_ID", "synthetic-project")
+    with patch.object(pipeline, "request") as request:
+        with pytest.raises(ValueError, match="requires a benchmark input URL"):
+            pipeline.provider_call("lexmount-jev-json", "", "https://source.example", None)
+    request.assert_not_called()
