@@ -33,6 +33,8 @@ class Track(NamedTuple):
 
 # Track name, as ``--track`` selects it -> entry points.
 TRACKS = {
+    "captcha": Track("captcha", "harness.captcha.cli", "Run CAPTCHA service evaluation stages",
+                     "CAPTCHA", "examples/captcha/README.md", experimental=True),
     "webfetch": Track("webfetch", "harness.web_fetch.cli",
                       "Run Web Fetch stages (also available as top-level commands)",
                       "Web Fetch", "src/harness/web_fetch/README.md",
@@ -55,6 +57,8 @@ TRACKS = {
 DEFAULT_TRACK = "webfetch"
 # Commands that serve every track: name -> (module, function reading sys.argv, summary).
 SHARED_COMMANDS = {
+    "workflow": ("harness.workflow", "main",
+                 "Run and resume an explicit, non-interactive track workflow"),
     "tracks": ("harness.agent_workflows", "tracks_main",
                "Discover tracks, installed capabilities and exact dataset selections as JSON"),
     "skills": ("harness.agent_workflows", "skills_main",

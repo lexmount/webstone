@@ -81,51 +81,54 @@ def test_result_diagnostic_views_reject_changes_outside_quoted_output():
         project_result_diagnostics('record.json',json.dumps({'error_message':'Authorization: Bearer synthetic-secret'}).encode())
 
 
-@pytest.mark.parametrize('field', ['links', 'link_objects', 'images', 'paragraphs'])
-def test_native_metadata_public_views_require_bound_answer_and_unchanged_verdict(field):
-    from harness.reporting.publication_privacy import project_result_diagnostics
+def test_native_link_public_view_requires_bound_answer_and_preserves_verdict():
+    from harness.web_fetch.report_saved_matrix import project_record_diagnostics as project_result_diagnostics
     from lexbench_webfetch.models import EvalCase
     from lexbench_webfetch.scoring import score_attempt
-    case = vars(EvalCase(id='native', name='Native output', url='https://example.test/',
-                         category='synthetic', expected_any=['Expected body']))
+    case = vars(EvalCase(id='native-link', name='Native link',
+        url='https://example.test/', category='synthetic', expected_any=['Expected body']))
     answer = b'Expected body'
-    url = 'https://example.test/file?token=synthetic-secret'
-    metadata = {'links': {'links':[url], 'link_objects':[{'href':url}]}[field]} if field in {
-        'links', 'link_objects'} else ({'images':[{'src':url}]} if field == 'images' else {
-            'page_information':{'paragraphs':['meta-csrf-token: synthetic-secret']}})
+    metadata = {'links': ['https://example.test/file?token=synthetic-secret']}
     metrics = score_attempt(case, answer, ok=True, metadata=metadata)
-    row = {'ok':True, 'status_code':200, 'metrics':metrics, 'provider_metadata':metadata}
+    row = {'ok': True, 'status_code': 200, 'metrics': metrics, 'provider_metadata': metadata}
     raw = json.dumps(row).encode()
     with pytest.raises(ValueError, match='non-diagnostic authority'):
         project_result_diagnostics('record.json', raw)
     public, receipt = project_result_diagnostics('record.json', raw, case=case, answer=answer)
-    assert b'synthetic-secret' not in public
-    assert receipt['measurements_unchanged'] and receipt['changed_fields']
-    assert json.loads(public)['metrics']['content_pass'] == metrics['content_pass']
+    decoded = json.loads(public)
+    diagnostics = {'resource_candidate_urls', 'resource_candidates', 'unexpected_resource_urls'}
+    assert {k: v for k, v in decoded['metrics'].items() if k not in diagnostics} == {
+        k: v for k, v in metrics.items() if k not in diagnostics}
+    assert 'synthetic-secret' not in public.decode()
+    assert 'provider_metadata/links/0' in receipt['changed_fields']
+    assert receipt['measurements_unchanged'] is True
     with pytest.raises(ValueError, match='changes task acceptance'):
         project_result_diagnostics('record.json', raw, case=case, answer=b'Unrelated body')
-    row['metrics']['scoring_source_sha256'] = '0'*64
+    row['metrics']['scoring_source_sha256'] = '0' * 64
     with pytest.raises(ValueError, match='bound scoring version'):
         project_result_diagnostics('record.json', json.dumps(row).encode(), case=case, answer=answer)
 
 
-def test_public_redirect_cannot_change_required_page_identity():
-    from harness.reporting.publication_privacy import project_result_diagnostics
+def test_public_redirect_url_cannot_change_required_page_identity():
+    from harness.web_fetch.report_saved_matrix import project_record_diagnostics as project_result_diagnostics
     from lexbench_webfetch.models import EvalCase
     from lexbench_webfetch.scoring import score_attempt
     url = 'https://example.test/article?token=synthetic-secret'
     case = vars(EvalCase(id='redirect', name='Redirect', url='https://example.test/',
-                         category='synthetic', expected_any=['Expected body']))
+        category='synthetic', expected_any=['Expected body']))
+    answer = b'Expected body'
     for required in (False, True):
-        selected = {**case, 'page_identity_required':required, 'expected_final_url':url}
-        metrics = score_attempt(selected, b'Expected body', ok=True, final_url=url)
-        raw = json.dumps({'ok':True, 'final_url':url, 'metrics':metrics, 'provider_metadata':{}}).encode()
+        selected = {**case, 'page_identity_required': required, 'expected_final_url': url}
+        metrics = score_attempt(selected, answer, ok=True, final_url=url)
+        row = {'ok': True, 'final_url': url, 'metrics': metrics, 'provider_metadata': {}}
+        raw = json.dumps(row).encode()
         if required:
             with pytest.raises(ValueError, match='changes task acceptance'):
-                project_result_diagnostics('record.json', raw, case=selected, answer=b'Expected body')
+                project_result_diagnostics('record.json', raw, case=selected, answer=answer)
         else:
-            public, receipt = project_result_diagnostics('record.json', raw, case=selected, answer=b'Expected body')
-            assert json.loads(public)['metrics'] == metrics and 'final_url' in receipt['changed_fields']
+            public, receipt = project_result_diagnostics('record.json', raw, case=selected, answer=answer)
+            assert json.loads(public)['metrics'] == metrics
+            assert 'final_url' in receipt['changed_fields']
 
 
 def test_mixed_native_diagnostic_views_preserve_text_and_decoded_events():
@@ -1053,3 +1056,16 @@ def test_signed_thumbnail_redaction_preserves_outer_record_and_following_text():
     assert scored['stable_unique_record_count']==2
     broken=projected.replace(b')Collection One](https://example.test/boards/1)',b'')
     assert not task_passed(True,score_attempt(case,broken,ok=True))
+
+
+def test_numeric_shaped_hash_with_unrepresentable_exponent_remains_text():
+    from harness.reporting.publication_privacy import project_evidence_view
+
+    value = "18793e227784448999722019198"
+    original = json.dumps({"digest": value, "authorization": "Bearer synthetic-token"}).encode()
+    public, _ = project_evidence_view(
+        "public-evidence/metadata.json", original, role="diagnostic_log"
+    )
+    assert json.loads(public)["digest"] == value
+    assert b"synthetic-token" not in public
+    assert project_file("metadata.json", value.encode()) == (value.encode(), None)

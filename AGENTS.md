@@ -7,6 +7,13 @@ section is copied from `lexmount/ai-template-py` at the commit named in the firs
 line; change it there and copy it here. The Webstone supplement at the end is
 maintained in this repository.
 
+# Public repository boundary
+
+All project-authored prerequisites, workflows, examples, dependency declarations
+and skill references must be usable from public sources. Describe the public
+interfaces and supported artifacts directly. Apply this rule during code review
+and run the public-workflow reference checks with `make docs-check`.
+
 # Benchmark ownership
 
 All Hugging Face dataset content changes, including cards and snapshot URL bindings, must use pull requests. Owner approval to publish does not permit direct commits or uploads to dataset main. Release tags require an explicit release request, a verified immutable input commit on main, and must never move. Keep automation credentials limited to reading repository inputs and submitting discussions/pull requests; keep maintainer write credentials separate.
@@ -93,3 +100,7 @@ repository's issue template. Keep report-specific findings outside this guidance
 All code changes go through a feature branch and pull request. Never push directly to main. Do not merge unless the owner authorized it for that work. PR titles and commit subjects follow `CONTRIBUTING.md#pr-and-commit-titles`; a squash merge copies the PR title onto `main`.
 
 Software release names, version increments and metadata must follow [Software releases](docs/releases.md). Version changes require an explicit human release request. Code synchronization, review fixes, tests and report rebuilds must not automatically bump package, benchmark or report edition numbers, rewrite frozen release catalogs, or create/push release tags. Reuse existing build versions and record source hashes; keep unreleased changes separate from a certified edition.
+
+## PR titles and merge commits
+
+Use Conventional Commit titles: `type(scope): English summary`, with an optional scope. Allowed types are `fix`, `feat`, `docs`, `refactor`, `test`, `perf`, `build`, `ci` and `chore`. Prefer 72 characters, keep the title within 100, omit a final period, and use `!` for breaking changes. Run `node scripts/check-pr-title.mjs "fix(ui): align cards"` locally. The required PR title check validates new and edited titles before merge; squash merges use the PR title.

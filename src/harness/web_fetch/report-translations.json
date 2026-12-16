@@ -300,7 +300,6 @@
     "每类根因登记正反向可执行回归；参考修订和评分修订分别串联完整输入输出哈希、根因与回归编号，报告构建校验评分实现、任务内容、资源合同和来源证据。": "Each root cause has executable controls in both directions. Reference and scoring revisions separately chain complete input and output hashes, root causes, and regression IDs; report builds validate scorer identity, task content, resource contracts, and source evidence.",
     "评分与参考修订不重发 provider 请求；只有接口、版本、输入或请求合同改变的预声明范围才重跑，并保留原调用与新调用的可追溯关系。": "Scoring and reference revisions do not resend provider requests. Only predeclared scopes affected by an interface, version, input, or request-contract change are rerun, with traceability preserved between old and new calls.",
     "旧适配器使用当前账户地区不允许的 actions，10 个动态任务都在服务入口失败，错误地形成 0/10 的能力结论。": "The old adapter used actions, which the current account region does not allow. All 10 dynamic tasks failed at the service boundary, incorrectly producing a 0/10 capability result.",
-    "新结果 6/10 通过；新增 10 条全部由隐藏机器结论的 Codex CLI 盲审，0 分歧、0 未决。剩余 4 条因实际输出不满足任务合同而失败。": "The new results pass 6/10. Codex CLI blindly reviewed all 10 additions with machine judgments hidden, finding 0 disagreements and 0 unresolved items. The remaining 4 fail because their actual output does not satisfy the task contract.",
     "报告阅读与耗时": "Report reading and latency",
     "时延列不参与通过率排序，也不选择成功子集；失败调用耗时保留在全调用分布中。": "Latency columns do not affect coverage ordering or select a successful subset; failed-call elapsed time remains in the all-call distribution.",
     "请求状态与空输出": "Request status and empty output",
@@ -1761,7 +1760,6 @@
     "标为必需的稳定内容锚点参与验收；诊断锚点只核对抓取范围。": "Stable content anchors marked as required affect acceptance; diagnostic anchors only check retrieval scope.",
     "完整度、纯净度与 F1 必须有完整参考，且与输出的目标范围和内容具有可比性；不能用条目数量推算全文 F1。缺少完整、可比的参考显示 —（全文指标未评测），任务通过率和耗时仍保留。标为必需的稳定内容锚点参与验收；诊断锚点只核对抓取范围。文本重合不证明变化值的事实准确性或实时性，名单变化本身不使稳定任务契约过期。": "Recall, precision, and F1 require a complete reference comparable in target scope and content; record count cannot imply full-text F1. Without such a reference, full-text metrics are shown as — while task pass rate and latency remain. Stable content anchors marked as required affect acceptance; diagnostic anchors only check retrieval scope. Text overlap does not establish factual accuracy or freshness, and list changes alone do not expire a stable task contract.",
     "任务结果对应已登记的必需锚点、字段要求与数量范围；诊断锚点另行展示。保留原始输出及评分规则，便于逐项复核。": "Task results are bound to registered required anchors, field requirements, and count ranges; diagnostic anchors are shown separately. Raw outputs and scoring rules are retained for item-by-item review.",
-    "Codex 独立强推理代理": "Codex independent high-reasoning agent",
     "任务运行时默认模型": "task runtime default model",
     "高": "high",
     "和": "and",
@@ -2755,7 +2753,6 @@
     "方法配置、凭据变量和本轮实际版本分别见“方法介绍”“账号”和上方方法版本表；不存在的 headless 专用配置不属于本 cohort。": "See Methods, Access, and the version table above for method configuration, credential variable names, and measured versions. Headless-only configuration that does not exist for this cohort is out of scope.",
     "；不得返回安全验证或拒绝访问页": "; must not return a security-verification or access-denied page",
     "高。核验时隐藏机器结论和分数，只提供任务契约、标准答案与完整实际输出；分歧回到原始证据裁定，未决非零则禁止发布。任务和输出未变化时沿用原核验；发生变化的调用必须重新盲审。": "high. Machine verdicts and scores are hidden during review; only the task contract, reference answer, and complete actual output are provided. Disagreements are adjudicated from original evidence, and any unresolved item blocks publication. Existing reviews are retained when task and output are unchanged; changed calls require a new blind review.",
-    "Codex 独立强推理代理": "Codex independent high-reasoning agent",
     "任务运行时默认模型": "the task runtime's default model",
     "；推理强度：高。": "; reasoning effort: high.",
     "关键事实按规范化后的可见文本机械匹配：统一 Unicode、大小写及排版空白，菜单路径如 Settings": "Key facts are matched mechanically against normalized visible text: Unicode, letter case, and layout whitespace are normalized, so menu paths such as Settings",
@@ -2821,7 +2818,6 @@
     "官方快速开始说明每月有 1,000 免费 API credits，无需绑卡。": "The official quickstart states that 1,000 free API credits are available each month with no card required.",
     "原有资料核对日期：": "Existing sources checked: ",
     "。托管服务按官方文档；内置工具按固定源码。此处说明可选能力，": ". Managed services follow official documentation, while built-in tools follow pinned source. These are available capabilities, ",
-    "Codex 独立复核": "Codex independent review",
     "见原始复核材料绑定记录": "see the binding in the original review evidence",
     "见原始复核材料": "see original review evidence"
   }

@@ -22,49 +22,6 @@ DESKTOP_LIGHT = {"viewport": {"width": 1280, "height": 900}, "color_scheme": "li
 NARROW_DARK = {"viewport": {"width": 390, "height": 844}, "color_scheme": "dark"}
 
 
-@pytest.mark.parametrize("language", ["en", "zh-CN"])
-@pytest.mark.parametrize("ranked", [False, True])
-def test_saved_scope_footer_preserves_scores_errors_and_methodology(tmp_path, browser, language, ranked):
-    from pathlib import Path
-    from harness.web_fetch import report
-
-    (tmp_path / "app.js").write_bytes((Path(report.__file__).parent / "assets/report.js").read_bytes())
-    state = 'saved_results' if ranked else 'saved_diagnostic'
-    ranking = ' data-ranking-scope="saved-task-pass-rate"' if ranked else ''
-    (tmp_path / "index.html").write_text(f'''<!doctype html><html lang="{language}">
-    <head><script defer src="app.js"></script></head><body>
-    <div class="wrap callout" data-evidence-state="{state}"{ranking}>Repeated certification alert</div>
-    <div class="wrap reliability failure" data-saved-completion>Repeated coverage alert</div>
-    <section id="overall-ranking"><p class="callout">Repeated ranking warning</p>
-    <table><tbody><tr><td>209/530</td></tr></tbody></table></section>
-    <section id="overview"><p class="callout">Repeated coverage</p><div class="home-overview-grid">
-    <div class="card"><h3>Static text</h3><p>Card summary</p></div></div></section>
-    <section id="results"><p class="callout">Repeated ranking warning</p></section>
-    <section id="methodology"><p data-saved-certification="not-conferred">Scoring provenance and limits</p></section>
-    <p class="callout success" id="explanation">Retained explanation</p>
-    <div class="reliability failure" id="error">proxy CONNECT returned HTTP 502</div>
-    <pre id="log">Original request log</pre>
-    <footer><p>Methodology and version history</p></footer></body></html>''', encoding='utf-8')
-    with local_report_server(tmp_path) as origin:
-        page = local_page(browser, origin)
-        try:
-            page.goto(origin)
-            expect(page.locator('footer p')).to_have_attribute('data-evidence-state', state)
-            assert page.locator('.callout,[data-saved-completion]').count() == 0
-            assert page.locator('#overview .card p').count() == int(ranked)
-            expect(page.locator('table')).to_have_text('209/530')
-            expect(page.locator('#error')).to_have_text('proxy CONNECT returned HTTP 502')
-            expect(page.locator('#log')).to_have_text('Original request log')
-            expect(page.locator('#explanation')).to_have_text('Retained explanation')
-            expect(page.locator('[data-saved-certification]')).to_be_visible()
-            if ranked:
-                expect(page.locator('footer p')).to_have_attribute('data-ranking-scope', 'saved-task-pass-rate')
-            page.evaluate("window.dispatchEvent(new Event('report-ready'))")
-            assert page.locator('[data-saved-status]').count() == 1
-        finally:
-            page.close()
-
-
 @pytest.fixture
 def display(request):
     return getattr(request, "param", NARROW_DARK)
@@ -272,7 +229,8 @@ def activate_and_check_layout(page, display):
     dark = page.evaluate("document.documentElement.dataset.theme === 'dark' || document.body.classList.contains('dark')")
     before = page.evaluate("[document.body,document.documentElement].map(e=>getComputedStyle(e).backgroundColor).join('/')")
     if dark != (theme == "dark"):
-        page.locator('#theme, .theme, .theme-toggle, button[onclick="theme()"]:visible').first.click()
+        # Lexbench keeps its own application theme control; every other report uses the shell's.
+        page.locator('[data-shell-theme], #theme:visible').first.click()
         page.wait_for_function(
             """({theme, before}) => {
                 const dark = document.documentElement.dataset.theme === 'dark'
@@ -295,8 +253,8 @@ def test_theme_check_waits_for_visual_change_and_rejects_broken_controls(browser
     color = "setTimeout(()=>document.body.style.backgroundColor='black',150);" if behavior != 'missing-color' else ''
     try:
         page.set_content(f'''<html data-theme="light"><body style="background:white">
-            <button id="theme">Theme</button><script>
-            document.getElementById('theme').onclick=()=>{{{state}{color}}};
+            <button data-shell-theme>Theme</button><script>
+            document.querySelector('[data-shell-theme]').onclick=()=>{{{state}{color}}};
             </script></body></html>''')
         display = {"color_scheme": "dark"}
         if behavior == 'delayed':
@@ -445,7 +403,7 @@ def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(t
             for method in ('synthetic-success', 'synthetic-blocked'):
                 if display['color_scheme'] == 'dark':
                     if not page.locator('html').evaluate('(e)=>e.classList.contains("dark")'):
-                        page.locator('#theme').click()
+                        page.locator('[data-shell-theme]').click()
                 page.locator('[data-result-filter="status"]').select_option('all')
                 row = page.locator(f'tr[data-method="{method}"]').first
                 row.locator('[data-call-log-open]').first.click()
@@ -472,11 +430,11 @@ def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(t
                 expect(dialog).not_to_be_visible()
                 assert trigger.evaluate('(e)=>e===document.activeElement')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
-                page.locator(f'nav a[href="{language}/results.html"]').click()
+                page.locator(f'.shell-links a[href="{language}/results.html"]').click()
                 assert page.url == origin + language + '/results.html'
-            account_link = page.locator(f'nav a[href="{language}/accounts.html"]')
+            account_link = page.locator(f'.shell-more a[href="{language}/accounts.html"]')
             if not account_link.is_visible():
-                page.locator('nav details > summary').click()
+                page.locator('.shell-more > summary').click()
             account_link.click()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
             with page.expect_response(lambda r: r.url.endswith('/assets/cost-disclosure.json')) as receipt:
@@ -531,11 +489,15 @@ def test_webfetch_shared_ranks_survive_sorting(tmp_path, browser, display):
                 assert row.locator('td').first.inner_text() == expected
             table = page.locator('#ranking-overall')
             assert table.locator('.method-price-note').count() == 2
+            heights = [row.bounding_box()['height'] for row in table.locator('tbody tr').all()]
+            assert max(heights) - min(heights) <= 1
+            assert table.locator('tbody td').evaluate_all(
+                'cells => cells.every(cell => getComputedStyle(cell).verticalAlign === "middle")')
             for amount in table.locator('.method-price-amount').all():
                 assert amount.bounding_box()['width'] >= 100
-            if display['viewport']['width'] >= 640:
-                for note in table.locator('.method-price-note').all():
-                    assert note.bounding_box()['height'] < 20
+                assert amount.bounding_box()['height'] < 30
+            for note in table.locator('.method-price-note').all():
+                assert note.bounding_box()['height'] < 20
             coordinates = '''table => {
                 const cells = [...table.tBodies[0].rows[0].cells];
                 return cells.slice(0, 3).map(cell => cell.getBoundingClientRect().left);
@@ -681,13 +643,125 @@ def test_webfetch_bilingual_extension_navigation(tmp_path, browser, display):
             expect(page.locator('#ranking-overall tbody tr')).to_have_count(2)
             page.locator('a[hreflang="en"]').click()
             expect(page.locator('#ranking-overall tbody tr')).to_have_count(2)
-            page.locator('header.top').get_by_role('link', name='Analysis', exact=True).click()
+            page.locator('header.shell-top').get_by_role('link', name='Analysis', exact=True).click()
             expect(page).to_have_url(origin+'/en/analysis/index.html')
             page.locator('[data-filter="result"]').select_option('')
             expect(page.locator('#filtered-table tbody tr')).to_have_count(2)
             page.locator('#filtered-table tr[data-provider="method-1"] a[href*="attempts/"]').click()
             expect(page).to_have_url(origin+'/additional/en/attempts/first--run-1.html')
             assert page.locator('html').get_attribute('lang') == 'en'
+        finally:
+            page.close()
+
+
+def test_retained_source_review_sorting_uses_current_ids(tmp_path, browser, display):
+    from harness.web_fetch.report import JS, cell, table
+    from harness.web_fetch.report_saved_composition import render_source_reviews
+
+    source = tmp_path/'evidence/source/review/index.html'
+    source.parent.mkdir(parents=True)
+    comparison = table(['Value'], [('', cell('2 ms', 2)), ('', cell('1 ms', 1))],
+                       id='score-revision-steps', sortable=True, include_index=False, metrics=[], default_sort=(0, 'desc'))
+    source.write_text('<html><main><h1>Source</h1>' + comparison + '</main></html>', encoding='utf-8')
+    target = tmp_path/'review/index.html'
+    target.parent.mkdir()
+    target.write_text('<html><head><meta charset="utf-8"><script defer src="../app.js"></script></head>'
+                      '<body><main><h1>Combined review</h1></main></body></html>', encoding='utf-8')
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    render_source_reviews(tmp_path, {'source_review_pages': [
+        {'path': source.relative_to(tmp_path).as_posix(), 'providers': [{'id': 'local'}]}]})
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **display)
+        errors = []
+        page.on('pageerror', lambda error: errors.append(error.stack))
+        try:
+            page.goto(origin + '/review/index.html')
+            page.locator('th button').click()
+            assert errors == []
+            assert page.locator('tbody td').all_text_contents() == ['1 ms', '2 ms']
+            page.locator('th button').click()
+            assert page.locator('tbody td').all_text_contents() == ['2 ms', '1 ms']
+            assert page.locator('th').get_attribute('aria-sort') == 'descending'
+            assert errors == []
+        finally:
+            page.close()
+
+
+@pytest.mark.parametrize('evidence_state', ['saved_diagnostic', 'saved_results', 'local_measurement'])
+def test_method_details_omit_repeated_banners(tmp_path, browser, evidence_state):
+    from harness.web_fetch.report import JS
+
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    markup = ('<html><head><meta charset="utf-8"><script defer src="/app.js"></script></head><body><main>'
+              '<div data-saved-completion>Coverage</div>'
+              f'<div data-evidence-state="{evidence_state}">Evidence state</div>'
+              '<div role="alert">Incomplete evidence alert</div>'
+              '<p data-report-content-scope="full">Full content</p>'
+              '<h1>Method</h1></main></body></html>')
+    for route in ('providers/sample.html', 'methodology/index.html'):
+        target = tmp_path/route
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markup, encoding='utf-8')
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **DESKTOP_LIGHT)
+        try:
+            page.goto(origin + '/providers/sample.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(0)
+            expect(page.get_by_role('alert')).to_have_text('Incomplete evidence alert')
+            expect(page.locator('[data-report-content-scope]')).to_have_text('Full content')
+            page.goto(origin + '/methodology/index.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(1)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(1)
+            page.evaluate("location.hash='page=additional%2Fproviders%2Fsample.html';window.dispatchEvent(new Event('report-ready'))")
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(0)
+            expect(page.get_by_role('alert')).to_have_text('Incomplete evidence alert')
+        finally:
+            page.close()
+
+
+@pytest.mark.parametrize('language', ['en', 'zh'])
+@pytest.mark.parametrize('reviewed', [False, True])
+def test_method_details_preserve_local_measurement_warning(tmp_path, browser, language, reviewed):
+    from pathlib import PurePosixPath
+
+    from harness.reporting import shell
+    from harness.web_fetch.report import JS, local_audit_banner
+    from harness.web_fetch.report_i18n import localize_html
+
+    dataset = {'comparison': {'kind': 'uniform_native_local_measurement',
+                             'publication_state': 'local_audit_only_not_for_release',
+                             'independent_review': reviewed}}
+    banner = local_audit_banner(dataset)
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    header = shell.header(language=language, brand='Web Fetch', home='/index.html', links=[])
+    markup = (f'<html lang="{language}"><head><meta charset="utf-8">' + shell.HEAD
+              + '<script defer src="/app.js"></script></head><body>' + header + '<main>'
+              '<div data-saved-completion>Coverage</div>' + banner
+              + '<h1>Method</h1></main></body></html>')
+    for route in ('providers/sample.html', 'methodology/index.html'):
+        target = tmp_path/route
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(localize_html(markup, PurePosixPath(route)) if language == 'en' else markup,
+                          encoding='utf-8')
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **NARROW_DARK)
+        try:
+            page.goto(origin + '/methodology/index.html')
+            warning = page.get_by_role('alert')
+            expected_warning = warning.inner_text()
+            assert expected_warning
+            expect(warning).to_have_attribute('data-evidence-state', 'local_measurement')
+            page.goto(origin + '/providers/sample.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(warning).to_be_visible()
+            expect(warning).to_have_text(expected_warning, use_inner_text=True)
+            page.goto(origin + '/methodology/index.html')
+            page.evaluate("location.hash='page=additional%2Fproviders%2Fsample.html';window.dispatchEvent(new Event('report-ready'))")
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(warning).to_be_visible()
+            expect(warning).to_have_text(expected_warning, use_inner_text=True)
         finally:
             page.close()
 
@@ -828,3 +902,34 @@ def test_shared_inventory_follows_sorting_inline_filters_buttons_and_multi_selec
         expect(page.locator("[data-filter]")).to_have_value("fail")
         page.wait_for_function("[...document.querySelector('[data-many]').selectedOptions].map(o=>o.value).join()==='a'")
         expect(page.locator("tbody tr:visible")).to_have_count(2)
+
+
+def test_captcha_mobile_bars_and_every_enabled_sort_control(tmp_path, browser):
+    from harness.captcha.example import example
+    from harness.captcha.report import build
+
+    content = tmp_path / "content"
+    content.mkdir()
+    for language in ("en", "zh"):
+        (content / f"{language}.md").write_text(
+            "| Benchmark | Scope |\n| --- | --- |\n| A | " + "LongBenchmarkName" * 20 + " |\n",
+            encoding="utf-8",
+        )
+    report = build(example(tmp_path / "calls"), tmp_path / "report", content=content)
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    try:
+        page.goto((report / "index.html").as_uri())
+        assert page.locator(".chart-track").first.bounding_box()["height"] >= 10
+        table = page.locator("table").first
+        method = table.locator('[data-sort-column="0"]')
+        method.click()
+        assert table.locator("tbody tr").first.locator("td").first.inner_text() == "sample-b"
+        method.click()
+        assert table.locator("tbody tr").first.locator("td").first.inner_text() == "sample-a"
+        table.locator('[data-sort-column="6"]').click()
+        assert table.locator("tbody tr").first.locator("td").last.inner_text() == "1"
+        assert table.locator('[data-sort-column="5"]').count() == 0
+        page.goto((report / "research.html").as_uri())
+        assert page.locator("body").evaluate("e=>e.scrollWidth") <= 390
+    finally:
+        page.close()

@@ -23,7 +23,8 @@ from bs4 import BeautifulSoup
 from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import file_sha256, load_jsonl
-from harness.reporting.links import frozen_source_html, validate_virtual_links
+from harness.reporting import shell
+from harness.reporting.links import validate_virtual_links
 from harness.reporting.packs import (
     ByteBlockStore,
     DecompressedPackCache,
@@ -52,6 +53,22 @@ from harness.safety import evidence_tree_identity, unlinked_path
 from harness.web_fetch.report_model import RenderContext
 
 
+
+def _extension_controls() -> bytes:
+    """The extension's page script: the shared shell (theme, table cues) and the report controls.
+
+    An extension keeps its baseline's stylesheet and older pages, so the script also brings the
+    shell styles and the ``theme()`` handler that pages from before the shared header call.
+    """
+    styles = ("(function(){if(document.querySelector('style[data-shell-css]'))return;"
+              "const style=document.createElement('style');style.dataset.shellCss='';"
+              f"style.textContent={json.dumps(shell.CSS)};document.head.prepend(style)}})();\n")
+    legacy = ("function theme(){const root=document.documentElement,next=root.dataset.theme==='dark'?'light':'dark';"
+              "root.dataset.theme=next;try{localStorage.setItem('report-theme',next)}catch(e){}}\n")
+    report = (Path(__file__).parent / 'assets/report.js').read_text(encoding='utf-8')
+    return (styles + shell.SCRIPT + legacy + report).encode('utf-8')
+
+
 def _require(condition, detail):
     if not condition:
         raise ValueError(str(detail))
@@ -71,25 +88,18 @@ def validate_release(source: Path, *, presentation_binding: Path | None = None, 
     def evidence(root: Path) -> bool:
         return _certified_evidence(root) if kind['certified'] else False
 
-    # Frozen predecessor pages keep their original renderer. Their hash-bound
-    # bytes are checked by identity; current projections use the shared UI rules.
-    presentation = None
-    if (source/'saved-extension.json').is_file() or (source/'saved-composition.json').is_file():
-        from harness.web_fetch.report_saved_composition import check_saved_presentation
-        presentation = check_saved_presentation
-    return gate(source, ReleaseRules(identity=identity, evidence=evidence, links=None,
-                                    presentation=presentation))['evidence']
+    return gate(source, ReleaseRules(identity=identity, evidence=evidence, links=None))['evidence']
 
 
 def _release_identity(source: Path, presentation_binding, snapshot_audit) -> bool:
     """Name which release this report is; only a certified one binds measured evidence."""
+    if (source / 'saved-composition.json').is_file():
+        from harness.web_fetch.report_saved_matrix import check_saved_matrix
+        check_saved_matrix(source)
+        return False
     if (source / 'saved-extension.json').is_file():
         from harness.web_fetch.report_saved_composition import check_published_extension
         check_published_extension(source)
-        return False
-    if (source / 'saved-composition.json').is_file():
-        from harness.web_fetch.report_saved_composition import check_composition
-        check_composition(source)
         return False
     manifest_path = source / 'report-manifest.json'
     manifest=json.loads(manifest_path.read_text(encoding='utf-8')) if manifest_path.is_file() else {}
@@ -237,13 +247,27 @@ def _build(source: Path, destination: Path, archive: Path, *, webmainbench: bool
                               webmainbench=webmainbench, raw_blocks=raw_blocks, defer_archive=defer_archive)
 
 
+def _namespace_frozen_evidence(name, text, source_names, prefixes):
+    """Point lazy evidence in a frozen nested report at that report's copied tree."""
+    prefix = next((value for value in prefixes if name.startswith(value + "/")), None)
+    if prefix is None:
+        return text
+
+    def replace(match):
+        value = html.unescape(match.group(1))
+        target = prefix + "/" + value
+        if value.startswith(prefix + "/") or target not in source_names:
+            return match.group(0)
+        return 'data-file="' + html.escape(target, quote=True) + '"'
+
+    return re.sub(r'data-file="([^"]+)"', replace, text)
+
+
 def _build_content(source, destination, archive, *, webmainbench, raw_blocks, defer_archive=False):
     original_destination = destination
     destination.mkdir(parents=True, exist_ok=True)
     (destination / "data").mkdir(exist_ok=True)
     diagnostic = (source / 'report.json').is_file() and json.loads((source / 'report.json').read_text(encoding="utf-8")).get('schema') == 'webfetch_cohort_diagnostic/1'
-    composition = (source / 'saved-composition.json').is_file()
-    namespaces = saved_report_namespaces(source) if composition else None
     records = [] if diagnostic else load_jsonl(source / "results.jsonl")
     by_attempt = {r["attempt_id"]: (i, r) for i, r in enumerate(records)}
     scored_paths = {r["artifact_path"] for r in records}
@@ -254,6 +278,9 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
     footprint_projections = []
     source_paths = sorted(path for path in source.rglob("*") if path.is_file())
     source_names = {path.relative_to(source).as_posix() for path in source_paths}
+    matrix_path = source / "matrix.json"
+    matrix = json.loads(matrix_path.read_text(encoding="utf-8")) if matrix_path.is_file() else {}
+    frozen_prefixes = matrix.get("frozen_source_prefixes", [])
     if "publication-privacy.json" in source_names:
         raise ValueError("Publication source contains a reserved generated file: publication-privacy.json")
     source_file_count = sum(path.name != ".generated-report" for path in source_paths)
@@ -285,11 +312,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
         source_sha256 = hashlib.sha256(data).hexdigest()
         if path.is_symlink():
             raise ValueError("Publication source must not contain symlinks: " + name)
-        if composition:
-            _require(not publication_file_risk(name, data), 'Private content in saved composition: ' + name)
-            redaction = None
-        else:
-            data, redaction = project_file(name, data)
+        data, redaction = project_file(name, data)
         data, footprint_projection = project_redundant_result_streams(name, data)
         if footprint_projection:
             footprint_projections.append(footprint_projection)
@@ -298,9 +321,8 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                 redaction["scored_output"] = True
         if path.suffix == ".html":
             text = data.decode()
+            text = _namespace_frozen_evidence(name, text, source_names, frozen_prefixes)
             original_html = text
-            if composition:
-                text = namespace_saved_evidence(name, text, namespaces)
             if diagnostic:
                 base = re.search(r'<base href="([^"]+)">', text)
                 if base:
@@ -315,7 +337,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                         relative = posixpath.relpath(target.path.lstrip('/'), posixpath.dirname(name) or '.')
                         return match[1] + html.escape(relative + ('?' + target.query if target.query else '') + ('#' + target.fragment if target.fragment else ''), quote=True) + '"'
                     text = re.sub(r'((?:href|src)=")([^"]*)"', relative_link, text)
-            if path.parent.name == "attempts" and not diagnostic and not composition:
+            if path.parent.name == "attempts" and not diagnostic:
                 idx, record = by_attempt[path.stem]
                 kinds = (
                     "reference",
@@ -418,7 +440,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                         else replacements[match[1]]
                     )
                     text = text[: match.start()] + replacement + text[match.end() :]
-            elif path.parent.name == "datasets" and path.name != "index.html" and not diagnostic and not composition:
+            elif path.parent.name == "datasets" and path.name != "index.html" and not diagnostic:
                 suffix = ".md" if (source / "references" / f"{path.stem}.md").exists() else ".txt"
                 reference_file = html.escape(f"references/{path.stem}{suffix}", quote=True)
                 text = re.sub(
@@ -430,7 +452,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                     count=1,
                     flags=re.S,
                 )
-            if path.parent.name == 'attempts' and not composition:
+            if path.parent.name == 'attempts':
                 text = _retain_inline_contract(text, original_html, source_names)
             data = text.encode()
         else:
@@ -466,21 +488,13 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
         (json.dumps(privacy, ensure_ascii=False, indent=2) + "\n").encode(),
     )
     # Privacy projection and block deduplication remain report-specific.
-    validate_virtual_links(files, lambda name: b"".join(raw_blocks[key] for key in files[name]["parts"]))
-    if composition:
-        entries = ((name, {k:v for k,v in entry.items() if k != 'parts'},
-                    b''.join(raw_blocks[key] for key in entry['parts']))
-                   for name,entry in files.items())
-        compact = write_compact_packs(entries, destination)
-        blocks, index = {}, len(compact['packs'])
-    else:
-        blocks, index = write_packs(
-            raw_blocks.items(),
-            destination,
-            limit=4 * 1024 * 1024,
-            pattern="data/{index:03d}.gz",
-            compresslevel=9,
-        )
+    blocks, index = write_packs(
+        raw_blocks.items(),
+        destination,
+        limit=4 * 1024 * 1024,
+        pattern="data/{index:03d}.gz",
+        compresslevel=9,
+    )
     manifest = {
         "schema_version": 2,
         "architecture": {
@@ -494,13 +508,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
         "files": files,
         "blocks": blocks,
     }
-    if composition:
-        compact['architecture'].update(manifest['architecture'])
-        compact['architecture'].pop('block_bytes', None)
-        manifest = compact
-        _save_wire_manifest(destination, manifest)
-    else:
-        (destination / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+    (destination / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
     (destination / "style.css").write_bytes((source / "assets/style.css").read_bytes())
     js = (source / "assets/report.js").read_text(encoding="utf-8")
     if not webmainbench:
@@ -513,15 +521,6 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                 "window.addEventListener('DOMContentLoaded',",
                 "window.addEventListener('report-ready',",
             )
-    if 'function readTheme(' not in js:
-        js = js.replace("localStorage.getItem('webfetch-theme')", "readTheme()").replace(
-            "localStorage.setItem('webfetch-theme',t)", "saveTheme(t)"
-        )
-        js = (
-            "function readTheme(){try{return localStorage.getItem('webfetch-theme')}"
-            "catch{return 'light'}}\n"
-            "function saveTheme(t){try{localStorage.setItem('webfetch-theme',t)}catch{}}\n" + js
-        )
     (destination / "report.js").write_text(js, encoding="utf-8")
     (destination / "loader.js").write_bytes(
         (Path(__file__).parent / "assets/report-loader.js").read_bytes()
@@ -547,6 +546,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
             == digest,
             name,
         )
+    validate_virtual_links(files, lambda name: b"".join(raw_blocks[key] for key in files[name]["parts"]))
     # Verify packed data independently, not just in-memory deduplication.
     for name in sorted({v["pack"] for v in blocks.values()}):
         raw = gzip.decompress((destination / name).read_bytes())
@@ -575,7 +575,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
     )
     # Yours publishes large bundles through staged per-file uploads.
     # Its documented total limit is 300 MB, not the former local 50 MB budget.
-    if total > 300*1024*1024 and not composition:
+    if total > 300*1024*1024:
         compact = destination.parent/'compact'
         manifest = _compact_cached_content(destination, compact, source=source)
         destination = compact
@@ -587,12 +587,6 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
     archive.parent.mkdir(parents=True, exist_ok=True)
     _write_archive(destination, archive)
     return manifest
-
-
-def _refresh_composition_controls(source: Path, destination: Path):
-    if (source/'saved-composition.json').is_file():
-        from harness.web_fetch.report import JS
-        (destination/'report.js').write_text(JS, encoding='utf-8')
 
 
 def _compact_cached_content(cached: Path, destination: Path, *, source: Path, refresh_privacy=False):
@@ -615,7 +609,6 @@ def _compact_cached_content(cached: Path, destination: Path, *, source: Path, re
         del original, projected
     if manifest['schema_version'] == 3 and not refresh_privacy and source_projection is None:
         shutil.copytree(cached,destination,dirs_exist_ok=True)
-        _refresh_composition_controls(source,destination)
         (destination/'loader.js').write_bytes((Path(__file__).parent/'assets/report-loader.js').read_bytes())
         with DecompressedPackCache(lambda name:(destination/name).read_bytes()) as pack:
             _install_home_catalog(destination, manifest,
@@ -695,7 +688,6 @@ def _compact_cached_content(cached: Path, destination: Path, *, source: Path, re
         compact = write_compact_packs(entries(), destination, architecture=manifest.get('architecture'))
     for name in ('index.html','style.css','report.js'):
         shutil.copyfile(cached/name, destination/name)
-    _refresh_composition_controls(source,destination)
     (destination/'loader.js').write_bytes((Path(__file__).parent/'assets/report-loader.js').read_bytes())
     with DecompressedPackCache(lambda name:(destination/name).read_bytes()) as pack:
         normalized = read_packed_manifest(lambda name:(destination/name).read_bytes())
@@ -1012,72 +1004,9 @@ def _save_wire_manifest(content, manifest):
         (content/'manifest.json').write_bytes(raw)
 
 
-def _extension_namespace_sources(source):
-    """Locate each frozen report that owns a separate comparison's lazy files."""
-    proof = json.loads((source/'saved-extension.json').read_bytes())
-    namespaces = {}
-    for entry in proof.get('configuration_comparisons', []):
-        root = contained_path(source, entry['path'], reject_symlinks=True)
-        for audit in root.rglob('saved-matrix-audit.json'):
-            prefix = audit.parent.relative_to(source).as_posix() + '/'
-            namespaces[prefix] = json.loads(audit.read_bytes())['files']
-    return namespaces
-
-
-def saved_report_namespaces(source):
-    """Bind lazy files to the closest frozen report in a saved composition."""
-    return {(audit.parent.relative_to(source).as_posix() + '/' if audit.parent != source else ''):
-            json.loads(audit.read_bytes())['files']
-            for audit in source.rglob('saved-matrix-audit.json')}
-
-
-def namespace_saved_evidence(name, text, namespaces):
-    """Preserve nested source pages while resolving their own lazy evidence."""
-    if frozen_source_html(name, text):
-        return text
-    _namespace_extension_evidence(text, prefix='')
-    keys = re.findall(r'\b(?:data-file|data-evidence-file)="([^"]+)"', text)
-    for prefix in sorted(namespaces, key=len, reverse=True):
-        files = namespaces[prefix]
-        if name.startswith(prefix) and name[len(prefix):] in files and all(key in files for key in keys):
-            text = _namespace_extension_evidence(text, prefix=prefix)
-            inventory = namespaces['']
-            def relative_link(match, inventory=inventory, files=files, prefix=prefix):
-                value = urlsplit(html.unescape(match[2]))
-                if value.scheme or value.netloc or not value.path:
-                    return match[0]
-                target = posixpath.normpath(posixpath.join(posixpath.dirname(name), unquote(value.path)))
-                if target in inventory:
-                    return match[0]
-                path, candidates = unquote(value.path), set()
-                while path.startswith('../'):
-                    path = path[3:]
-                    if path in files:
-                        candidates.add(prefix + path)
-                if len(candidates) != 1:
-                    return match[0]
-                relative = posixpath.relpath(candidates.pop(), posixpath.dirname(name) or '.')
-                return match[1] + html.escape(quote(relative, safe='/') + ('?' + value.query if value.query else '')
-                    + ('#' + value.fragment if value.fragment else ''), quote=True) + '"'
-            return re.sub(r'((?:href|src)=")([^"]*)"', relative_link, text)
-    raise ValueError('Saved evidence has no owning report: ' + name)
-
-
-def _extension_file_bytes(name, path, originals, *, namespaces=None):
+def _extension_file_bytes(name, path, originals):
     """Namespace packed lazy evidence while preserving standalone source pages."""
     data = path.read_bytes()
-    if name.startswith('comparisons/') and name.endswith('.html'):
-        text = data.decode('utf-8')
-        _namespace_extension_evidence(text, prefix='')
-        keys = re.findall(r'\b(?:data-file|data-evidence-file)="([^"]+)"', text)
-        if not keys:
-            return data
-        for prefix in sorted(namespaces or {}, key=len, reverse=True):
-            files = namespaces[prefix]
-            if (name.startswith(prefix) and name[len(prefix):] in files
-                    and all(key in files for key in keys)):
-                return _namespace_extension_evidence(text, prefix=prefix).encode('utf-8')
-        raise ValueError('Nested comparison evidence has no owning frozen report: ' + name)
     if name.startswith('additional/') and name.endswith('.html'):
         text = data.decode('utf-8')
         expected = originals[name.removeprefix('additional/')]
@@ -1089,9 +1018,9 @@ def _extension_file_bytes(name, path, originals, *, namespaces=None):
     return data
 
 
-def _extension_file_identity(name, path, originals, *, namespaces=None):
-    if name.startswith(('additional/', 'comparisons/')) and name.endswith('.html'):
-        data = _extension_file_bytes(name, path, originals, namespaces=namespaces)
+def _extension_file_identity(name, path, originals):
+    if name.startswith('additional/') and name.endswith('.html'):
+        data = _extension_file_bytes(name, path, originals)
         return hashlib.sha256(data).hexdigest(), len(data)
     return _archive_identity(path), path.stat().st_size
 
@@ -1118,7 +1047,6 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
         raise ValueError('Extension content must be outside its immutable inputs')
     check_published_extension(source)
     originals = json.loads((source/'additional/saved-matrix-audit.json').read_bytes())['files']
-    namespaces = _extension_namespace_sources(source)
     original = _wire_manifest(baseline)
     _require(original['schema_version'] == 3, 'Published extension requires a compact baseline')
     retire_packs = frozenset(retire_packs)
@@ -1158,7 +1086,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
 
     for path in sorted(p for p in source.rglob('*') if p.is_file()):
         name = path.relative_to(source).as_posix()
-        digest, size = _extension_file_identity(name, path, originals, namespaces=namespaces)
+        digest, size = _extension_file_identity(name, path, originals)
         old = normalized['files'].get(name)
         if old is None and name == 'extension-base-home.txt':
             old = normalized['files'].get('index.html')
@@ -1166,7 +1094,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
                 (not retire_packs or not any(normalized['blocks'][i]['pack'] in retire_packs for i in old['parts']))):
             append(name, {k:v for k,v in old.items() if k != 'parts'}, old['parts'])
             continue
-        data = _extension_file_bytes(name, path, originals, namespaces=namespaces)
+        data = _extension_file_bytes(name, path, originals)
         _require(not publication_file_risk(name, data), 'Private content in extension: '+name)
         ids = []
         for offset in range(0, len(data), 32768):
@@ -1203,7 +1131,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
         shutil.copyfile(baseline/name, target)
     for name in ('index.html', 'style.css'):
         shutil.copyfile(baseline/name, destination/name)
-    (destination/'report.js').write_bytes((Path(__file__).parent/'assets/report.js').read_bytes())
+    (destination/'report.js').write_bytes(_extension_controls())
     (destination/'loader.js').write_bytes((Path(__file__).parent/'assets/report-loader.js').read_bytes())
     if sys.byteorder != 'little':
         sizes.byteswap()
@@ -1218,7 +1146,6 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
 def check_extended_content(source, baseline, content, *, replace_site=None, rehydrated=(), retire_packs=()):
     """Verify reused ranges and every appended byte against the report tree."""
     originals = json.loads((source/'additional/saved-matrix-audit.json').read_bytes())['files']
-    namespaces = _extension_namespace_sources(source)
     original = read_packed_manifest(lambda name:(baseline/name).read_bytes())
     current = read_packed_manifest(lambda name:(content/name).read_bytes())
     retire_packs = frozenset(retire_packs)
@@ -1261,7 +1188,7 @@ def check_extended_content(source, baseline, content, *, replace_site=None, rehy
             _require(len(cache(name)) == expected_size, kind+' pack has undeclared bytes: '+name)
         for name, path in paths.items():
             entry = current['files'][name]
-            digest, size = _extension_file_identity(name, path, originals, namespaces=namespaces)
+            digest, size = _extension_file_identity(name, path, originals)
             _require(entry['sha256'] == digest and entry['size'] == size,
                      'Extension package file differs: '+name)
             old = original['files'].get(name)
@@ -1270,7 +1197,7 @@ def check_extended_content(source, baseline, content, *, replace_site=None, rehy
             if old and old['sha256'] == digest and list(entry['parts']) == list(old['parts']):
                 blocks = [current['blocks'][i] for i in entry['parts']]
                 if any(block['pack'] in reused_physical_packs for block in blocks):
-                    data = _extension_file_bytes(name, path, originals, namespaces=namespaces)
+                    data = _extension_file_bytes(name, path, originals)
                     _require(not publication_file_risk(name, data), 'Private content in re-uploaded pack: '+name)
                     offset = 0
                     for block in blocks:
@@ -1282,7 +1209,7 @@ def check_extended_content(source, baseline, content, *, replace_site=None, rehy
                     _require(offset == len(data), 'Reused file ranges differ from the frozen size: '+name)
                 reused += 1
             else:
-                data = _extension_file_bytes(name, path, originals, namespaces=namespaces)
+                data = _extension_file_bytes(name, path, originals)
                 _require(not publication_file_risk(name, data), 'Private content in extension: '+name)
                 _require(all(i >= count for i in entry['parts']), 'Appended file uses undeclared old ranges')
                 _require(reconstruct_packed_file(current, name, cache) == data,
@@ -1346,7 +1273,7 @@ def check_extension_archive(archive, source, *, baseline, replace_site=None,
         _require(set(physical) == expected, 'Extension archive has undeclared physical files')
         _require((content/'loader.js').read_bytes() == (Path(__file__).parent/'assets/report-loader.js').read_bytes(),
                  'Extension archive loader differs')
-        _require((content/'report.js').read_bytes() == (Path(__file__).parent/'assets/report.js').read_bytes(),
+        _require((content/'report.js').read_bytes() == _extension_controls(),
                  'Extension archive controls differ')
         expected_catalog = home_catalog(manifest, lambda name:(source/name).read_bytes())
         _require(catalog == expected_catalog, 'Extension home snapshot differs from report')

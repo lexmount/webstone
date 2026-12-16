@@ -219,7 +219,7 @@ def browser_example_evidence(out, case, row, *, focus=None, reference_focus=None
                        'verdict':t('pass_2', 'Pass') if verdict is True else t('fail_2', 'Fail') if verdict is False else t('not_recorded', 'Not recorded')})
     add('request','请求完成','成功返回','成功返回' if row['ok'] else '未成功返回',bool(row['ok']))
     if 'length_pass' in m:
-        add('length',t('body_length', 'Body length'),(t('at_least_characters_2', 'At least {min_content_chars} characters', min_content_chars=str(case['min_content_chars']))) if 'min_content_chars' in case else '题目登记的最小长度',t('characters', '{get} characters', get=str(m.get('content_chars', t('not_recorded', 'Not recorded')))),m['length_pass'])
+        add('length',t('body_length', 'Body length'),(t('at_least_characters_2', 'At least {min_content_chars} {min_content_chars|character|characters}', min_content_chars=str(case['min_content_chars']))) if 'min_content_chars' in case else '题目登记的最小长度',t('characters', '{get} {get|character|characters}', get=str(m.get('content_chars', t('not_recorded', 'Not recorded')))),m['length_pass'])
     for field,title in [('fact_results','事实组'),('stable_anchor_results',t('stable_text_2', 'Stable text')),
                         ('pattern_results','字段模式'),('stable_page_pattern_results',t('page_patterns', 'Page patterns')),
                         ('body_region_results','正文分段'),('stable_field_results',t('record_fields', 'Record fields')),
@@ -1096,9 +1096,9 @@ def check_current_browser_article(out, cases, records, binding, *, ctx, scope):
     return model
 
 
-def _saved_failure_chapters(cases, records, *, ctx):
+def _saved_failure_chapters(cases, records, *, external_scope_notes=False, ctx):
     """Explain the full failure population using recorded program evidence only."""
-    from harness.web_fetch.report import provider_label, measured, succeeded, result_case, result_href, failure_category
+    from harness.web_fetch.report import provider_label, measured, succeeded, result_case, result_href
     heading = t('saved_failure_chapters', 'Why each method did not pass')
     note = t('saved_failure_categories_note', 'These categories cover every failed result and come from program checks and returned evidence. One category can have different causes; unreviewed results do not establish a site or provider root cause.')
     chapters = []
@@ -1108,7 +1108,8 @@ def _saved_failure_chapters(cases, records, *, ctx):
         failed = [row for row in eligible if not succeeded(row, cases[row['case_id']], ctx=ctx)]
         grouped = {}
         for row in failed:
-            category = failure_category(row, cases[row['case_id']], ctx=ctx)
+            category = (row.get('diagnosis') or {}).get('category') or t(
+                'failed_without_detailed_diagnosis', 'Failed without a detailed diagnosis')
             grouped.setdefault(category, []).append(row)
         rows, examples = [], []
         for category, members in sorted(grouped.items(), key=lambda item: (-len(item[1]), item[0])):
@@ -1121,7 +1122,7 @@ def _saved_failure_chapters(cases, records, *, ctx):
             if proof:
                 examples.append('<details><summary>'+escape(category)+'</summary><p>'+escape(proof)
                     +'</p><p>'+escape(result_case(specimen, cases[specimen['case_id']], ctx=ctx).get('url', ''))+' · '+evidence_link+'</p></details>')
-        count = '<p>'+t('saved_method_task_counts', '{total} tasks: {passed} passed and {failed} failed.',
+        count = '<p>'+t('saved_method_task_counts', '{total} {total|task|tasks}: {passed} passed and {failed} failed.',
                   total=len(selected), passed=len(eligible)-len(failed), failed=len(failed))+'</p>'
         if len(eligible) != len(selected):
             count += '<p>'+t('saved_method_unmeasured_count', 'Unavailable results: {count}; excluded from the pass-rate and failure denominators.', count=len(selected)-len(eligible))+'</p>'
@@ -1130,7 +1131,7 @@ def _saved_failure_chapters(cases, records, *, ctx):
             t('complete_failure_distribution', 'Complete failure distribution')) if failed else ''
         chapters.append('<section data-method-failures="'+escape(provider, quote=True)+'"><h3>'
             +escape(provider_label(provider, ctx=ctx))+'</h3>'+count+distribution+''.join(examples)+'</section>')
-    return '<section data-saved-failure-chapters><h2>'+heading+'</h2><p>'+note+'</p>'+''.join(chapters)+'</section>'
+    return '<section data-saved-failure-chapters><h2>'+heading+'</h2>'+('' if external_scope_notes else '<p>'+note+'</p>')+''.join(chapters)+'</section>'
 
 
 def render_explainer(out, cases, records, *, table=None, cell=None, link=None, authored=True, content_binding=None, ctx):
@@ -1143,15 +1144,19 @@ def render_explainer(out, cases, records, *, table=None, cell=None, link=None, a
         return _render_current_browser_article(out, cases, records, content_binding, ctx=ctx, scope=ctx.methods)
     passes = sum(task_passed(row['ok'], row['metrics'],
                  cases[row['case_id']].get('task_kind', 'body')) for row in records)
-    intro = bilingual_text(*pair('this_report_contains_tasks_and_logical_results', 'This report contains {count} tasks and {count2} logical results, with {passes}/{count2} passing. Findings apply only to the registered tasks and rules.', count=len(cases), count2=len(records), passes=passes))
+    intro = bilingual_text(*pair('this_report_contains_tasks_and_logical_results', 'This report contains {count} {count|task|tasks} and {count2} logical results, with {passes}/{count2} passing. Findings apply only to the registered tasks and rules.', count=len(cases), count2=len(records), passes=passes))
     context = ''
     if dataset_path.is_file():
-        scope = json.loads(dataset_path.read_text(encoding='utf-8')).get('saved_matrix_scope', {})
+        dataset = json.loads(dataset_path.read_text(encoding='utf-8'))
+        external_notes = dataset.get('comparison', {}).get('presentation', {}).get('scope_notes') == 'external'
+        if external_notes:
+            intro = bilingual_text(*pair('saved_result_counts', 'This report contains {count} tasks and {count2} logical results, with {passes}/{count2} passing.', count=len(cases), count2=len(records), passes=passes))
+        scope = dataset.get('saved_matrix_scope', {})
         if scope:
             from harness.web_fetch.report import provider_label, measured, succeeded, comparative_rows, cell as report_cell, table as report_table
             eligible_results = [row for row in records if measured(row, cases[row['case_id']], ctx=ctx)]
             if len(eligible_results) != len(records):
-                intro = t('saved_measured_result_summary', 'This report contains {tasks} tasks and {total} saved logical results. Of {measured} measurable results, {passed} passed; {unavailable} are unavailable and excluded from pass-rate denominators. Findings apply only to the registered tasks and rules.',
+                intro = t('saved_measured_result_summary', 'This report contains {tasks} {tasks|task|tasks} and {total} saved logical results. Of {measured} measurable results, {passed} passed; {unavailable} are unavailable and excluded from pass-rate denominators. Findings apply only to the registered tasks and rules.',
                     tasks=len(cases), total=len(records), measured=len(eligible_results),
                     passed=sum(succeeded(row, cases[row['case_id']], ctx=ctx) for row in eligible_results),
                     unavailable=len(records)-len(eligible_results))
@@ -1172,12 +1177,13 @@ def render_explainer(out, cases, records, *, table=None, cell=None, link=None, a
             context = '<div role="region" aria-label="'+escape(title)+'">'+report_table(
                 [t('method', 'Method'), t('saved_results', 'Saved results'),
                  t('saved_passed', 'Passed'), t('saved_pass_rate', 'Pass rate')],
-                comparative_rows(rows,{} if scope.get('presentation') == 'audit' else {
-                    3:('saved-guide-pass-rate','max')}, ctx=ctx),metrics=[])+'</div>'
-            context += '<p>'+t('saved_task_acceptance_note', 'Passing requires every applicable task check to succeed. Returned content can still omit required passages, records, resources or files; result details retain the full returned output and frozen reference.')+'</p>'
-            context += _saved_failure_chapters(cases, records, ctx=ctx)
-            context += '<h2>' + bilingual_text('结果说明与限制', 'Findings and limitations') + '</h2>'
-            context += ''.join('<p>'+escape(note)+'</p>' for note in scope.get('limitations', []))
+                comparative_rows(rows,{3:('saved-guide-pass-rate','max')}, ctx=ctx),metrics=[])+'</div>'
+            if not external_notes:
+                context += '<p>'+t('saved_task_acceptance_note', 'Passing requires every applicable task check to succeed. Returned content can still omit required passages, records, resources or files; result details retain the full returned output and frozen reference.')+'</p>'
+            context += _saved_failure_chapters(cases, records, external_scope_notes=external_notes, ctx=ctx)
+            if not external_notes:
+                context += '<h2>' + bilingual_text('结果说明与限制', 'Findings and limitations') + '</h2>'
+                context += ''.join('<p>'+escape(note)+'</p>' for note in scope.get('limitations', []))
             context += '<p><a href="../review/index.html">' + bilingual_text(
                 '查看逐题核查、实际返回对照及修订证据',
                 'View case audits, actual response comparisons and revision evidence') + '</a></p>'

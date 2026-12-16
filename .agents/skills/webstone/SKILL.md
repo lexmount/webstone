@@ -1,6 +1,6 @@
 ---
 name: webstone
-description: Help an agent select Webstone tracks and benchmarks, prepare or resume evaluations, score saved evidence, build and share reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle; distinguish supported commands from stages requiring a source checkout or external services.
+description: Prepare or resume Webstone evaluations, score saved evidence, build reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle, including public input verification and dataset proposals.
 ---
 
 # Webstone workflow
@@ -26,6 +26,17 @@ Webstone is agent-oriented evaluation software. This skill plans the work; CLI c
 Use the [CLI entry points](https://github.com/lexmount/webstone/blob/main/docs/agent-workflows.md#supported-entry-points) and each command’s `--help` for flags and extras.
 
 A changed scorer or reference reuses saved calls where possible. Never select retries for higher scores, overwrite historical verdicts or merge incomplete populations into a certified result. Retain denominator and source hashes. Keep all-call latency separate from success-only latency; retain actual charges, quoted intervals and missing cost separately.
+
+## Benchmark contributions
+
+Propose benchmark definitions through the public dataset PR boundary below.
+Include independently sourced references and accepted/rejected controls that run
+through the public preparation and scoring APIs. Keep input loading, scoring and
+runnable synthetic examples available from this repository.
+
+For CAPTCHA, distinguish backend acceptance, risk scores, page access and local
+checks. Retain real acceptance receipts and unknown challenge observations;
+disclose excluded broken fixtures.
 
 ## Report and share
 

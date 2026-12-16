@@ -12,6 +12,22 @@ from harness.benchmark_execution import ExecutionPolicy, Job, assess_execution, 
 _INITIALIZER_PID = None
 
 
+@pytest.mark.parametrize('intervals,maximum', [([(0, 1), (1, 2)], 1),
+    ([(0, 2), (1, 3)], 2), ([(0, 4), (1, 2), (2, 3)], 2)])
+def test_preflight_measures_actual_peak_and_touching_boundaries(intervals, maximum):
+    from harness.benchmark_execution import measure_preflight
+    result = measure_preflight(intervals)
+    assert result['max_in_flight'] == maximum
+    assert result['completed_calls'] == len(intervals)
+
+
+@pytest.mark.parametrize('intervals', [[], [(0, 0)], [(1, 0)], [(0, float('nan'))], [(False, 1)]])
+def test_preflight_rejects_missing_or_invalid_intervals(intervals):
+    from harness.benchmark_execution import measure_preflight
+    with pytest.raises(ValueError, match='Preflight'):
+        measure_preflight(intervals)
+
+
 def test_a_drain_interrupt_preserves_the_original_failure():
     import signal
 

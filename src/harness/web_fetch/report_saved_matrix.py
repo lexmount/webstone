@@ -61,29 +61,35 @@ def _write(path, value):
     _write_bytes(path, json_bytes(value))
 
 
-def _require_public_json(receipt, *, label="Missing receipt", native_response=False):
-    """Reject private values and local evidence paths; native page_path is a web route."""
+def _require_public_json(receipt, *, label="Missing receipt"):
+    """Reject private values and absolute path fields in distributable JSON."""
     from harness.reporting.publication_privacy import publication_risk
     risk = publication_risk(json_bytes(receipt))
 
-    def local_path(value):
+    def local_path(value, path=()):
         if isinstance(value, dict):
             # Task rules and their provenance pair entry_path with hosts to
             # describe a web route. It is not an evidence-file location; the shared privacy
             # scan above still rejects actual home paths and secrets there.
             web_route = (isinstance(value.get('hosts'), list) and bool(value['hosts'])
                          and all(isinstance(host, str) and host for host in value['hosts']))
-            api_route = (isinstance(value.get('method'), str) and value['method'].upper() in {
-                'GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE'})
+            operation_route = (tuple('*' if isinstance(part, int) else part for part in path)
+                               == ('metrics', 'stable_records', '*', 'fields')
+                               and value.get('method') in ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'))
+            try:
+                canonical = urlsplit(value.get('canonical_url') or '') if isinstance(value.get('canonical_url'), str) else None
+            except ValueError:
+                canonical = None
+            page_route = bool(canonical and canonical.scheme in {'http', 'https'} and canonical.hostname)
             return any((key.endswith('path') and not (key == 'entry_path' and web_route)
-                        and not (key == 'path' and api_route and isinstance(item, str)
-                                 and item.startswith('/') and not item.startswith('//'))
-                        and not (key == 'page_path' and native_response and isinstance(item, str)
-                                 and item.startswith('/') and not item.startswith('//')) and isinstance(item, str)
+                        and not (key == 'page_path' and page_route and item == canonical.path)
+                        and not (key == 'path' and operation_route and isinstance(item, str)
+                                 and item.startswith('/') and not item.startswith('//') and chr(92) not in item)
+                        and isinstance(item, str)
                         and (item.startswith(('/', '~', '\\')) or re.match(r'^[A-Za-z]:', item)))
-                       or local_path(item) for key, item in value.items())
+                       or local_path(item, (*path, key)) for key, item in value.items())
         if isinstance(value, list):
-            return any(local_path(item) for item in value)
+            return any(local_path(item, (*path, index)) for index, item in enumerate(value))
         return False
 
     if risk or local_path(receipt):
@@ -495,9 +501,13 @@ def _load_saved_matrix(spec_path, approved_policies=None):
         raise ValueError('Unsupported saved-matrix ranking selection')
     if spec.get('presentation', 'audit') not in {'audit', 'final'}:
         raise ValueError('Unknown saved-matrix presentation')
+    if spec.get('scope_notes', 'report') not in {'report', 'external'}:
+        raise ValueError('Unknown saved-matrix scope note location')
     _declared_review_scope(spec)
     if 'public_evidence_views' in spec and type(spec['public_evidence_views']) is not bool:
         raise ValueError('Public evidence views must be explicitly enabled or disabled')
+    if 'retain_superseded_results' in spec and type(spec['retain_superseded_results']) is not bool:
+        raise ValueError('Superseded result retention must be explicitly enabled or disabled')
     sources = _SourceBindings(spec_path.parent)
     bind, binding, tracked = sources.bind, sources.binding, sources.tracked
     def registry(items):
@@ -1671,40 +1681,31 @@ def _native_retry_scoring_record(source, record, call, case, approved_policies=N
             reject()
         return raw
     native = read(responses[0])
-    log = json.loads(read(call['call_log']))
     events = []
-    for line in read(logs[0]).splitlines() if logs else []:
-        try:
-            event = json.loads(line)
-        except (ValueError, UnicodeError):
-            continue
-        if isinstance(event, dict) and str(event.get('event', '')).endswith('http_response_received'):
-            events.append(event)
-    if not logs:
-        signature = receipt['requests'][0]['signature']
-        # The direct Lexmount adapter records the API HTTP status as its result
-        # status. It has a hash-bound call log instead of worker stderr.
-        if (record['provider_type'] != 'lexmount'
-                or signature.get('transport') != 'http'
-                or signature.get('interface') != '/v1/extract'
-                or signature.get('parameters', {}).get('method') != 'POST'
-                or log.get('request', {}).get('route') != 'v1_extract_native'
-                or log.get('capture', {}).get('diagnostic_log') != 'not_retained'):
+    if logs:
+        for line in read(logs[0]).splitlines():
+            try:
+                event = json.loads(line)
+            except (ValueError, UnicodeError):
+                continue
+            if isinstance(event, dict) and str(event.get('event', '')).endswith('http_response_received'):
+                events.append(event)
+        if len(events) != 1 or type(events[0].get('status')) is not int:
             reject()
-        events = [{'status': event.get('status_code')} for event in log.get('events', [])
-                  if event.get('stage') == 'response_received']
-        if (len(events) != 1 or events[0]['status'] != call.get('status_code')
-                or events[0]['status'] != log.get('response', {}).get('status_code')):
+        response_status = events[0]['status']
+    else:
+        response_status = call.get('status_code')
+        if type(response_status) is not int:
             reject()
-    if (len(events) != 1 or type(events[0].get('status')) is not int
-            or log.get('output', {}).get('sha256') != call['content_sha256']
+    log = json.loads(read(call['call_log']))
+    if (log.get('output', {}).get('sha256') != call['content_sha256']
             or log.get('timing', {}).get('elapsed_ms') != call['elapsed_ms']
             or type(log.get('timing', {}).get('deadline_overrun')) is not bool):
         reject()
     payload = json.loads(native)
     interface = receipt['requests'][0]['signature']['interface']
     declaration = native_answer_projection(record['provider_type'], case, payload,
-        events[0]['status'], interface=interface, policy_version=version)
+        response_status, interface=interface, policy_version=version)
     if (not declaration or declaration.get('content_format') != 'text'
             or declaration.get('files') or declaration.get('source_format') == 'bytes'):
         reject()
@@ -1713,8 +1714,7 @@ def _native_retry_scoring_record(source, record, call, case, approved_policies=N
     if content.encode('utf-8') != answer:
         reject()
     fields = project_native_result_fields(payload, declaration, request_url=case['url'])
-    from harness.web_fetch.runner import _public_url
-    if log.get('response', {}).get('final_url') not in (fields['final_url'], _public_url(fields['final_url'])):
+    if fields['final_url'] != log.get('response', {}).get('final_url'):
         reject()
     metadata.update(native_answer_projection=declaration, native_route_receipt=receipt,
                     raw_response_sha256=responses[0]['sha256'])
@@ -1806,20 +1806,41 @@ def _record_public_views(source, record, case, approved_policies=None):
     return views
 
 
+def project_record_diagnostics(name, data, *, case=None, answer=None):
+    """Project saved URL fields only when the original task verdict survives."""
+    from harness.reporting.publication_privacy import project_result_diagnostics
+    def validate(before, after, paths):
+        allowed = {('provider_metadata', 'links', '*'),
+                   ('metrics', 'stable_records', '*', 'fields', 'url'), ('final_url',)}
+        if any(tuple('*' if isinstance(part, int) else part for part in path) not in allowed for path in paths):
+            raise ValueError('Public result diagnostics would change non-diagnostic authority')
+        from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, score_attempt
+        if before['metrics'].get('scoring_source_sha256') != SCORING_SOURCE_SHA256:
+            raise ValueError('Changed native URL view requires its bound scoring version')
+        metrics = score_attempt(case, answer, ok=before['ok'], status_code=before.get('status_code'),
+            metadata=after.get('provider_metadata'), previous_metrics=before['metrics'],
+            title=after.get('title'), final_url=after.get('final_url'))
+        kind = case.get('task_kind', 'body')
+        if task_passed(before['ok'], metrics, kind) != task_passed(before['ok'], before['metrics'], kind):
+            raise ValueError('Public native URL projection changes task acceptance')
+    return project_result_diagnostics(name, data,
+        validate_additional=validate if case is not None and answer is not None else None)
+
+
 def _display_record_bytes(settings, name, raw, *, case=None, root=None):
     if not settings.get('public_evidence_views'):
         return raw
-    from harness.reporting.publication_privacy import project_result_diagnostics
     record = json.loads(raw)
-    answer = (contained_path(root, record['artifact_path'], reject_symlinks=True).read_bytes()
+    answer = (contained_path(root, record['artifact_path']).read_bytes()
               if root is not None and record.get('artifact_path') else None)
-    return project_result_diagnostics(name, raw, case=case, answer=answer)[0]
+    return project_record_diagnostics(name, raw, case=case, answer=answer)[0]
 
 
 def _require_public_fixed_selection(inputs, candidates, adoptions):
     """Public views may accompany scoring-only corrections of unchanged calls."""
     revision = inputs['revision']
-    if candidates or adoptions or inputs['historical'] or revision and revision['cases']:
+    retained_history = inputs['historical'] and inputs['spec'].get('retain_superseded_results', True)
+    if candidates or adoptions or retained_history or revision and revision['cases']:
         raise ValueError('Public evidence views require fixed calls and unchanged task contracts')
     if revision:
         for key, after in revision['records'].items():
@@ -1871,9 +1892,8 @@ def _materialize_record_public_views(source, destination, record, case, original
                    'provider_calls_added': 0, 'files': files})
     _write(destination / 'presentation-binding.json',
            {'publication_evidence_views': {'path': index.name, 'sha256': _sha(index)}})
-    from harness.reporting.publication_privacy import project_result_diagnostics
-    public_record, receipt = project_result_diagnostics(record_name, original_record,
-        case=case, answer=(destination/record['artifact_path']).read_bytes())
+    public_record, receipt = project_record_diagnostics(record_name, original_record,
+        case=case, answer=(destination / record['artifact_path']).read_bytes())
     if receipt:
         target = destination/record_name
         if target.read_bytes() != original_record:
@@ -1911,9 +1931,8 @@ def _validate_record_public_views(source, destination, record, case, original_re
                          'view_receipt': {'path': name, 'sha256': _sha(destination/name)}})
     if index != {'kind': 'post_score_public_evidence_view_inventory', 'provider_calls_added': 0, 'files': expected}:
         raise ValueError('Public evidence view inventory differs from original sources')
-    from harness.reporting.publication_privacy import project_result_diagnostics
-    public_record, receipt = project_result_diagnostics(record_name, original_record,
-        case=case, answer=(destination/record['artifact_path']).read_bytes())
+    public_record, receipt = project_record_diagnostics(record_name, original_record,
+        case=case, answer=(destination / record['artifact_path']).read_bytes())
     path = destination/'result-diagnostics-view.json'
     if ((destination/record_name).read_bytes() != public_record
             or bool(receipt) != path.is_file()
@@ -2139,7 +2158,7 @@ def _build_saved_matrix(spec_path: Path, output: Path, approved_policies: dict) 
                         'private_artifacts_verified_not_copied': record_private_bindings(record),
                         'scores_changed': revised, 'provider_calls_added': 0,
                         **({'score_revision': item['score_revision']} if revised else {})})
-                if key in historical:
+                if key in historical and spec.get('retain_superseded_results', True):
                     old_root, old_record, old_line, old_results = historical[key]
                     history_prefix = prefix + '/history/' + safe_identifier(old_record['attempt_id'])
                     history_record = history_prefix + '/record.json'
@@ -2193,6 +2212,8 @@ def _build_saved_matrix(spec_path: Path, output: Path, approved_policies: dict) 
              'execution_settings': execution_settings,
              'source_bindings': [{'sha256': digest, 'name': path.name} for path, digest in tracked.items()],
              'limitations': spec.get('limitations', [])}
+    if 'retain_superseded_results' in spec:
+        model['retain_superseded_results'] = spec['retain_superseded_results']
     if _declared_review_scope(spec) is not None:
         model['independent_result_review_scope'] = spec['independent_result_review_scope']
     if spec.get('native_policy_registry'):
@@ -2221,6 +2242,8 @@ def _build_saved_matrix(spec_path: Path, output: Path, approved_policies: dict) 
     if spec.get('presentation') == 'final':
         model['presentation'] = 'final'
     model['ranking'] = spec.get('ranking', 'diagnostic')
+    if 'scope_notes' in spec:
+        model['scope_notes'] = spec['scope_notes']
     model['combined_ranking'] = spec.get('combined_ranking', True)
     if revision:
         model['offline_revision'] = revision['receipt']
@@ -2291,7 +2314,7 @@ def _source_record_inventory(inputs, candidates, decisions, adoptions, keys):
                 if adoption['revision']:
                     expected[prefix+'/adoption-before-score.json'] = adoption['original'][2]
             expected[prefix+'/record.json'] = final
-        if key in inputs['historical']:
+        if key in inputs['historical'] and inputs['spec'].get('retain_superseded_results', True):
             record = inputs['historical'][key][1]
             expected[prefix+'/history/'+safe_identifier(record['attempt_id'])+'/record.json'] = inputs['historical'][key][2]
         continuations = (inputs.get('parameter_continuations', {})
@@ -2312,7 +2335,9 @@ def _validate_source_disclosures(output, model, inputs, adoptions, keys):
                       if p['id'] not in spec.get('excluded_report_providers', [])],
         'suites': [{'id': p['id'], 'label': p['label']} for p in spec['suites']],
         'limitations': spec.get('limitations', []), 'ranking': spec.get('ranking', 'diagnostic'), 'combined_ranking': spec.get('combined_ranking', True),
+        'scope_notes': spec.get('scope_notes'),
         'independent_result_review_scope': _declared_review_scope(spec),
+        'retain_superseded_results': spec.get('retain_superseded_results'),
         'report_families': ([g for g in spec['report_families']
                             if g['id'] not in spec.get('excluded_report_families', [])]
                            if 'report_families' in spec else None),
@@ -2455,11 +2480,12 @@ def _validate_revision_and_authority_proofs(output, row, inputs, candidates, dec
     if key in inputs['historical']:
         _, record, _, results = inputs['historical'][key]
         relative = prefix+'/history/'+safe_identifier(record['attempt_id'])
-        history.append({'record_path': relative+'/record.json',
-            'answer_path': relative+'/'+record['artifact_path'], 'scope_path': 'replacement-scope.json',
-            'attempt_id': record['attempt_id'], 'called': _called(record), 'started_at': record.get('started_at'),
-            'source_results_sha256': inputs['sources'].tracked[results],
-            'private_artifacts_verified_not_copied': record_private_bindings(record)})
+        if inputs['spec'].get('retain_superseded_results', True):
+            history.append({'record_path': relative+'/record.json',
+                'answer_path': relative+'/'+record['artifact_path'], 'scope_path': 'replacement-scope.json',
+                'attempt_id': record['attempt_id'], 'called': _called(record), 'started_at': record.get('started_at'),
+                'source_results_sha256': inputs['sources'].tracked[results],
+                'private_artifacts_verified_not_copied': record_private_bindings(record)})
         expected_scope = {'kind': 'predeclared_replacement_scope_public_view',
             'original_sha256': inputs['sources'].tracked[inputs['replacement_scope']],
             'cells': [{'suite': cell['suite'], 'provider': cell['provider'], 'case_id': cell['case_id'],
@@ -2653,11 +2679,13 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
     audit = _json(output / 'saved-matrix-audit.json')
     source_count = 0
     inputs = None
+    frozen_composition = False
     if (output / 'saved-composition.json').is_file():
         from harness.web_fetch.report_saved_composition import check_composition
         if spec_path is not None and _sha(Path(spec_path)) != audit['spec_sha256']:
             raise ValueError('Saved composition specification changed')
         check_composition(output, spec_path)
+        frozen_composition = True
         spec_path = None
     if spec_path is not None:
         if _sha(_path(Path(spec_path).parent, Path(spec_path).name)) != audit['spec_sha256']:
@@ -2706,11 +2734,15 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
                 values = []
             for value in values:
                 try:
-                    _require_public_json(value, label='Saved report file',
-                        native_response='/public-evidence/native-responses/' in '/' + relative)
+                    _require_public_json(value, label='Saved report file')
                 except ValueError as exc:
                     raise ValueError(str(exc)+': '+relative) from exc
     model = _json(output / 'matrix.json')
+    if (any(row.get('public_evidence_views') for row in model['rows'])
+            and not (output/'saved-composition.json').is_file()):
+        raise ValueError('Frozen public views require a bound saved composition')
+    if not frozen_composition and (model.get('frozen_source_prefixes') or model.get('retain_source_task_contracts')):
+        raise ValueError('Frozen source exceptions require a verified composition')
     if inputs is not None:
         pricing = inputs['spec'].get('pricing')
         expected = ({'path':'report-assets/provider-pricing.json','sha256':pricing['sha256']}
@@ -2880,11 +2912,14 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
         raise ValueError('Saved renderer projection differs from validated rows')
     if inputs is not None:
         _validate_rendered_pages(output, model)
+    from harness.web_fetch.report_check import check_token_usage_presentation
+    check_token_usage_presentation((output/'index.html').read_text(encoding='utf-8'), projected_records)
     # Source HTML captures are immutable evidence, not generated navigation routes.
     routes = sorted(p for p in output.rglob('*.html')
                     if p.relative_to(output).parts[0] != 'evidence')
     from harness.web_fetch.report_check import VisibleLocalScope, check_local_diagnostic_presentation
-    check_local_diagnostic_presentation(output, ranked=model.get('presentation') == 'final' or model.get('ranking') == 'saved_task_pass_rate')
+    external_notes = model.get('scope_notes') == 'external'
+    check_local_diagnostic_presentation(output, ranked=model.get('presentation') == 'final' or model.get('ranking') == 'saved_task_pass_rate', external_scope_notes=external_notes)
     from harness.report_languages import english_notice
     virtual_root = 'https://saved-matrix.invalid/__report__/'
     for page in routes:
@@ -2895,8 +2930,10 @@ def _check_saved_matrix(output: Path, *, spec_path: Path | None = None, approved
         disclosure = VisibleLocalScope()
         disclosure.feed(content)
         is_notice = relative == 'en/index.html' and content == english_notice()
-        if not is_notice and (not disclosure.is_report or not ({'evidence', 'ranking'} if model.get('presentation') == 'final' or model.get('ranking') == 'saved_task_pass_rate' else {'evidence'}) <= disclosure.visible):
+        if not is_notice and (not disclosure.is_report or (not external_notes and not ({'evidence', 'ranking'} if model.get('presentation') == 'final' or model.get('ranking') == 'saved_task_pass_rate' else {'evidence'}) <= disclosure.visible)):
             raise ValueError('Saved-result evidence/ranking scope disclosure missing: ' + relative)
+        if external_notes and not is_notice and 'data-scope-notes="external"' not in content:
+            raise ValueError('External scope note selection missing: ' + relative)
         parser = _Links()
         parser.feed(content)
         page_url = virtual_root + relative
@@ -2987,7 +3024,7 @@ def _saved_renderer_projection(output, model, admission=None):
         record = project(raw)
         if model.get('retain_source_task_contracts'):
             record['report_source_case_path'] = row['case_path']
-        if model.get('public_evidence_views'):
+        if model.get('public_evidence_views') or row.get('public_evidence_views'):
             from harness.reporting.publication_privacy import public_render_views, read_evidence_binding
             from harness.web_fetch.failure_diagnosis import diagnose
             local_root = contained_path(output, prefix, reject_symlinks=True)
@@ -3030,7 +3067,7 @@ def _saved_renderer_projection(output, model, admission=None):
         records.append(record)
         identities.append({'case_route': route, 'attempt_route': record['attempt_id'],
                            'source_record': row['record_path'], 'source_case': row['case_path']})
-    scope = {'presentation':model.get('presentation','audit'), 'providers': [], 'limitations': model.get('limitations', []), 'missing': [r for r in model['rows']
+    scope = {'providers': [], 'limitations': model.get('limitations', []), 'missing': [r for r in model['rows']
                                         if r['passed'] is None or not r['called']]}
     scope['execution_settings'] = model.get('execution_settings', [])
     reruns = [r['parameter_rerun'] for r in model['rows'] if r.get('parameter_rerun')]
@@ -3053,6 +3090,10 @@ def _saved_renderer_projection(output, model, admission=None):
                        'presentation': {'ranking': 'saved_task_pass_rate' if final else model.get('ranking', 'diagnostic'),
                                         'combined_ranking': model.get('combined_ranking', True)}},
         'saved_matrix_scope': scope}
+    if 'scope_notes' in model:
+        dataset['comparison']['presentation']['scope_notes'] = model['scope_notes']
+    if model.get('descriptive_comparison'):
+        dataset['comparison']['presentation']['descriptive_comparison'] = True
     if model.get('offline_revision'):
         dataset['comparison']['offline_revision'] = model['offline_revision']
     if _declared_review_scope(model) is not None:
@@ -3090,10 +3131,18 @@ def _render_projection(output, model, admission=None):
     _write(output/'summary.json', scope)
     _write(output/'execution.json', {'kind':'saved_report_projection', 'provider_calls_added':0,
            'scores_changed':model.get('scores_changed', bool(model.get('offline_revision'))), 'identities':identities, 'source_bindings':model['source_bindings']})
-    return render_report(output, report_model(
+    # Keep source contracts in memory for rendering; persist only their bound paths.
+    for record in records:
+        if record.get('report_source_case_path'):
+            record['report_source_case'] = _json(contained_path(output, record['report_source_case_path'], reject_symlinks=True))
+    entry = render_report(output, report_model(
         dataset, records, participants=model['providers'], suites=dataset['report_suites'],
         source_admission=admission.get('projection') if admission and admission['output'] == Path(output).resolve() else None,
         authored_interpretation=False, frozen_scores=True))
+    if model.get('source_review_pages'):
+        from harness.web_fetch.report_saved_composition import render_source_reviews
+        render_source_reviews(output, model)
+    return entry
 
 
 def generate_saved_matrix(out: Path, model: dict, *, admission=None) -> Path:

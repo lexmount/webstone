@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/overview.png" alt="Webstone：Agent Web Tools 的试金石。" width="640">
+<img src="assets/overview.png" alt="Webstone 标志" width="640">
 
 [English](../README.md) · **简体中文**
 
@@ -8,14 +8,15 @@
 [![License: Apache 2.0](https://img.shields.io/badge/code-Apache--2.0-51735b)](../LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356a91)](../pyproject.toml)
 [![Leaderboard](https://img.shields.io/badge/Leaderboard-webstone.lexmount.io-51735b)](https://webstone.lexmount.io)
+[![Datasets](https://img.shields.io/badge/%F0%9F%A4%97-Datasets-ffd21e)](https://huggingface.co/Lexmount)
 
 [快速开始](#快速开始) · [评测流程](#评测流程) · [设计原则](#设计原则) · [报告](#报告) · [提交结果](#提交评测结果) · [数据集与代码](#数据集与代码) · [版本](#版本) · [参与贡献](../CONTRIBUTING.md)
 
 </div>
 
-**Agent Web Tools 的试金石。**
+**Agent 网页浏览的试金石。**
 
-Webstone 用同一组任务评测 AI Agent 使用的浏览器和 Web 工具，对比正确性、耗时、资源占用和已记录的成本。报告可以逐条查看结果和证据。
+Webstone 用可重复的任务评测 Web Tools、浏览器和自主操作网页的 Agent，对比正确性、耗时、资源占用和已记录的成本。报告可以逐条查看结果和证据。
 
 查看已有的评测结果和对比报告，请访问 [Webstone Leaderboard](https://webstone.lexmount.io)。
 
@@ -63,10 +64,16 @@ Track 包括 `webfetch`、`web-search`、`web-extract`、`trajectory-replay` 和
 | --- | --- | --- |
 | Web Fetch | [LexBench-Web-Fetch](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch)、[LexBench-WebMainBench](https://huggingface.co/datasets/Lexmount/LexBench-WebMainBench)、[LexBench-WCXB](https://huggingface.co/datasets/Lexmount/LexBench-WCXB) | [本地示例](../examples/web_fetch/README.md) · [完整指南](../src/harness/web_fetch/README.md) |
 | Web Search | [LexBench-Web-Search](https://huggingface.co/datasets/Lexmount/LexBench-Web-Search)：场景问题，以及 [LexBench-SimpleQA-Verified](https://huggingface.co/datasets/Lexmount/LexBench-SimpleQA-Verified) 检索任务 | [本地示例](../examples/web_search/README.md) · [完整指南](../src/harness/web_search/README.md) |
-| Web Extract | [Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction)：140 个商品页；[SWDE](../examples/web_extract/README.md#swde-multi-domain-extraction)：80 个站点、800 页；[Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE)、[NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) 和 [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE)：分别管理版本，支持公网快照或原站实时字段提取 | [网页结构化字段提取](../examples/web_extract/README.md) |
+| Web Extract | [LexBench-Web-Extract](https://huggingface.co/datasets/Lexmount/LexBench-Web-Extract)：按页面编写提取问题；[Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction)：140 个商品页；[SWDE](../examples/web_extract/README.md#swde-multi-domain-extraction)：80 个站点、800 页；[Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE)、[NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) 和 [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE)：分别管理版本，支持公网快照或原站实时字段提取 | [网页结构化字段提取](../examples/web_extract/README.md) |
 | Browser Trajectory Replay | [LexBench-Headless-Browser](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser) 固定场景、[自建固定动作任务](https://huggingface.co/datasets/Lexmount/LexBench-Trajectory-Replay)使用显式断言；[WebArena Replay](https://huggingface.co/datasets/Lexmount/LexBench-WebArena-Replay)使用官方评测器 | [Headless 输入与上游运行器](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser#execute-with-the-original-runner) · [自建任务集](../examples/trajectory_replay/README.md) · [WebArena Replay](../examples/trajectory_replay/public_webarena/README.md) |
 
 可使用这些评测集，也可[接入自己的任务](benchmarks.md)。新的浏览器和工具通过已有[适配接口](provider-contract.md)接入。
+
+Web Extract 也支持[网页专属 query 目录](../examples/web_extract/README.md#page-specific-query-catalogs)：
+每页保存 URL、主要内容区域、来源特点及多个独立问题，输入始终为 `url + query + schema`。
+使用 `prepare --benchmark queries --unit query|page` 选择逐问题请求或同页组合请求；
+`--draft` 只导出草案，不能进入正式采集。验收使用明确的 JSON 答案及程序规则，分别统计问题和网页表现。
+文章问题围绕正文，动态问题需要目标记录的原始页面与渲染证据；完整格式和当前支持范围见上述指南。
 
 实验性的 [Browser Use](../examples/browser_use/README.md) 则把任务交给 Agent，由它自行决定浏览器动作，再由任务评测器检查执行结果。它包含模型和规划带来的波动，因此单独评测。
 

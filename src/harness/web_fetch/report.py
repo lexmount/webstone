@@ -13,7 +13,6 @@ import re
 import statistics
 from collections import Counter, defaultdict
 from dataclasses import replace
-from functools import lru_cache
 from math import ceil
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -120,6 +119,8 @@ from harness.web_fetch.report_methods import render_methods
 from harness.web_fetch.report_quality import render_quality_observations
 from harness.web_fetch.report_reading import render_archived_reading
 from harness.web_fetch.report_resources import render_resource_comparison
+from harness.reporting import shell
+from harness.reporting.locales import plural
 from harness.reporting.style import STYLE
 from harness.web_fetch.report_style import asset_text
 from harness.web_fetch.result_ledger import validate_ledger
@@ -182,7 +183,7 @@ def provider_page_body(name,records,cases,headers,tracks,*,native_default=False,
  body=hero(field('title'),field('contract'), ctx=ctx)+section(t('measured_configuration', 'Measured configuration'),configuration)
  body+=section(t('method_resources', 'Method resources'),'<p class="actions">'+link('../adoption/index.html#'+model['pricing_anchor'],t('pricing_billing', 'Pricing & billing →'))+link('../adoption/index.html#interface-'+name,t('interfaces_examples', 'Interfaces & examples →'))+'</p>')
  return body+section(t('execution_records', '{count} execution records', count=len(records)),inventory(controls+table(headers,[attempt_row(r,cases[r['case_id']],diagnose=True, ctx=ctx) for r in records],'filtered-table')),'all-results')
-JS=asset_text('report.js').replace('/*mermaid-script-attributes*/',mermaid_script_attributes('script'))+explorer.INVENTORY_SCRIPT
+JS=shell.SCRIPT+asset_text('report.js').replace('/*mermaid-script-attributes*/',mermaid_script_attributes('script'))+explorer.INVENTORY_SCRIPT
 EXTRA=asset_text('report-extra.css')+explorer.INVENTORY_STYLE
 
 def readable_output(s):
@@ -304,11 +305,16 @@ def _log_evidence_dialog(relative, label):
     return ((f'''<button type="button" class="call-log-button" data-call-log-open="{target}" aria-haspopup="dialog">{model_text(*pair('open_complete_record', 'Open complete record'))}</button><dialog class="call-log-dialog wmb-detail-dialog" id="{target}" aria-labelledby="{target}-title"><div class="call-log-shell"><header><h2 id="{target}-title">{label}</h2><button type="button" data-call-log-close aria-label="''' + t('close', 'Close') + '">' + t('close', 'Close') + f'</button></header><div class="wmb-dialog-content"><pre data-file="{esc(relative)}" data-readable="1" data-evidence-kind="log"></pre></div></div></dialog>'))
 
 
-def diagnostic_view_page(out, relative, label, note, *, ctx):
+def diagnostic_view_path(relative):
+    """Keep generated viewers outside imported evidence snapshots."""
+    return 'diagnostics/'+hashlib.sha256(relative.encode()).hexdigest()+'.html'
+
+
+def diagnostic_view_page(out, relative, label, note, *, ctx, view=None):
     """Show the real sanitized text in HTML; retain its original download bytes."""
     source=contained_path(out,relative)
     raw=source.read_bytes()
-    view=Path(relative).with_suffix('.html').as_posix()
+    view=view or diagnostic_view_path(relative)
     body=(hero(label,t('actual_saved_records_formatted_for_browsing_without', 'Actual saved records, formatted for browsing without additional product calls.'), ctx=ctx)+
           section(t('record_source', 'Record source'),f"""<p>{esc(note)}</p><p>{link('../' + relative, t('download_original_public_file', 'Download original public file'))} · {str(len(raw))} 字节 · SHA-256：<code class="break">{hashlib.sha256(raw).hexdigest()}</code></p>""")+
           section(model_text(*pair('record_excerpt', 'Record excerpt')),'<pre>'+esc(_diagnostic_log_excerpt(raw.decode('utf-8','replace'))[:6000])+'</pre>')+
@@ -449,7 +455,8 @@ def comparative_rows(rows, directions, *, ctx):
    value=float(match.group(1)) if match else None
    values.append(value if value is not None and value>=0 else None)
   valid=[v for v in values if v is not None]
-  extreme=(max(valid) if direction=='max' else min(valid)) if valid else None
+  # A highlight needs a contest: at least two available values.
+  extreme=(max(valid) if direction=='max' else min(valid)) if len(valid)>1 else None
   numbers[index]=(values,extreme,valid.count(extreme)==1)
  result=[]
  for row_number,((attrs,values),cells) in enumerate(zip(rows,matches,strict=True)):
@@ -457,9 +464,9 @@ def comparative_rows(rows, directions, *, ctx):
    metric,direction=directions[index];column,extreme,unique=numbers[index]
    fragment=cells[index].group();opening,body=fragment.split('>',1)
    if column[row_number] is None:opening=re.sub(r' data-sort="[^"]+"','',opening)
-   opening+=' data-metric="'+metric+'" data-metric-direction="'+(direction if ctx.comparison_highlights else 'neutral')+'"'
+   opening+=' data-metric="'+metric+'" data-metric-direction="'+direction+'"'
    content=body[:-5]
-   if ctx.comparison_highlights and (unique or ctx.descriptive_ranks) and column[row_number] is not None and column[row_number]==extreme:
+   if unique and column[row_number] is not None and column[row_number]==extreme:
     content='<strong class="comparison-winner good">'+content+'</strong>'
    values=values[:cells[index].start()]+opening+'>'+content+'</td>'+values[cells[index].end():]
   result.append((attrs,values))
@@ -471,13 +478,13 @@ def table(headers,rows,id='',sortable=False,cls='',metrics=None,index_header=t('
  body=''.join(f'<tr{attrs}>'+ ((f'<td data-rank="{rank_values[i]}">{rank_values[i]}</td>' if rank_values is not None else f'<td>{i+1}</td>') if include_index else '')+f'{values}</tr>' for i,(attrs,values) in enumerate(rows))
  sort_attrs=(f' data-col="{default_sort[0]}" data-dir="{default_sort[1]}"' if default_sort else '')
  if not include_index:sort_attrs+=' data-row-index="false"'
+ else:sort_attrs+=' data-no-sticky'
  return metric_legend(headers if metrics is None else metrics)+f'<div class="table-wrap"><table class="{cls}"'+(f' id="{id}"' if id else '')+sort_attrs+f'><thead><tr>{head}</tr></thead><tbody'+(' id="rows"' if id=='filtered-table' else '')+f'>{body}</tbody></table></div>'
 def write(out,path,title,body,*,root_links=False,show_language=True, ctx):
  depth=len(Path(path).parts)-1;base='../'*depth
  document_base='<base href="'+(base or './')+'">' if root_links else ''
  if root_links:base=''
  nav=[('datasets/index.html',t('dataset', 'Dataset')),('methodology/index.html',t('methodology', 'Methodology')),('analysis/index.html',t('analysis', 'Analysis')),('review/index.html',t('review_record', 'Review record')),('guide/index.html',t('interpretation', 'Interpretation')),('adoption/index.html',t('methods', 'Methods')),('reproduce/index.html',t('reproduction', 'Reproduction')),('changes/index.html',t('changelog', 'Changelog')),('accounts/index.html',t('access_setup', 'Access & setup'))]
- brand=link(base+'index.html','Web Fetch')
  context=ctx
  if context.score_audit and path.startswith('attempts/'):
   identifier=Path(path).stem
@@ -485,11 +492,14 @@ def write(out,path,title,body,*,root_links=False,show_language=True, ctx):
   if reviewed:
    body+=section(t('acceptance_basis', 'Acceptance basis'),('<div data-score-audit><dl class="diagnostic-fields"><dt>' + t('acceptance_requirement', 'Acceptance requirement') + f"</dt><dd>{esc(reviewed['requirement'])}</dd><dt>" + t('actual_output', 'Actual output') + f"</dt><dd>{esc(reviewed['actual'])}</dd></dl><p>{link('../audit/index.html#' + identifier, t('view_sources_and_judgment_basis', 'View sources and judgment basis'))}</p></div>"))
  counterpart=(base+'en/'+path if context.english_generated else base+'en/index.html')
- language=f'<a href="{safe_href(counterpart)}" hreflang="en">English</a>' if show_language else ''
- footer=t('all_scores_are_computed_from_the_recorded', 'All scores are computed from the recorded calls. Web pages and services may change; conclusions apply only to this sample and configuration.')
+ switch=(esc(safe_href(counterpart)),'en') if show_language else None
+ footer='' if context.external_scope_notes else t('all_scores_are_computed_from_the_recorded', 'All scores are computed from the recorded calls. Web pages and services may change; conclusions apply only to this sample and configuration.')
  evidence_attr=' data-evidence-state="published_snapshot_score_audit"' if context.score_audit else ''
  if context.score_audit:footer=link(base+'methodology/index.html',t('methodology', 'Methodology'))+' · '+link(base+'changes/index.html',t('version_records', 'Version records'))
  banner=context.banner.replace('href="audit/index.html"','href="'+base+'audit/index.html"')
+ if context.external_scope_notes:
+  banner=''
+  evidence_attr+=' data-scope-notes="external"'
  scope_note=''
  if context.scope_presentation:
   from harness.web_fetch.report_version import SCOPE_TEXT, scope_retry_text
@@ -508,7 +518,7 @@ def write(out,path,title,body,*,root_links=False,show_language=True, ctx):
   hero_end=0 if title_end<0 else title_end+len('</h1>')
   if hero_end and body.startswith('<p',hero_end):hero_end=body.find('</p>',hero_end)+len('</p>')
  lead_body=body[:hero_end]+banner+scope_note+body[hero_end:]
- page=(f'''<!doctype html><html lang="zh-CN"><head><meta name="webstone-report" content="1"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{document_base}<title>{esc(title)} · Web Fetch</title><link rel="stylesheet" href="{base}assets/style.css?v={hashlib.sha256((STYLE + EXTRA).encode()).hexdigest()[:16]}"><script src="{base}assets/report.js" defer></script></head><body><header class="top"><nav class="wrap">{brand}{''.join((link(base + url, label) for url, label in nav))}{language}<button class="theme-toggle" onclick="theme()">''' + t('toggle_theme', 'Toggle theme') + f'</button></nav></header><main{role_attribute(path)}{evidence_attr}>{lead_body}</main><footer class="wrap source-note"><p>{footer}</p></footer></body></html>')
+ page=(f'''<!doctype html><html lang="zh-CN"><head><meta name="webstone-report" content="1"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">{document_base}<title>{esc(title)} · Web Fetch</title><link rel="stylesheet" href="{base}assets/style.css?v={hashlib.sha256((STYLE + EXTRA).encode()).hexdigest()[:16]}"><script src="{base}assets/report.js" defer></script>{shell.HEAD_SCRIPT}</head><body>''' + shell.header(language='zh', brand='Web Fetch', home=esc(safe_href(base+'index.html')), links=[(url, esc(label)) for url, label in nav], current=path, back=base, switch=switch) + f'<main{role_attribute(path)}{evidence_attr}>{lead_body}</main><footer class="wrap source-note"><p>{footer}</p></footer></body></html>')
  target=contained_path(out,path);target.parent.mkdir(parents=True,exist_ok=True);target.write_text(page,encoding='utf-8')
 
 _RESEARCH_ROUTES=[
@@ -692,13 +702,11 @@ def _research_hero(title,desc,english=False):
 def _research_write(out,path,title,body,english=False):
  local_path=('en/'+path) if english else path
  depth=len(Path(local_path).parts)-1;base='../'*depth
- nav=''.join(link(base+('en/' if english else '')+url,en if english else zh) for url,zh,en in _RESEARCH_ROUTES)
- brand=link(base+('en/index.html' if english else 'index.html'),'Web Fetch')
  counterpart=base+path if english else base+'en/'+path
- language=f'''<a href="{safe_href(counterpart)}" hreflang="{('zh-CN' if english else 'en')}">{('中文' if english else 'English')}</a>'''
+ header=shell.header(language='en' if english else 'zh', brand='Web Fetch', home=esc(safe_href(base+('en/index.html' if english else 'index.html'))), links=[(esc(safe_href(base+('en/' if english else '')+url)), esc(en if english else zh)) for url,zh,en in _RESEARCH_ROUTES], current=esc(safe_href(base+('en/' if english else '')+path)), switch=(esc(safe_href(counterpart)), 'zh' if english else 'en'))
  status=(report_text('en' if english else 'zh')('research_edition_0_measured_results', 'Research edition · 0 measured results'))
  footer=(report_text('en' if english else 'zh')('research_was_verified_from_public_papers_repositories', 'Research was verified from public papers, repositories, datasets and scorers. No benchmark result is claimed in this edition.'))
- page=f'''<!doctype html><html lang="{('en' if english else 'zh-CN')}"><head><meta name="webstone-report" content="1"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Web Fetch</title><link rel="stylesheet" href="{base}assets/style.css"><script src="{base}assets/report.js" defer></script></head><body><header class="top"><nav class="wrap">{brand}{nav}{language}<button class="theme-toggle" onclick="theme()">{report_text('en' if english else 'zh')('toggle_theme', 'Theme')}</button></nav></header><main{role_attribute(path)}><div class="wrap reliability" role="status"><strong>{status}</strong></div>{body}</main><footer class="wrap source-note"><p>{footer}</p></footer></body></html>'''
+ page=f'''<!doctype html><html lang="{('en' if english else 'zh-CN')}"><head><meta name="webstone-report" content="1"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{esc(title)} · Web Fetch</title><link rel="stylesheet" href="{base}assets/style.css"><script src="{base}assets/report.js" defer></script>{shell.HEAD_SCRIPT}</head><body>{header}<main{role_attribute(path)}><div class="wrap reliability" role="status"><strong>{status}</strong></div>{body}</main><footer class="wrap source-note"><p>{footer}</p></footer></body></html>'''
  target=contained_path(out,local_path);target.parent.mkdir(parents=True,exist_ok=True);target.write_text(page,encoding='utf-8')
 
 def _research_pages(out:Path,research:dict,*,include_english:bool=False):
@@ -743,7 +751,7 @@ def _research_pages(out:Path,research:dict,*,include_english:bool=False):
   datasets+=section('WCEB '+h('composition', 'composition'),research_table([h('subset', 'Subset'),h('pages_3', 'Pages')],[('',cell(esc(name))+cell(f'{count:,}')) for name,count in subsets],metrics=[])+f"<p>{h('total', 'Total')}: <b>{sum((x[1] for x in subsets)):,}</b></p>")
   wcxb=next(x for x in direct if x['id']=='wcxb')
   development_pages,test_pages=wcxb['repository_audit']['development_html'],wcxb['repository_audit']['test_html']
-  datasets+=section('WCXB '+h('stratification', 'stratification'),f"<p>{h('the_development_split_has_pages_and_the', 'The development split has {development_pages:,} pages and the test split {test_pages:,}; HTML and ground truth were verified present for both.', development_pages=development_pages, test_pages=test_pages)}</p><p>{h('page_types', 'Page types: ')}"+esc(', '.join(wcxb['page_types']))+'</p>')
+  datasets+=section('WCXB '+h('stratification', 'stratification'),f"<p>{h('the_development_split_has_pages_and_the', 'The development split has {development_pages:,} {development_pages|page|pages} and the test split {test_pages:,}; HTML and ground truth were verified present for both.', development_pages=development_pages, test_pages=test_pages)}</p><p>{h('page_types', 'Page types: ')}"+esc(', '.join(wcxb['page_types']))+'</p>')
   frozen=research.get('frozen_sample')
   if frozen:
    distribution_rows=[]
@@ -768,12 +776,12 @@ def _research_pages(out:Path,research:dict,*,include_english:bool=False):
   _research_write(out,'methodology/index.html',h('methodology', 'Methodology'),method,english)
 
   analysis=_research_hero(h('research_findings', 'Research findings'),h('direct_public_benchmarks_exist_but_none_jointly', 'Direct public benchmarks exist, but none jointly isolate live access success and extraction quality.'),english)
-  analysis+=section(h('smallest_complete_design', 'Smallest complete design'),f"<p>{esc(research['decision']['summary_en' if english else 'summary_zh'])}</p><p>{h('the_public_set_freezes_html_and_answers', 'The public set freezes HTML and answers extraction/Markdown fidelity on identical input; the current {current_cases} cases continue to answer end-to-end URL-to-output capability.', current_cases=current_cases)}</p>")
+  analysis+=section(h('smallest_complete_design', 'Smallest complete design'),f"<p>{esc(research['decision']['summary_en' if english else 'summary_zh'])}</p><p>{h('the_public_set_freezes_html_and_answers', 'The public set freezes HTML and answers extraction/Markdown fidelity on identical input; the current {current_cases} {current_cases|case|cases} continue to answer end-to-end URL-to-output capability.', current_cases=current_cases)}</p>")
   limitations='<ul>'+''.join('<li>'+esc(x)+'</li>' for x in wcxb['limitations' if english else 'limitations_zh'])+'</ul>'
   analysis+=section('WCXB '+h('audit_and_disposition', 'audit and disposition'),f'<p>{esc(field(wcxb,"disposition"))}</p>'+limitations)
   current=research['current_benchmark']
   track_text=' · '.join(f'{name} {count}' for name,count in current['tracks'].items())
-  analysis+=section(h('relationship_to_the_current_cases', 'Relationship to the current {current_cases} cases', current_cases=current_cases),f'<p><b>{esc(track_text)}</b></p><p>{esc(field(current,"measures"))}</p><p>{esc(field(current,"difference"))}</p>')
+  analysis+=section(h('relationship_to_the_current_cases', 'Relationship to the current {current_cases} {current_cases|case|cases}', current_cases=current_cases),f'<p><b>{esc(track_text)}</b></p><p>{esc(field(current,"measures"))}</p><p>{esc(field(current,"difference"))}</p>')
   fusion_rows=[('',cell(esc(field(x,'layer')))+cell(esc(field(x,'keep')))) for x in research['fusion_plan']]
   analysis+=section(h('fuse_process_and_diagnostics_not_scores', 'Fuse process and diagnostics, not scores'),research_table([h('layer', 'Layer'),h('decision_2', 'Decision')],fusion_rows,metrics=[]))
   analysis+=section(h('what_stays_outside_the_main_leaderboard', 'What stays outside the main leaderboard'),f"<p>{h('webarena_mind2web_webvoyager_and_browsecomp_matter_for', 'WebArena, Mind2Web, WebVoyager and BrowseComp matter for browser/search systems, but score actions, task completion or research QA and cannot attribute differences to the fetch layer.')}</p>")
@@ -794,7 +802,7 @@ def _research_pages(out:Path,research:dict,*,include_english:bool=False):
   _research_write(out,'review/index.html',h('review_record', 'Verification'),review,english)
 
   guide=_research_hero(h('interpretation', 'Guide'),h('this_edition_answers_what_to_test_not', 'This edition answers what to test, not which method wins.'),english)
-  guide+=section(h('reading_order', 'Reading order'),f"""<div class="guide-grid"><article class="guide-card"><h3>1 · {h('selection', 'Selection')}</h3><p>{h('see_why_webmainbench_545_is_the_sole')}</p></article><article class="guide-card"><h3>2 · {h('sampling', 'Sampling')}</h3><p>{h('see_how_cases_cover_official_categories', 'See how {sample_size} cases cover official categories.', sample_size=sample_size)}</p></article><article class="guide-card"><h3>3 · {h('adoption_2', 'Adoption')}</h3><p>{h('separate_execution_integration_and_mere_mentions', 'Separate execution, integration and mere mentions.')}</p></article><article class="guide-card"><h3>4 · {h('measurement', 'Measurement')}</h3><p>{h('rank_only_after_complete_denominators_and_review', 'Rank only after complete denominators and review.')}</p></article></div>""")
+  guide+=section(h('reading_order', 'Reading order'),f"""<div class="guide-grid"><article class="guide-card"><h3>1 · {h('selection', 'Selection')}</h3><p>{h('see_why_webmainbench_545_is_the_sole')}</p></article><article class="guide-card"><h3>2 · {h('sampling', 'Sampling')}</h3><p>{h('see_how_cases_cover_official_categories', 'See how {sample_size} {sample_size|case|cases} cover official categories.', sample_size=sample_size)}</p></article><article class="guide-card"><h3>3 · {h('adoption_2', 'Adoption')}</h3><p>{h('separate_execution_integration_and_mere_mentions', 'Separate execution, integration and mere mentions.')}</p></article><article class="guide-card"><h3>4 · {h('measurement', 'Measurement')}</h3><p>{h('rank_only_after_complete_denominators_and_review', 'Rank only after complete denominators and review.')}</p></article></div>""")
   _research_write(out,'guide/index.html',h('interpretation', 'Guide'),guide,english)
 
   adoption=_research_hero(h('adoption', 'Adoption'),h('adoption_is_evidenced_by_papers_executable_benchmark', 'Adoption is evidenced by papers, executable benchmark repositories and framework integrations; stars are context only.'),english)
@@ -833,16 +841,9 @@ def result_view(record, *, ctx):
  views=ctx.result_views
  return views.get((record['provider'],record['case_id']),{}) if views else {}
 
-@lru_cache(maxsize=8192)
-def _saved_source_case(path):
- return json.loads(Path(path).read_bytes())
-
 def result_case(record,fallback, *, ctx):
  """Keep each saved result's own rules separate from its comparison identity."""
- selected=result_view(record, ctx=ctx).get('case')
- if selected is not None:return selected
- source=record.get('report_source_case_path')
- return _saved_source_case(str(contained_path(ctx.source_root,source,reject_symlinks=True))) if source and ctx.source_root is not None else record.get('report_source_case') or fallback
+ return result_view(record, ctx=ctx).get('case',record.get('report_source_case') or fallback)
 
 def result_href(record,kind,base='', *, ctx):
  """Resolve a retained evidence route relative to the report root."""
@@ -887,19 +888,21 @@ def overview_card(records,cases,track,label,names,*,diagnostic=False, ctx):
  selected={k:c for k,c in cases.items() if report_family(c)==track}
  if not selected:return ''
  eligible=[r for r in records if r['case_id'] in selected and measured(r,selected[r['case_id']], ctx=ctx)]
- if diagnostic or not ranking_readiness(records,selected,participants=family_participants(records,selected, ctx=ctx), ctx=ctx)[0]:
-  return (f"""<div class="card"><div class="eyebrow">{len(selected)}{t('report_tasks_e5ff3d', ' tasks')}</div><h3>{link('#home-rankings-' + track, label)}</h3><p>{t('report_these_saved_results_are_diagnostic_and_uncertified_543b73', 'These saved results are diagnostic and uncertified.')}</p></div>""")
+ ready=ranking_readiness(records,selected,participants=family_participants(records,selected, ctx=ctx), ctx=ctx)[0]
+ if not ready or (diagnostic and not (ctx.external_scope_notes and ctx.descriptive_ranks)):
+  note='' if ctx.external_scope_notes else '<p>'+t('report_these_saved_results_are_diagnostic_and_uncertified_543b73', 'These saved results are diagnostic and uncertified.')+'</p>'
+  return (f"""<div class="card"><div class="eyebrow">{len(selected)}{t('report_tasks_e5ff3d', ' tasks')}</div><h3>{link('#home-rankings-' + track, label)}</h3>{note}</div>""")
  rates={n:sum(succeeded(r,cases[r['case_id']], ctx=ctx) for r in eligible if r['provider']==n)/sum(r['provider']==n for r in eligible) for n in names if any(r['provider']==n for r in eligible)}
  maximum=max(rates.values(),default=None)
  winners='、'.join(provider_label(n, ctx=ctx) for n in names if rates.get(n)==maximum) if maximum else t('no_passing_tasks_in_this_run', 'No passing tasks in this run') if rates else t('no_call_records_yet', 'No call records yet')
- return ('<div class="card"><div class="eyebrow">' + t('tasks_2', '{count} tasks', count=len(selected)) + f"</div><h3>{link('#home-rankings-' + track, label)}</h3><p>" + t('best_in_family', 'Best in family:') + f'<b>{pct(maximum)}</b></p><p>{esc(winners)}</p></div>')
+ return ('<div class="card"><div class="eyebrow">' + t('tasks_2', '{count} {count|task|tasks}', count=len(selected)) + f"</div><h3>{link('#home-rankings-' + track, label)}</h3><p>" + t('best_in_family', 'Best in family:') + f'<b>{pct(maximum)}</b></p><p>{esc(winners)}</p></div>')
 
 def review_summary(out, prefix='', *, highlight=True):
  path=out/'result-review.json'
  if not path.is_file():return ''
  audit=json.loads(path.read_text(encoding='utf-8'))
  if audit.get('review_protocol',{}).get('machine_judgments_withheld') is False:
-  return '<p class="callout">'+t('known_outcome_audit_scope', 'Evidence audit with known machine outcomes: {reviewed}/{total} results; {unreviewed} machine passes were not individually reviewed.', reviewed=audit.get('reviewed_attempts',0),total=audit.get('total_attempts',0),unreviewed=audit.get('accepted_unreviewed_passes',0))+' '+link(prefix+'review/index.html',t('view_review_rounds', 'View review rounds →'))+'</p>'
+  return '<p class="callout">'+t('known_outcome_audit_scope', 'Evidence audit with known machine outcomes: {reviewed}/{total} {total|result|results}; {unreviewed} machine passes were not individually reviewed.', reviewed=audit.get('reviewed_attempts',0),total=audit.get('total_attempts',0),unreviewed=audit.get('accepted_unreviewed_passes',0))+' '+link(prefix+'review/index.html',t('view_review_rounds', 'View review rounds →'))+'</p>'
  if audit.get('retained_reviews'):
   mode_note = (model_text(*pair('this_round_checked_evidence_with_known_machine', ' This round checked evidence with known machine outcomes; it was not an independent blind review.')) if audit.get('review_protocol',{}).get('blind_initial_verdict') is False else '')
   if audit.get('review_protocol',{}).get('fresh_blind_initial_verdict') is True:
@@ -1137,7 +1140,7 @@ def stable_answer_panel(contract):
  return (f'{note}<div class="answer-list"{scroll}><div class="answer-item"><b>' + t('structure_requirements', 'Structure requirements') + f"</b><blockquote>{esc(count)}</blockquote></div>{''.join(items)}</div>")
 
 def required_text_answer_panel(case):
- items=[('<div class="answer-item"><b>' + t('body_length_requirement', 'Body length requirement') + '</b><blockquote>' + t('at_least_characters', 'At least {get:,} characters', get=case.get('min_content_chars', 1)) + '</blockquote></div>')]
+ items=[('<div class="answer-item"><b>' + t('body_length_requirement', 'Body length requirement') + '</b><blockquote>' + t('at_least_characters', 'At least {get:,} {get|character|characters}', get=case.get('min_content_chars', 1)) + '</blockquote></div>')]
  for index,fact in enumerate(case.get('required_facts',[]),1):
   text=('\n<span>' + t('or', 'or') + '</span>\n').join(f'<span translate="no">{esc(value)}</span>' for value in fact.get('alternatives',[]))
   items.append(('<div class="answer-item"><b>' + t('required_text_group_any_alternative_may_match', 'Required text group {index} (any alternative may match)', index=index) + f'</b><blockquote>{text}</blockquote></div>'))
@@ -1185,7 +1188,7 @@ def composite_result_evidence(metrics):
   payload={key:result[key] for key in ('records','literal_results','fixed_value_results') if result.get(key)}
   if payload:
    details.append((f"<details><summary>{esc(result['id'])} " + t('parsing_result', ' parsing result') + f'</summary><pre data-kind="metadata">{esc(json.dumps(payload, ensure_ascii=False, indent=2))}</pre></details>'))
- return (('<div class="decision-lead"><b>' + t('combined_rule_result', 'Combined-rule result:') + '</b>' + t('each_group_is_checked_independently_entries_from', 'Each group is checked independently; entries from another list cannot fill a gap, and fields from different entries cannot be joined.') + f"</div>{table([t('rule_group', 'Rule group'), t('check_type', 'Check type'), t('valid_entries', 'Valid entries'), t('at_least', 'At least'), t('verdict', 'Verdict')], rows, metrics=[])}{''.join(details)}"))
+ return (('<div class="decision-lead"><b>' + t('combined_rule_result', 'Combined-rule result:') + '</b> ' + t('each_group_is_checked_independently_entries_from', 'Each group is checked independently; entries from another list cannot fill a gap, and fields from different entries cannot be joined.') + f"</div>{table([t('rule_group', 'Rule group'), t('check_type', 'Check type'), t('valid_entries', 'Valid entries'), t('at_least', 'At least'), t('verdict', 'Verdict')], rows, metrics=[])}{''.join(details)}"))
 
 def _stable_field_comparison(metrics,item):
  """Find the closest parsed record for a structured anchor, for display only."""
@@ -1221,8 +1224,8 @@ def _quote_field_issue(metrics):
   compact+=bool(left and left==right)
  contaminated=len(comparisons)-compact
  parts=[t('quotes_and_authors_of_failed_checks_match', 'Quotes and authors of {count} failed checks match the reference', count=len(comparisons))]
- if compact:parts.append(t('records_have_complete_tag_text_but_no', '{compact} records have complete tag text but no readable separator between tags', compact=compact))
- if contaminated:parts.append(t('records_have_tag_fields_mixed_with_extra', '{contaminated} records have tag fields mixed with extra text or missing text', contaminated=contaminated))
+ if compact:parts.append(t('records_have_complete_tag_text_but_no', '{compact} {compact|record|records} {compact|has|have} complete tag text but no readable separator between tags', compact=compact))
+ if contaminated:parts.append(t('records_have_tag_fields_mixed_with_extra', '{contaminated} {contaminated|record|records} {contaminated|has|have} tag fields mixed with extra text or missing text', contaminated=contaminated))
  return (f"{'；'.join(parts)}" + t('the_task_requires_the_tag_list_to', '. The task requires the tag list to keep field boundaries, so it still fails'))
 
 def _returned_answer_fields(metadata):
@@ -1380,7 +1383,7 @@ def stable_failure_summary(metrics):
  minimum=metrics.get('stable_minimum_records')
  complete=metrics.get('stable_unique_record_count')
  if isinstance(minimum,int) and isinstance(complete,int) and complete < minimum:
-  parts.append(t('only_records_are_both_complete_and_non', 'Only {complete} records are both complete and non-duplicate, fewer than the required {minimum}', complete=complete, minimum=minimum))
+  parts.append(t('only_records_are_both_complete_and_non', 'Only {complete} {complete|record|records} {complete|is|are} both complete and non-duplicate, fewer than the required {minimum}', complete=complete, minimum=minimum))
  quote_issue=_quote_field_issue(metrics)
  if quote_issue:return quote_issue
  missing=[]
@@ -1497,7 +1500,7 @@ def ranking_readiness(records,cases,*,participants=None, ctx):
  notes=[]
  if not complete:notes.append(model_text(*pair('report_results_do_not_cover_the_same_complete_task_1be98a', 'Results do not cover the same complete task population; scores are shown without ranks.')))
  if not same_scorer and not ctx.descriptive_ranks:notes.append(model_text(*pair('report_scorer_identities_differ_or_are_missing_scores_are_ceb67f', 'Scorer identities differ or are missing; scores are shown without ranks.')))
- return complete and (same_scorer or ctx.descriptive_ranks), ''.join('<p class="callout">'+n+'</p>' for n in notes)
+ return complete and (same_scorer or ctx.descriptive_ranks), ('' if ctx.external_scope_notes else ''.join('<p class="callout">'+n+'</p>' for n in notes))
 
 
 def shared_ranks(scores):
@@ -1564,7 +1567,7 @@ def ranking(records,cases,track,base='',id=None,compact=False,audit=None,*,diagn
    if c.get('task_kind')=='structure' and not c.get('acceptance_contract')))
   if identity_rules:note+=' '+esc(' '.join(identity_rules))
   note+=(' ' + t('required_text_coverage_measures_only_registered_required', 'Required-text coverage measures only registered required-text groups; it is not full-text recall. Tasks without text evidence are excluded from that average.'))
-  if text_scopes and len(set(text_scopes.values()))==1:note+=(' ' + t('required_text_coverage_tasks_for_every_method', 'Required-text coverage: {count}/{count2} tasks for every method.', count=len(next(iter(text_scopes.values()))), count2=len(selected)))
+  if text_scopes and len(set(text_scopes.values()))==1:note+=(' ' + t('required_text_coverage_tasks_for_every_method', 'Required-text coverage: {count}/{count2} {count2|task|tasks} for every method.', count=len(next(iter(text_scopes.values()))), count2=len(selected)))
   elif text_scopes:note+=(' ' + t('text_check_coverage_differs_by_method_see', 'Text-check coverage differs by method; see the coverage below.'))
   if track=='challenge':note+=(' ' + t('lists_stable_field_labels_and_descriptions_are', 'Lists, stable field labels, and descriptions are judged together; title-text quality is only a supporting diagnostic below.'))
   if track=='dynamic':note+=(' ' + t('legacy_snapshot_text_scores_containing_excluded_volatile', "Legacy snapshot-text scores containing excluded volatile fields remain in attempt details and are excluded from this table's full-text averages."))
@@ -1598,7 +1601,7 @@ def ranking(records,cases,track,base='',id=None,compact=False,audit=None,*,diagn
 def matched_latency(groups,cases,base, *, ctx):
  scopes=[{r['case_id'] for r in rows if succeeded(r,cases[r['case_id']], ctx=ctx)} for rows in groups.values()]
  common=set.intersection(*scopes) if scopes else set()
- note=t('the_evaluated_methods_jointly_pass_tasks_latency', 'The evaluated methods jointly pass {count} tasks. Latency is compared only on this identical subset; it does not represent the cost of failed tasks or a production SLA.', count=len(common))
+ note=t('the_evaluated_methods_jointly_pass_tasks_latency', 'The evaluated methods jointly pass {count} {count|task|tasks}. Latency is compared only on this identical subset; it does not represent the cost of failed tasks or a production SLA.', count=len(common))
  rows=[]
  if common:
   for provider, records in sorted(groups.items()):
@@ -1623,7 +1626,7 @@ def overview_all_call_latency(records,cases, *, ctx):
   times=[r['elapsed_ms'] for r in records if r['provider']==name]
   rows.append(('',cell(link('providers/'+name+'.html',provider_label(name, ctx=ctx),browser_method_label(name,language='en', ctx=ctx)))+cell(str(len(times)))+
                cell(ms(statistics.mean(times)))+cell(ms(percentile(times,.5)))+cell(ms(percentile(times,.95)))))
- return ('<p>'+model_text(*pair('each_method_uses_the_same_tasks_including', 'Each method uses the same {count} tasks, including passes, failures, errors and timeouts. Latency covers one call from input to output, excluding cooldown intervals between calls. Each method executes cases sequentially; method concurrency and limits are documented in the call-chain audit. Local/remote execution, network conditions and native product limits still affect latency.', count=len(cases)))+'</p>'+
+ return ('<p>'+model_text(*pair('each_method_uses_the_same_tasks_including', 'Each method uses the same {count} {count|task|tasks}, including passes, failures, errors and timeouts. Latency covers one call from input to output, excluding cooldown intervals between calls. Each method executes cases sequentially; method concurrency and limits are documented in the call-chain audit. Local/remote execution, network conditions and native product limits still affect latency.', count=len(cases)))+'</p>'+
          table([t('method', 'Method'),t('calls', 'Calls'),t('all_call_mean', 'All-call mean'),t('all_call_p50', 'All-call P50'),t('all_call_p95', 'All-call P95')],rows,'all-call-latency-table',metrics=[]))
 
 
@@ -1640,6 +1643,7 @@ def overview_matched_latency(records,cases, *, ctx):
  names=sorted(set(ctx.labels) | {r['provider'] for r in records})
  keys={(r['provider'],r['case_id']) for r in records}
  if not names or len(keys)!=len(records) or any((name,cid) not in keys for name in names for cid in cases):
+  if ctx.external_scope_notes:return ''
   return ('<p>' + t('the_call_matrix_is_incomplete_so_latency', 'The call matrix is incomplete, so latency on tasks passed by every method is not yet summarized.') + '</p>')
  common=set.intersection(*({r['case_id'] for r in records if r['provider']==name and succeeded(r,cases[r['case_id']], ctx=ctx)} for name in names))
  if not common:return ('<p>' + t('no_task_is_yet_passed_by_every', 'No task is yet passed by every method, so shared-task latency is not calculated.') + '</p>')
@@ -1652,11 +1656,12 @@ def overview_matched_latency(records,cases, *, ctx):
   rows.append(('',values))
  count=population['common_pass_count']
  note=(('<p>' + t('all_tested_configurations_pass', 'All {count} tested configurations pass', count=len(names)) + f' <strong>{count}/{len(cases)}</strong> ' + t('tasks_in_common_every_row_below_uses', 'tasks in common. Every row below uses this same task set.') + '</p><p class="source-note">' + t('this_includes_all_methods_and_versions_registered', 'This includes all methods and versions registered in the report. Statistics use recorded primary calls and disclosed latency corrections across dates and batches. These values are not a controlled speed comparison within one time window and exclude failed-task latency.') + '</p>'))
+ if ctx.external_scope_notes:note=note.split('<p class="source-note">',1)[0]
  dates=[]
  for row in population['rows']:
   observed=row['recorded_start_dates']
   if observed:
-   dates.append(model_text(provider_label(row['provider'], ctx=ctx),browser_method_label(row['provider'],language="en", ctx=ctx))+model_text('：'+'、'.join(f'{date}（{number} 题）' for date,number in observed.items()),': '+', '.join(f'{date} ({number} tasks)' for date,number in observed.items())))
+   dates.append(model_text(provider_label(row['provider'], ctx=ctx),browser_method_label(row['provider'],language="en", ctx=ctx))+model_text('：'+'、'.join(f'{date}（{number} 题）' for date,number in observed.items()),': '+', '.join(f'{date} ({number} {plural(number, "task", "tasks")})' for date,number in observed.items())))
  links='、'.join(link('datasets/'+cid+'.html',cases[cid].get('name',cid)) for cid in population['common_pass_cases'])
  content=((f"{note}{table([t('method', 'Method'), t('mean_on_shared_tasks', 'Mean on shared tasks'), t('p50_on_shared_tasks', 'P50 on shared tasks'), t('p95_on_shared_tasks', 'P95 on shared tasks')], rows, 'overall-matched-latency-table', metrics=[], include_index=False)}<details><summary>" + t('shared_tasks_and_call_dates', 'Shared tasks and call dates') + f"</summary><p>{links}</p><p>{'<br>'.join(dates)}</p></details>"))
  return ('<details class="ranking-metric-help"><summary>' + t('view_shared_pass_latency_on_demand', 'View shared-pass latency on demand') + f'</summary>{content}</details>')
@@ -1681,13 +1686,13 @@ def title_diagnostics(groups,selected,base,identifier):
    values+=cell(pct(value),value if value is not None else -1)
   count=sum(r.get('title_quality',{}).get('scored_titles',0) for r in rs)
   total=sum(r.get('title_quality',{}).get('returned_titles',0) for r in rs)
-  coverage=t('tasks_3', '{count}/{total} · {count2}/{count3} tasks', count=count, total=total, count2=len({r['case_id'] for r in measured}), count3=len(selected))
+  coverage=t('tasks_3', '{count}/{total} · {count2}/{count3} {count3|task|tasks}', count=count, total=total, count2=len({r['case_id'] for r in measured}), count3=len(selected))
   if not measured:coverage+=t('no_scorable_titles', ' (no scorable titles)')
   rows.append(('',values+cell(coverage)))
  returned=sum(r.get('title_quality',{}).get('returned_titles',0) for rs in groups.values() for r in rs)
  scored=sum(r.get('title_quality',{}).get('scored_titles',0) for rs in groups.values() for r in rs)
  cases_scored=len({r['case_id'] for rs in groups.values() for r in rs if r.get('title_quality',{}).get('f1') is not None})
- steps=(('<ol class="quality-steps"><li><b>' + t('identify_returned_records', 'Identify returned records') + '</b><span>' + t('read_titles_and_detail_urls_from_structured', 'Read titles and detail URLs from structured results: {returned} returned titles.', returned=returned) + '</span></li><li><b>' + t('join_references_by_detail_url', 'Join references by detail URL') + '</b><span>' + t('titles_join_to_independent_name_evidence_titles', '{scored}/{returned} titles join to independent name evidence; titles without matching evidence are not scored.', scored=scored, returned=returned) + '</span></li><li><b>' + t('compare_title_text', 'Compare title text') + '</b><span>' + t('calculate_title_recall_precision_and_f1_separately', 'Calculate title recall, precision, and F1 separately; formatting marks are not title content.') + '</span></li><li><b>' + t('aggregate_comparable_results', 'Aggregate comparable results') + '</b><span>' + t('coverage_tasks_this_is_a_title_diagnostic', 'Coverage: {cases_scored}/{count} tasks. This is a title diagnostic and does not determine task acceptance.', cases_scored=cases_scored, count=len(selected)) + '</span></li></ol>'))
+ steps=(('<ol class="quality-steps"><li><b>' + t('identify_returned_records', 'Identify returned records') + '</b><span>' + t('read_titles_and_detail_urls_from_structured', 'Read titles and detail URLs from structured results: {returned} returned titles.', returned=returned) + '</span></li><li><b>' + t('join_references_by_detail_url', 'Join references by detail URL') + '</b><span>' + t('titles_join_to_independent_name_evidence_titles', '{scored}/{returned} titles join to independent name evidence; titles without matching evidence are not scored.', scored=scored, returned=returned) + '</span></li><li><b>' + t('compare_title_text', 'Compare title text') + '</b><span>' + t('calculate_title_recall_precision_and_f1_separately', 'Calculate title recall, precision, and F1 separately; formatting marks are not title content.') + '</span></li><li><b>' + t('aggregate_comparable_results', 'Aggregate comparable results') + '</b><span>' + t('coverage_tasks_this_is_a_title_diagnostic', 'Coverage: {cases_scored}/{count} {count|task|tasks}. This is a title diagnostic and does not determine task acceptance.', cases_scored=cases_scored, count=len(selected)) + '</span></li></ol>'))
  return (('<details class="ranking-metric-help"><summary>' + t('title_text_quality_method_and_results', 'Title-text quality · method and results') + '</summary><p>' + t('this_diagnostic_asks_whether_titles_that_were', 'This diagnostic asks whether titles that were returned are complete and clean. It does not measure list recall, freshness, or whole-page body quality.') + f"</p>{steps}{table([t('method', 'Method'), t('title_recall', 'Title recall'), t('title_precision', 'Title precision'), t('title_f1', 'Title F1'), t('title_reference_coverage_scorable_returned', 'Title reference coverage (scorable / returned)')], rows, identifier + '-titles', True, metrics=[])}</details>"))
 
 def input_suite_comparison(dataset, cases, records, *, ctx):
@@ -1738,21 +1743,51 @@ def logical_execution_cost_ms(record):
  return record['elapsed_ms']+metadata.get('retry_cleanup_wait_ms',0)+metadata.get('retry_throttle_wait_ms',0)
 
 
-def successful_final_call_latency(records,cases, *, ctx):
+def successful_final_call_latency(records,cases,*,prefix="",ctx):
  """Show conditional task-passing latency separately from all-result costs."""
  groups=defaultdict(list)
  for record in records:groups[record['provider']].append(record)
  rows=[]
  for name,group in sorted(groups.items()):
   times=[r['elapsed_ms'] for r in group if succeeded(r,cases[r['case_id']], ctx=ctx)]
-  values=cell(link(f'providers/{name}.html',provider_label(name, ctx=ctx)))+cell(f'{len(times)}/{len(group)}')
+  values=cell(link(f'{prefix}providers/{name}.html',provider_label(name, ctx=ctx)))+cell(f'{len(times)}/{len(group)}')
   for value in (statistics.mean(times) if times else None,percentile(times,.5),percentile(times,.95)):
    values+=cell(ms(value),value)
   rows.append(('',values))
  rows=comparative_rows(rows,{i:('successful_final_latency_'+str(i),'min') for i in (2,3,4)}, ctx=ctx)
  return ('<h3>'+model_text(*pair('report_final_call_latency_of_task_passing_results_c5387b', 'Final-call latency of task-passing results'))+'</h3><p>'+
-  model_text(*pair('report_only_each_method_s_task_passing_results_are_a81e48', 'Only each method’s task-passing results are included; failures cannot win latency highlights. Populations differ, so highlights identify column minima, not a same-task speed ranking.'))+'</p>'+
+  ('' if ctx.external_scope_notes else model_text(*pair('report_only_each_method_s_task_passing_results_are_a81e48', 'Only each method’s task-passing results are included; failures cannot win latency highlights. Populations differ, so highlights identify column minima, not a same-task speed ranking.')))+'</p>'+
   table([model_text(*pair('report_method_59e05c', 'Method')),model_text(*pair('report_passed_saved_ecdf33', 'Passed / saved')),model_text(*pair('report_mean_456d46', 'Mean')),'P50','P95'],rows,'successful-final-call-latency',metrics=[]))
+
+
+def token_usage_comparison(records, *, ctx):
+ from harness.web_fetch.report_usage import token_usage
+ usage=token_usage(records)
+ if not usage:return ''
+ usage.sort(key=lambda item:(item['total_tokens'] is None,item['total_tokens'] or 0,item['provider']))
+ fields=('total_tokens','mean_tokens','p50_tokens','p95_tokens','uncached_input_tokens','cached_input_tokens','output_tokens')
+ rows=[]
+ for item in usage:
+  values=cell(link('providers/'+item['provider']+'.html',provider_label(item['provider'], ctx=ctx)))+cell(f"{item['observed']}/{item['count']}")
+  for key in fields:
+   value=item[key]
+   text='—' if value is None else (f'{value:,.1f}' if key in {'mean_tokens','p50_tokens','p95_tokens'} else f'{value:,}')
+   if value is not None and item['observed']<item['count']:
+    text+='<br><small data-partial-usage>'+t('token_usage_partial','Recorded subset')+'</small>'
+   values+=cell(text,value)
+  rows.append((' data-provider="'+esc(item['provider'])+'"',values))
+ comparable=len(usage)>1 and len({item['count'] for item in usage})==1 and all(item['observed']==item['count'] for item in usage)
+ directions={}
+ if comparable:
+  for index,key in enumerate(fields,start=2):
+   values=[item[key] for item in usage]
+   if all(value is not None for value in values) and values.count(min(values))==1:
+    directions[index]=(key,'min')
+ rows=comparative_rows(rows,directions, ctx=ctx)
+ heads=[t('method','Method'),t('token_usage_coverage','Recorded / tasks'),t('token_usage_total','Total tokens'),t('token_usage_mean','Mean tokens'),t('token_usage_p50','P50 tokens'),t('token_usage_p95','P95 tokens'),t('token_usage_uncached','Uncached input'),t('token_usage_cached','Cached input'),t('token_usage_output','Output')]
+ usage_table=table(heads,rows,'token-usage',True,metrics=[],include_index=False,default_sort=(2,'asc'))
+ usage_table=usage_table.replace('<table ', '<table style="min-width:1400px;table-layout:auto" ',1).replace('<td','<td style="white-space:nowrap"')
+ return section(t('token_usage_title','Token usage'),'<p>'+t('token_usage_definition','Total = uncached input + cached input + output. Each row sums the recorded task subagents; cached input is included once. Figures are token counts.')+'</p><p>'+t('token_usage_distribution','Mean, P50 (median) and P95 use per-task total tokens across all recorded calls, including failures.')+'</p>'+('<p class="source-note">'+t('token_usage_minimum','Green bold marks the unique lowest value in each column for the same number of fully recorded tasks.')+'</p>' if comparable else '')+usage_table,'token-consumption')
 
 
 def all_final_call_latency(records, *, ctx):
@@ -1794,7 +1829,7 @@ def home_charts(records,cases, *, ctx):
   first_label=t('request_success', 'Request success'),second_label=t('task_pass', 'Task pass'))
  return '<div class="wrap">'+charts.charts(ranked,gap)+'</div>'
 
-def overall_ranking(records,cases,audit=None,*,diagnostic=False,call_budget_seconds=None,combined=True,passing_latency=False, ctx):
+def overall_ranking(records,cases,audit=None,*,diagnostic=False,call_budget_seconds=None,combined=True,passing_latency=False,passing_detail=True,ranking_prices=None, ctx):
  records,cases=comparison_population(records,cases)
  has_unknown=any(not measured(r,cases[r["case_id"]], ctx=ctx) for r in records)
  has_not_called=any(r.get('report_invocation_status') == 'adapter_rejected' for r in records)
@@ -1821,25 +1856,31 @@ def overall_ranking(records,cases,audit=None,*,diagnostic=False,call_budget_seco
   values+=cell(ms(mean_time),mean_time)
   values+=cell(ms(percentile(times,.5)),percentile(times,.5))
   values+=cell(ms(percentile(times,.95)),percentile(times,.95))
+  if ranking_prices is not None:
+   price,english=ranking_prices.get(name,('—',None))
+   values+=cell(model_text(price,english))
   if audit:values+=review_cell(audit,rs)
   rows.append((passed/n if n else -1,name,('',values)))
  rows=[row for _,_,row in sorted(rows,key=lambda x:(-x[0],x[1]) if combined else (x[1],))]
  tracks=active_tracks(cases, ctx=ctx)
  timing_heads=saved_matrix_text('passing_final_call_headers' if passing_latency else 'final_call_timing_headers')
  heads=[(t('report_method_22b9f0', 'Method')),(t('report_request_success_rate_413aeb', 'Request success rate'))]+([(t('report_overall_task_pass_rate_71785d', 'Overall task pass rate'))] if combined else [])+([(t('report_undecidable_including_uncalled_273298', 'Undecidable (including uncalled)')) if has_not_called else (t('report_undecidable_4c6165', 'Undecidable'))] if has_unknown else [])+[esc(label) if ctx.suites else label for _,label in tracks]+timing_heads
+ if ranking_prices is not None:heads+=[saved_matrix_text('extension_price_column')]
  if audit:heads+=[(t('report_review_coverage_9466e9', 'Review coverage'))]
  case_count=len(cases);track_count=len(tracks);track_label=track_count_label(track_count)
  published_basis=published_ranking_basis(case_count,track_count)
  if published_basis:
-  intro=('<p class="decision-lead"><b>' + t('overall_ranking_basis', 'Overall-ranking basis:') + '</b>' + published_basis + '</p>')
+  intro=('<p class="decision-lead"><b>' + t('overall_ranking_basis', 'Overall-ranking basis:') + '</b> ' + published_basis + '</p>')
  else:
-  intro=(('<p class="decision-lead"><b>' + t('overall_ranking_basis', 'Overall-ranking basis:') + '</b>' + t('every_method_runs_the_current_dataset_s', "Every method runs the current dataset's {case_count} planned tasks. Each task contributes one pass or fail and the results are summed directly; latency is shown separately and does not affect pass-rate ranking. The overall ranking shows delivery coverage, while specific capabilities belong in the {track_label} family rankings.", case_count=case_count, track_label=track_label) + '</p>'))
+  intro=(('<p class="decision-lead"><b>' + t('overall_ranking_basis', 'Overall-ranking basis:') + '</b> ' + t('every_method_runs_the_current_dataset_s', "Every method runs the current dataset's {case_count} planned {case_count|task|tasks}. Each task contributes one pass or fail and the results are summed directly; latency is shown separately and does not affect pass-rate ranking. The overall ranking shows delivery coverage, while specific capabilities belong in the {track_label} {track_count|family ranking|family rankings}.", case_count=case_count, track_label=track_label, track_count=track_count) + '</p>'))
  if has_unknown:
-  intro='<p class="decision-lead"><b>'+t('overall_ranking_basis', 'Overall-ranking basis:')+'</b>'+model_text(*pair('report_each_method_calls_the_same_value_tasks_pass_9cda7e', 'Each method calls the same {value0} tasks. Pass rate is passed / decidable results; undecidable results are listed separately and count as neither passes nor failures. Decidable denominators differ, so these rates describe only judged results, not a definite pass rate for all tasks. Latency does not affect pass-rate ordering.', value0=case_count))+'</p>'
+  intro='<p class="decision-lead"><b>'+t('overall_ranking_basis', 'Overall-ranking basis:')+'</b> '+model_text(*pair('report_each_method_calls_the_same_value_tasks_pass_9cda7e', 'Each method calls the same {value0} {value0|task|tasks}. Pass rate is passed / decidable results; undecidable results are listed separately and count as neither passes nor failures. Decidable denominators differ, so these rates describe only judged results, not a definite pass rate for all tasks. Latency does not affect pass-rate ordering.', value0=case_count))+'</p>'
  if any(len(rs)!=len(cases) for rs in groups.values()):
-  intro='<p class="decision-lead"><b>'+t('overall_ranking_basis', 'Overall-ranking basis:')+'</b>'+model_text(*pair('report_some_results_are_missing_or_tasks_were_not_c085cf', 'Some results are missing or tasks were not called. Rates use each method’s saved decidable results; missing items are not failures. See completion details for denominators, calls and missing counts. Adapter rejections retain their original failure scores without implying a product call.'))+'</p>'
+  intro='<p class="decision-lead"><b>'+t('overall_ranking_basis', 'Overall-ranking basis:')+'</b> '+model_text(*pair('report_some_results_are_missing_or_tasks_were_not_c085cf', 'Some results are missing or tasks were not called. Rates use each method’s saved decidable results; missing items are not failures. See completion details for denominators, calls and missing counts. Adapter rejections retain their original failure scores without implying a product call.'))+'</p>'
  if has_not_called:
   intro='<p class="decision-lead">'+saved_matrix_text('suite_denominator_note')+'</p>'
+ if ctx.external_scope_notes and ctx.descriptive_ranks:
+  intro='<p class="decision-lead">'+t('saved_comparison_population','{tasks} tasks · {methods} methods. Compare recorded task pass rates and call latency.',tasks=case_count,methods=len(groups))+'</p>'
  help=((f"""<details class="ranking-metric-help"><summary>{t('report_overall_ranking_metrics_977f67', 'Overall-ranking metrics')}</summary><div class="metric-help"><dl><div><dt>{t('report_overall_task_pass_rate_71785d', 'Overall task pass rate')}</dt><dd>{case_count}{t('report_planned_tasks_passed_decidable_each_task_has_equal_weig_513a18', ' planned tasks: passed / decidable; each task has equal weight and undecidable results are excluded from the denominator.')}</dd></div><div><dt>{track_label}{t('report_families_passed_ae37c3', ' families passed')}</dt><dd>{t('report_passes_divided_by_tasks_in_each_family_showing_which_ca_c7ed30', 'Passes divided by tasks in each family, showing which capabilities contribute to the overall result.')}</dd></div>""")
        + '<div><dt>'+saved_matrix_text('passing_final_call_title' if passing_latency else 'final_call_timing_title')+'</dt><dd>'+saved_matrix_text('passing_final_call_help' if passing_latency else 'final_call_timing_help')+'</dd></div>' +
        ('<div>' + '<dt>' + t('report_review_coverage_9466e9', 'Review coverage') + '</dt>' + '<dd>' + t('report_coverage_of_the_independent_blind_review_its_protocol_a_329b7a', 'Coverage of recorded result reviews, their protocols, and unresolved count.') + '</dd>' + '</div>' + '</dl>' + '</div>' + '</details>'))
@@ -1849,7 +1890,8 @@ def overall_ranking(records,cases,audit=None,*,diagnostic=False,call_budget_seco
  # Mixed outcomes make all-call timing observational: a quicker failure is
  # not a better delivery. Successful-call comparisons have their own owner.
  if passing_latency or (records and all(succeeded(r,cases[r['case_id']], ctx=ctx) for r in records)):
-  directions.update({i:('final_call_latency_'+str(i),'min') for i in range(len(heads)-len(timing_heads)-int(bool(audit)),len(heads)-int(bool(audit)))})
+  trailing=int(bool(audit))+int(ranking_prices is not None)
+  directions.update({i:('final_call_latency_'+str(i),'min') for i in range(len(heads)-len(timing_heads)-trailing,len(heads)-trailing)})
  eligible,rank_note=ranking_readiness(records,cases, ctx=ctx)
  ranked=combined and not diagnostic and eligible
  if ranked:rows=comparative_rows(rows,directions, ctx=ctx)
@@ -1868,13 +1910,13 @@ def overall_ranking(records,cases,audit=None,*,diagnostic=False,call_budget_seco
   intro='<p class="decision-lead">'+model_text(*pair('report_compare_each_frozen_task_group_separately_without_a_f6add0', 'Compare each frozen task group separately, without a combined pass-rate ranking. Cross-group cases retain their original identities; record counts are not unique-site counts.'))+'</p>'
   help=''
  scores=[sum(succeeded(r,cases[r['case_id']], ctx=ctx) for r in rs) for _,rs in sorted(groups.items(),key=lambda item:(-sum(succeeded(r,cases[r['case_id']], ctx=ctx) for r in item[1]),item[0]))]
- rendered=table(heads,rows,'ranking-overall',True,'ranking',metrics=[],include_index=ranked,rank_values=shared_ranks(scores) if ranked else None,default_sort=(2+int(ranked),'desc') if combined else (0,'asc'))
+ indexed=ranked or ctx.descriptive_ranks
+ rendered=table(heads,rows,'ranking-overall',True,'ranking',metrics=[],include_index=indexed,rank_values=shared_ranks(scores) if ranked else None,default_sort=(2+int(indexed),'desc') if combined else (0,'asc'))
  if help:
-  # One sentence stays beside the ranking; the full basis and latency policy live in the closed metric notes.
   help=help.replace('<div class="metric-help">','<div class="metric-help">'+intro+timing_note,1)
   intro='<p class="decision-lead ranking-lead">'+(t('overall_ranking_lead', 'Ranked by overall task pass rate across {case_count} planned tasks; latency is shown separately and does not affect the order. Open the metric notes for the full basis.', case_count=case_count) if ranked else t('overall_scores_lead', 'Overall task pass rates across {case_count} planned tasks are shown without ranks; latency is shown separately. Open the metric notes for the full basis.', case_count=case_count))+'</p>'
   timing_note=''
- return intro+rank_note+timing_note+help+rendered+('' if passing_latency else successful_final_call_latency(records,cases, ctx=ctx))
+ return intro+rank_note+timing_note+help+rendered+('' if passing_latency or not passing_detail else successful_final_call_latency(records,cases,ctx=ctx))
 
 def analysis_body(records,cases,headers=None,tracks=None, *, ctx):
  """Render every participant through the shared comparison and result controls."""
@@ -1993,6 +2035,7 @@ def local_pass_rate_ranking(dataset):
 
 
 def local_audit_banner(dataset):
+ if dataset.get('comparison',{}).get('presentation',{}).get('scope_notes')=='external':return ''
  if dataset.get('saved_matrix_scope') and local_pass_rate_ranking(dataset):
   return '<div class="wrap source-note" data-evidence-state="saved_results" data-ranking-scope="saved-task-pass-rate"><strong>'+model_text(*pair('report_saved_result_rankings_not_benchmark_certification_93b684', 'Saved-result rankings · not benchmark certification'))+'</strong><p>'+model_text(*pair('report_ranks_describe_the_listed_results_and_the_acceptance_14faa5', 'Ranks describe the listed results and the acceptance rules recorded with them. Source and execution-setting verification is not benchmark certification; see methodology for configurations and collection dates.'))+'</p></div>'
  if dataset.get('comparison',{}).get('publication_state')!='local_audit_only_not_for_release':
@@ -2061,9 +2104,27 @@ def _write_uncalled_participants(out,model, *, ctx):
          local_audit_banner(model.dataset)+hero(esc(participant.label),'', ctx=ctx)+saved_matrix_scope_section(model.dataset.get('saved_matrix_scope') or {}, ctx=ctx),root_links=True, ctx=ctx)
 
 
+def _bound_ranking_prices(out):
+ """Expose already-bound pricing in the overall table; never invent a quote."""
+ source=out/'report-assets/provider-pricing.json'
+ if not source.is_file():return None
+ data=json.loads(source.read_text(encoding='utf-8'))
+ translations=data.get('translations',{})
+ if not isinstance(translations,dict):raise ValueError('Pricing translations must be an object')
+ prices={}
+ for item in data.get('providers',[]):
+  value=item.get('comparison')
+  if isinstance(item.get('id'),str) and isinstance(value,str) and value.strip():
+   english=translations.get(value)
+   if english is not None and not isinstance(english,str):
+    raise ValueError('Pricing translations must map text to text')
+   prices[item['id']]=(value,english)
+ return prices
+
+
 @with_measured_method_labels
 def _render_model(out,dataset,records,manifests,*,model,scope):
- ctx=model_render_context(model,methods=scope,source_root=out)
+ ctx=model_render_context(model,methods=scope,descriptive_ranks=dataset.get('comparison',{}).get('presentation',{}).get('descriptive_comparison',False))
  options=model.options
  include_english,authored_interpretation,presentation_only=options.include_english,options.authored_interpretation,options.presentation_only
  show_local_status_banners,detail_attempt_ids,dataset_case_ids=options.show_local_status_banners,options.detail_attempt_ids,options.dataset_case_ids
@@ -2076,7 +2137,6 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
  score_binding=dataset.get('comparison',{}).get('score_audit')
  score_audit=json.loads(contained_path(out,score_binding['path']).read_text(encoding='utf-8')) if score_binding else None
  diagnostic=bool(score_audit) or (local_snapshot and not local_pass_rate_ranking(dataset))
- ctx=replace(ctx,comparison_highlights=not diagnostic)
  if local_snapshot and not show_local_status_banners:
   raise ValueError('Uncertified local diagnostic status cannot be hidden')
  reliability=assess_reliability(dataset,records)
@@ -2099,9 +2159,9 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
        and not any(reliability[key] for key in ('missing','extra','duplicates'))):
   excluded=[r for r in records if r['metrics'].get('evaluation_excluded')]
   if len(excluded)==len(reliability['unjudged']):
-   reliability_banner='<div class="wrap callout">'+model_text(*pair('results_are_excluded_across_all_methods_for', '{count} results are excluded across all methods for a verified evaluation-environment defect; original calls and outputs are retained.', count=len(excluded)))+'</div>'
+   reliability_banner='<div class="wrap callout">'+model_text(*pair('results_are_excluded_across_all_methods_for', '{count} {count|result|results} {count|is|are} excluded across all methods for a verified evaluation-environment defect; original calls and outputs are retained.', count=len(excluded)))+'</div>'
   else:
-   reliability_banner=('<div class="wrap reliability failure" role="alert"><strong>' + t('calls_are_complete_but_some_results_are', 'Calls are complete, but some results are undecidable') + f"</strong><span>{esc(t('all_calls_have_records_lack_sufficient_acceptance', 'All {present_calls} calls have records; {count} lack sufficient acceptance evidence. The pass rate uses decidable results, with the denominator and undecidable count shown separately. A local report is not full acceptance or formal publication.', present_calls=reliability['present_calls'], count=len(reliability['unjudged'])))}</span></div>")
+   reliability_banner=('<div class="wrap reliability failure" role="alert"><strong>' + t('calls_are_complete_but_some_results_are', 'Calls are complete, but some results are undecidable') + f"</strong><span>{esc(t('all_calls_have_records_lack_sufficient_acceptance', 'All {present_calls} {present_calls|call|calls} {present_calls|has|have} records; {count} lack sufficient acceptance evidence. The pass rate uses decidable results, with the denominator and undecidable count shown separately. A local report is not full acceptance or formal publication.', present_calls=reliability['present_calls'], count=len(reliability['unjudged'])))}</span></div>")
  else:
   reliability_banner=('<div class="wrap reliability failure" role="alert"><strong>' + t('report_unreliable_evaluation_incomplete', 'Report unreliable: evaluation incomplete') + f"</strong><span>{esc('；'.join(reliability['errors']))}。本页排名不得用于结论或发布。</span></div>")
  if not show_local_status_banners and dataset.get('comparison',{}).get('publication_state')=='local_audit_only_not_for_release' and not any(reliability[key] for key in ('missing','extra','duplicates')):
@@ -2116,7 +2176,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
  elif dataset.get('comparison', {}).get('publication_state') == 'diagnostic_not_for_release':
   reliability_banner += ('<div class="wrap callout" role="status"><strong>' + t('diagnostic_run_not_a_formal_benchmark', 'Diagnostic run · not a formal benchmark') + '</strong><p>' + t('these_calls_check_the_selected_tasks_and', 'These calls check the selected tasks and methods without the cohort certification required for a formal benchmark.') + '</p></div>')
  from harness.web_fetch.report_version import content_scope_presentation
- ctx=replace(ctx,banner=reliability_banner,english_generated=include_english,score_audit=score_audit,coverage_plan=dataset.get('coverage_plan'),scope_presentation=content_scope_presentation(dataset,records,manifests))
+ ctx=replace(ctx,banner=reliability_banner,english_generated=include_english,score_audit=score_audit,coverage_plan=dataset.get('coverage_plan'),scope_presentation=content_scope_presentation(dataset,records,manifests),external_scope_notes=dataset.get('comparison',{}).get('presentation',{}).get('scope_notes')=='external')
  validate_report_ids(dataset,records)
  for path in ['assets/style.css','assets/report.js','references']:
   contained_path(out,path)
@@ -2138,13 +2198,13 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
  cards=''
  for track,label in tracks:
   cards+=overview_card(records,cases,track,label,names,diagnostic=diagnostic, ctx=ctx)
- description=(t('tasks_methods_local_uncertified_diagnostic_snapshot', '{count} tasks · {count2} methods · local uncertified diagnostic snapshot.', count=len(cases), count2=len(names)) if diagnostic else t('tasks_methods_family_rankings_and_one_overall', '{count} tasks · {count2} methods · {track_label} family rankings and one overall coverage ranking.', count=len(cases), count2=len(names), track_label=track_label))
+ description=(t('tasks_methods_local_uncertified_diagnostic_snapshot', '{count} {count|task|tasks} · {count2} {count2|method|methods} · local uncertified diagnostic snapshot.', count=len(cases), count2=len(names)) if diagnostic else t('tasks_methods_family_rankings_and_one_overall', '{count} {count|task|tasks} · {count2} {count2|method|methods} · {track_label} {track_count|family ranking|family rankings} and one overall coverage ranking.', count=len(cases), count2=len(names), track_label=track_label, track_count=len(tracks)))
  if score_audit:
-  description=model_text(*pair('report_value_cases_value_methods_value_task_families_056945', '{value0} cases · {value1} methods · {value3} task families.', value0=len(cases), value1=len(names), value2=track_label, value3=len(tracks)))
+  description=model_text(*pair('report_value_cases_value_methods_value_task_families_056945', '{value0} {value0|case|cases} · {value1} {value1|method|methods} · {value3} task families.', value0=len(cases), value1=len(names), value2=track_label, value3=len(tracks)))
  if local_pass_rate_ranking(dataset):
-  description=model_text(*pair('report_value_cases_value_methods_ordered_by_task_pass_07cb44', '{value0} cases · {value1} methods · Ordered by task pass rate for this sample.', value0=len(cases), value1=len(names)))
+  description=model_text(*pair('report_value_cases_value_methods_ordered_by_task_pass_07cb44', '{value0} {value0|case|cases} · {value1} {value1|method|methods} · Ordered by task pass rate for this sample.', value0=len(cases), value1=len(names)))
  if not dataset.get('comparison',{}).get('presentation',{}).get('combined_ranking',True):
-  description=model_text(*pair('report_value_task_entries_value_methods_compared_within_each_953b5c', '{value0} task entries · {value1} methods · Compared within each task category.', value0=len(cases), value1=len(names)))
+  description=model_text(*pair('report_value_task_entries_value_methods_compared_within_each_953b5c', '{value0} task entries · {value1} {value1|method|methods} · Compared within each task category.', value0=len(cases), value1=len(names)))
  release_path=out/'benchmark-release.json'
  if release_path.is_file():
   release=json.loads(release_path.read_text(encoding='utf-8'))
@@ -2170,14 +2230,15 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
  for track,label in tracks:
   selected=[c for c in cases.values() if report_family(c)==track]
   method_count=len({r['provider'] for r in records if report_family(cases[r['case_id']])==track})
-  coverage=model_text(*pair('report_value_cases_value_measured_methods_885407', '{value0} cases · {value1} measured methods', value0=len(selected), value1=method_count))
+  coverage=model_text(*pair('report_value_cases_value_measured_methods_885407', '{value0} {value0|case|cases} · {value1} measured methods', value0=len(selected), value1=method_count))
   panels.append((track,label,f'<div class="track-heading"><h3>{esc(label) if ctx.suites else label}</h3><span>{coverage}</span></div>'+ranking(records,cases,track,compact=True,audit=audit,diagnostic=diagnostic, ctx=ctx)+(f"<p>{link('datasets/index.html#track-' + track, t('report_tasks_and_references_2fa3ec', 'Tasks and references →'))}</p>")))
  overall_title=model_text(*pair('report_task_pass_rate_ranking_for_this_sample_5d9edf', 'Task pass-rate ranking for this sample')) if local_pass_rate_ranking(dataset) else ((t('report_task_results_b4e30d', 'Task results')) if diagnostic else (t('report_overall_coverage_ranking_47274b', 'Overall coverage ranking')))
  combined=dataset.get('comparison',{}).get('presentation',{}).get('combined_ranking',True)
  if not combined:overall_title=(t('report_task_results_b4e30d', 'Task results'))
  budgets={m['timeout_seconds'] for m in manifests if m.get('timeout_seconds') is not None}
- if combined and not diagnostic:home+=home_charts(records,cases, ctx=ctx)
- home+=section(overall_title,overall_ranking(records,cases,audit,diagnostic=diagnostic,call_budget_seconds=next(iter(budgets)) if len(budgets)==1 else None,combined=combined, ctx=ctx),'overall-ranking')
+ if combined and not diagnostic:home+=home_charts(records,cases,ctx=ctx)
+ home+=section(overall_title,overall_ranking(records,cases,audit,diagnostic=diagnostic,call_budget_seconds=next(iter(budgets)) if len(budgets)==1 else None,combined=combined,passing_detail=not bool(dataset.get('saved_matrix_scope')),ranking_prices=_bound_ranking_prices(out), ctx=ctx),'overall-ranking')
+ home+=token_usage_comparison(records, ctx=ctx)
  home+=input_suite_comparison(dataset,cases,records, ctx=ctx)
  if diagnostic and not score_audit:
   home+=result_ledger_section(out,records)
@@ -2186,18 +2247,19 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
  if measurement_presentation(dataset).all_call_latency:
   home+=section((t('report_all_call_latency_on_the_same_task_set_45ffcf', 'All-call latency on the same task set')),overview_all_call_latency(records,cases, ctx=ctx),'all-call-latency')
  completeness=(('<p class="callout">' + '<b>' + t('report_result_storage_5f0229', 'Result storage:') + '</b>')+str(reliability['present_calls'])+'/'+str(reliability['expected_calls'])+(t('report_groups_have_saved_results_no_scores_were_invented_for_m_448a36', ' groups have saved results; no scores were invented for missing entries.') + '</p>'))
- if final_saved:
+ if final_saved or ctx.external_scope_notes:
   completeness=''
  elif not dataset.get('saved_matrix_scope'):
-  completeness=('<p class="callout success">' + '<b>' + t('report_result_coverage_403d3c', 'Result coverage:') + '</b>')+str(reliability['expected_calls'])+'/'+str(reliability['expected_calls'])+(t('report_calls_all_have_saved_results_0daa25', ' calls all have saved results.') + '</p>')
+  completeness=('<p class="callout success">' + '<b>' + t('report_result_coverage_403d3c', 'Result coverage:') + '</b> ')+str(reliability['expected_calls'])+'/'+str(reliability['expected_calls'])+(t('report_calls_all_have_saved_results_0daa25', ' calls all have saved results.') + '</p>')
  home+=section(model_text(*pair('report_value_task_family_overview_8b3e73', '{value1} task-family overview', value0=track_label, value1=len(tracks))),review_summary(out)+completeness+('<p class="source-note">' + t('report_compare_results_only_within_the_same_task_family_9a6239', 'Compare results only within the same task family.') + '</p>' + '<div class="grid home-overview-grid">')+cards+'</div>','overview')
  if dataset.get('saved_matrix_scope') and not final_saved:
   home+=saved_matrix_scope_section(dataset['saved_matrix_scope'], ctx=ctx)
 
- home+=section((t('report_latency_on_tasks_passed_by_every_method_4f37d4', 'Latency on tasks passed by every method')),overview_matched_latency(records,cases, ctx=ctx),'overall-matched-latency')
+ matched_timing=overview_matched_latency(records,cases, ctx=ctx)
+ if matched_timing:home+=section((t('report_latency_on_tasks_passed_by_every_method_4f37d4', 'Latency on tasks passed by every method')),matched_timing,'overall-matched-latency')
  if (out/'resource-cohort/resource-comparison.json').is_file():
   home+=section((t('report_cpu_memory_and_network_6ef0eb', 'CPU, memory, and network')),overview_resources(out, ctx=ctx),'overall-resources')
- home+=section((t('report_results_by_task_family_fc8ac0', 'Results by task family')) if score_audit else (t('report_diagnostic_results_by_task_family_d020c9', 'Diagnostic results by task family')) if diagnostic else model_text(*pair('report_value_family_rankings_886366', '{value1} family rankings', value0=track_label, value1=len(tracks))),(('<p>' + t('report_task_pass_rate_content_quality_and_latency_are_shown_se_2f9439', 'Task pass rate, content quality and latency are shown separately.') + '</p>') if score_audit else ('<p class="ranking-orientation">' + t('report_diagnostic_rows_are_sorted_by_task_pass_rate_for_inspec_6aadb0', 'Diagnostic rows are sorted by task pass rate for inspection; no ranks are assigned. Task judgments, content quality and latency are shown separately.') + '</p>') if diagnostic else ('<p class="ranking-orientation">' + t('report_family_rankings_show_specific_capabilities_they_default_500d5c', 'Family rankings show specific capabilities. They default to task pass rate; select a column heading to sort. Text quality and pass rate are calculated separately.') + '</p>'))+tabs('home-rankings',panels),'results')
+ home+=section((t('report_results_by_task_family_fc8ac0', 'Results by task family')) if score_audit else (t('report_diagnostic_results_by_task_family_d020c9', 'Diagnostic results by task family')) if diagnostic else model_text(*pair('report_value_family_rankings_886366', '{value1} {value1|family ranking|family rankings}', value0=track_label, value1=len(tracks))),(('<p>' + t('report_task_pass_rate_content_quality_and_latency_are_shown_se_2f9439', 'Task pass rate, content quality and latency are shown separately.') + '</p>') if score_audit else ('<p class="ranking-orientation">' + t('report_diagnostic_rows_are_sorted_by_task_pass_rate_for_inspec_6aadb0', 'Diagnostic rows are sorted by task pass rate for inspection; no ranks are assigned. Task judgments, content quality and latency are shown separately.') + '</p>') if diagnostic else ('<p class="ranking-orientation">' + t('report_family_rankings_show_specific_capabilities_they_default_500d5c', 'Family rankings show specific capabilities. They default to task pass rate; select a column heading to sort. Text quality and pass rate are calculated separately.') + '</p>'))+tabs('home-rankings',panels),'results')
  write(out,'index.html',(t('report_benchmark_report_838269', 'Benchmark report')),home+'</div>', ctx=ctx)
  controls=filter_controls([('track',(t('report_family_ba4001', 'Family')),tracks),('category',(t('report_family_0d12cb', 'Family')),[(x,x) for x in dict.fromkeys(c['category'] for c in cases.values())])], ctx=ctx)
  rows=[]
@@ -2206,7 +2268,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
   rows.append((dataset_attrs(c),cell(link(c['id']+'.html',c['name']))+cell(esc(c['category']))+cell(link(c['url'],t('source_page_2', 'Source page ↗')))+cell(link(c['id']+'.html#facts',basis_label(c)))+cell(reference_label(c))+cell(state)))
  anchors=''.join(f'<span id="track-{t}"></span>' for t,_ in tracks)
  dataset_panels=[('cases',t('task_2', 'Task'),(f'{anchors}{controls}<p class="source-note">' + t('open_any_evidence_basis_for_details_restricted', "Open any evidence basis for details. Restricted access does not mean a site is down. Stable content and record structure are checked against registered contracts rather than frequently changing lists. Rendered-web body text is judged within each task's declared complete scope.") + f"</p>{table([t('task_2', 'Task'), t('family_2', 'Family'), 'URL', t('reference_basis', 'Reference basis'), t('reference_status', 'Reference status'), t('original_access', 'Original access')], rows, 'filtered-table')}")),('references',t('reference_status', 'Reference status'),'<span id="references"></span>'+reference_status(list(cases.values()))),('sources',t('sources_2', 'Source'),'<span id="sources"></span>'+sources_panel())]
- write(out,'datasets/index.html',t('dataset', 'Dataset'),hero(t('dataset', 'Dataset'),t('tasks_grouped_by_task_family', '{count} tasks, grouped by task family.', count=len(cases)), ctx=ctx)+section(t('tasks_and_evidence', 'Tasks and evidence'),tabs('dataset-hub',dataset_panels)), ctx=ctx)
+ write(out,'datasets/index.html',t('dataset', 'Dataset'),hero(t('dataset', 'Dataset'),t('tasks_grouped_by_task_family', '{count} {count|task|tasks}, grouped by task family.', count=len(cases)), ctx=ctx)+section(t('tasks_and_evidence', 'Tasks and evidence'),tabs('dataset-hub',dataset_panels)), ctx=ctx)
  headers=[t('task_2', 'Task'),t('family', 'Family'),t('result', 'Result'),t('failure_class', 'Failure class'),t('elapsed_time', 'Elapsed time'),t('run_id', 'Run ID')]
  for c in ([case for case in cases.values() if case['id'] in (dataset_case_ids or set())] if presentation_only else cases.values()):
   v=c.get('source_verification',{});ref=reference_text(c)
@@ -2257,7 +2319,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
    if rules.get('version')==3:
     policy=(t('hard_floor_per_region_at_least_regions', 'Hard floor per region {minimum_floor}; at least {minimum_region_passes}/{count} regions reach {minimum_coverage}.', minimum_floor=pct(rules['minimum_floor']), minimum_region_passes=rules['minimum_region_passes'], count=len(rules['regions']), minimum_coverage=pct(rules['minimum_coverage'])))
    else:policy=f'每段至少达到 {pct(rules["minimum_coverage"])}。'
-   body+=section(t('how_body_coverage_is_checked', 'How body coverage is checked'),('<p class="decision-lead"><b>' + t('this_is_one_complete_answer_not_tasks', 'This is one complete answer, not {total} tasks.', total=total) + '</b> ' + t('checking_only_the_title_and_a_few', "Checking only the title and a few keywords could let an opening-only result pass, so the same reference is checked by position. {policy} comparison ignores whitespace, layout symbols and Markdown link targets; each execution page shows each position's reference text and actual evidence side by side.", policy=policy) + f"</p>{''.join(region_cards)}"))
+   body+=section(t('how_body_coverage_is_checked', 'How body coverage is checked'),('<p class="decision-lead"><b>' + t('this_is_one_complete_answer_not_tasks', 'This is one complete answer, not {total} {total|task|tasks}.', total=total) + '</b> ' + t('checking_only_the_title_and_a_few', "Checking only the title and a few keywords could let an opening-only result pass, so the same reference is checked by position. {policy} comparison ignores whitespace, layout symbols and Markdown link targets; each execution page shows each position's reference text and actual evidence side by side.", policy=policy) + f"</p>{''.join(region_cards)}"))
   body+='<p class="actions">'+link('../analysis/index.html#inspect?query='+c['id'],t('view_execution_results_for_all_methods', 'View execution results for all methods →'))+'</p>'
   write(out,'datasets/'+c['id']+'.html',c['name'],body, ctx=ctx)
  for name,rs in byprovider.items():
@@ -2456,7 +2518,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
                 t('this_section_lists_the_body_acceptance_rules', 'This section lists the body acceptance rules and text used to check retrieval scope; scope-check text does not affect acceptance.'))
   corruption=''
   if m.get('text_encoding_corruption'):
-   corruption=(('<p class="callout failure encoding-warning"><b>' + t('the_returned_text_contains_decoding_corruption', 'The returned text contains decoding corruption:') + '</b>' + t('contains_characters_of_it_these_characters_were', 'Contains {get:,} � characters, {get2} of it. These characters were lost before saving and cannot be restored from the current Markdown.', get=m.get('replacement_character_count', 0), get2=pct(m.get('replacement_character_ratio'))) + '</p>'))
+   corruption=(('<p class="callout failure encoding-warning"><b>' + t('the_returned_text_contains_decoding_corruption', 'The returned text contains decoding corruption:') + '</b> ' + t('contains_characters_of_it_these_characters_were', 'Contains {get:,} � characters, {get2} of it. These characters were lost before saving and cannot be restored from the current Markdown.', get=m.get('replacement_character_count', 0), get2=pct(m.get('replacement_character_ratio'))) + '</p>'))
   answer_view=r.get('provider_metadata',{}).get('publication_views',{}).get('scored_answer')
   output_note=(f"{len(output):,} 字符 · {link('../' + r['artifact_path'], t('download_raw_output', 'Download raw output'))}")
   if answer_view and answer_view['original_sha256']!=answer_view['published_sha256']:
@@ -2464,7 +2526,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
   if r.get('scoring',{}).get('mode')=='published_snapshot_rescore':
    view=r['scoring']['artifact_view']
    view_label={'original':t('saved_output_identical_to_the_original_hash', 'Saved output identical to the original hash'),'recovered_original':t('output_restored_by_the_original_hash_this', 'Output restored by the original hash (this page shows the public copy)'),'published_projection':t('public_redacted_copies', 'Public redacted copies')}[view]
-   output_note=t('characters_this_scoring_input', '{count:,} characters · this scoring input: {view_label} · {link}', count=len(output), view_label=esc(view_label), link=link('../' + r['artifact_path'], t('download_public_output', 'Download public output')))
+   output_note=t('characters_this_scoring_input', '{count:,} {count|character|characters} · this scoring input: {view_label} · {link}', count=len(output), view_label=esc(view_label), link=link('../' + r['artifact_path'], t('download_public_output', 'Download public output')))
    output_note+=('<br>' + t('original_call_output_sha_256', 'Original call output SHA-256:') + f"""<code class="break">{esc(r['scoring']['original_content_sha256'])}</code><br>""" + t('this_scoring_input_sha_256', 'This scoring input SHA-256:') + f"""<code class="break">{esc(r['scoring']['scored_content_sha256'])}</code>""")
   if readable_output(output)!=output:output_note+=' · 控制字节在页面中显示为 \\xNN'
   actual_body=(corruption+f'<pre data-kind="output">{esc(readable_output(output))}</pre>' if output else
@@ -2487,7 +2549,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
    actual_body+=('<details id="returned-fields"><summary>'+model_text('查看随正文返回的字段','View fields returned with the text')
                  +'</summary><pre translate="no">'+esc(json.dumps(returned_fields,ensure_ascii=False,indent=2))+'</pre></details>')
   reference_scope=('' if not (c.get('track')=='document' and 0 < len(ref) < 100) else
-                   ('<p class="callout"><b>' + t('reference_scope', 'Reference scope:') + '</b>' + t('this_is_a_minimal_document_parsing_sample', 'This is a minimal document-parsing sample. All extractable body text of the frozen source is {count:,} characters, and the reference omits nothing. It only verifies short document text extraction, not multi-page, table or appendix completeness.', count=len(ref)) + '</p>'))
+                   ('<p class="callout"><b>' + t('reference_scope', 'Reference scope:') + '</b> ' + t('this_is_a_minimal_document_parsing_sample', 'This is a minimal document-parsing sample. All extractable body text of the frozen source is {count:,} {count|character|characters}, and the reference omits nothing. It only verifies short document text extraction, not multi-page, table or appendix completeness.', count=len(ref)) + '</p>'))
   evidence_intro=t('the_left_side_is_the_reference_or', 'The left side is the reference or explicit acceptance contract used for the verdict. The right side is the complete output saved from this call. Neither side is a summary; long content scrolls within its pane.')
   if answer_view and answer_view['original_sha256']!=answer_view['published_sha256']:
    evidence_intro=model_text(*pair('the_left_pane_contains_the_scoring_reference', 'The left pane contains the scoring reference or acceptance rules. The right pane contains the public output view with paths or sensitive values hidden. Scores retain the original verdict; original and public hashes are identified separately. Long content scrolls within each pane.'))
@@ -2538,7 +2600,7 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
    body+=section(t('original_file_byte_evidence', 'Original-file byte evidence'),table([t('file', 'File'),t('format_signature', 'Format signature'),t('bytes_2', 'Bytes'),'SHA-256',t('target_check', 'Target check')],file_rows,metrics=[]))
   body='<div class="wrap">'+explorer.detail_navigation('../analysis/index.html#all-results',back=t('back_to_results', 'Back to results'),previous=t('previous_result', 'Previous result'),next_label=t('next_result', 'Next result'))+'</div>'+body
   write(out,'attempts/'+r['attempt_id']+'.html',c['name']+' · '+r['provider'],body, ctx=ctx)
- write(out,'analysis/index.html',t('analysis', 'Analysis'),analysis_body(records,cases,headers,tracks, ctx=ctx), ctx=ctx)
+ write(out,'analysis/index.html',t('analysis', 'Analysis'),analysis_body(records,cases,headers,tracks, ctx=ctx)+(section(t('passing_latency_detail', 'Task-passing latency'),successful_final_call_latency(records,cases,prefix='../',ctx=ctx),'passing-latency') if dataset.get('saved_matrix_scope') else ''), ctx=ctx)
  write_support(out,records,manifests,authored_interpretation=authored_interpretation, ctx=ctx)
  if score_audit:
   render_score_audit(out,score_audit,score_binding, ctx=ctx)
@@ -2550,11 +2612,13 @@ def _render_model(out,dataset,records,manifests,*,model,scope):
   render_changes(out,cases,records,dataset, ctx=ctx)
  for relative in diagnostic_view_paths:
   with (out/relative).open(encoding='utf-8') as source_header:
-   previous=BeautifulSoup(source_header.read(8192),'html.parser')
+   previous=BeautifulSoup(source_header.read(),'html.parser')
   heading=previous.find('h1');source_heading=previous.find('h2',string=t('record_source', 'Record source'))
   if heading is None or source_heading is None:raise ValueError('Saved diagnostic viewer header is unavailable: '+relative)
   note=source_heading.find_next('p')
-  diagnostic_view_page(out,str(Path(relative).with_suffix('.txt')),heading.get_text(),note.get_text() if note else '', ctx=ctx)
+  binding=previous.select_one('pre[data-file]')
+  source_relative=binding['data-file'] if binding else str(Path(relative).with_suffix('.txt'))
+  diagnostic_view_page(out,source_relative,heading.get_text(),note.get_text() if note else '', ctx=ctx,view=relative)
  # Every Chinese route, including declared participants without calls, exists before translation.
  _write_uncalled_participants(out,model, ctx=ctx)
  if include_english:
@@ -2583,7 +2647,7 @@ def current_local_review_findings(out,dataset,records,audit, *, ctx):
  adjudicated=len(audit.get('adjudication_revision',{}).get('adjudicated_attempt_ids',[]))
  unreviewed=len(audit.get('unreviewed_attempt_ids',[]))
  rows=[
-  (t('the_current_report_contains_results_reuse_historical', 'The current report contains {count} results: {inherited_results} reuse historical calls and {added} come from new calls. Original responses, call times and latencies are kept.', count=len(records), inherited_results=receipt['inherited_results'], added=added),
+  (t('the_current_report_contains_results_reuse_historical', 'The current report contains {count} {count|result|results}: {inherited_results} reuse historical calls and {added} come from new calls. Original responses, call times and latencies are kept.', count=len(records), inherited_results=receipt['inherited_results'], added=added),
    f"The current report contains {len(records)} results: {receipt['inherited_results']} inherited calls and {added} new calls. Original answers, timestamps and latencies are retained."),
   (t('currently_pass_are_comparable_and_are_excluded', 'Currently {passed} pass, {count} are comparable and {value} are excluded. Pages and downloadable summaries use the same saved results.', passed=passed, count=len(eligible), value=len(records) - len(eligible)),
    f"Currently {passed} pass among {len(eligible)} eligible results; {len(records)-len(eligible)} are excluded. Pages and downloadable summaries use the same saved results."),
@@ -2662,7 +2726,7 @@ def write_saved_changes(out, *, ctx):
  revision_path=out/'score-revision.json'
  if revision_path.is_file():
   count,results=saved_current_revision_scope(out,matrix)
-  updates+='<article class="review-round"><div class="round-label">'+model_text(*pair('report_offline_revision_d6fff2', 'Offline revision'))+'</div><div><h3>'+model_text(*pair('report_rule_and_scorer_revisions_9bfdf8', 'Rule and scorer revisions'))+'</h3><p>'+model_text(*pair('report_value_cases_have_revised_rules_and_value_saved_5b3e4a', '{value0} cases have revised rules and {value1} saved results were rescored. Original rules, results and call evidence are retained; no provider calls were added.', value0=count, value1=results))+'</p><p>'+link('../review/index.html',(t('report_revision_basis_and_verdict_changes_419378', 'Revision basis and verdict changes')))+'</p></div></article>'
+  updates+='<article class="review-round"><div class="round-label">'+model_text(*pair('report_offline_revision_d6fff2', 'Offline revision'))+'</div><div><h3>'+model_text(*pair('report_rule_and_scorer_revisions_9bfdf8', 'Rule and scorer revisions'))+'</h3><p>'+model_text(*pair('report_value_cases_have_revised_rules_and_value_saved_5b3e4a', '{value0} {value0|case|cases} {value0|has|have} revised rules and {value1} saved results were rescored. Original rules, results and call evidence are retained; no provider calls were added.', value0=count, value1=results))+'</p><p>'+link('../review/index.html',(t('report_revision_basis_and_verdict_changes_419378', 'Revision basis and verdict changes')))+'</p></div></article>'
  if not updates:
   updates='<p>'+model_text(*pair('report_no_result_revisions_are_registered_for_this_report_87a325', 'No result revisions are registered for this report.'))+'</p>'
  write(out,'changes/index.html',(t('report_changelog_6a4481', 'Changelog')),hero((t('report_changelog_6a4481', 'Changelog')),saved_matrix_text('changes_scope'), ctx=ctx)+section((t('report_corrections_to_this_run_ff4ddd', 'Corrections to this run')),'<div class="review-rounds">'+updates+'</div>')+section((t('report_supporting_evidence_f9035c', 'Supporting evidence')),'<p>'+link('../review/index.html',(t('report_review_scope_and_corrections_e82445', 'Review scope and corrections')))+' · '+link('../analysis/index.html',(t('report_per_task_results_and_evidence_ddad92', 'Per-task results and evidence')))+' · '+link('../reproduce/index.html',(t('report_run_parameters_and_versions_be2f2a', 'Run parameters and versions')))+'</p>'), ctx=ctx)
@@ -2689,7 +2753,7 @@ def write_review_page(out,records, *, ctx):
   revision_link='../score-revision.json' if revision_path.is_file() else '../'+adopted[0]['path']
   page=hero((t('report_review_record_efa815', 'Review record')),saved_matrix_text('offline_review_scope'), ctx=ctx)
   count,results=saved_current_revision_scope(out,matrix)
-  page+=section((t('report_revision_scope_0a5c51', 'Revision scope')),'<p>'+model_text(*pair('report_in_the_current_report_value_cases_revised_and_adefb1', 'In the current report, {value0} cases revised and {value1} saved results rescored. Original rules, results, answers and call timings are retained.', value0=count, value1=results))+'</p><p>'+link(revision_link,(t('report_revision_basis_and_verdict_changes_419378', 'Revision basis and verdict changes')))+'</p>','current-revision-scope')
+  page+=section((t('report_revision_scope_0a5c51', 'Revision scope')),'<p>'+model_text(*pair('report_in_the_current_report_value_cases_revised_and_adefb1', 'In the current report, {value0} {value0|case|cases} revised and {value1} saved results rescored. Original rules, results, answers and call timings are retained.', value0=count, value1=results))+'</p><p>'+link(revision_link,(t('report_revision_basis_and_verdict_changes_419378', 'Revision basis and verdict changes')))+'</p>','current-revision-scope')
   audit_path=out/'result-review.json'
   if audit_path.is_file():
    audit=json.loads(audit_path.read_text(encoding='utf-8'))
@@ -2757,7 +2821,7 @@ def write_review_page(out,records, *, ctx):
   dataset_path=out/'dataset.json'
   cases={c['id']:c for c in json.loads(dataset_path.read_text(encoding='utf-8')).get('cases',[])} if dataset_path.is_file() else {}
   accepted=sum(task_passed(r['ok'],r['metrics'],cases.get(r['case_id'],{}).get('task_kind','body')) for r in records)
-  coverage='<p data-review-scope="none">'+t('unreviewed_result_coverage', 'Independent review: 0/{total} results. {accepted} machine passes remain independently unreviewed.',total=len(records),accepted=accepted)+'</p>'
+  coverage='<p data-review-scope="none">'+t('unreviewed_result_coverage', 'Independent review: 0/{total} {total|result|results}. {accepted} machine passes remain independently unreviewed.',total=len(records),accepted=accepted)+'</p>'
   write(out,'review/index.html',t('review_record', 'Review record'),hero(t('review_record', 'Review record'),t('no_independent_review_record_is_bound_to', 'No independent review record is bound to this build.'), ctx=ctx)+section(t('review_scope', 'Review scope'),coverage), ctx=ctx)
   return
  audit=json.loads(path.read_text(encoding='utf-8'));reviewer=audit.get('reviewer',{})
@@ -3041,7 +3105,7 @@ def write_support(out,records,manifests,*,authored_interpretation=True, ctx):
   support+=section(t('same_window_latency_evidence', 'Same-window latency evidence'),'<p>'+link('../speed-cohort/speed-comparison.json',t('latency_summary_and_sample_denominators', 'Latency summary and sample denominators'))+' · '+link('../speed-cohort/results.jsonl',t('per_call_latency_cohort_records', 'Per-call latency-cohort records'))+'</p>')
  if (out/'resource-cohort/resource-comparison.json').is_file():
   support+=section(t('isolated_resource_evidence', 'Isolated resource evidence'),'<p>'+link('../resource-cohort/resource-comparison.json',t('cpu_memory_and_network_summary_with_shared', 'CPU, memory, and network summary with shared-success cases'))+' · '+link('../resource-cohort/results.jsonl',t('per_call_resource_cohort_records', 'Per-call resource-cohort records'))+' · '+link('../resource-cohort/execution.json',t('container_environment_and_image_identity', 'Container environment and image identity'))+'</p>')
- conditions=(t('the_final_report_includes_calls_execution_began', 'The final report includes {count:,} calls. Execution began after tasks and references were frozen; calls were sequential within each method and did not reuse personal login state.', count=len(records)) if authored_interpretation else t('this_report_includes_logical_results_run_parameters', 'This report includes {count:,} logical results. Run parameters are listed below; each result detail contains its retained physical calls and outputs.', count=len(records)))
+ conditions=(t('the_final_report_includes_calls_execution_began', 'The final report includes {count:,} {count|call|calls}. Execution began after tasks and references were frozen; calls were sequential within each method and did not reuse personal login state.', count=len(records)) if authored_interpretation else t('this_report_includes_logical_results_run_parameters', 'This report includes {count:,} logical results. Run parameters are listed below; each result detail contains its retained physical calls and outputs.', count=len(records)))
  if not manifests and dataset.get('saved_matrix_scope'):
   support+=section(t('shared_conditions', 'Shared conditions'),'<p>'+t('saved_reproduction_settings_link', 'Execution settings and collection periods are verified from original call receipts; inspect them on the methodology page.')+' '+link('../methodology/index.html#execution-settings',t('runtime_configuration', 'Runtime configuration:'))+'</p>')
  else:
@@ -3139,11 +3203,13 @@ def saved_execution_settings_section(settings, *, ctx):
   values+=cell(esc(item.get('collection_start') or '—')+'<br>'+esc(item.get('collection_end') or '—'))+cell(details)
   rows.append(('',values))
  note=model_text(*pair('report_actual_settings_and_collection_times_are_grouped_by_49f6f0', 'Actual settings and collection times are grouped by method and task family. Uniformity describes records within each group only. Differences in DNS, budgets, timeouts, collection dates or execution locations prevent a same-window controlled speed claim.'))
- return section(model_text(*pair('report_execution_settings_by_method_and_task_family_65dad7', 'Execution settings by method and task family')),'<p>'+note+'</p>'+table([
+ return section(model_text(*pair('report_execution_settings_by_method_and_task_family_65dad7', 'Execution settings by method and task family')),('' if ctx.external_scope_notes else '<p>'+note+'</p>')+table([
   model_text(*pair('report_method_59e05c', 'Method')),model_text(*pair('report_task_family_2346c3', 'Task family')),model_text(*pair('report_verified_calls_8249fa', 'Verified / calls')),model_text(*pair('report_within_group_settings_29de0d', 'Within-group settings')),model_text(*pair('report_collection_period_0d19bd', 'Collection period')),model_text(*pair('report_configuration_evidence_879a28', 'Configuration evidence'))],rows,'saved-execution-settings',metrics=[]),'execution-settings')
 
 
-def saved_matrix_scope_section(scope,*,show_completion=True, ctx):
+def saved_matrix_scope_section(scope,*,show_completion=True,ctx):
+ if ctx.external_scope_notes:
+  return '' if show_completion else saved_execution_settings_section(scope.get('execution_settings',[]), ctx=ctx)
  limitations=section(saved_matrix_text('limitations'),'<ul>'+''.join('<li>'+esc(note)+'</li>' for note in scope.get('limitations',[]))+'</ul>','saved-limitations')
  if not show_completion:
   quality_note='<p data-acceptance-quality-limit>'+model_text(*pair('report_required_text_and_structure_checks_measure_declared_target_b54265', 'Required-text and structure checks measure declared target coverage, not a complete noise penalty. Passing a task does not establish the absence of navigation, ads or irrelevant text. Full-text precision is computed only where a comparable complete reference exists and does not measure noise for the remaining tasks.'))+'</p>'
@@ -3182,7 +3248,7 @@ def saved_suite_ranking(records,cases,suite,*,base='',id=None,diagnostic=False, 
  rows=[row for _,_,row in sorted(rows,key=lambda item:item[:2])]
  eligible,rank_note=ranking_readiness(records,selected,participants=family_participants(records,selected, ctx=ctx), ctx=ctx)
  ranked=not diagnostic and eligible
- if ranked:rows=comparative_rows(rows,{6:('task_pass_rate','max')}, ctx=ctx)
+ if ranked or ctx.descriptive_ranks:rows=comparative_rows(rows,{6:('task_pass_rate','max')}, ctx=ctx)
  scores=sorted([sum(succeeded(r,selected[r['case_id']], ctx=ctx) for r in records if r['provider']==provider and r['case_id'] in selected) for provider in {r['provider'] for r in records}|set(ctx.labels)],reverse=True)
  return rank_note+'<p>'+saved_matrix_text('suite_denominator_note')+'</p>'+table(saved_matrix_text('suite_result_headers'),rows,id or 'ranking-'+suite,sortable=True,metrics=[],include_index=ranked,rank_values=shared_ranks(scores) if ranked else None,default_sort=(6+int(ranked),'desc'))
 

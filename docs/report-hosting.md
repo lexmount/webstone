@@ -39,6 +39,15 @@ by rebuilding it from the same profile and evidence with the track's `report`
 command, then run `check` again. Visual receipts still name the checker that
 produced them and need a new visual check after that checker changes.
 
+The Browser Trajectory Replay `visual` command accepts `--single-process` for
+hosts without Chromium IPC services. It keeps one browser context open across
+the page checks and records the Chromium launch arguments in the visual receipt.
+
+Yours limits HTML preview preparation to 100,000 nodes per document. The
+Browser Trajectory Replay package uses its existing page loader for larger
+top-level documents, preserving their complete HTML in a source-bound JSON
+bundle. Package checks validate both the loader and the retained page.
+
 ## Report languages
 
 The Web Fetch CLI falls back to English. `WEBSTONE_REPORT_LANGUAGE=zh` changes the environment default, and `--language` overrides it. A rebuild without `--language` keeps the saved choice.
@@ -89,3 +98,10 @@ host's advertised request limit, leaving room for multipart overhead. This lets 
 larger ZIP use one request rather than per-file staging. Without an explicit limit,
 the publisher keeps its conservative default; already staged operations retain
 their original transport and recovery identity.
+
+A Web Extract publication target can set `upload_workers` to a positive integer
+(default: 4). Use 1 to upload staged files sequentially when the host reports
+contention. Changing upload concurrency preserves the existing operation key,
+session and expected version. The shared file uploader retries only explicit
+HTTP409 `upload_conflict` responses with `retryable: true`, using the same path
+and bytes and the existing four-attempt limit; other conflicts remain errors.

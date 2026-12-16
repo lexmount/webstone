@@ -679,7 +679,10 @@
         "Chromium · 本轮对照输出": "Chromium · comparison output from this run",
         "两侧均为节选；评分使用完整正文。参考正文按词数从头到尾近似等分为五段，再检查每段连续六字符片段在输出中找回的比例。Moli 取得 PDF 后，由本地 pypdf 在同一预算内提取文字。": "Both sides show excerpts; scoring uses the complete text. The reference is divided from start to finish into five approximately equal regions by word count. Each region is checked for the proportion of contiguous six-character fragments recovered in the output. After Moli retrieves the PDF, local pypdf extracts the text within the same budget.",
         "这个练习页将名言延迟呈现。调用正常返回，不等于目标内容已经到齐；Moli 与 Chromium 本轮都只取得了页面框架。等待与内容完成判断，是这类任务需要改进的环节。": "This practice page displays quotations after a delay. A completed call does not mean the requested content has arrived. Moli and Chromium both retrieve only the page shell in this run. Waiting and detecting content completion are areas to improve for this type of task.",
-        "输出虽含“不支持 HTML5 视频”的后备提示，仍提供了正确的播放文件链接。资源题检查目标地址，而不是把这句话当作抓取失败。本题 Moli 与 Chromium 均通过，不涉及视频听写或内容理解。": "The output includes fallback text saying HTML5 video is unsupported, but still provides the correct playback file link. This resource task checks the target URL; the fallback message alone does not mean retrieval failed. Moli and Chromium both pass this task, which does not test video transcription or comprehension."
+        "输出虽含“不支持 HTML5 视频”的后备提示，仍提供了正确的播放文件链接。资源题检查目标地址，而不是把这句话当作抓取失败。本题 Moli 与 Chromium 均通过，不涉及视频听写或内容理解。": "The output includes fallback text saying HTML5 video is unsupported, but still provides the correct playback file link. This resource task checks the target URL; the fallback message alone does not mean retrieval failed. Moli and Chromium both pass this task, which does not test video transcription or comprehension.",
+        "新结果 6/10 通过；新增 10 条全部由隐藏机器结论的 Codex CLI 盲审，0 分歧、0 未决。剩余 4 条因实际输出不满足任务合同而失败。": "The new results pass 6/10. Codex CLI blindly reviewed all 10 additions with machine judgments hidden, finding 0 disagreements and 0 unresolved items. The remaining 4 fail because their actual output does not satisfy the task contract.",
+        "Codex 独立强推理代理": "Codex independent high-reasoning agent",
+        "Codex 独立复核": "Codex independent review"
       },
       "phrases": {
         "Moli 1.1.15 · 独立资源批次": "Moli 1.1.15 · independent resource cohort",

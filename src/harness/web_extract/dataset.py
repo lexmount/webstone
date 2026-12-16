@@ -86,7 +86,10 @@ class ExtractBenchmark:
     hash-bound into its cohorts. A benchmark without one declares a single
     schema through ``fields`` and uses the pinned upstream scorer. ``profile``
     is a card under ``benchmarks/cards``, or ``None`` when the prepared home
-    carries its own ``profile.json``.
+    carries its own ``profile.json``. ``reference_format="json"`` additionally
+    declares the adapter's ``scored_prediction(row, reference)`` hook, which
+    preserves native framing/types before scoring. ``task_units`` advertises
+    supported preparation groupings; legacy field-list contracts keep their defaults.
     """
 
     name: str
@@ -106,6 +109,9 @@ class ExtractBenchmark:
     snapshot_distribution: dict | None = None
     reference_coverage_archive: str | None = None
     capabilities: Capabilities = Capabilities()
+    reference_format: str = "string-lists"
+    task_units: tuple[str, ...] = ()
+    live_catalog_track: str | None = None
 
 
 # Prepared record datasets must hold the evaluator exported by this runtime.
@@ -131,7 +137,10 @@ PRODUCT_SCHEMA = {
         "availability": {
             "type": ["string", "null"],
             "enum": ["InStock", "OutOfStock", None],
-            "description": "Main product stock status. Null if unknown.",
+            "description": (
+                "Main product stock status. "
+                "Assume InStock unless explicitly out of stock."
+            ),
         },
     },
     "required": ["price", "sku", "availability"],
@@ -253,6 +262,14 @@ BENCHMARKS.register("records", ExtractBenchmark(
     review_prompts=RECORD_REVIEW_PROMPTS,
     capabilities=Capabilities(frozenset({EXPORTED_EVALUATOR})),
 ))
+BENCHMARKS.register("queries", ExtractBenchmark(
+    name="queries",
+    live_catalog_track="web-extract-queries",
+    module="harness.web_extract.queries",
+    reference_format="json",
+    task_units=("query", "page"),
+    capabilities=Capabilities(frozenset({EXPORTED_EVALUATOR})),
+))
 BENCHMARKS.register("zyte", ExtractBenchmark(
     name="zyte",
     profile="zyte-product-extraction.json",
@@ -261,7 +278,8 @@ BENCHMARKS.register("zyte", ExtractBenchmark(
     schema=PRODUCT_SCHEMA,
     instructions=(
         "Extract the main product current price, SKU and stock availability. "
-        "Use null for absent fields."
+        "Use null for absent price or SKU. "
+        "Assume InStock unless explicitly out of stock."
     ),
     valid_value=valid_product_value,
     reference_controls=PRODUCT_REFERENCE_CONTROLS,
@@ -480,3 +498,19 @@ def materialize(home: Path, pin):
             path.write_bytes(raw)
         save_json(stage / "manifest.json", {**manifest, "distribution_revision": revision})
         stage.rename(target)
+def case_input_relative(case_id, case):
+    """Resolve the file bound to the case: request JSON, HTML or a native document."""
+    from harness.document_text import DOCUMENT_EXTENSIONS
+
+    media_type = case.get("source_media_type", "text/html")
+    if case.get("request_input"):
+        relative = "requests/" + case_id + ".json"
+    elif media_type == "text/html":
+        relative = "html/" + case_id + ".html"
+    elif media_type in DOCUMENT_EXTENSIONS:
+        relative = "inputs/" + case_id + DOCUMENT_EXTENSIONS[media_type]
+    else:
+        raise ValueError("Unsupported source media type: " + media_type)
+    if case.get("input_path", relative) != relative:
+        raise ValueError("Case input path differs from its declared media type")
+    return relative

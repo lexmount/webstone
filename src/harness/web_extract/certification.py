@@ -1,4 +1,4 @@
-"""Freeze complete archived-page cohorts before calls and certify after collection."""
+"""Freeze complete cohorts before calls; certify snapshots and measure live URLs."""
 
 import argparse
 import math
@@ -21,6 +21,7 @@ from harness.web_extract.pipeline import (
     digest,
     instruction_schema,
     load_run,
+    native_failure_stage,
     probe,
     read_json,
     record_instructions,
@@ -28,11 +29,13 @@ from harness.web_extract.pipeline import (
     save_json,
     score_run,
     selected_profile,
+    task_instructions,
     validate_dataset,
     validate_fixture_base,
     validate_instruction_schema,
     validate_live_route,
     validate_native_options,
+    validate_timeout,
 )
 
 
@@ -70,7 +73,7 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
     """Verify readiness evidence at both collection and aggregation boundaries."""
     authorities = execution_assessment_authorities(plan, method)
     if not authorities:
-        return
+        return []
     source, receipt_path = authorities
     assessment = read_json(source)
     participant = plan["participants"][method]
@@ -104,11 +107,45 @@ def verify_execution_assessment(plan, method, *, execution_sources=None):
         contract["kind"] != "execution_preflight"
         or contract["methods"] != [method]
         or len(rows) != receipt["completed_calls"]
+        or contract["timeout_seconds"] != plan["timeout_seconds"]
+        or contract["minimum_call_interval_seconds"] != participant["minimum_call_interval_seconds"]
         or contract["dataset_manifest_sha256"] != plan["dataset_manifest_sha256"]
         or contract.get("execution_policy") != participant.get("execution_policy")
         or contract.get("native_options", {}) != participant.get("native_options", {})
     ):
         raise ValueError("Execution preflight source differs from the planned cohort")
+    return rows
+
+
+def preflight_response_matches(sample, measured):
+    """Flag identical delivery evidence without inferring who cached the response."""
+    prior = {(row["method"], row["case_id"]): row for row in sample}
+    matches = []
+    for row in measured:
+        previous = prior.get((row["method"], row["case_id"]))
+        if not previous or row.get("http_status") != 200 or previous.get("http_status") != 200:
+            continue
+        payload = row.get("response")
+        if not isinstance(payload, dict) or not any(
+            isinstance(payload.get(key), str) and payload[key].strip()
+            for key in ("request_id", "id", "uuid")
+        ):
+            continue
+        if (row.get("response_text") and row.get("request") and row.get("input_sha256")
+                and all(row.get(k) == previous.get(k) for k in (
+                    "input_sha256", "request", "response_text", "response"
+                ))):
+            matches.append(row["case_id"])
+    return sorted(matches)
+
+
+def verify_preflight_matches(receipt, sample, rows):
+    if "preflight_response_matches" in receipt and (
+        not sample or receipt["preflight_response_matches"] != preflight_response_matches(
+            sample, rows
+        )
+    ):
+        raise ValueError("Preflight response matches differ from recorded calls")
 
 
 def create_plan(
@@ -123,8 +160,13 @@ def create_plan(
     serial_reason="Isolated per-provider latency",
     require_execution_assessment=False,
     execution_assessments=None,
+    timeout_seconds=120,
+    min_call_interval=0,
 ):
     require_external_output(output)
+    validate_timeout(timeout_seconds)
+    if type(min_call_interval) not in (int, float) or not 0 <= min_call_interval <= 3600:
+        raise ValueError("Minimum call interval must be between 0 and 3600 seconds")
     if not methods or len(set(methods)) != len(methods) or any(m not in METHODS for m in methods):
         raise ValueError("Select distinct complete extraction interfaces")
     if benchmark_config(home)["adapter"] is None and any(
@@ -185,14 +227,16 @@ def create_plan(
         "matrix_size": len(truth) * len(methods),
         "participants": {
             m: {
-                "minimum_call_interval_seconds": METHODS.get(m).minimum_call_interval_seconds,
+                "minimum_call_interval_seconds": max(
+                    min_call_interval, METHODS.get(m).minimum_call_interval_seconds
+                ),
                 "post_call_cooldown_seconds": METHODS.get(m).post_call_cooldown_seconds,
                 "input": METHODS.get(m).input,
                 "execution_policy": execution[m],
             }
             for m in methods
         },
-        "timeout_seconds": 120,
+        "timeout_seconds": timeout_seconds,
         "quality_retries": 0,
         "access_retries_after_repair": 1,
         "account_policy": (
@@ -252,6 +296,7 @@ def create_plan(
         )
     if live:
         plan["input_mode"] = "live"
+        plan["reference_validation"] = "frozen_dataset_only"
         for method, participant in plan["participants"].items():
             participant["input"] = "url"
             if METHODS.get(method).input != "url":
@@ -270,7 +315,9 @@ def create_plan(
     if adapter is not None:
         plan["extraction_instructions"] = record_instructions(home)
         for case in truth.values():
-            schema = instruction_schema(adapter.task_schema(home, case), record_instructions(home))
+            schema = instruction_schema(
+                adapter.task_schema(home, case), task_instructions(home, case)
+            )
             for method in methods:
                 validate_instruction_schema(method, schema)
     if require_execution_assessment:
@@ -315,7 +362,8 @@ def run(
         and any(path.name != "execution.lock" for path in run_dir.iterdir())
     ):
         raise ValueError("Pre-call receipt is absent from an already-started execution")
-    policy = {"timeout_seconds": 120, "quality_retries": 0, "access_retries_after_repair": 1}
+    validate_timeout(plan.get("timeout_seconds"))
+    policy = {"quality_retries": 0, "access_retries_after_repair": 1}
     if any(plan.get(key) != value for key, value in policy.items()):
         raise ValueError("Unsupported frozen timeout or retry policy")
     if plan.get("public_snapshots"):
@@ -360,9 +408,10 @@ def run(
             raise ValueError("Frozen extraction instructions differ from the dataset")
     if records and plan.get("schema") != "archived-extraction-full-cohort/1":
         raise ValueError("Frozen plan schema differs from the selected record benchmark")
-    # A completed cohort verifies its certificate chain and the execution copies stored
+    # A completed cohort verifies its completion receipt and the execution copies stored
     # with its run; only a collection still to come must run the code its plan pinned.
-    completed = (run_dir / "certificate.json").exists()
+    completion = run_dir / ("measurement.json" if live else "certificate.json")
+    completed = completion.exists()
     if not completed:
         if plan.get("dataset_registry_sha256", registry_sha256()) != registry_sha256():
             raise ValueError("Frozen benchmark registry changed")
@@ -373,6 +422,8 @@ def run(
     validate_dataset(home)
     if live != (input_mode(home) == "live"):
         raise ValueError("Frozen input mode differs from the selected dataset")
+    if live and plan.get("reference_validation") != "frozen_dataset_only":
+        raise ValueError("Live collection must use frozen-dataset reference validation")
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     case_hash = digest(("\n".join(sorted(truth)) + "\n").encode())
     if plan.get("dataset_manifest_sha256") != digest((home / "dataset/manifest.json").read_bytes()):
@@ -387,14 +438,15 @@ def run(
     if sample_case_ids is None and not completed:
         verify_execution_assessment(plan, method)
     if sample_case_ids is not None and completed:
-        raise ValueError("A preflight must not reuse a certified full cohort directory")
+        raise ValueError("A preflight must not reuse a completed full cohort directory")
     if completed:
         if read_json(binding).get("fixture_base") != fixture_base:
-            raise ValueError("Certified resume inputs changed: fixture_base")
+            raise ValueError("Completed resume inputs changed: fixture_base")
         contract, rows = load_run(run_dir)
         # The collection's own contract names the code it ran, as in the report build.
-        verify_execution_assessment(plan, method, execution_sources=contract)
-        certificate = read_json(run_dir / "certificate.json")
+        sample = verify_execution_assessment(plan, method, execution_sources=contract)
+        certificate = read_json(completion)
+        verify_preflight_matches(certificate, sample, rows)
         for field, path in (
             ("profile_sha256", profile),
             ("manifest_sha256", run_dir / "manifest.json"),
@@ -421,6 +473,7 @@ def run(
             (Path(__file__).parents[1] / "benchmark_execution.py").read_bytes()
         ),
         "fixture_base": fixture_base,
+        **({"reference_validation": "frozen_dataset_only"} if live else {}),
     }
     if sample_case_ids is not None:
         precall["stage"] = "execution_preflight"
@@ -441,7 +494,7 @@ def run(
         ) or any((run_dir / "calls").glob("*")):
             raise ValueError("Cannot recover initialization with unbound dispatch evidence")
         if original != precall:
-            raise ValueError("Certified resume inputs changed")
+            raise ValueError("Completed resume inputs changed")
     else:
         save_json(binding, precall, exclusive=True)
     pacing = (
@@ -473,6 +526,7 @@ def run(
         full=True,
         fixture_base=fixture_base,
         min_call_interval=participant.get("minimum_call_interval_seconds", 0),
+        timeout_seconds=plan["timeout_seconds"],
         run_dir=run_dir,
         **pacing,
     )
@@ -487,18 +541,22 @@ def run(
         or contract["pipeline_sha256"] != precall["pipeline_sha256"]
         or contract.get("execution_scheduler_sha256") != precall["execution_scheduler_sha256"]
     ):
-        raise ValueError("Certified implementation or plan changed")
+        raise ValueError("Frozen implementation or plan changed")
     if sample_case_ids is None:
-        verify_execution_assessment(plan, method)
+        sample = verify_execution_assessment(plan, method)
     if sample_case_ids is not None:
         if set(contract["case_ids"]) != set(sample_case_ids) or len(rows) != len(sample_case_ids):
             raise ValueError("Execution preflight is incomplete")
         return {"run": str(source), "cases": len(rows), "diagnostic": True}
     if set(contract["case_ids"]) != set(truth) or len(rows) != len(truth):
-        raise ValueError("Certified cohort is incomplete")
+        raise ValueError("Full cohort is incomplete")
     result = score_run(home, source)
     certificate = {
-        "schema": "archived-extraction-certificate/1",
+        "schema": (
+            "web-extract-live-measurement/1"
+            if live
+            else "archived-extraction-certificate/1"
+        ),
         "method": method,
         "case_count": len(rows),
         "precall_sha256": digest(binding.read_bytes()),
@@ -507,8 +565,15 @@ def run(
         "scores_sha256": digest((source / "scores.json").read_bytes()),
         "dataset_manifest_sha256": precall["dataset_manifest_sha256"],
         "review_scope": "machine scoring only; no independent result review",
+        **(
+            {"certified": False, "reference_validation": "frozen_dataset_only"}
+            if live
+            else {"certified": True}
+        ),
     }
-    save_json(source / "certificate.json", certificate)
+    if sample:
+        certificate["preflight_response_matches"] = preflight_response_matches(sample, rows)
+    save_json(source / ("measurement.json" if live else "certificate.json"), certificate)
     return {"run": str(source), "cases": len(rows), "scores": result["scores"]}
 
 
@@ -551,13 +616,30 @@ def execution_preflight(
         ):
             raise ValueError("Execution assessment already binds a different plan")
     groups = {}
-    for case_id in sorted(truth):
-        groups.setdefault(truth[case_id].get("domain", "product"), []).append(case_id)
-    selected = []
+    representatives = {}
+    # Formal execution starts at the first ID. Sample from the other end so
+    # readiness questions do not immediately recur as timed observations.
+    for case_id in sorted(truth, reverse=True):
+        case = truth[case_id]
+        representatives.setdefault(case.get("source_media_type", "text/html"), case_id)
+        groups.setdefault(case.get("domain", "product"), []).append(case_id)
+    if sample_size < len(representatives):
+        raise ValueError("Preflight sample must cover every source media type")
+    selected = list(representatives.values()) if len(representatives) > 1 else []
+    for cid in selected:
+        groups[truth[cid].get("domain", "product")].remove(cid)
     while len(selected) < min(sample_size, len(truth)):
         for group in groups.values():
             if group and len(selected) < sample_size:
                 selected.append(group.pop(0))
+    precall = run_dir / "certification-precall.json"
+    if precall.exists():
+        frozen = read_json(precall).get("sample_case_ids")
+        if (not isinstance(frozen, list) or len(frozen) != len(selected)
+                or not all(isinstance(cid, str) and cid in truth for cid in frozen)
+                or len(set(frozen)) != len(frozen)):
+            raise ValueError("Invalid frozen preflight selection or changed sample size")
+        selected = frozen
     receipt_path = run_dir / "execution-preflight.json"
     result = run(home, profile, method, run_dir, sample_case_ids=selected)
     _, rows = load_run(run_dir)
@@ -594,6 +676,8 @@ def execution_preflight(
             "evidence_sha256": digest(receipt_path.read_bytes()),
         },
     }
+    if any(native_failure_stage(row) == "fetch_configuration" for row in rows):
+        raise ValueError("Provider rejected the fetch configuration during preflight")
     summary = assess_execution(assessment, evidence_root=assessment_output.parent)
     if assessment_output.exists() and read_json(assessment_output) != assessment:
         raise ValueError("Execution assessment already exists with different contents")

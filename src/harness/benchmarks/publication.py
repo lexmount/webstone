@@ -553,8 +553,14 @@ class DatasetRelease:
                 raise ValueError("Dataset hash mismatch: " + identity)
             if binding.get("format", "json") not in {"json", "jsonl"}:
                 raise ValueError("Unknown dataset format: " + identity)
+            records_key = binding.get('records_key', 'cases')
+            if not isinstance(records_key, str) or not records_key:
+                raise ValueError('Dataset requires a nonempty records key: ' + identity)
+            payload = json.loads(raw) if binding.get('format', 'json') == 'json' else None
+            if payload is not None and (not isinstance(payload, dict) or records_key not in payload):
+                raise ValueError('Dataset records key is absent: ' + identity)
             cases = ([json.loads(line) for line in raw.splitlines() if line.strip()]
-                     if binding.get("format") == "jsonl" else json.loads(raw)["cases"])
+                     if binding.get("format") == "jsonl" else payload[records_key])
             identity_field = binding.get("id_field", "id")
             if (not isinstance(cases, list) or not cases or any(
                     not isinstance(case, dict) or not isinstance(case.get(identity_field), str)
@@ -629,21 +635,27 @@ class DatasetRelease:
         return {**manifest, "archive": {"path": "definitions.tar.gz", "sha256": bytes_sha256(bundle), "size": len(bundle)}}
 
 
-def propose_release(release, output, repository, *, api=None, parent_revision=None, pull_request=None):
+def propose_release(release, output, repository, *, api=None, parent_revision=None,
+                    pull_request=None, unreleased=False):
     """Build a release and propose its exact files without updating main."""
     from huggingface_hub import HfApi
 
-    if release.dataset_version is None:
+    if unreleased and release_version({'edition': getattr(release, 'edition', None),
+                                       'version': release.dataset_version}) is not None:
+        raise ValueError('An unreleased proposal must not assign a dataset version')
+    if release.dataset_version is None and not unreleased:
         raise ValueError('Publishing requires an explicit dataset version')
     if pull_request is not None and (type(pull_request) is not int or pull_request < 1):
         raise ValueError('A dataset update must name a pull request number')
     result = release.build(output)
     client = api or HfApi()
     if pull_request is None:
-        info = proposal_target(client, repository, release.dataset_version)
+        info = (client.repo_info(repo_id=repository, repo_type='dataset') if unreleased
+                else proposal_target(client, repository, release.dataset_version))
         review = None
     else:
-        proposal_target(client, repository, release.dataset_version, exclude_pr=pull_request)
+        if not unreleased:
+            proposal_target(client, repository, release.dataset_version, exclude_pr=pull_request)
         review = client.get_discussion_details(repository, pull_request, repo_type='dataset')
         if not review.is_pull_request or review.status not in {'open', 'draft'}:
             raise ValueError('Dataset updates require an open pull request')
@@ -659,7 +671,8 @@ def propose_release(release, output, repository, *, api=None, parent_revision=No
                                  create_pr=review is None,
                                  commit_message='Publish verified ' + release.track + ' definitions')
     return result, dict(repository=repository, pr_revision=commit.oid,
-                        pull_request=getattr(commit, 'pr_url', None) or review.url, state='review_pending')
+                        pull_request=getattr(commit, 'pr_url', None) or review.url,
+                        state='unreleased_review_pending' if unreleased else 'review_pending')
 
 
 def main() -> None:
@@ -670,23 +683,30 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--tooling-revision", help="Full Webstone commit for executable examples and code links")
     parser.add_argument("--dataset-version", help="Explicit dataset release number, MAJOR.MINOR.PATCH")
+    parser.add_argument('--unreleased', action='store_true',
+                        help='Propose unversioned definitions for review without creating an edition')
     parser.add_argument("--create-pr", metavar="HF_REPOSITORY", help="Open a Hugging Face pull request for the built dataset")
     parser.add_argument('--parent-revision', help='Expected immutable main or existing PR head commit')
     parser.add_argument('--pull-request', type=int, help='Update this open dataset PR instead of creating one')
     args = parser.parse_args()
     if (args.parent_revision or args.pull_request is not None) and not args.create_pr:
         parser.error('--parent-revision and --pull-request require --create-pr')
+    if args.unreleased and not args.create_pr:
+        parser.error('--unreleased requires --create-pr')
     release = DatasetRelease.from_git(args.checkout, args.track, args.revision)
     if args.dataset_version is not None:
         edition = dict(release.edition or {}, version=args.dataset_version, tag='v' + args.dataset_version)
         release = replace(release, dataset_version=args.dataset_version, edition=edition)
-    if args.create_pr and release.dataset_version is None:
+    if args.unreleased and release.dataset_version is not None:
+        parser.error('--unreleased cannot assign or reuse a dataset version')
+    if args.create_pr and release.dataset_version is None and not args.unreleased:
         parser.error('Publishing requires --dataset-version or a committed manifest version')
     if args.tooling_revision is not None:
         release = replace(release, tooling_revision=args.tooling_revision)
     if args.create_pr:
         result, proposal = propose_release(release, args.output, args.create_pr,
-                                          parent_revision=args.parent_revision, pull_request=args.pull_request)
+                                          parent_revision=args.parent_revision, pull_request=args.pull_request,
+                                          **({'unreleased': True} if args.unreleased else {}))
     else:
         result = release.build(args.output)
     print(json.dumps({"track": result["track"], "source_revision": result["source_revision"], "archive": result["archive"]}))

@@ -25,6 +25,13 @@ def ci_gate():
     return ci_workflow()["jobs"]["test"]
 
 
+def test_checks_run_on_pull_requests_and_release_tags_without_repeating_main_merges():
+    workflow = yaml.load((ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8'),
+                         Loader=yaml.BaseLoader)
+    assert 'pull_request' in workflow['on']
+    assert workflow['on']['push'] == {'tags': ['**']}
+
+
 def run_gate(results, *, docs_only="false"):
     step = ci_gate()["steps"][0]
     return subprocess.run(

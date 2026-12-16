@@ -1,12 +1,12 @@
 # GitHub workflows
 
-`ci.yml` tests main pushes, release tags and pull requests. CI uses Python 3.11 and uv 0.7.8, with Node.js 22 for Node checks. Contributors use `make setup-test` and `make ci` locally.
+`ci.yml` tests pull requests and release tags. Merging a PR does not repeat those checks on main. CI uses Python 3.11 and uv 0.7.8, with Node.js 22 for Node checks. Contributors use `make setup-test` and `make ci` locally.
 
 `Select check scope` compares the complete PR merge tree with its base.
 Documentation-only PRs use `make docs-check` in the static job; Python test,
 installation and browser jobs are skipped. The [contributor guide](../../CONTRIBUTING.md#run-the-checks) lists the
 eligible paths. Unknown paths or missing history require full checks, as do all
-main pushes and tags. Full checks run the static job, three Python shards,
+tags. Full checks run the static job, three Python shards,
 installation and browser checks in parallel. Browser checks use Ubuntu 24.04, supported by the locked
 Playwright; `ubuntu-latest` can advance to an unsupported browser platform:
 
@@ -34,7 +34,7 @@ The existing `Python 3.11` status requires successful scope selection and tests.
 Full checks require the static job, every Python shard and successful installation and browser jobs; the
 documentation path requires the static job to succeed and the Python, installation and browser jobs to be skipped. Failures, cancellations,
 unexpected skips and unknown scopes fail the status. New commits cancel obsolete
-CI runs for the same pull request. Main and tag runs each have a unique concurrency
+CI runs for the same pull request. Tag runs each have a unique concurrency
 group, so a newer run cannot replace an earlier pending run.
 
 Job timeouts include setup: 20 minutes for tests, 15 for packaging, 10 for browser checks and 3 each for scope selection and the aggregate status. The browser test step retains its five-minute limit. Action references are pinned to full commits; Python, Node.js and uv versions are set through action inputs.
@@ -45,6 +45,6 @@ Project requirements remain in [AGENTS.md](../../AGENTS.md), with benchmark-spec
 
 ## PyPI publication
 
-`publish-pypi.yml` runs only for an explicitly published, non-prerelease GitHub software release. It requires the exact tagged commit to have successful full `Python 3.11` CI, verifies the tag against project/lock metadata, builds the sdist and wheel and checks their metadata. The build job has read-only repository/check access; the isolated publishing job receives only an OIDC identity, downloads the built artifacts and uses the configured PyPI Trusted Publisher with attestations. PRs and ordinary main pushes cannot trigger publication.
+`publish-pypi.yml` runs when a `v*` software tag is pushed. Its build job waits for full CI on that tag and exact commit, including successful installation and packaging, before building distributions. The CI wait has a 25-minute limit within the build job's 30-minute budget. The build verifies the tag against project/lock metadata and checks the sdist and wheel metadata. It has read-only repository and Actions access; the isolated publishing job receives only an OIDC identity, downloads the built artifacts and uses the configured PyPI Trusted Publisher with attestations. PRs and ordinary main pushes cannot trigger publication.
 
 Configure the `pypi` GitHub environment with maintainer approval and the matching PyPI publisher before a release. No PyPI password or long-lived token belongs in this repository. The [publication guide](../../docs/result-submissions.md#pypi-publication) lists the exact publisher fields. This workflow neither chooses a new version nor creates a tag; [software release authorization](../../docs/releases.md) remains separate.

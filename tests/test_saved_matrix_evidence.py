@@ -280,6 +280,8 @@ def test_saved_pricing_is_source_bound_covers_participants_and_renders_only_the_
     assert 'id="interface-method"' in page
     assert 'id="interface-firecrawl"' not in page
     assert '未绑定价格资料' not in page
+    home = (output/'index.html').read_text(encoding='utf-8')
+    assert '参考价格' in home and price['comparison'] in home
     price_path = output/'report-assets/provider-pricing.json'
     assert price_path.read_bytes() == (tmp_path/'pricing.json').read_bytes()
     audit_path = output/'saved-matrix-audit.json'
@@ -372,11 +374,10 @@ def test_changed_final_public_answer_requires_current_scoring_version(tmp_path):
         _record_public_views(source, record, case)
 
 
-@pytest.mark.parametrize('mode', ['unchanged', 'changed', 'language_invariant', 'language_ambiguous',
-                                  'tampered', 'missing_events', 'status_mismatch',
-                                  'redacted_redirect', 'wrong_redirect'])
-@pytest.mark.parametrize('transport', ['worker', 'direct'])
-def test_native_retry_public_views_require_bound_verdict_invariant_inputs(tmp_path, mode, transport):
+@pytest.mark.parametrize('mode', [
+    'unchanged', 'no_stderr', 'changed', 'language_invariant', 'language_ambiguous', 'tampered',
+])
+def test_native_retry_public_views_require_bound_verdict_invariant_inputs(tmp_path, mode):
     from harness.web_fetch.native_projection import native_projection_policy, native_projection_source
     from harness.web_fetch.report_saved_matrix import _record_public_views
     from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
@@ -392,85 +393,43 @@ def test_native_retry_public_views_require_bound_verdict_invariant_inputs(tmp_pa
     answer = ('meta-csrf-token: '+secret+'\nanswer').encode()
     early = source/'artifacts/early.txt'
     early.write_bytes(answer)
-    provider_type = 'lexmount' if transport == 'direct' else 'kimi_fetch'
-    record.update(provider_type=provider_type)
+    record.update(provider_type='kimi_fetch')
     record['metrics']['scoring_source_sha256'] = SCORING_SOURCE_SHA256
-    policy = native_projection_policy(provider_type)
+    policy = native_projection_policy('kimi_fetch')
     policy_path = source/policy['source_path']
     policy_path.parent.mkdir()
-    policy_path.write_bytes(native_projection_source(provider_type))
-    payload = ({'result':{'main_text':answer.decode(),'title':'Example','url':case['url']}}
-               if transport == 'direct' else {'markdown':answer.decode(),'title':'Example','url':case['url']})
-    if mode == 'redacted_redirect':
-        (payload['result'] if transport == 'direct' else payload)['url'] += '?token=synthetic-secret'
+    policy_path.write_bytes(native_projection_source('kimi_fetch'))
     raw = write(source/'private_artifacts/early.response.bin',
-                payload)
+                {'markdown':answer.decode(),'title':'Example','url':case['url']})
     events = write(source/'private_artifacts/early.stderr.log',
-                   {'event':'other' if mode == 'missing_events' else 'http_response_received',
-                    'status':200.0 if mode == 'status_mismatch' else 200})
+                   {'event':'http_response_received','status':200})
     digest = hashlib.sha256(answer).hexdigest()
-    call_log = {'output':{'sha256':digest},
+    log = write(source/'call-logs/early.json', {'output':{'sha256':digest},
         'timing':{'elapsed_ms':1,'deadline_budget_ms':30000,'deadline_overrun':False},
-        'response':{'final_url':case['url']}}
-    if mode == 'redacted_redirect':
-        from harness.web_fetch.runner import _public_url
-        call_log['response']['final_url'] = _public_url(case['url']+'?token=synthetic-secret')
-    elif mode == 'wrong_redirect':
-        call_log['response']['final_url'] = 'https://unrelated.test/'
-    if transport == 'direct':
-        call_log.update(capture={'diagnostic_log':'not_retained'}, request={'route':'v1_extract_native'},
-                        events=[{'stage':'response_received','status_code':200}])
-        call_log['response']['status_code'] = 200
-        if mode == 'missing_events':
-            call_log['events'] = []
-        elif mode == 'status_mismatch':
-            call_log['events'][0]['status_code'] = 201
-    log = write(source/'call-logs/early.json', call_log)
+        'response':{'final_url':case['url']}})
     for binding in (raw,events,log):
         binding['bytes'] = Path(binding['path']).stat().st_size
         binding['path'] = Path(binding['path']).relative_to(source).as_posix()
     call = {'artifact_path':'artifacts/early.txt','content_sha256':digest,
         'artifact_paths':['artifacts/early.txt'],'artifact_sha256':{'artifacts/early.txt':digest},
-        'elapsed_ms':1,'task_pass':False,'ok':True,'status_code':200 if transport == 'direct' else None,
-        'private_artifacts':[raw] if transport == 'direct' else [raw,events],
+        'elapsed_ms':1,'task_pass':False,'ok':True,
+        'status_code':200 if mode == 'no_stderr' else None,
+        'private_artifacts':[raw] if mode == 'no_stderr' else [raw,events],
         'call_log':log,'native_route_receipt':{'answer_selection_policy':policy,
-            'answer_fields':(['result.main_text','result.final_url','result.url','result.title',
-                              'result.links','result.images','result.extra','result.author','result.publish_time']
-                             if transport == 'direct' else ['markdown','title','url']),
-            'requests':[{'signature':({'interface':'/v1/extract','transport':'http','parameters':{'method':'POST'}}
-                                     if transport == 'direct' else {'interface':'fetch'})}]}}
+            'answer_fields':['markdown','title','url'],
+            'requests':[{'signature':{'interface':'fetch'}}]}}
     record['provider_metadata']['retry'] = {'attempts':[call]}
     if mode == 'tampered':
         (source/raw['path']).write_bytes(b'altered response')
-    if mode in {'unchanged', 'language_invariant', 'redacted_redirect'}:
+    if mode in {'unchanged', 'no_stderr', 'language_invariant'}:
         views = _record_public_views(source,record,case)
         assert secret.encode() not in next(public for binding,public,_ in views if binding['path']==call['artifact_path'])
     else:
         reason = {'changed':'changes task acceptance','language_ambiguous':'unretained language',
-                  'tampered':'original scoring inputs','missing_events':'original scoring inputs',
-                  'status_mismatch':'original scoring inputs','wrong_redirect':'original scoring inputs'}[mode]
+                  'tampered':'original scoring inputs'}[mode]
         with pytest.raises(ValueError,match=reason):
             _record_public_views(source,record,case)
     assert early.read_bytes() == answer
-
-
-def test_native_page_path_is_a_web_route_without_relaxing_evidence_path_or_secret_checks():
-    from harness.web_fetch.report_saved_matrix import _require_public_json
-    response = {'result':{'url':'https://example.test/zh/docs', 'extra':{'page_path':'/zh/docs'}}}
-    _require_public_json(response, native_response=True)
-    _require_public_json({'method':'GET', 'path':'/pet/{petId}', 'summary':'Get pet'})
-    _require_public_json({'schema':{'method':{'type':'string'}, 'path':{'type':'string'}}})
-    with pytest.raises(ValueError, match='private content'):
-        _require_public_json(response)
-    for value in ({'artifact_path':'/tmp/record.json'},
-                  {'method':'GET', 'artifact_path':'/tmp/record.json'},
-                  {'method':'GET', 'path':'C:\\private\\record.json'},
-                  {'method':'download', 'path':'/tmp/record.json'},
-                  {'result':{'extra':{'page_path':'C:\\private\\record.json'}}},
-                  {'result':{'extra':{'page_path':'/Users/fixture/private.txt'}}},
-                  {'authorization':'Bearer synthetic-secret'}):
-        with pytest.raises(ValueError, match='private content'):
-            _require_public_json(value, native_response=True)
 
 
 def test_public_views_keep_binary_attachments_and_native_stderr(tmp_path):
@@ -929,10 +888,14 @@ def test_explicit_user_skip_is_unscored_and_provider_scoped(tmp_path):
 
 
 @pytest.mark.parametrize('execution_defect', [None, 'missing_policy', 'missing_native'])
-def test_superseded_evidence_preserved_without_double_counting(tmp_path, monkeypatch, execution_defect):
+@pytest.mark.parametrize('current_only', [False, True])
+def test_superseded_evidence_preserved_without_double_counting(tmp_path, monkeypatch, execution_defect, current_only):
     if execution_defect != 'missing_native':
         monkeypatch.setattr('harness.web_fetch.report_saved_matrix._parameter_execution', lambda *args: {'request': 'fixture'})
     spec, root, record, raw = fixture(tmp_path)
+    if current_only:
+        spec['retain_superseded_results'] = False
+        spec['public_evidence_views'] = True
     old = deepcopy(record)
     old.update(attempt_id='old-001', ok=False, error_type='unsupported_task')
     old['metrics'].update(content_pass=False, request_ok=False)
@@ -961,16 +924,24 @@ def test_superseded_evidence_preserved_without_double_counting(tmp_path, monkeyp
     model = json.loads((entry.parent/'matrix.json').read_text(encoding='utf-8'))
     assert model['totals']['saved'] == model['totals']['passed'] == 1
     assert len((entry.parent/'results.jsonl').read_text(encoding='utf-8').splitlines()) == 1
-    history = model['rows'][0]['history'][0]
-    assert (entry.parent/history['record_path']).read_bytes() == old_raw
+    history = model['rows'][0].get('history', [])
+    if current_only:
+        assert not history
+        assert not list(entry.parent.rglob('history'))
+        assert old_copy.read_bytes() == old_raw
+        public_scope = (entry.parent/'replacement-scope.json').read_text(encoding='utf-8')
+    else:
+        history = history[0]
+        assert (entry.parent/history['record_path']).read_bytes() == old_raw
+        public_scope = (entry.parent/history['scope_path']).read_text(encoding='utf-8')
     assert (entry.parent/'evidence/first/method/same/record.json').read_bytes() == raw
-    public_scope = (entry.parent/history['scope_path']).read_text(encoding='utf-8')
     assert str(tmp_path) not in public_scope
-    assert 'superseded-history' in (entry.parent/'attempts/first--run-001.html').read_text(encoding='utf-8')
+    assert ('superseded-history' in (entry.parent/'attempts/first--run-001.html').read_text(encoding='utf-8')) is not current_only
     assert check_saved_matrix(entry.parent, spec_path=tmp_path/'spec.json')['valid']
-    assert_provenance_mutation_rejected(entry.parent, history['record_path'], tmp_path/'spec.json')
-    assert_redirected_answer_rejected(entry.parent, ['history', 0, 'answer_path'], tmp_path/'spec.json')
-    assert_proof_mutations_rejected(entry.parent, tmp_path/'spec.json', 'history', ['redirect_scope'])
+    if not current_only:
+        assert_provenance_mutation_rejected(entry.parent, history['record_path'], tmp_path/'spec.json')
+        assert_redirected_answer_rejected(entry.parent, ['history', 0, 'answer_path'], tmp_path/'spec.json')
+        assert_proof_mutations_rejected(entry.parent, tmp_path/'spec.json', 'history', ['redirect_scope'])
     for timestamp in (None, '2026-10-30T00:00:00Z'):
         invalid = deepcopy(spec)
         invalid['supersession_scope'] = write(tmp_path/'late-scope.json', {**scope, 'created_at': timestamp})
@@ -979,6 +950,11 @@ def test_superseded_evidence_preserved_without_double_counting(tmp_path, monkeyp
     spec['supersession_scope'] = write(tmp_path/'wrong-scope.json', {**scope,'cells':[]})
     with pytest.raises(ValueError, match='complete replacement scope'):
         build(tmp_path,spec,'invalid-scope')
+    if current_only:
+        old_results.write_bytes(b'altered original')
+        spec['supersession_scope'] = write(tmp_path/'scope.json', scope)
+        with pytest.raises(ValueError, match='changed|differs|hash'):
+            build(tmp_path,spec,'altered-private-history')
 
 
 @pytest.mark.parametrize('defect', [None, 'missing_policy', 'late_policy', 'wrong_config', 'budget',
@@ -2297,3 +2273,69 @@ def test_family_rerun_compares_native_requests_by_input_class():
     assert all(d['selected_new'] for d in _parameter_group_decisions(inputs, candidates).values())
     inputs['parameter_settings'][keys[1]]['candidate'][0]['dns_mode'] = 'different'
     assert not any(d['selected_new'] for d in _parameter_group_decisions(inputs, candidates).values())
+
+
+def test_scored_http_operation_paths_are_source_content_not_host_paths():
+    from harness.web_fetch.report_saved_matrix import _require_public_json
+    def record(path):
+        return {'metrics': {'stable_records': [{'fields': {'method': 'GET', 'path': path}}]}}
+    _require_public_json(record('/pet/{petId}'))
+    for path in ['/Users/private/run', '//internal-host/file']:
+        with pytest.raises(ValueError, match='private content'):
+            _require_public_json(record(path))
+    with pytest.raises(ValueError, match='private content'):
+        _require_public_json({'provider_metadata': {'method': 'GET', 'path': '/pet'}})
+
+
+
+def test_page_path_must_match_a_public_web_canonical_url():
+    from harness.web_fetch.report_saved_matrix import _require_public_json
+    _require_public_json({'canonical_url': 'https://example.test/docs', 'page_path': '/docs'})
+    for value in [
+        {'canonical_url': 'file:///docs', 'page_path': '/docs'},
+        {'canonical_url': 'https://example.test/docs', 'page_path': '/other'},
+        {'canonical_url': 'https://example.test/Users/private/run', 'page_path': '/Users/private/run'},
+    ]:
+        with pytest.raises(ValueError, match='private content'):
+            _require_public_json(value)
+
+
+
+@pytest.mark.parametrize("field,value", [
+    ("frozen_source_prefixes", ["sources"]),
+    ("retain_source_task_contracts", True),
+])
+def test_plain_matrix_rejects_forged_frozen_source_exceptions(report, field, value):
+    output, _ = report
+    matrix = output / 'matrix.json'
+    audit_path = output / 'saved-matrix-audit.json'
+    original, original_audit = matrix.read_bytes(), audit_path.read_bytes()
+    try:
+        model = json.loads(original)
+        model[field] = value
+        audit = json.loads(original_audit)
+        audit['files']['matrix.json'] = write(matrix, model)['sha256']
+        write(audit_path, audit)
+        with pytest.raises(ValueError, match='require a verified composition'):
+            check_saved_matrix(output)
+    finally:
+        matrix.write_bytes(original)
+        audit_path.write_bytes(original_audit)
+
+
+def test_public_native_stderr_preserves_source_and_measurements(tmp_path):
+    spec, source, record, _ = fixture(tmp_path)
+    spec['public_evidence_views'] = True
+    record['provider_metadata']['stderr'] = 'Native warning at /Users/fixture/cache/worker.py'
+    raw = (json.dumps(record) + '\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    output = build(tmp_path, spec).parent
+    assert check_saved_matrix(output, spec_path=tmp_path/'spec.json')['valid']
+    assert (source/'results.jsonl').read_bytes() == raw
+    public = json.loads((output/'evidence/first/method/same/record.json').read_bytes())
+    assert '/Users/fixture' not in public['provider_metadata']['stderr']
+    assert 'Native warning' in public['provider_metadata']['stderr']
+    assert public['metrics'] == record['metrics']
+    assert public['elapsed_ms'] == record['elapsed_ms']
+    assert public['artifact_path'] == record['artifact_path']

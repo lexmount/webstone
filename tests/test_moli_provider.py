@@ -164,7 +164,7 @@ class MoliTests(unittest.TestCase):
             "else:\n"
             "    assert sys.argv[sys.argv.index('--dump') + 1] in ('markdown', 'html')\n"
             "print('native output')\n", uniform_native_parameters=True)
-        with patch("harness.web_fetch.document_text.extract_document_text", side_effect=AssertionError("caller conversion")):
+        with patch("harness.document_text.extract_document_text", side_effect=AssertionError("caller conversion")):
             for track, kind, url, media in [("challenge", "structure", "https://example.com/", "html_page"),
                     ("risk_control", "body", "https://example.com/", "html_page"),
                     ("document", "body", "https://example.com/a.docx", "direct_docx"),
@@ -347,7 +347,7 @@ class MoliTests(unittest.TestCase):
             uniform_native_parameters=True, document_output="markdown", wait_until="done")
         case = self.case_with(track="document", task_kind="body",
                               source_benchmark={"input_media_kind": "direct_pdf"})
-        with patch("harness.web_fetch.document_text.extract_document_text", side_effect=AssertionError("caller conversion")):
+        with patch("harness.document_text.extract_document_text", side_effect=AssertionError("caller conversion")):
             result = provider.fetch(case, 5)
         self.assertFalse(result.ok)
         self.assertEqual(result.content, "")
@@ -1271,7 +1271,7 @@ class MoliTests(unittest.TestCase):
         provider._active_process = process
         with patch('harness.web_fetch.providers.base.subprocess.run',
                    return_value=SimpleNamespace(stdout='123 1 123\n124 123 124\n')), patch(
-                   'harness.web_fetch.providers.base.os.killpg',
+                   'harness.process_ownership.os.killpg',
                    side_effect=PermissionError('group signal forbidden')):
             provider.cancel()
         process.kill.assert_not_called()
@@ -1284,7 +1284,7 @@ class MoliTests(unittest.TestCase):
         provider._active_process = process
         with patch('harness.web_fetch.providers.base.subprocess.run',
                    side_effect=OSError('process inventory unavailable')), patch(
-                   'harness.web_fetch.providers.base.os.killpg') as signal_group:
+                   'harness.process_ownership.os.killpg') as signal_group:
             provider.cancel()
         signal_group.assert_not_called()
         process.kill.assert_not_called()
@@ -1295,7 +1295,7 @@ class MoliTests(unittest.TestCase):
         self.assertEqual(provider.validate(), [])
         worker = None
         try:
-            with patch('harness.web_fetch.providers.base.os.killpg',
+            with patch('harness.process_ownership.os.killpg',
                        side_effect=PermissionError('group signal forbidden')):
                 # The deadline must fall after the child starts; an earlier
                 # cancel never launches it and leaves nothing unresolved.

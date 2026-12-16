@@ -82,6 +82,25 @@ def exclusive_policy(resource, reason, *, purpose="quality"):
     return value
 
 
+def measure_preflight(intervals):
+    """Measure wall time and peak overlap from completed call intervals."""
+    events = []
+    for start, end in intervals:
+        if (type(start) not in (int, float) or type(end) not in (int, float)
+                or not math.isfinite(start) or not math.isfinite(end) or end <= start):
+            raise ValueError('Preflight intervals must have finite increasing timestamps')
+        events.extend(((start, 1), (end, -1)))
+    if not events:
+        raise ValueError('Preflight requires completed call intervals')
+    active = maximum = 0
+    for _, delta in sorted(events):
+        active += delta
+        maximum = max(maximum, active)
+    return dict(completed_calls=len(events)//2,
+                wall_seconds=max(t for t, _ in events)-min(t for t, _ in events),
+                max_in_flight=maximum)
+
+
 def assess_execution(plan, *, evidence_root=None):
     """Check a measured preflight and project batch time before collection."""
     if not isinstance(plan, dict):

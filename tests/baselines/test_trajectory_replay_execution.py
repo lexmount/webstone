@@ -33,6 +33,7 @@ _VOLATILE = {
     "completed_at_unix_ms",
     "lock_wait_ms",
     "runner_revision",
+    "progress_sha256",
     "webstone_commit",
 }
 # Cohort receipts bind the executing source files; their bytes change with any edit.
@@ -251,15 +252,16 @@ def _local_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
 
     monkeypatch.setattr(catalog_runner, "start_local_browser", start_local_browser)
     monkeypatch.setattr(catalog_runner, "run_replay_task", run_replay_task)
-    _run_catalog(
-        monkeypatch,
-        _catalog_argv(
-            tmp_path,
-            *("--binary", str(tmp_path / "browser")),
-            *("--engine", "chromium"),
-            *("--task-timeout-ms", "400"),
-        ),
-    )
+    with pytest.raises(RuntimeError, match="collection is incomplete"):
+        _run_catalog(
+            monkeypatch,
+            _catalog_argv(
+                tmp_path,
+                *("--binary", str(tmp_path / "browser")),
+                *("--engine", "chromium"),
+                *("--task-timeout-ms", "400"),
+            ),
+        )
     return _catalog_snapshot(tmp_path, events, capsys.readouterr().out)
 
 
@@ -316,10 +318,36 @@ def _hosted_catalog(tmp_path: Path, monkeypatch, capsys) -> dict:
         }
 
     monkeypatch.setattr(catalog_runner, "run_replay_task", run_replay_task)
-    _run_catalog(
-        monkeypatch,
-        _catalog_argv(tmp_path, *("--engine", "kitesurf"), *("--task-timeout-ms", "1500")),
+    argv = _catalog_argv(
+        tmp_path, *("--engine", "kitesurf"), *("--task-timeout-ms", "1500")
     )
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        _run_catalog(monkeypatch, argv)
+    assert [row[1] for row in _jsonl(log)] == [1, 2, 2, 3]
+    assert [row["task_id"] for row in _jsonl(tmp_path / "output/progress.jsonl")] == [1, 2, 3]
+    # A healthy identity probe alone cannot clear the persisted recovery requirement.
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        _run_catalog(monkeypatch, argv)
+    # An explicit operator acknowledgement follows the verified startup identity probe.
+    original_progress = (tmp_path / 'output/progress.jsonl').read_bytes()
+    original_run = catalog_runner.HostedBrowserBackend.run
+    interrupted = False
+
+    def interrupt_before_dispatch(self, engine, frozen, attempt):
+        nonlocal interrupted
+        if frozen['task_id'] == 4 and not interrupted:
+            interrupted = True
+            raise KeyboardInterrupt
+        return original_run(self, engine, frozen, attempt)
+
+    monkeypatch.setattr(catalog_runner.HostedBrowserBackend, 'run', interrupt_before_dispatch)
+    with pytest.raises(KeyboardInterrupt):
+        _run_catalog(monkeypatch, [*argv, '--runtime-recovered-after-task', '3'])
+    assert (tmp_path / 'output/progress.jsonl').read_bytes() == original_progress
+    assert [row[1] for row in _jsonl(log)] == [1, 2, 2, 3]
+    # Resume must reuse the durable confirmation without requiring another acknowledgement.
+    _run_catalog(monkeypatch, argv)
+    assert (tmp_path / 'output/progress.jsonl').read_bytes().startswith(original_progress)
     snapshot = _catalog_snapshot(tmp_path, _jsonl(log), capsys.readouterr().out)
     snapshot["inputs"] = snapshot["files"].pop("inputs.json")
     return snapshot

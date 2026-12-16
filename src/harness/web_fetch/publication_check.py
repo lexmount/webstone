@@ -27,10 +27,7 @@ from harness.reporting.publication_privacy import (
     publication_file_risk,
     publication_risk,
 )
-from harness.web_fetch.report_package import (
-    DATA_ATTACHMENT_HTML, home_catalog, namespace_saved_evidence,
-    saved_report_namespaces, validate_release,
-)
+from harness.web_fetch.report_package import DATA_ATTACHMENT_HTML, home_catalog, validate_release
 from harness.safety import evidence_tree_identity
 from harness.web_fetch.webmainbench_diagnostics import (
     require_valid_teds_for_release,
@@ -44,6 +41,27 @@ def scored_output_hash(row: dict) -> str:
     if not expected:
         raise ValueError("Record missing scored output hash: " + str(row.get("artifact_path")))
     return expected
+
+
+def scored_public_view(source: Path, row: dict, expected_hash: str):
+    """Resolve a saved answer against its original, already validated profile."""
+    binding = {'path': row['artifact_path'], 'sha256': expected_hash}
+    public = bound_public_view(source, binding)
+    if public is not None or not (source/'saved-composition.json').is_file():
+        return public
+    view = row.get('provider_metadata', {}).get('publication_views', {}).get('scored_answer')
+    if not view:
+        return None
+    receipt = contained_path(source, view['receipt'], reject_symlinks=True)
+    profile_root = receipt.parent.parent
+    answer = contained_path(source, binding['path'], reject_symlinks=True)
+    if not answer.is_relative_to(profile_root):
+        raise ValueError('Composed public answer escapes its original profile')
+    public = bound_public_view(profile_root, {
+        'path': answer.relative_to(profile_root).as_posix(), 'sha256': expected_hash})
+    if public is not None and public[0] != contained_path(source, view['path'], reject_symlinks=True):
+        raise ValueError('Composed public answer differs from its original profile')
+    return public
 
 
 def diagnostic_scored_views(source: Path) -> list[dict]:
@@ -200,8 +218,6 @@ def check(archive, source, overlay=None, *, presentation_binding=None, external_
         }
         diagnostic = (source/'report.json').is_file() and json.loads(
             (source/'report.json').read_text(encoding='utf-8')).get('schema') == 'webfetch_cohort_diagnostic/1'
-        composition = (source/'saved-composition.json').is_file()
-        namespaces = saved_report_namespaces(source) if composition else None
         if diagnostic:
             if footprint_by_path:
                 raise ValueError('Diagnostic publication has unexpected result-stream projections')
@@ -209,18 +225,18 @@ def check(archive, source, overlay=None, *, presentation_binding=None, external_
         else:
             results_raw = data("results.jsonl")
             source_results = (source / "results.jsonl").read_bytes()
-            privacy_results = source_results if composition else project_file("results.jsonl", source_results)[0]
+            privacy_results = project_file("results.jsonl", source_results)[0]
             expected_results, expected_footprint = project_redundant_result_streams(
                 "results.jsonl", privacy_results
             )
             if results_raw != expected_results:
                 raise ValueError("Published results differ from the current source evidence")
-            if bool(expected_footprint) != bool(footprint_by_path.get('results.jsonl')):
+            if bool(expected_footprint) != bool(footprint_by_path):
                 raise ValueError("Publication footprint disclosure differs from the public projection")
             if expected_footprint:
                 receipt = footprint_by_path.get("results.jsonl")
                 if (
-                    (not composition and len(footprint_by_path) != 1)
+                    len(footprint_by_path) != 1
                     or not receipt
                     or receipt.get("original_sha256") != hashlib.sha256(source_results).hexdigest()
                     or receipt.get("published_sha256") != hashlib.sha256(results_raw).hexdigest()
@@ -293,17 +309,8 @@ def check(archive, source, overlay=None, *, presentation_binding=None, external_
             expected_hash = scored_output_hash(row)
             retained_view = False
             if hashlib.sha256(original).hexdigest() != expected_hash:
-                if composition:
-                    # The composition checker already verifies its frozen source
-                    # inventories, including retained post-score public views.
-                    retained_view = True
-                    retained_public_views += 1
-                    if raw != original:
-                        raise ValueError('Saved scored public view changed')
-                    projected_scored += 1
-                    continue
                 binding={'path':row['artifact_path'],'sha256':expected_hash}
-                public = bound_public_view(source,binding)
+                public = scored_public_view(source,row,expected_hash)
                 if public is None and snapshot_audit:
                     from harness.web_fetch.published_snapshot import read_snapshot_public_file
                     retained=read_snapshot_public_file(source,binding)
@@ -358,13 +365,6 @@ def check(archive, source, overlay=None, *, presentation_binding=None, external_
             risk = publication_file_risk(name,raw)
             if risk:
                 raise ValueError("Potential " + risk + " remains: " + name)
-            if composition and name != 'publication-privacy.json':
-                expected = (source/name).read_bytes()
-                expected = project_redundant_result_streams(name, expected)[0]
-                if name.endswith('.html'):
-                    expected = namespace_saved_evidence(name, expected.decode(), namespaces).encode()
-                if raw != expected:
-                    raise ValueError('Saved publication differs from its source: ' + name)
             if index % 1000 == 0:
                 print(f'Verified {index}/{len(manifest["files"])} public files',flush=True)
         print(

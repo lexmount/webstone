@@ -6,31 +6,15 @@ const tr = (key, values = {}) => {
   const language = document.documentElement.lang.startsWith("en") ? "en" : "zh";
   if (!(key in REPORT_MESSAGES[language]))
     throw Error("Missing report translation: " + language + "/" + key);
-  return REPORT_MESSAGES[language][key].replace(/\{(\w+)\}/g, (_, name) => {
+  // `{name|singular|plural}` picks the noun form, as the Python catalog API does.
+  return REPORT_MESSAGES[language][key]
+    .replace(/\{(\w+)\|([^{}|]*)\|([^{}|]*)\}/g, (_, name, one, many) =>
+      Number(values[name]) === 1 ? one : many)
+    .replace(/\{(\w+)\}/g, (_, name) => {
     if (!(name in values)) throw Error("Missing report value: " + name);
     return String(values[name]);
   });
 };
-try {
-  document.documentElement.classList.toggle(
-    "dark",
-    localStorage.getItem("extract-theme") === "dark",
-  );
-} catch {}
-const themeToggle = document.querySelector("#theme");
-const showTheme = () => themeToggle?.setAttribute(
-  "aria-pressed", String(document.documentElement.classList.contains("dark")));
-showTheme();
-themeToggle?.addEventListener("click", () => {
-  document.documentElement.classList.toggle("dark");
-  showTheme();
-  try {
-    localStorage.setItem(
-      "extract-theme",
-      document.documentElement.classList.contains("dark") ? "dark" : "light",
-    );
-  } catch {}
-});
 const evidenceCache = new Map();
 async function evidence(src, key) {
   const url = new URL(src, document.baseURI).href;
@@ -440,4 +424,25 @@ for (const form of document.querySelectorAll("form[data-dataset-controls]")) {
   };
   form.addEventListener("input", filter);
   filter();
+}
+
+// Query matrices keep all method columns while filtering the shared case rows.
+for (const controls of document.querySelectorAll("form[data-query-controls]")) {
+  const inventory = document.querySelector("[data-query-inventory]");
+  if (!inventory) continue;
+  const rows = [...inventory.querySelectorAll("tbody tr")];
+  const cells = [...inventory.querySelectorAll("td[data-method]")];
+  const update = () => {
+    const query = controls.querySelector('input[type="search"]').value.toLowerCase().trim();
+    const relation = controls.querySelector("[data-comparison-relation]")?.value || "";
+    const baseline = controls.querySelector("[data-comparison-baseline]")?.value;
+    const methods = [...(controls.querySelector("[data-comparison-methods]")?.selectedOptions || [])].map(option => option.value);
+    const matches = relation ? matchingCaseIds(cells, baseline, methods, relation, "") : null;
+    for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query) || (matches && !matches.has(row.dataset.case));
+    controls.querySelector("output").textContent = rows.filter(row => !row.hidden).length + " / " + rows.length;
+  };
+  controls.addEventListener("submit", event => event.preventDefault());
+  controls.addEventListener("input", update);
+  controls.addEventListener("change", update);
+  update();
 }

@@ -39,8 +39,8 @@ def factual_panel(profile, selected, zh, *, compact=False):
         by_method[method['id']] = group
         if method in baseline:
             values.append((method['label'], len(group), [sum(factual_evidence(cases[r['case_id']], r['results'], cutoff=cutoff)[k] for r in group.values()) for k in keys] + [sum(factual_sensitivity(cases[r['case_id']], r['results'], cutoff=cutoff)['metrics'][answer_key] for r in group.values())]))
-    answer_description = (report_text("Check top-{cutoff} given URLs and answer text in titles and standard snippets, excluding dataset mirrors and evaluation logs.", zh, cutoff=cutoff)
-                          if answer_key == f"answer_in_preview_{cutoff}" else report_text("Check top-{cutoff} given URLs and answer text in all delivered fields, excluding dataset mirrors and evaluation logs. Text presence does not verify its context.", zh, cutoff=cutoff))
+    answer_description = (report_text("Check top-{cutoff} given URLs and answer text in titles and standard snippets. Exclusions cover benchmark copies and evaluation logs recognized by the versioned rules.", zh, cutoff=cutoff)
+                          if answer_key == f"answer_in_preview_{cutoff}" else report_text("Check top-{cutoff} given URLs and answer text in all delivered fields. Exclusions cover benchmark copies and evaluation logs recognized by the versioned rules. Unrecognized copies can remain; text presence does not verify its context.", zh, cutoff=cutoff))
     if compact:
         headers = [report_text("Method", zh), report_text("Reference Hit@{cutoff}", zh, cutoff=cutoff), report_text("Reference MRR@{cutoff}", zh, cutoff=cutoff), report_text("Answer Match@{cutoff} (text)", zh, cutoff=cutoff)]
         rendered = []
@@ -51,7 +51,7 @@ def factual_panel(profile, selected, zh, *, compact=False):
                 display = (f'{total/n:.3f}' if i == 1 else f'{int(total)}/{n} · {total/n:.1%}') if n else '—'
                 row += numeric_cell(display, total/n if n else None, f'factual-current-{i}', 'max', n > 0 and best.get(i) == total/n)
             rendered.append('<tr>' + row + '</tr>')
-        return '<section data-factual><h2>' + report_text("Factual evidence retrieval: {cases} queries", zh, cases=len(cases)) + '</h2><p>' + answer_description + '</p>' + table(headers, rendered) + report_text('<p class="muted">Target MRR is available through the per-query reciprocal-rank details.</p>', zh) + ('<p data-quality-exclusions>' + report_text("Reference review excludes {excluded} defective queries for every provider; quality uses {cases} queries. Original responses, timing and cost retain the full collection.", zh, excluded=len(excluded), cases=len(cases)) + '</p>' if excluded else '') + '</section>'
+        return '<section data-factual><h2>' + report_text("Factual evidence retrieval: {cases} {cases|query|queries}", zh, cases=len(cases)) + '</h2><p>' + answer_description + '</p>' + table(headers, rendered) + report_text('<p class="muted">Target MRR is available through the per-query reciprocal-rank details.</p>', zh) + ('<p data-quality-exclusions>' + report_text("Reference review excludes {excluded} defective queries for every provider; quality uses {cases} {cases|query|queries}. Original responses, timing and cost retain the full collection.", zh, excluded=len(excluded), cases=len(cases)) + '</p>' if excluded else '') + '</section>'
     rendered = []
     for label, n, sums in values:
         row = ['<td>' + esc(label) + '</td>', f'<td>{n}</td>']
@@ -68,10 +68,10 @@ def factual_panel(profile, selected, zh, *, compact=False):
     ) + '</h3><p>' + (
         report_text("A source hit means at least one published supporting URL appears in the top {cutoff}. MRR averages reciprocal first-hit rank: 1 for rank one, 0.5 for rank two and zero for a miss. Answer cues use only shared titles and snippets. Failures, empties and short lists remain in the population.", zh, cutoff=cutoff)
     ) + '</p>' + table(
-        [report_text("API", zh, context="base"), report_text("Queries", zh), report_text("Given webpage retrieved", zh), report_text("First-source reciprocal rank", zh), report_text("Answer text: raw", zh), report_text("Answer text: dataset mentions excluded", zh)], rendered)
+        [report_text("API", zh, context="base"), report_text("Queries", zh), report_text("Given webpage retrieved", zh), report_text("First-source reciprocal rank", zh), report_text("Answer text: raw", zh), report_text("Answer text: recognized dataset copies excluded", zh)], rendered)
     if projected:
         body = body.replace(zh_text("Answer cues use only shared titles and snippets."), zh_text("Answer cues use every delivered title, snippet, summary and body in the top {cutoff}.", cutoff=cutoff)).replace('Answer cues use only shared titles and snippets.', f'Answer cues use every delivered title, snippet, summary and body in the top {cutoff}.').replace(zh_text("API", context="base") + '</th>', zh_text("Method") + '</th>').replace('API</th>', 'Method</th>').replace(zh_text("Answer text: raw"), zh_text("Delivered answer cue: raw")).replace('Answer text: raw', 'Delivered answer cue: raw')
-    body += '<p>' + report_text("Contamination exclusion is a post-hoc deterministic diagnostic. Results naming SimpleQA in their URL/title, or containing the complete question together with evaluation fields, validation logs or dataset-viewer structure, are blanked without refilling or compacting ranks. Original values remain visible.", zh) + '</p>'
+    body += '<p>' + report_text("Contamination exclusion is a post-hoc diagnostic using versioned rules. Results naming SimpleQA in their URL/title, or containing the complete question together with evaluation fields, validation logs or dataset-viewer structure, are blanked without refilling or compacting ranks. Unrecognized copies can remain. Original values remain visible.", zh) + '</p>'
     if excluded:
         body += '<p data-quality-exclusions>' + report_text("Independent reference review excluded {excluded} defective or materially ambiguous questions from all methods’ quality metrics, leaving {cases} common queries. All queries remain in latency and cost; original inputs, responses and diagnostics remain inspectable.", zh, excluded=len(excluded), cases=len(cases)) + '</p>'
     extra = []
@@ -202,8 +202,8 @@ def _factual_measures(group, cases, quality_ids, cutoff, content):
 def _factual_note(zh, cutoff, ids, quality_ids, priced):
     body = ''
     if quality_ids != ids:
-        body += '<p data-quality-exclusions>' + (report_text("Quality uses {qualified} qualified queries; latency retains all {total} collected queries.", zh, qualified=len(quality_ids), total=len(ids)) if priced else report_text("Quality uses {qualified} reviewed-reference queries for every method; {defective} defective references are quarantined. Latency and cost retain all {total} queries.", zh, qualified=len(quality_ids), defective=len(ids) - len(quality_ids), total=len(ids))) + '</p>'
-    return body + '<details class="metric-guide"><summary>' + report_text("Metric definitions", zh) + '</summary><p>' + report_text("Hit@{cutoff} checks for a published supporting URL in the first {cutoff} results. MRR@{cutoff} averages reciprocal first-hit rank, with misses scoring zero. Answer Match@{cutoff} checks delivered text for reference-answer phrases after excluding explicit dataset mirrors; it does not measure semantic accuracy.", zh, cutoff=cutoff) + '</p></details>'
+        body += '<p data-quality-exclusions>' + (report_text("Quality uses {qualified} qualified queries; latency retains all {total} collected queries.", zh, qualified=len(quality_ids), total=len(ids)) if priced else report_text("Quality uses {qualified} reviewed-reference queries for every method; {defective} defective references are quarantined. Latency and cost retain all {total} {total|query|queries}.", zh, qualified=len(quality_ids), defective=len(ids) - len(quality_ids), total=len(ids))) + '</p>'
+    return body + '<details class="metric-guide"><summary>' + report_text("Metric definitions", zh) + '</summary><p>' + report_text("Hit@{cutoff} checks for a published supporting URL in the first {cutoff} {cutoff|result|results}. MRR@{cutoff} averages reciprocal first-hit rank, with misses scoring zero. Answer Match@{cutoff} checks delivered text for reference-answer phrases after excluding explicit dataset mirrors; it does not measure semantic accuracy.", zh, cutoff=cutoff) + '</p></details>'
 
 
 def _factual_population(population, profile):
@@ -245,5 +245,5 @@ TARGET_KIND = MetricKind(
 SITE_KIND = MetricKind(
     name='site', measures=_site_measures,
     headings=lambda zh, cutoff, content: [report_text("Site constraint met", zh), report_text("Requested-domain fraction", zh)],
-    note=lambda zh, cutoff, ids, quality_ids, priced: '<p class="population-note">' + report_text("Site satisfied: at least one top-{cutoff} result uses the requested domain. Domain fraction averages the share of top-{cutoff} results from that domain. Neither metric judges page relevance.", zh, cutoff=cutoff) + '</p>',
+    note=lambda zh, cutoff, ids, quality_ids, priced: '<p class="population-note">' + report_text("Site satisfied: at least one top-{cutoff} result uses the requested domain. Domain fraction averages the share of top-{cutoff} {cutoff|result|results} from that domain. Neither metric judges page relevance.", zh, cutoff=cutoff) + '</p>',
     discovery=("Find the requested site", lambda case, row, profile: (row['metrics'].get('domain_precision') or 0) > 0))

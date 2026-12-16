@@ -13,6 +13,10 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 
 ## Make a change
 
+Public instructions and dependencies must be self-contained and publicly
+accessible. Describe supported interfaces and inputs directly; contributions
+must not require knowledge of organization-specific systems.
+
 The [repository specification](docs/spec.md) says where each kind of change belongs and which rules it must meet.
 
 | Change | Owner |
@@ -45,9 +49,11 @@ Register products in `src/harness/web_fetch/data/report-methods.json`; versions 
 
 Use `<type>(<scope>): <summary>`; scope is optional. Types: `fix`, `feat`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, `chore`.
 
-Write an English imperative describing the complete change, preferably within 72 characters and without a final period. Mark breaking changes with `!` and explain migration. Keep the PR title aligned with its final diff; do not rewrite shared history solely to rename commits.
+Write an English imperative describing the complete change, preferably within 72 characters, never over 100, and without a final period. Mark breaking changes with `!` and explain migration. Keep the PR title aligned with its final diff; do not rewrite shared history solely to rename commits.
 
 Examples: `fix(scoring): require facts in the returned body`; `docs: shorten contribution guidance`.
+
+The required `PR title` check validates new and edited PR titles before merge. Run `node scripts/check-pr-title.mjs "fix(scoring): require returned facts"` locally. Squash merges use the PR title as their commit subject.
 
 ## Run the checks
 
@@ -70,7 +76,7 @@ make package-check
 
 `make test-python` runs the Python suite in parallel, one worker per CPU; set `PYTEST_WORKERS=4` for a fixed count or `PYTEST_WORKERS=0` to run serially. `TEST_PATHS` selects tests; `PYTEST_ARGS` adds pytest options, such as `--durations=20`. Tests that need the Node packages skip locally until `npm ci` (part of `make setup-test`) installs them; CI always runs them. `make help` lists targets. Format selected files with `make format FILES="path.py ..."`.
 
-CI checks the complete PR. Only README, contribution/security guidance, `AGENTS.md`, Markdown under `docs/`, and images under `docs/assets/` qualify for documentation-only checks. Other paths, unknown scope, main pushes and tags run full checks. The required `Python 3.11` status rejects failed, cancelled or unexpectedly skipped jobs. See [workflow details](.github/workflows/README.md).
+CI checks the complete PR. Only README, contribution/security guidance, `AGENTS.md`, Markdown under `docs/`, and images under `docs/assets/` qualify for documentation-only checks. Other paths, unknown scope and release tags run full checks. Ordinary main pushes do not repeat PR checks. The required `Python 3.11` status rejects failed, cancelled or unexpectedly skipped jobs. See [workflow details](.github/workflows/README.md).
 
 Each track's stage outputs (scored records, a digest of every report route, headings and table values) and its further report scenarios are pinned by baselines in `tests/baselines/`. Update them deliberately after an intended output change, and explain every baseline change in the PR description:
 

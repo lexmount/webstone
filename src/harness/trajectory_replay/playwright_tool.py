@@ -381,9 +381,14 @@ class PlaywrightReplayTool:
         headers: dict[str, str] | None = None,
         request_bridge_origins: set[str] | None = None,
         request_bridge_host_overrides: list[dict[str, str]] | None = None,
+        navigation_wait_until: str | None = None,
+        request_bridge_native_fallback: bool = False,
     ):
         if engine not in BROWSERS:
             raise ValueError(f"unknown Playwright replay engine: {engine}")
+        if navigation_wait_until not in {None, "domcontentloaded", "load"}:
+            raise ValueError("invalid default navigation wait state")
+        self._default_navigation_wait_until = navigation_wait_until or "domcontentloaded"
         adapter = BROWSERS.get(engine)
         self._engine = engine
         self._supports_multiple_pages = MULTIPLE_PAGES in adapter.flags
@@ -401,13 +406,14 @@ class PlaywrightReplayTool:
         )
         self._layout_sessions: dict[Any, Any] = {}
         self._viewport_sessions: dict[Any, Any] = {}
-        self._layout_connection_poisoned = False
+        self._connection_poisoned = False
         self._playwright = sync_playwright().start()
         self._browser = None
         self._context = None
         self.runtime_metadata: dict[str, Any] | None = None
         self.request_bridge_stats = {"requests": 0, "failures": 0}
         self._request_bridge_session = None
+        self._request_bridge_native_fallback = request_bridge_native_fallback
         self._request_bridge_origins: frozenset[str] = frozenset()
         self._request_bridge_bodies: dict[str, dict[str, Any]] = {}
         self._request_bridge_body_bytes = 0
@@ -415,7 +421,7 @@ class PlaywrightReplayTool:
         self._request_bridge_har_body_bytes = 0
         try:
             connect_options: dict[str, Any] = {"timeout": 90_000}
-            if headers is not None:
+            if headers:
                 connect_options["headers"] = dict(headers)
             self._browser = self._playwright.chromium.connect_over_cdp(
                 endpoint, **connect_options
@@ -533,6 +539,18 @@ class PlaywrightReplayTool:
                 capture_id = request_headers.get(REQUEST_BODY_CAPTURE_HEADER)
                 data = request.post_data_buffer
                 content_type = None
+                normalized_headers = {
+                    name.lower(): value for name, value in request_headers.items()
+                }
+                explicitly_empty = (
+                    normalized_headers.get("content-length", "").strip() == "0"
+                    and "transfer-encoding" not in normalized_headers
+                )
+                if (capture_id is None and data is None and not explicitly_empty
+                        and request.method not in {"GET", "HEAD", "OPTIONS"}
+                        and self._request_bridge_native_fallback):
+                    route.continue_()
+                    return
                 if capture_id is not None:
                     data, content_type = self._request_bridge_body_for_route(
                         capture_id, request.method, request.url
@@ -1160,6 +1178,9 @@ class PlaywrightReplayTool:
                 })""",
                 limit,
             )
+        except TimeoutError:
+            self._connection_poisoned = True
+            raise
         finally:
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, previous_handler)
@@ -1200,7 +1221,7 @@ class PlaywrightReplayTool:
     def failure_capture_available(self) -> bool:
         """Whether another renderer command can still complete reliably."""
 
-        return not self._layout_connection_poisoned
+        return not self._connection_poisoned
 
     def _publish_page_layout(self, page: Any, timeout_ms: int = 5_000) -> None:
         """Publish Moli's current layout before Playwright consumes geometry.
@@ -1235,7 +1256,7 @@ class PlaywrightReplayTool:
             # The renderer still owns the timed-out CDP command.  Sending a
             # screenshot or graceful close behind it can block forever, so let
             # the catalog runner terminate the isolated browser process.
-            self._layout_connection_poisoned = True
+            self._connection_poisoned = True
             raise TimeoutError("Moli layout publication timed out") from exc
         if not isinstance(result, dict) or not isinstance(result.get("layoutViewport"), dict):
             raise RuntimeError("Moli layout publication returned no layout metrics")
@@ -1279,24 +1300,22 @@ class PlaywrightReplayTool:
                     continue
                 return locator.aria_snapshot(timeout=remaining(maximum))
 
-        try:
-            return observe()
-        except Exception as exc:
-            if not _navigation_interrupted_snapshot(exc):
-                raise
-            self._page.wait_for_load_state(
-                "domcontentloaded",
-                timeout=remaining(SNAPSHOT_NAVIGATION_SETTLE_TIMEOUT_MS),
-            )
-            self._page.wait_for_timeout(min(remaining(), SNAPSHOT_NAVIGATION_GRACE_MS))
-            return observe()
+        while True:
+            try:
+                return observe()
+            except Exception as exc:
+                if not _navigation_interrupted_snapshot(exc):
+                    raise
+                # A redirected or delayed navigation can interrupt several observations.
+                # Keep the original action deadline rather than a fixed retry count.
+                self._page.wait_for_timeout(min(remaining(), SNAPSHOT_NAVIGATION_GRACE_MS))
 
     def execute(self, arguments: dict[str, Any]) -> ReplayResult:
         action = arguments.get("action")
         if action == "snapshot":
             try:
                 selector = str(arguments.get("selector") or "body")
-                timeout = int(arguments.get("timeout_ms", 30_000))
+                timeout = int(arguments.get("timeout_ms", 45_000))
                 if timeout < 1:
                     raise ValueError("snapshot timeout_ms must be positive")
                 value = self._snapshot(selector, timeout)
@@ -1313,6 +1332,9 @@ class PlaywrightReplayTool:
                 trace=records,
                 layout_observer=self.layout_observer,
                 document_observer=self.document_observer,
+                default_navigation_wait_until=getattr(
+                    self, "_default_navigation_wait_until", "domcontentloaded"
+                ),
             )
         except Exception as exc:
             return ReplayResult("error", f"{type(exc).__name__}: {exc}")
@@ -1326,7 +1348,7 @@ class PlaywrightReplayTool:
         if getattr(self, "_request_bridge_session", None) is not None:
             try:
                 unroute_all = getattr(self._context, "unroute_all", None)
-                if unroute_all is not None:
+                if unroute_all is not None and not getattr(self, "_connection_poisoned", False):
                     unroute_all(behavior="wait")
             except BaseException as exc:
                 bridge_close_errors.append(exc)
@@ -1335,7 +1357,7 @@ class PlaywrightReplayTool:
             except BaseException as exc:
                 bridge_close_errors.append(exc)
         try:
-            if not getattr(self, "_layout_connection_poisoned", False):
+            if not getattr(self, "_connection_poisoned", False):
                 try:
                     if (
                         self._context is not None

@@ -35,7 +35,7 @@ from harness.trajectory_replay.catalog_runner import (
 )
 from harness.trajectory_replay.remote_execution import (
     _sanitize_remote_payload,
-    finalize_timed_out_task,
+    finalize_interrupted_task,
     sanitize_remote_text,
 )
 from harness.trajectory_replay.remote_runtime import rebind_remote_calls
@@ -51,6 +51,232 @@ _REMOTE_ENDPOINT = (
     "wss://api.cloudflare.com/client/v4/accounts/private-account/"
     "browser-run/devtools/browser?browser=kitesurf"
 )
+
+
+@pytest.mark.parametrize('recovery_succeeds', [True, False])
+def test_resumed_hosted_catalog_requires_recovery_before_dispatch(
+    tmp_path, monkeypatch, recovery_succeeds,
+):
+    (tmp_path / 'progress.jsonl').write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    events = []
+
+    def recover():
+        events.append('recover')
+        if not recovery_succeeds:
+            raise RuntimeError('restart failed')
+
+    monkeypatch.setattr(catalog_runner, '_run_remote_with_setup_recovery',
+                        lambda **kwargs: kwargs['run_task']())
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT, headers={},
+        runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda *_: events.append('dispatch') or {'task_id': 2, 'status': 'pass'},
+        recover_runtime=recover,
+    )
+    if recovery_succeeds:
+        assert backend.run('', {'task_id': 2}, 0)['status'] == 'pass'
+        assert events == ['recover', 'dispatch']
+    else:
+        with pytest.raises(RuntimeError, match='restart failed'):
+            backend.run('', {'task_id': 2}, 0)
+        assert events == ['recover']
+
+
+def test_successful_startup_recovery_is_not_repeated(tmp_path, monkeypatch):
+    (tmp_path / 'progress.jsonl').write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    monkeypatch.setattr(catalog_runner, '_run_remote_with_setup_recovery',
+                        lambda **kwargs: kwargs['run_task']())
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT, headers={},
+        runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda *_: {'task_id': 2, 'status': 'pass'},
+        recover_runtime=lambda: pytest.fail('startup recovery already used the sole budget'),
+        runtime_recovered=True,
+    )
+    assert backend.run('', {'task_id': 2}, 0)['status'] == 'pass'
+
+
+@pytest.mark.parametrize('collision', ['output', 'input', 'temporary', 'unrelated'])
+def test_status_receipt_cannot_replace_inputs_or_evidence(tmp_path, monkeypatch, collision):
+    import sys
+
+    source = tmp_path / 'site-map.json'
+    source.write_text('{"original":true}', encoding='utf-8')
+    output = tmp_path / 'run'
+    output.mkdir()
+    receipt = tmp_path / 'status.json'
+    if collision == 'output':
+        receipt = output / 'inputs.json'
+        receipt.write_text('original', encoding='utf-8')
+    elif collision == 'input':
+        receipt = source
+    elif collision == 'temporary':
+        source = receipt.with_suffix('.json.tmp')
+        source.write_text('original', encoding='utf-8')
+    else:
+        receipt.write_text('{"unrelated":true}', encoding='utf-8')
+    before = {path: path.read_bytes() for path in tmp_path.rglob('*') if path.is_file()}
+    monkeypatch.setattr(sys, 'argv', ['catalog-run', '--site-map', str(source),
+        '--site-reset-receipt', str(tmp_path / 'reset.json'),
+        '--environment-profile', str(tmp_path / 'environment.json'),
+        '--output', str(output), '--status-receipt', str(receipt)])
+    monkeypatch.setattr(catalog_runner, '_execute_catalog',
+                        lambda *_: pytest.fail('must reject before collection'))
+    with pytest.raises(SystemExit):
+        catalog_runner.main()
+    assert all(path.read_bytes() == content for path, content in before.items())
+
+
+@pytest.mark.parametrize("failure", [
+    {"status": "candidate_setup_failure", "error": "service unavailable"},
+    {"status": "fail", "runtime_poisoned": True, "error": "watchdog expired"},
+])
+def test_hosted_outage_preserves_failure_and_stops_remaining_tasks(
+    monkeypatch, tmp_path, failure,
+):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    dispatched = []
+    recorded = []
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+
+    def execute(frozen, *_args):
+        task_id = frozen["task_id"]
+        dispatched.append(task_id)
+        return {"task_id": task_id, **(failure if task_id == 2 else {"status": "pass"})}
+
+    def backend():
+        return catalog_runner.HostedBrowserBackend(
+            output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+            headers={}, runtime_metadata=_REMOTE_RUNTIME,
+            bound_row=lambda frozen: frozen, execute_task=execute,
+        )
+
+    tasks = [{"task_id": n} for n in [1, 2, 3, 4]]
+    with pytest.raises(RuntimeError, match="Recover the hosted browser"):
+        replay_attempts(tasks, ("kitesurf",), backend().run, max_retries=0,
+                        record=recorded.append)
+    assert dispatched == [1, 2]
+    assert [row["task_id"] for row in recorded] == [1, 2]
+    assert recorded[-1]["status"] == failure["status"]
+
+    replay_attempts(tasks[2:], ("kitesurf",), backend().run, max_retries=0,
+                    record=recorded.append)
+    assert dispatched == [1, 2, 3, 4]
+    assert [row["task_id"] for row in recorded] == [1, 2, 3, 4]
+
+
+def test_hosted_ordinary_browser_failure_does_not_stop_collection(monkeypatch, tmp_path):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+    recorded = []
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+        headers={}, runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=lambda frozen, *_args: {
+            "task_id": frozen["task_id"], "status": "fail", "runtime_poisoned": False,
+            "error": "button did not navigate",
+        },
+    )
+    replay_attempts([{"task_id": 1}, {"task_id": 2}], ("kitesurf",), backend.run,
+                    max_retries=0, record=recorded.append)
+    assert [row["task_id"] for row in recorded] == [1, 2]
+
+
+def test_hosted_runtime_recovery_continues_without_replaying_a_measured_failure(
+    monkeypatch, tmp_path,
+):
+    from harness.trajectory_replay.core.runner import replay_attempts
+
+    dispatched, recovered, recorded = [], [], []
+    monkeypatch.setattr(catalog_runner, "_run_remote_with_setup_recovery",
+                        lambda **kwargs: kwargs["run_task"]())
+
+    def execute(frozen, *_args):
+        task_id = frozen["task_id"]
+        dispatched.append(task_id)
+        return {"task_id": task_id, "status": "fail" if task_id == 1 else "pass",
+                "runtime_poisoned": task_id == 1}
+
+    backend = catalog_runner.HostedBrowserBackend(
+        output=tmp_path, task_timeout_ms=1000, endpoint=_REMOTE_ENDPOINT,
+        headers={}, runtime_metadata=_REMOTE_RUNTIME, bound_row=lambda frozen: frozen,
+        execute_task=execute, recover_runtime=lambda: recovered.append("recovered"),
+    )
+    replay_attempts([{"task_id": 1}, {"task_id": 2}], ("kitesurf",), backend.run,
+                    max_retries=0, record=recorded.append)
+    assert dispatched == [1, 2]
+    assert recovered == ["recovered"]
+    assert [row["status"] for row in recorded] == ["fail", "pass"]
+
+
+def test_hosted_setup_recovery_recovers_the_service_before_repeating_setup(tmp_path, monkeypatch):
+    monkeypatch.setattr(catalog_runner, "_run_forked_with_watchdog",
+                        lambda callback, **_kwargs: callback())
+    events = []
+    def execute():
+        events.append("connect")
+        if len(events) == 1:
+            raise ConnectionError("service unavailable")
+        return {"task_id": 1, "status": "pass"}
+
+    result = _run_remote_with_setup_recovery(
+        task_id=1, task_dir=tmp_path / "task-1", row={"task_id": 1, "actions": []},
+        task_timeout_ms=1000, runtime_metadata=_REMOTE_RUNTIME,
+        remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=execute,
+        recover_runtime=lambda: events.append("recover"),
+    )
+    assert events == ["connect", "recover", "connect"]
+    assert result["status"] == "pass"
+
+
+@pytest.mark.parametrize("status", ["401 Unauthorized", "403 Forbidden"])
+def test_hosted_authorization_failure_never_restarts_or_retries(tmp_path, monkeypatch, status):
+    calls = []
+
+    def execute():
+        calls.append("connect")
+        raise RuntimeError(status)
+
+    monkeypatch.setattr(catalog_runner, "_run_forked_with_watchdog",
+                        lambda callback, **_kwargs: callback())
+    with pytest.raises(PermissionError, match="authorization failed"):
+        _run_remote_with_setup_recovery(
+            task_id=1, task_dir=tmp_path / "task-1", row={"task_id": 1, "actions": []},
+            task_timeout_ms=1000, runtime_metadata=_REMOTE_RUNTIME,
+            remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=execute,
+            recover_runtime=lambda: calls.append("restart"),
+        )
+    assert calls == ["connect"]
+
+
+def test_http_ready_browser_still_waits_for_cdp_and_rejects_identity_drift(monkeypatch):
+    calls = []
+
+    def probe(*_args, **_kwargs):
+        calls.append("probe")
+        if len(calls) == 1:
+            raise ConnectionError("CDP still starting")
+        return _REMOTE_RUNTIME
+
+    def recover(*, verify):
+        assert verify(5) is False
+        assert verify(5) is True
+
+    monkeypatch.setattr(catalog_runner, "_probe_hosted_runtime", probe)
+    assert catalog_runner._recover_hosted_runtime(
+        recover, None, _REMOTE_ENDPOINT, {}, expected=_REMOTE_RUNTIME) == _REMOTE_RUNTIME
+    with pytest.raises(ValueError, match="identity changed"):
+        catalog_runner._recover_hosted_runtime(
+            lambda *, verify: verify(5), None, _REMOTE_ENDPOINT, {},
+            expected={"product": "a different browser"})
 
 
 def test_environment_profile_reads_named_routing_only_for_engines_that_use_it(tmp_path) -> None:
@@ -210,7 +436,7 @@ def test_external_timeout_commits_the_active_action_and_hashes(tmp_path: Path) -
         "omitted_diagnostic_observer_sha256": None,
     }
 
-    result = finalize_timed_out_task(
+    result = finalize_interrupted_task(
         task_dir, row, duration_ms=360_000, task_timeout_ms=300_000
     )
 
@@ -255,9 +481,11 @@ def test_remote_setup_recovery_never_repeats_after_evidence_exists(tmp_path: Pat
     )
 
     assert calls.read_text(encoding="utf-8").splitlines() == ["call"]
-    assert result["status"] == "candidate_setup_failure"
+    assert result["status"] == "fail"
+    assert result["infrastructure_error"] is True
     assert "browser action failed" in result["error"]
     assert not (task_dir / ".trace.partial.json").exists()
+    assert (task_dir / ".trace.unparsed.json").is_file()
 
 
 def test_remote_setup_recovery_retries_connection_before_evidence(tmp_path: Path) -> None:
@@ -987,8 +1215,9 @@ def test_rows_can_rebind_accepted_actions_from_distinct_source_deployments() -> 
     assert rebound_b == rebound
 
 
+@pytest.mark.parametrize("native_fallback", [False, True])
 def test_remote_task_passes_host_overrides_to_playwright_tool(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, native_fallback: bool
 ) -> None:
     from harness.trajectory_replay import playwright_tool, remote_execution
 
@@ -1028,6 +1257,7 @@ def test_remote_task_passes_host_overrides_to_playwright_tool(
             cdp_headers={"Authorization": "Bearer secret"},
             request_bridge_origins={"http://shop.test"},
             request_bridge_host_overrides=overrides,
+            request_bridge_native_fallback=native_fallback,
         )
 
     assert observed == {
@@ -1036,6 +1266,7 @@ def test_remote_task_passes_host_overrides_to_playwright_tool(
         "headers": {"Authorization": "Bearer secret"},
         "request_bridge_origins": {"http://shop.test"},
         "request_bridge_host_overrides": overrides,
+        **({"request_bridge_native_fallback": True} if native_fallback else {}),
     }
 
 
@@ -1071,9 +1302,10 @@ def test_resume_rejects_partial_orphan_instead_of_rerunning(tmp_path: Path) -> N
 
 
 def _catalog_run_inputs(
-    monkeypatch, tmp_path: Path, output: str, engine: str, address: str
+    monkeypatch, tmp_path: Path, output: str, engine: str, address: str,
+    navigation_wait_until: str | None = None,
 ) -> dict:
-    """Run the entry point up to its bound inputs; the empty catalog then has no pending task."""
+    """Inspect input bindings without pretending the deliberately empty fake ran a task."""
 
     monkeypatch.setattr(
         catalog_runner,
@@ -1115,9 +1347,14 @@ def _catalog_run_inputs(
     )
     monkeypatch.setattr(
         "sys.argv",
-        _run_argv(tmp_path, output, "--engine", engine, "--credential-env-file", str(env_file)),
+        _run_argv(
+            tmp_path, output, "--engine", engine, "--credential-env-file", str(env_file),
+            *(("--navigation-wait-until", navigation_wait_until)
+              if navigation_wait_until is not None else ()),
+        ),
     )
-    catalog_runner.main()
+    with pytest.raises(RuntimeError, match="collection is incomplete"):
+        catalog_runner.main()
     return json.loads((tmp_path / output / "inputs.json").read_text(encoding="utf-8"))
 
 
@@ -1216,3 +1453,246 @@ def test_kitesurf_probe_runs_after_account_and_environment_checks(monkeypatch, t
 
     with pytest.raises(ValueError, match="WEBARENA_[A-Z_]+_PASSWORD"):
         catalog_runner.main()
+
+
+def test_navigation_policy_is_frozen_and_cannot_change_on_resume(monkeypatch, tmp_path):
+    first = _catalog_run_inputs(monkeypatch, tmp_path, "run", "moli", "192.0.2.142", "load")
+    assert first["navigation_wait_until"] == "load"
+    assert _catalog_run_inputs(
+        monkeypatch, tmp_path, "run", "moli", "192.0.2.142", "load"
+    ) == first
+    with pytest.raises(ValueError, match="resumed run inputs changed"):
+        _catalog_run_inputs(monkeypatch, tmp_path, "run", "moli", "192.0.2.142", "domcontentloaded")
+
+
+def test_default_navigation_policy_preserves_existing_run_bindings(monkeypatch, tmp_path):
+    inputs = _catalog_run_inputs(monkeypatch, tmp_path, "run", "moli", "192.0.2.142")
+    assert "navigation_wait_until" not in inputs
+
+
+def test_navigation_policy_rejects_unsupported_backend_before_calls(monkeypatch, tmp_path):
+    argv = _run_argv(tmp_path, "run", "--navigation-wait-until", "load")
+    argv[argv.index("--backend") + 1] = "browsertool"
+    monkeypatch.setattr("sys.argv", argv)
+    monkeypatch.setattr(catalog_runner, "verify_webarena_runtime_source",
+                        lambda: pytest.fail("runtime verification started"))
+    with pytest.raises(SystemExit) as exc:
+        catalog_runner.main()
+    assert exc.value.code == 2
+    assert not (tmp_path / "run").exists()
+
+
+def test_pinned_kitesurf_deployment_uses_existing_cdp_backend_without_cloud_credentials(tmp_path):
+    from harness.trajectory_replay.runtime_identity import runtime_identity
+
+    endpoint = "ws://browser.internal.test:8787/devtools/browser"
+    image = "ghcr.io/cloudflare/kitesurf@sha256:" + "a" * 64
+    revision = "b" * 40
+    values = {
+        "KITESURF_CDP_ENDPOINT": endpoint,
+        "KITESURF_IMAGE": image,
+        "KITESURF_SOURCE_COMMIT": revision,
+        "KITESURF_DEPLOYMENT_ID": "private-deployment",
+        "KITESURF_JS_ENGINE": "boa",
+    }
+    credentials = tmp_path / ".env"
+    credentials.write_text(
+        "".join(f"{key}={value}\n" for key, value in values.items()), encoding="utf-8"
+    )
+    actual_endpoint, headers, binding = _hosted_cdp_config(credentials, BROWSERS.get("kitesurf"))
+    assert actual_endpoint == endpoint
+    assert headers == {}
+    assert binding["provider"] == "self-hosted"
+    assert binding["native_network_fallback"] is True
+    assert _request_bridge_options({}, "kitesurf", {"http://shop.test"}, binding)[
+        "request_bridge_native_fallback"
+    ] is True
+    assert binding["deployment_id_sha256"] == hashlib.sha256(b"private-deployment").hexdigest()
+    assert "account_id_sha256" not in binding
+    assert binding["image"] == image
+    assert binding["source_commit"] == revision
+    assert binding["js_engine"] == "boa"
+    assert binding["endpoint_sha256"] == hashlib.sha256(endpoint.encode()).hexdigest()
+    assert endpoint not in json.dumps(binding)
+    assert "private-deployment" not in json.dumps(binding)
+    remote = {**binding, "runtime_metadata": _REMOTE_RUNTIME}
+    identity, public = runtime_identity({"binary_sha256": None, "remote_browser": remote})
+    assert public == {"remote_browser": remote}
+    for change in ({"image": image.replace("a" * 64, "c" * 64)}, {"js_engine": "v8"}):
+        changed, _ = runtime_identity({"remote_browser": {**remote, **change}})
+        assert changed != identity
+
+
+@pytest.mark.parametrize("change", [
+    {"KITESURF_CDP_ENDPOINT": "http://browser.test"},
+    {"KITESURF_CDP_ENDPOINT": "ws://user:private@browser.test/devtools/browser"},
+    {"KITESURF_CDP_ENDPOINT": "ws://browser.test/devtools/browser?secret=private"},
+    {"KITESURF_IMAGE": "ghcr.io/cloudflare/kitesurf:latest"},
+    {"KITESURF_SOURCE_COMMIT": "main"},
+    {"KITESURF_DEPLOYMENT_ID": ""},
+    {"KITESURF_JS_ENGINE": ""},
+    {"KITESURF_JS_ENGINE": "unknown"},
+])
+def test_pinned_kitesurf_deployment_rejects_ambiguous_or_unpinned_configuration(change):
+    values = {
+        "KITESURF_CDP_ENDPOINT": "ws://browser.test/devtools/browser",
+        "KITESURF_IMAGE": "ghcr.io/cloudflare/kitesurf@sha256:" + "a" * 64,
+        "KITESURF_SOURCE_COMMIT": "b" * 40,
+        "KITESURF_DEPLOYMENT_ID": "deployment",
+        "KITESURF_JS_ENGINE": "boa",
+        **change,
+    }
+    with pytest.raises(ValueError):
+        BROWSERS.get("kitesurf").hosted_cdp(values)
+
+
+@pytest.mark.parametrize("scope", [
+    {},
+    {"account_id_sha256": "a" * 64, "deployment_id_sha256": "b" * 64},
+    {"deployment_id_sha256": "not-a-digest"},
+])
+def test_remote_runtime_rejects_missing_ambiguous_or_invalid_identity_scope(scope):
+    from harness.trajectory_replay.runtime_identity import runtime_identity
+
+    remote = {
+        "provider": "self-hosted",
+        "browser": "kitesurf",
+        "protocol": "cdp",
+        "endpoint_contract": "fixture",
+        "runtime_metadata": _REMOTE_RUNTIME,
+        **scope,
+    }
+    with pytest.raises(ValueError, match="identity"):
+        runtime_identity({"binary_sha256": None, "remote_browser": remote})
+
+
+def test_unauthenticated_remote_failure_hides_the_deployment_endpoint(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from harness.trajectory_replay import playwright_tool, remote_execution
+
+    endpoint = "ws://private-kitesurf.example.test:8787/devtools/browser"
+
+    class Tool:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def _get_service(self):
+            raise RuntimeError(f"connection closed: {endpoint}")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(playwright_tool, "PlaywrightReplayTool", Tool)
+    result = remote_execution.run_replay_task(
+        task_id=0, row={"actions": []},
+        benchmark=SimpleNamespace(get_task=lambda _: object()),
+        endpoint=endpoint, output=tmp_path, run_id="private-deployment",
+        origins=set(), sites={}, catalog=SimpleNamespace(records={}),
+        backend="playwright", engine="kitesurf", cdp_headers={},
+    )
+    assert result["status"] == "fail"
+    assert "connection closed" in result["error"]
+    assert endpoint not in result["error"]
+    assert endpoint not in (tmp_path / "task-0" / "result.json").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_confirmed_recovery_resumes_only_its_verified_progress_and_runtime(tmp_path, legacy):
+    progress = tmp_path / 'progress.jsonl'
+    progress.write_text(json.dumps({
+        'task_id': 1, 'status': 'fail', 'runtime_poisoned': True,
+    }) + '\n', encoding='utf-8')
+    catalog_runner._record_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    confirmation = tmp_path / 'runtime-confirmation.json'
+    record = json.loads(confirmation.read_text(encoding='utf-8'))
+    if legacy:
+        (tmp_path / 'manual-runtime-recoveries.jsonl').write_text(
+            json.dumps(record) + '\n', encoding='utf-8',
+        )
+        confirmation.unlink()
+    assert catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    assert not catalog_runner._has_verified_recovery(
+        tmp_path, progress, {**_REMOTE_RUNTIME, 'product': 'different'},
+    )
+    original = progress.read_bytes()
+    progress.write_bytes(original + original)
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    progress.write_bytes(original)
+    target = tmp_path / ('manual-runtime-recoveries.jsonl' if legacy
+                         else 'runtime-confirmation.json')
+    target.write_text(json.dumps({**record, 'task_id': 2}), encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    target.write_text('{broken', encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+    progress.write_text(json.dumps({'task_id': 1, 'status': 'pass'}), encoding='utf-8')
+    target.write_text(json.dumps(record), encoding='utf-8')
+    assert not catalog_runner._has_verified_recovery(tmp_path, progress, _REMOTE_RUNTIME)
+
+
+@pytest.mark.parametrize('error_type', [PermissionError, FileExistsError, ValueError])
+def test_real_worker_nonretryable_failure_never_restarts_hosted_service(tmp_path, error_type):
+    def run_task():
+        raise error_type('invalid local setup')
+
+    with pytest.raises(error_type, match='invalid local setup'):
+        _run_remote_with_setup_recovery(
+            task_id=7, task_dir=tmp_path / 'task-7', row={'actions': []},
+            task_timeout_ms=2000, runtime_metadata=_REMOTE_RUNTIME,
+            remote_endpoint=_REMOTE_ENDPOINT, remote_headers={}, run_task=run_task,
+            recover_runtime=lambda: pytest.fail('local failure restarted the hosted service'),
+        )
+
+
+def test_nonportable_worker_timeout_preserves_completed_action_output(tmp_path, monkeypatch):
+    from harness.trajectory_replay import remote_execution
+    from tests.baselines.test_trajectory_replay_execution import _remote_task
+
+    actions = [{'action': 'get_text', 'selector': '#answer', 'timeout_ms': 100}] * 2
+    actual_run = remote_execution.run_replay_task
+
+    def two_actions(**kwargs):
+        kwargs['row']['actions'] = actions
+        return actual_run(**kwargs)
+
+    calls = 0
+
+    def execute(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            threading.Event().wait(30)
+        return 'success', 'completed output'
+
+    monkeypatch.setattr(remote_execution, 'run_replay_task', two_actions)
+    monkeypatch.setattr(remote_execution, '_execute_replay_call', execute)
+    task_dir = tmp_path / 'remote/task-7'
+    result = _run_remote_with_setup_recovery(
+        task_id=7, task_dir=task_dir, row={'task_id': 7, 'actions': actions},
+        task_timeout_ms=2000, runtime_metadata=_REMOTE_RUNTIME,
+        remote_endpoint=_REMOTE_ENDPOINT, remote_headers={},
+        run_task=lambda: _remote_task(tmp_path, monkeypatch, 'pass'),
+    )
+    trace = json.loads((task_dir / 'trace.json').read_text(encoding='utf-8'))
+    assert trace[0]['status'] == 'success'
+    assert trace[0]['result'] == 'completed output'
+    assert trace[1]['index'] == 2 and trace[1]['status'] == 'fail'
+    assert result['completed_actions'] == 1
+
+
+@pytest.mark.parametrize('worker_error', [None, 'worker died'])
+def test_interrupted_action_does_not_inherit_whole_task_duration(tmp_path, worker_error):
+    trace = [
+        {'index': 1, 'action': 'get_text', 'status': 'success', 'duration_ms': 60000,
+         'result': 'retained'},
+        {'index': 2, 'action': 'get_text', 'status': 'running', 'duration_ms': None},
+    ]
+    (tmp_path / '.trace.partial.json').write_text(json.dumps(trace), encoding='utf-8')
+    result = finalize_interrupted_task(
+        tmp_path, {'task_id': 7, 'actions': [{}, {}]}, duration_ms=61000,
+        task_timeout_ms=180000, interruption_error=worker_error,
+    )
+    saved = json.loads((tmp_path / 'trace.json').read_text(encoding='utf-8'))
+    assert saved[0] == trace[0]
+    assert saved[1]['duration_ms'] is None
+    assert result['duration_ms'] == 61000
