@@ -393,7 +393,6 @@ def test_review_scope_requires_every_participant_and_valid_counts():
 
 @pytest.mark.parametrize("field", ["query", "schema", "reference"])
 def test_release_scans_task_content_even_with_refreshed_hash(synthetic_query_report, field):
-    from harness.web_extract import report
     from harness.web_extract.pipeline import digest, read_json, save_json
 
     output, profile, home = synthetic_query_report
@@ -406,10 +405,32 @@ def test_release_scans_task_content_even_with_refreshed_hash(synthetic_query_rep
     else:
         case[field]["description"] = secret
     save_json(path, data)
-    save_json(output.parent / "frozen-matrix.json", data)
     manifest_path = output / "report-manifest.json"
     manifest = read_json(manifest_path)
     manifest["files"][query_report.DATA] = digest(path.read_bytes())
     save_json(manifest_path, manifest)
     with pytest.raises(ValueError, match="Unsafe or changed query report file"):
-        report.check(output, profile=profile, home=home, release=True)
+        query_report.check(output, release=True)
+
+
+def test_task_projection_is_verified_without_changing_original_scores(synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import read_json, save_json
+
+    previous, profile, home = synthetic_query_report
+    frozen = previous.parent / "frozen-matrix.json"
+    matrix = read_json(frozen)
+    matrix["cases"]["case-1"]["reference"] = {"api_key": "PRIVATE_CANARY"}
+    save_json(frozen, matrix)
+    output = previous.parent / "safe"
+    report.build(output, profile.parent / "content.json", home=home, profile=profile, language="zh")
+    report.check(output, profile=profile, home=home)
+    public = read_json(output / query_report.DATA)
+    assert public["methods"] == matrix["methods"]
+    assert public["cases"]["case-1"]["reference"]["api_key"] == "[REDACTED]"
+    assert read_json(frozen) == matrix
+    assert all(b"PRIVATE_CANARY" not in p.read_bytes() for p in output.rglob("*") if p.is_file())
+    matrix["cases"]["case-1"]["reference"]["api_key"] = "DIFFERENT_CANARY"
+    save_json(frozen, matrix)
+    with pytest.raises(ValueError, match="task public views differ"):
+        report.check(output, profile=profile, home=home)

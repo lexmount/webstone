@@ -374,12 +374,13 @@ def assemble(output, content, *, home, run, language, profile):
     (output / "app.js").write_text(report.JS, encoding="utf-8")
     report.copy_report_assets(output, content, model)
     profile_view = report.copy_input_profile(output, profile)
-    save_json(output / DATA, matrix)
     from harness.web_extract import query_details
 
     detail_pages, detail_receipts = query_details.assemble(
         matrix, model, content, home, output=output
     )
+    matrix, task_receipts = query_details.public_tasks(matrix, output=output)
+    save_json(output / DATA, matrix)
     navigation = [
         {"route": route, "label": page_label(route), "primary": route in PRIMARY_ROUTES}
         for route in (
@@ -404,7 +405,7 @@ def assemble(output, content, *, home, run, language, profile):
         audit=None,
         completion=None,
         input_profile=profile_view,
-        public_receipts=[profile_view, *detail_receipts],
+        public_receipts=[profile_view, *task_receipts, *detail_receipts],
         observations=len(matrix["cases"]) * len(labels),
         planned_methods=list(labels),
         title=model["title"],
@@ -709,7 +710,19 @@ def verify_authority(output, profile, home):
         method: item["label"] for method, item in model["participants"].items()
     }:
         raise ValueError("Query report method labels differ from the selected profile")
-    matrix = verified_matrix(home, profile, model)
+    from harness.web_extract import query_details
+
+    original = verified_matrix(home, profile, model)
+    matrix, task_receipts = query_details.public_tasks(original)
+    declared_tasks = [
+        r for r in manifest["public_evidence_views"]
+        if r["path"].startswith(query_details.TASK_VIEWS)
+    ]
+    if declared_tasks != task_receipts or any(
+        digest((output / r["path"]).read_bytes()) != r["published_sha256"]
+        for r in task_receipts
+    ):
+        raise ValueError("Query task public views differ from frozen evidence")
     if (
         manifest["content_sha256"] != digest(content.read_bytes())
         or manifest["dataset_manifest_sha256"]
@@ -729,9 +742,7 @@ def verify_authority(output, profile, home):
         )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
-    from harness.web_extract import query_details
-
-    details, receipts = query_details.assemble(read_json(output / DATA), model, content, home)
+    details, receipts = query_details.assemble(original, model, content, home)
     if details is not None:
         for cid, record in details.items():
             path = output / (
