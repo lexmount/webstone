@@ -10,6 +10,8 @@ from unittest.mock import patch
 
 from harness.record_io import bytes_sha256, json_bytes, json_dumps, parse_jsonl, read_json
 
+# Immutable implementation retained in the original run, verified as data only.
+FROZEN_SOURCE_SHA256 = "fae7e181d06ae3278be53fa5de9912dae56f5519ddc6020922f10b8f92493716"
 RECEIPT = "resource-admission.json"
 SOURCE = "execution/resource-admission.py"
 PROBE = "execution/resource-admission-probe.py"
@@ -202,7 +204,10 @@ def verify(run, *, manifest=None, completion=None):
         ("known_inflight", KNOWN_INFLIGHT),
     ):
         _bound(run, receipt[key], name=name)
-    if _bound(run, receipt["implementation"]).read_bytes() != Path(__file__).read_bytes():
+    if receipt["implementation"]["sha256"] not in {
+        FROZEN_SOURCE_SHA256,
+        bytes_sha256(Path(__file__).read_bytes()),
+    }:
         raise ValueError("Resource-admission implementation differs from trusted owner")
     contract = read_json(run / "contract.json")
     if (
@@ -224,30 +229,21 @@ def verify(run, *, manifest=None, completion=None):
         raise ValueError("Known busy observation no longer binds its in-flight evidence")
     initial = receipt["initial_journal"]
     journal = (run / "calls.journal.jsonl").read_bytes()
-    if bytes_sha256(journal[: initial["bytes"]]) != initial["sha256"]:
+    size = initial["bytes"]
+    if (
+        type(size) is not int
+        or not 0 <= size <= len(journal)
+        or (size and journal[size - 1 : size] != b"\n")
+        or bytes_sha256(journal[:size]) != initial["sha256"]
+    ):
         raise ValueError("Resource gate changed the retained call prefix")
+    calls = parse_jsonl(journal)
+    if manifest is not None and calls != manifest.get("physical_calls", manifest["calls"]):
+        raise ValueError("Resource gate call inventory differs")
     raw = _bound(run, result["observations"], name=OBSERVATIONS).read_bytes()
     if raw and not raw.endswith(b"\n"):
         raise ValueError("Incomplete resource-admission observation")
-    previous = None
-    for index, row in enumerate(parse_jsonl(raw)):
-        if row.get("sequence") != index or row.get("previous_sha256") != previous:
-            raise ValueError("Resource-admission observation chain changed")
-        if row.get("event") == "probe":
-            _observation(row["observation"], receipt["identity"], receipt["probe"]["sha256"])
-        elif row.get("event") not in {"wait_started", "wait_finished", "probe_failed"}:
-            raise ValueError("Unknown resource-admission observation")
-        if row.get("event") == "wait_started" and row.get("preceding_call"):
-            _bound(run, row["preceding_call"])
-            if row["preceding_call"] not in parse_jsonl(journal):
-                raise ValueError("Resource wait refers to an unretained call")
-        if row.get("event") == "wait_finished" and (
-            not isinstance(row.get("wait_seconds"), (int, float))
-            or not math.isfinite(row["wait_seconds"])
-            or row["wait_seconds"] < 0
-        ):
-            raise ValueError("Invalid resource waiting duration")
-        previous = bytes_sha256(json_bytes(row))
+    _verify_waits(run, calls, len(parse_jsonl(journal[:size])), parse_jsonl(raw), receipt)
     for item in completions:
         if (
             "manifest_sha256" in item
@@ -255,6 +251,68 @@ def verify(run, *, manifest=None, completion=None):
         ):
             raise ValueError("Resource-admission completion manifest changed")
     return result
+
+
+def _verify_waits(run, calls, first, events, receipt):
+    # A wait belongs to the next physical call after its recorded predecessor.
+    positions = {item["sha256"]: i + 1 for i, item in enumerate(calls)}
+    completed = {}
+    previous = active = None
+    position = first
+    idle = False
+    for index, row in enumerate(events):
+        if row.get("sequence") != index or row.get("previous_sha256") != previous:
+            raise ValueError("Resource-admission observation chain changed")
+        previous = bytes_sha256(json_bytes(row))
+        event = row.get("event")
+        if event == "wait_started":
+            preceding = row["preceding_call"]
+            slot = positions.get(preceding["sha256"], -1) if preceding is not None else 0
+            if (
+                slot < position
+                or (slot and calls[slot - 1] != preceding)
+                or (active is not None and row.get("reason") != "resume")
+            ):
+                raise ValueError("Invalid resource wait predecessor")
+            position = slot
+            active = row["job"]
+            idle = False
+            completed.pop(slot, None)
+        elif event == "probe":
+            _observation(row["observation"], receipt["identity"], receipt["probe"]["sha256"])
+            if not active or idle:
+                raise ValueError("Unexpected resource probe")
+            idle = row["observation"]["state"] == "idle"
+        elif event == "probe_failed" and active and not idle:
+            active = None
+        elif event == "wait_finished":
+            duration = row.get("wait_seconds")
+            if (
+                not active
+                or not idle
+                or row.get("job") != active
+                or type(duration) not in (int, float)
+                or not math.isfinite(duration)
+                or duration < 0
+            ):
+                raise ValueError("Invalid resource wait completion")
+            completed[position] = (active, datetime.fromisoformat(row["recorded_at"]))
+            active = None
+        else:
+            raise ValueError("Unknown resource-admission observation")
+
+    required = True
+    for index in range(first, len(calls)):
+        call = read_json(_bound(run, calls[index]))
+        if required or index in completed:
+            job = f"{call['method']}/{call['case_id']}"
+            if (
+                index not in completed
+                or completed[index][0] != job
+                or completed[index][1] > datetime.fromisoformat(call["started_at"])
+            ):
+                raise ValueError("Missing resource wait before dispatch")
+        required = _needs_gate(call)
 
 
 def _needs_gate(row):

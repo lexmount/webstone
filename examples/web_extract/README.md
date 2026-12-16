@@ -471,9 +471,7 @@ Historical predictions are separate from new measurements.
 | --- | --- | --- |
 | `cloudflare-json` | Browser Rendering JSON | Uploaded HTML and JSON Schema |
 | `firecrawl-json` | Scrape JSON | Frozen HTTPS URL and JSON Schema |
-| `scrapegraph-extract` | Hosted Extract | Uploaded HTML or native URL, instruction and JSON Schema |
-| `scrapfly-json` | Native URL LLM extraction | URL and prompt containing the requested JSON Schema |
-| `zyte-custom` | Custom attributes | Uploaded HTML or native URL and attribute descriptions |
+| `scrapegraph-extract` | Hosted Extract | Uploaded HTML, instruction and JSON Schema |
 | `scrapfly-product` | Product Extraction | Raw uploaded HTML |
 | `oxylabs-json` | Web API JSON | Frozen HTTPS URL and JSON Schema |
 | `zyte-product` | Product extraction, `userHtml` | Uploaded HTML with original URL as context |
@@ -487,33 +485,6 @@ Self-hosted configurations use a separate model and are described below. Bright
 Data's site-specific extractor remains a candidate, but is outside arbitrary-schema
 cohorts because it requires a supported site-specific extractor. Browser infrastructure
 alone does not supply the requested field values.
-
-Hosted URL routes expose their own browser controls through `--native-options`:
-
-- ScrapeGraph Extract: `input_route: "url"`; optional `fetchConfig` with `mode`
-  (`auto`, `fast`, or `js`) and `stealth` (Boolean). Omit these to retain service
-  defaults. Rendering and stealth are provider features, not client-side fetching.
-- Zyte Custom: `input_route: "url"`; optional `extractFrom: "browserHtml"` or
-  `"httpResponseBody"`. Historical URL profiles retain HTTP extraction when this
-  option is omitted. Browser extraction executes JavaScript. Full instructions
-  remain subject to Zyte's native 300-character attribute-description limit;
-  Webstone rejects an oversized description rather than shortening the task.
-- Scrapfly JSON: native URL input with optional Boolean `render_js`, `asp`
-  (the provider's Unblocker), and `cache`. The adapter sends the complete question
-  and JSON Schema through `extraction_prompt`; this interface does not have a
-  separate schema parameter. It reads only `result.extracted_data.data`, preserving
-  extra answer fields and native value types for independent validation. It does
-  not select the product model or add a separate fetcher or external LLM.
-
-These hosted extractors manage their own models. The outer call deadline applies
-to the complete request; omitted internal timeout, retry and token parameters
-retain provider defaults. In particular, Scrapfly's native retry behavior is
-distinct from rerunning a benchmark case. Freeze browser, cache and protection
-choices before collection and retain provider usage, since native protection can
-increase charges. Authentication or quota refusals stop further account calls.
-Official interfaces: [ScrapeGraph Extract](https://docs.scrapegraphai.com/services/extract),
-[Zyte API](https://docs.zyte.com/zyte-api/usage/reference.html), and
-[Scrapfly URL extraction](https://scrapfly.io/docs/scrape-api/extraction).
 
 New cohorts give every native API the same public URL for each frozen page.
 Each dataset has its own hosting service. Webstone can find and reuse a
@@ -772,6 +743,21 @@ uv run --frozen python -m harness.web_extract.cli score /absolute/data/runs/fire
 
 The comparison includes complete native extraction APIs.
 
+Select `--methods lexmount-jev-json` to measure the Lexmount gateway's Jev JSON
+mode. Set `LEXMOUNT_API_KEY` and `LEXMOUNT_PROJECT_ID` in the checkout's `.env`.
+The adapter posts to `https://api.lexmount.com/v1/extract` with
+`extract.format: json` and `extract.options.engine_preference: auto`. It sends
+the case schema and task query through `extract.options.schema` and
+`extract.options.instruction`, and scores the returned `result`. For live
+cohorts, leave out `--snapshots` and use the prepared live input directory.
+
+The method retains the historical JSON/auto request settings: the server request
+timeout is capped at 60 seconds (or the shorter outer budget), while the shared
+outer deadline defaults to 120 seconds. These are configuration limits, not a
+claim about the hosted service's internal model or browser settings. A changed
+configuration requires a separately declared measurement; retain prior evidence.
+
+
 The candidate plan fixes the sample's configuration. `preflight` selects frozen
 cases across domains, uses the same caller and scheduler as the full run, and
 keeps its calls outside the measured cohort. New CLI plans require the bound
@@ -850,7 +836,7 @@ uv run --frozen --extra web-extract-eval python scripts/run_certified_benchmark.
 ```
 
 Every method receives the domain’s array-valued field schema. URL participants
-receive the same public snapshot URL. Zyte Custom uses the frozen extraction source;
+receive the same public snapshot URL. Zyte Custom extracts from its fetched HTTP response;
 Firecrawl Scrape JSON, ScrapeGraph Extract, Cloudflare JSON, Browserbase JSON and
 Oxylabs JSON use their bundled extraction APIs. The plan binds the versioned URL
 and rejects an override at collection. Product-specific extractors are rejected
@@ -1521,6 +1507,30 @@ Per-method `result_reviews` records reviewed/total counts, the actual review sco
 and unresolved work; it must cover every participant. Known-verdict audits do not
 become blind review by composition.
 
+For a mixed-edition leaderboard, set `dataset_edition` in each report's external
+content. The archived report supplies its own edition. Use `replace_current: true`
+on an archived method selection only when it supersedes the same method on the
+board. Give the new run a distinct participant ID. The summary, latency and home
+review tables then select the complete replacement run together. The historical
+case inventory and review page keep their original inputs and judgments.
+
+For live request files the dispatcher verifies the public URL, query and schema
+before calling the native interface. Media overrides use frozen source metadata.
+New preflights sample from the end of the ordered population to reduce immediate
+repetition. Resumes retain the frozen selection. The completion receipt lists
+matches between preflight and formal calls with identical requests and complete
+response text including an identifier. A match flags possible reuse without
+changing the score or latency. It cannot identify the caching layer.
+
+Both HTTP transports limit provider responses to 64 MiB per call, measured
+after decoding on the compressed transport. Exceeding this collection budget
+retains an execution error and blocks completion instead of scoring a partial answer.
+
+Preflight samples must cover all declared media types. A native configuration
+rejection blocks readiness. Keep native errors and field-level diagnostics
+separate from the saved acceptance decision. The reader compares an instructed
+schema to its reconstructed request while preserving historical evidence bytes.
+
 #### Per-query result details
 
 A query diagnostic may bind `query_details: {path, sha256}` to an external
@@ -1626,3 +1636,23 @@ timer. Immutable supplement/probe/visibility snapshots and the observation log
 are bound by the final manifest and completion receipt. `verify(run)` validates
 these bindings offline, including for a historical source-compatible renderer.
 The current report owner carries the resource-admission binding in its provenance.
+
+### Frozen deadlines and pacing
+
+`plan --timeout-seconds 180 --minimum-call-interval-seconds 2` freezes an explicit
+per-call wall-clock budget and minimum start spacing for every participant in
+that plan. Defaults remain 120 seconds and each method's existing minimum
+interval. Preflight, collection and resume must use the same values. Archived
+repairs inherit the parent's deadline; select separate plans for different
+budgets. These options do not retry calls or change answer acceptance.
+
+The native request receipt is prepared before transport and retained when a
+transport timeout is caught. It binds the endpoint, input/schema/options, deadline
+and serialized body hash without authentication headers. Private native answers
+remain unchanged; public redaction happens after scoring. A challenge title or
+origin status is diagnostic metadata and does not override a correct answer.
+
+Choose budgets and pacing before collection using the supported interface and
+readiness evidence. Unsupported native input/schema features remain capability
+failures; do not strip constraints, repair returned answers or route individual
+cases through alternative methods to improve a score.

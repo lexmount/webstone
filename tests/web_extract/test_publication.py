@@ -466,9 +466,9 @@ def test_existing_target_is_preserved_and_rebound_only_after_success(
 ):
     source, target, work, visual = setup_report(tmp_path)
     if upload_workers is not None:
-        bound = read_json(target)
-        bound["upload_workers"] = upload_workers
-        save_json(target, bound)
+        configuration = read_json(target)
+        configuration["upload_workers"] = upload_workers
+        save_json(target, configuration)
     audit_calls = []
     original_audit = publication.verify_completion_audit
 

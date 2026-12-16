@@ -1,5 +1,7 @@
 """Native hosted routes preserve questions, schemas and provider answers."""
 
+import gzip
+import io
 import json
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -80,26 +82,6 @@ def test_scrapfly_does_not_repair_non_object_output(native):
     assert pipeline.normalize("scrapfly-json", payload, preserve_native_types=True) is None
 
 
-@pytest.mark.parametrize("extract_from", ["browserHtml", "httpResponseBody"])
-def test_zyte_native_browser_keeps_limits_unset(monkeypatch, object_schema, extract_from):
-    monkeypatch.setenv("ZYTE_API_KEY", "synthetic")
-    bodies = []
-
-    def send(url, **kwargs):
-        bodies.append(kwargs["json_body"])
-        return HttpResponse(200, url, {}, b'{}')
-
-    monkeypatch.setattr(pipeline, "request", send)
-    pipeline.provider_call(
-        "zyte-custom", "", "https://source.example/", "https://source.example/",
-        schema=object_schema, task_prompt="Extract the value.",
-        native_options={"input_route": "url", "extractFrom": extract_from},
-    )
-    assert bodies[0]["pageContentOptions"] == {"extractFrom": extract_from}
-    assert "customAttributesOptions" not in bodies[0]
-    assert "userHtml" not in json.dumps(bodies[0])
-
-
 def test_scrapegraph_native_js_and_question(monkeypatch, object_schema):
     monkeypatch.setenv("SGAI_API_KEY", "synthetic")
     calls = []
@@ -126,23 +108,102 @@ def test_scrapegraph_native_js_and_question(monkeypatch, object_schema):
 
 
 @pytest.mark.parametrize("method,options", [
-    ("zyte-custom", {"extractFrom": "invented"}),
     ("scrapegraph-extract", {"fetchConfig": {"mode": "invented"}}),
     ("scrapegraph-extract", {"fetchConfig": {"timeout": 100000}}),
     ("scrapfly-json", {"render_js": "true"}),
     ("scrapfly-json", {"timeout": 100}),
+    ("scrapegraph-extract", {"input_route": "url", "fetchConfigByMediaType": {
+        "text/html": {"stealth": "true"}
+    }}),
 ])
 def test_native_configuration_rejects_unsupported_overrides(method, options):
     with pytest.raises(ValueError):
         pipeline.validate_native_options(method, options)
 
 
-def test_zyte_long_questions_stop_before_api(monkeypatch, object_schema):
-    monkeypatch.setenv("ZYTE_API_KEY", "synthetic")
-    monkeypatch.setattr(pipeline, "request", lambda *a, **kw: pytest.fail("No API call allowed"))
-    with pytest.raises(ValueError, match="300-character"):
-        pipeline.provider_call(
-            "zyte-custom", "", "https://source.example/", "https://source.example/",
-            schema=object_schema, task_prompt="Question " * 50,
-            native_options={"input_route": "url", "extractFrom": "browserHtml"},
+def test_large_response_retains_answer_after_html(monkeypatch, object_schema):
+    monkeypatch.setenv("SCRAPFLY_API_KEY", "synthetic")
+    from urllib3.response import HTTPResponse
+
+    body = json.dumps({"result": {
+        "content": "a" * 10_000_001,
+        "extracted_data": {"data": {"value": "last"}},
+    }}).encode()
+
+    class Reply:
+        status_code = 200
+        headers = {}
+
+        def __init__(self):
+            self.raw = HTTPResponse(
+                body=io.BytesIO(gzip.compress(body, compresslevel=1)),
+                headers={"Content-Encoding": "gzip"}, preload_content=False,
+            )
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    session = SimpleNamespace(cookies={}, get=lambda *a, **kw: Reply())
+    monkeypatch.setattr(pipeline, "_RAW_SESSIONS", {"scrapfly-json": session})
+    row = pipeline.provider_call("scrapfly-json", "", "https://example.org",
+                                 "https://example.org", schema=object_schema)
+    assert row["response_text"].encode() == body
+    assert pipeline.normalize("scrapfly-json", row["response"], schema=object_schema) == {
+        "value": "last"
+    }
+
+    monkeypatch.setattr(pipeline, "PROVIDER_RESPONSE_BYTES", len(body) - 1)
+    row = pipeline._execute_collection_call((
+        "scrapfly-json", "", "https://example.org", "https://example.org",
+        {"schema": object_schema}, None, {}, False, True, {},
+    ))
+    assert row["execution_blocked"] and row["state"] == "call_error"
+    assert "max_bytes" in row["error"] and "response" not in row
+
+
+def test_media_routing_uses_public_request_without_answers(tmp_path, monkeypatch, object_schema):
+    monkeypatch.setenv("SGAI_API_KEY", "synthetic")
+    bodies = []
+
+    def send(url, **kwargs):
+        bodies.append(kwargs["json_body"])
+        return HttpResponse(200, url, {}, b'{}')
+
+    monkeypatch.setattr(pipeline, "request", send)
+    name = "requests/example.json"
+    request = {"url": "https://example.org", "query": "Copy the value.", "schema": object_schema}
+    path = tmp_path / "dataset" / name
+    pipeline.save_json(path, request)
+    manifest = {"files": {name: {"sha256": pipeline.digest(path.read_bytes())}}}
+    item = pipeline.dispatch_inputs(tmp_path, manifest, ["example"])["example"]
+    options = {"input_route": "url", "fetchConfig": {"mode": "js"},
+               "fetchConfigByMediaType": {"application/pdf": {}}}
+    for media in ("application/pdf", "text/html"):
+        row = pipeline.provider_call(
+            "scrapegraph-extract", "", item["url"], item["url"], home=tmp_path,
+            schema=item["schema"], task_prompt=item["query"], source_media_type=media,
+            native_options=options,
         )
+        assert row["request"]["source_media_type"] == media
+    assert "fetchConfig" not in bodies[0] and bodies[1]["fetchConfig"] == {"mode": "js"}
+    assert bodies[0]["prompt"] == request["query"]
+    assert options["fetchConfig"] == {"mode": "js"}
+    pipeline.save_json(path, {**request, "answer": "secret"})
+    with pytest.raises(ValueError, match="changed"):
+        pipeline.dispatch_inputs(tmp_path, manifest, ["example"])
+    manifest["files"][name]["sha256"] = pipeline.digest(path.read_bytes())
+    with pytest.raises(ValueError, match="Unexpected"):
+        pipeline.dispatch_inputs(tmp_path, manifest, ["example"])
+
+
+def test_quota_denial_does_not_match_page_or_answer():
+    error = {"code": "ERR::SCRAPE::QUOTA_LIMIT_REACHED"}
+    row = {"http_status": 429, "response": {"result": {"error": error}}}
+    assert pipeline.access_blocker(row) == "quota_or_permission"
+    for key in ("content", "extracted_data"):
+        assert pipeline.access_blocker({
+            "http_status": 429, "response": {"result": {key: {"error": error}}}
+        }) is None

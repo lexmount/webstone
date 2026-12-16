@@ -116,6 +116,19 @@ def put_file(request, path, data):
                 if attempt == 3:
                     raise
                 delay = _rate_limit_delay(error)
+            elif error.code == 409:
+                raw = error.read()
+                try:
+                    detail = json.loads(raw)
+                except (ValueError, UnicodeError):
+                    detail = None
+                if (not isinstance(detail, dict) or detail.get('code') != 'upload_conflict'
+                        or detail.get('retryable') is not True or attempt == 3):
+                    error.close()
+                    raise HTTPError(
+                        error.url, error.code, error.msg, error.headers, BytesIO(raw)
+                    ) from error
+                delay = min(2**attempt, 4)
             else:
                 raise
             error.close()

@@ -6,13 +6,16 @@ continue through the original modules.
 """
 
 import ast
-import hashlib
 import inspect
 import json
 from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
+from harness.record_io import bytes_sha256, json_bytes, read_json
+
+# Immutable implementation retained in the original run, verified as data only.
+FROZEN_SOURCE_SHA256 = "c25a0357c5c6c9666e74cf4a30a95e1d15858a8d6e9f8758cff5577f7fa7f992"
 SCHEMA = "web-extract-admission-correction/1"
 RECEIPT = "admission-correction.json"
 SOURCE = "execution/admission-correction.py"
@@ -20,17 +23,9 @@ OLD = 'r"quota|(?:insufficient|not enough|out of|exhausted|no remaining) credits
 NEW = OLD.replace("quota|", r"(?<![a-z])quotas?(?![a-z])|")
 
 
-def digest(raw):
-    return hashlib.sha256(raw).hexdigest()
-
-
-def read(path):
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
 def binding(run, name):
     path = Path(run) / name
-    return {"path": name, "sha256": digest(path.read_bytes())}
+    return {"path": name, "sha256": bytes_sha256(path.read_bytes())}
 
 
 def bound(run, value):
@@ -42,13 +37,13 @@ def bound(run, value):
         or any(part.is_symlink() for part in (path, *path.parents))
     ):
         raise ValueError("Unsafe admission-correction evidence path")
-    if digest(path.read_bytes()) != value["sha256"]:
+    if bytes_sha256(path.read_bytes()) != value["sha256"]:
         raise ValueError("Admission-correction evidence changed")
     return path
 
 
 def write(path, value):
-    raw = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode()
+    raw = json_bytes(value)
     with Path(path).open("xb") as output:
         output.write(raw)
 
@@ -58,9 +53,34 @@ def corrected_classifier(pipeline):
     if original.count(OLD) != 1:
         raise ValueError("Correction requires the original bare-quota classifier")
     corrected = original.replace(OLD, NEW)
+    return (
+        _classifier(pipeline, corrected),
+        bytes_sha256(original.encode()),
+        bytes_sha256(corrected.encode()),
+    )
+
+
+def _classifier(pipeline, trusted_source):
     namespace = dict(vars(pipeline))
-    exec(compile(corrected, "<bound-admission-correction>", "exec"), namespace)
-    return namespace["access_blocker"], digest(original.encode()), digest(corrected.encode())
+    exec(compile(trusted_source, "<bound-admission-correction>", "exec"), namespace)
+    return namespace["access_blocker"]
+
+
+def _verify_false_positive(original, call):
+    # Only compile the trusted local collector, never the run's source snapshot.
+    from harness.web_extract import pipeline
+
+    trusted = inspect.getsource(pipeline.access_blocker)
+    quota = r"(?<![a-z])quotas?(?![a-z])|"
+    old = trusted.replace(quota, "quota|")
+    fixed = trusted.replace(OLD, NEW)
+    if (
+        ast.dump(ast.parse(old)) != ast.dump(ast.parse(original))
+        or ast.dump(ast.parse(fixed)) != ast.dump(ast.parse(original.replace(OLD, NEW)))
+        or _classifier(pipeline, old)(call) != "quota_or_permission"
+        or _classifier(pipeline, fixed)(call) is not None
+    ):
+        raise ValueError("Retained call is not a verified quota-token false positive")
 
 
 def prepare(run, pipeline, *, reason):
@@ -72,11 +92,11 @@ def prepare(run, pipeline, *, reason):
         (run / name).exists() for name in ("manifest.json", "measurement.json", "certificate.json")
     ):
         raise ValueError("Admission correction requires an interrupted, incomplete run")
-    contract = read(run / "contract.json")
-    if digest(Path(pipeline.__file__).read_bytes()) != contract["pipeline_sha256"]:
+    contract = read_json(run / "contract.json")
+    if bytes_sha256(Path(pipeline.__file__).read_bytes()) != contract["pipeline_sha256"]:
         raise ValueError("Admission correction must use the original frozen pipeline")
-    blocked = read(run / "access-blocked.json")
-    call = read(bound(run, blocked["call"]))
+    blocked = read_json(run / "access-blocked.json")
+    call = read_json(bound(run, blocked["call"]))
     classifier, original_hash, corrected_hash = corrected_classifier(pipeline)
     if (
         call.get("http_status") != 200
@@ -90,7 +110,7 @@ def prepare(run, pipeline, *, reason):
     journal = [json.loads(line) for line in (run / "calls.journal.jsonl").read_bytes().splitlines()]
     latest = {}
     for entry in journal:
-        row = read(bound(run, entry))
+        row = read_json(bound(run, entry))
         latest[row["method"], row["case_id"]] = entry
     if latest.get((call["method"], call["case_id"])) != blocked["call"]:
         raise ValueError("Correction does not select the retained final failure")
@@ -131,11 +151,11 @@ def verify(run, *, manifest=None, completion=None):
     manifest = (
         manifest
         if manifest is not None
-        else (read(run / "manifest.json") if (run / "manifest.json").exists() else None)
+        else (read_json(run / "manifest.json") if (run / "manifest.json").exists() else None)
     )
     if completion is None:
         completions = [
-            read(run / name)
+            read_json(run / name)
             for name in ("measurement.json", "certificate.json")
             if (run / name).exists()
         ]
@@ -150,7 +170,7 @@ def verify(run, *, manifest=None, completion=None):
     expected = binding(run, RECEIPT)
     if any(value != expected for value in declared):
         raise ValueError("Unbound admission-correction supplement")
-    receipt = read(bound(run, expected))
+    receipt = read_json(bound(run, expected))
     if (
         receipt.get("schema") != SCHEMA
         or receipt.get("action") != "retain-failed-call-without-retry"
@@ -158,7 +178,10 @@ def verify(run, *, manifest=None, completion=None):
         raise ValueError("Unsupported admission correction")
     for key in ("contract", "precall", "blocked", "call", "implementation"):
         bound(run, receipt[key])
-    if bound(run, receipt["implementation"]).read_bytes() != Path(__file__).read_bytes():
+    if receipt["implementation"]["sha256"] not in {
+        FROZEN_SOURCE_SHA256,
+        bytes_sha256(Path(__file__).read_bytes()),
+    }:
         raise ValueError("Admission-correction implementation differs from trusted owner")
     for key, name in (
         ("contract", "contract.json"),
@@ -168,9 +191,9 @@ def verify(run, *, manifest=None, completion=None):
     ):
         if receipt[key] != binding(run, name):
             raise ValueError("Admission-correction authority path changed")
-    contract = read(run / "contract.json")
+    contract = read_json(run / "contract.json")
     if (
-        read(run / "certification-precall.json").get("pipeline_sha256")
+        read_json(run / "certification-precall.json").get("pipeline_sha256")
         != contract["pipeline_sha256"]
     ):
         raise ValueError("Admission correction differs from the frozen precall source")
@@ -189,18 +212,19 @@ def verify(run, *, manifest=None, completion=None):
     original = "".join(text.splitlines(keepends=True)[node.lineno - 1 : node.end_lineno])
     if (
         original.count(OLD) != 1
-        or digest(original.encode()) != receipt["original_classifier_sha256"]
-        or digest(original.replace(OLD, NEW).encode()) != receipt["corrected_classifier_sha256"]
+        or bytes_sha256(original.encode()) != receipt["original_classifier_sha256"]
+        or bytes_sha256(original.replace(OLD, NEW).encode())
+        != receipt["corrected_classifier_sha256"]
     ):
         raise ValueError("Admission classifier correction changed")
     for item in completions:
         if (
             "manifest_sha256" in item
-            and digest((run / "manifest.json").read_bytes()) != item["manifest_sha256"]
+            and bytes_sha256((run / "manifest.json").read_bytes()) != item["manifest_sha256"]
         ):
             raise ValueError("Admission-correction completion manifest changed")
-    call = read(bound(run, receipt["call"]))
-    blocked = read(bound(run, receipt["blocked"]))
+    call = read_json(bound(run, receipt["call"]))
+    blocked = read_json(bound(run, receipt["blocked"]))
     if (
         blocked.get("call") != receipt["call"]
         or blocked.get("reason") != "quota_or_permission"
@@ -209,6 +233,7 @@ def verify(run, *, manifest=None, completion=None):
         or call.get("compatibility") == "structured_output"
     ):
         raise ValueError("Admission correction does not retain the bound native failure")
+    _verify_false_positive(original, call)
     entries = (
         manifest.get("physical_calls", manifest["calls"])
         if manifest
@@ -216,7 +241,7 @@ def verify(run, *, manifest=None, completion=None):
     )
     matches = []
     for entry in entries:
-        row = read(bound(run, entry))
+        row = read_json(bound(run, entry))
         if (row["method"], row["case_id"]) == (call["method"], call["case_id"]):
             matches.append(entry)
     if not matches or matches[-1] != receipt["call"]:
@@ -230,9 +255,9 @@ def run_with_correction(run, pipeline, certification, invoke):
     receipt_binding = verify(run)
     if receipt_binding is None:
         raise ValueError("An explicit prepared admission correction is required")
-    receipt = read(run / RECEIPT)
-    contract = read(run / "contract.json")
-    if digest(Path(pipeline.__file__).read_bytes()) != contract["pipeline_sha256"]:
+    receipt = read_json(run / RECEIPT)
+    contract = read_json(run / "contract.json")
+    if bytes_sha256(Path(pipeline.__file__).read_bytes()) != contract["pipeline_sha256"]:
         raise ValueError("Correction must run the original frozen pipeline")
     classifier, old_hash, new_hash = corrected_classifier(pipeline)
     if (old_hash, new_hash) != (
@@ -241,7 +266,7 @@ def run_with_correction(run, pipeline, certification, invoke):
     ):
         raise ValueError("Admission classifier correction changed")
     original_reason = pipeline.retained_access_reason
-    retained = read(bound(run, receipt["call"]))
+    retained = read_json(bound(run, receipt["call"]))
     if (
         classifier(retained) is not None
         or original_reason(retained, contract) != "quota_or_permission"

@@ -133,7 +133,12 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
     home = tmp_path / "home"
     (home / "dataset").mkdir(parents=True)
     truth = {"case": {"request_input": "requests/case.json"}}
-    files = {"requests/case.json": "a" * 64, "dataset/ground-truth.json": "b" * 64}
+    scoring = {"primary": "query_accuracy"}
+    files = {
+        "evaluate.py": "d" * 64,
+        "requests/case.json": "a" * 64,
+        "dataset/ground-truth.json": "b" * 64,
+    }
     save_json(
         home / "dataset/manifest.json",
         {"files": {key: {"sha256": value} for key, value in files.items()}},
@@ -148,7 +153,7 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
         },
     }
     save_json(source / "data/query-results.json", frozen)
-    save_json(source / "profile.json", {"dataset": {"files": files}})
+    save_json(source / "profile.json", {"dataset": {"files": files}, "scoring": scoring})
     manifest = {
         "files": {
             name: digest((source / name).read_bytes())
@@ -163,15 +168,24 @@ def test_frozen_report_keeps_values_and_rejects_changed_input(tmp_path):
         "source_label": "One",
         "sha256": digest((source / "report-manifest.json").read_bytes()),
     }
-    assert subagent_evidence.load_report(source, binding, home, truth) == (
+    assert subagent_evidence.load_report(source, binding, home, truth, scoring=scoring) == (
         "one",
         frozen["methods"]["one"],
     )
+    with pytest.raises(ValueError, match="scoring authority"):
+        subagent_evidence.load_report(
+            source, binding, home, truth, scoring={**scoring, "revision": 2}
+        )
+    selected = read_json(home / "dataset/manifest.json")
+    selected["files"]["evaluate.py"]["sha256"] = "e" * 64
+    save_json(home / "dataset/manifest.json", selected)
+    with pytest.raises(ValueError, match="scoring authority"):
+        subagent_evidence.load_report(source, binding, home, truth, scoring=scoring)
     manifest["files"]["data/query-results.json"] = "c" * 64
     save_json(source / "report-manifest.json", manifest)
     binding["sha256"] = digest((source / "report-manifest.json").read_bytes())
     with pytest.raises(ValueError, match="file changed"):
-        subagent_evidence.load_report(source, binding, home, truth)
+        subagent_evidence.load_report(source, binding, home, truth, scoring=scoring)
 
 
 @pytest.mark.parametrize("second_participant", ["codex-new", "codex-old", ""])
@@ -206,6 +220,37 @@ def test_saved_configurations_keep_distinct_report_participants(tmp_path, second
     }
 
 
+@pytest.mark.parametrize("name", ["strict_json", "score"])
+def test_native_replay_uses_saved_evaluator(tmp_path, name):
+    source, binding, home, truth = saved_native(tmp_path)
+    evaluator = home / "dataset/evaluate.py"
+    with evaluator.open("a", encoding="utf-8") as stream:
+        stream.write(f"\ndef {name}(*args):\n    raise RuntimeError('historical evaluator')\n")
+    with pytest.raises(RuntimeError, match="historical evaluator"):
+        subagent_evidence.load_subagent(source, binding, home, truth)
+
+
+def test_saved_call_rejects_changed_dataset_even_before_score_comparison(tmp_path):
+    _, _, home, truth = saved_native(tmp_path)
+
+    def bind(name, value):
+        path = tmp_path / name
+        save_json(path, value)
+        return {"path": name, "sha256": digest(path.read_bytes())}
+
+    inventory = bind("inventory.json", {"calls": []})
+    binding = {
+        "method": "api",
+        "inventory": inventory["path"],
+        "sha256": inventory["sha256"],
+        "summary": bind("summary.json", {}),
+        "scores": bind("scores.json", {"api": {}}),
+        "contracts": [bind("contract.json", {"dataset_manifest_sha256": "a" * 64})],
+    }
+    with pytest.raises(ValueError, match="dataset manifest differs"):
+        subagent_evidence.load_calls(tmp_path, binding, home, truth)
+
+
 def saved_calls_with_supplement(tmp_path, supplement):
     """Build one selected attempt with genuine, offline-verified supplement receipts."""
     from pathlib import Path
@@ -219,6 +264,7 @@ def saved_calls_with_supplement(tmp_path, supplement):
     execution = run / "execution"
     execution.mkdir(parents=True)
     contract = {
+        "dataset_manifest_sha256": digest((home / "dataset/manifest.json").read_bytes()),
         "native_options": {},
         "timeout_seconds": 120,
         "retries": 0,
@@ -261,9 +307,15 @@ def saved_calls_with_supplement(tmp_path, supplement):
     entry = {"path": "calls/selected.json", "sha256": digest(selected.read_bytes())}
     (run / "calls.journal.jsonl").write_bytes(json_bytes(entry).replace(b"\n", b"") + b"\n")
     if supplement == "admission":
-        receipt = admission.prepare_native_quota(
-            run, pipeline, reason="Synthetic native quota refusal"
-        )
+        (run / admission.SOURCE).write_bytes(Path(admission.__file__).read_bytes())
+        save_json(run / admission.RECEIPT, {
+            "schema": admission.SCHEMA, "action": admission.NATIVE_QUOTA_ACTION,
+            "contract": admission.binding(run, "contract.json"),
+            "precall": admission.binding(run, "certification-precall.json"),
+            "implementation": admission.binding(run, admission.SOURCE),
+            "physical_prefix": [entry], "calls": [entry],
+        })
+        receipt = admission.binding(run, admission.RECEIPT)
         supplements = {"admission_correction": receipt}
     elif supplement == "resource":
         script = tmp_path / "slot-probe.py"
@@ -438,3 +490,32 @@ def test_saved_calls_without_supplements_keep_their_existing_authority_scope(tmp
     inputs = subagent_evidence.authority_inputs(binding)
     assert source / "run/calls/selected.json" in inputs
     assert source / "run/manifest.json" not in inputs
+
+
+@pytest.mark.parametrize("name", ["measurement.json", "certificate.json"])
+def test_archived_response_predecessor_requires_one_bound_completion(tmp_path, name):
+    from harness.web_extract import admission
+
+    base = "execution/response-limit-predecessor/"
+    folder = tmp_path / base
+    folder.mkdir(parents=True)
+    save_json(folder / "manifest.json", {"calls": []})
+    save_json(folder / "scores.json", {})
+    before = {key: admission.binding(tmp_path, base + key)
+              for key in ("manifest.json", "scores.json")}
+    save_json(folder / name, {
+        "manifest_sha256": before["manifest.json"]["sha256"],
+        "scores_sha256": before["scores.json"]["sha256"],
+        "certified": name == "certificate.json",
+    })
+    before[name] = admission.binding(tmp_path, base + name)
+    receipt = {"completion_artifact": name, "predecessor": before}
+    assert admission._predecessor(tmp_path, receipt) == {"calls": []}
+    other = "certificate.json" if name == "measurement.json" else "measurement.json"
+    with pytest.raises(ValueError, match="ambiguous"):
+        admission._predecessor(
+            tmp_path, {**receipt, "predecessor": {**before, other: before[name]}}
+        )
+    save_json(folder / name, {})
+    with pytest.raises(ValueError):
+        admission._predecessor(tmp_path, receipt)

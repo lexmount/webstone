@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import InvalidOperation
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Lock
@@ -109,64 +109,6 @@ def project_execution_manifest(manifest: dict) -> dict:
 
 
 _DUPLICATED_RESULT_STREAMS = ('stderr', 'stdout', 'browser_stderr')
-
-
-
-def project_native_response_payload(data, *, answer_path, omit_paths):
-    """Keep the complete native answer while omitting declared source-page payloads.
-
-    Original bytes remain private. This post-score view records both response
-    hashes and the unchanged answer hash; it never selects or repairs answers.
-    """
-    paths = [tuple(path) for path in omit_paths]
-    answer = tuple(answer_path)
-    if not answer or not paths or any(
-        not path or any(not isinstance(key, str) or not key for key in path)
-        or path[:len(answer)] == answer or answer[:len(path)] == path
-        for path in paths
-    ):
-        raise ValueError("Source-payload omissions must not overlap the answer")
-
-    def unique(pairs):
-        result = {}
-        for key, value in pairs:
-            if key in result:
-                raise ValueError("Cannot project a native response with duplicate keys")
-            result[key] = value
-        return result
-
-    original = json.loads(data.decode("utf-8"), parse_float=Decimal, object_pairs_hook=unique)
-    public = deepcopy(original)
-
-    def at(value, path):
-        for key in path:
-            if not isinstance(value, dict) or key not in value:
-                return {"answer_path_unavailable": True}
-            value = value[key]
-        return value
-
-    removed = []
-    for path in paths:
-        parent = public
-        for key in path[:-1]:
-            parent = parent.get(key) if isinstance(parent, dict) else None
-        if isinstance(parent, dict) and path[-1] in parent:
-            del parent[path[-1]]
-            removed.append(list(path))
-    if not removed:
-        return data, None
-    before = json_dumps(at(original, answer), sort_keys=True, ensure_ascii=False).encode()
-    after = json_dumps(at(public, answer), sort_keys=True, ensure_ascii=False).encode()
-    if before != after:
-        raise ValueError("Public source omission changed the native answer")
-    projected = json_dumps(public, ensure_ascii=False).encode()
-    return projected, {
-        "original_sha256": hashlib.sha256(data).hexdigest(),
-        "published_sha256": hashlib.sha256(projected).hexdigest(),
-        "answer_sha256": hashlib.sha256(before).hexdigest(),
-        "answer_path": list(answer), "omitted_source_paths": removed,
-        "original_retained_privately": True,
-    }
 
 
 def project_redundant_result_streams(name: str, data: bytes):
@@ -1309,10 +1251,6 @@ def _project_json(name, data):
 
     def project(value, *, secret=False):
         nonlocal replacements
-        if secret and isinstance(value, (dict, list)) and value:
-            replacements += 1
-            kinds.add('credential')
-            return '[REDACTED]'
         if isinstance(value, dict):
             result = {}
             for key, child in value.items():
@@ -1368,8 +1306,8 @@ def _project_json(name, data):
 def project_result_diagnostics(name, data, *, validate_additional=None):
     """Redact quoted output diagnostics without changing result authority.
 
-    Only passage quotations and resource-URL diagnostics may differ. Original
-    records stay at source; callers must bind this separate presentation receipt
+    Passage quotations, resource URLs and native stderr diagnostics may differ.
+    Original records stay at source; callers must bind this presentation receipt
     and verify its projection against those originals at the report boundary.
     """
     public, receipt = project_file(name, data)
@@ -1393,7 +1331,8 @@ def project_result_diagnostics(name, data, *, validate_additional=None):
                     ('metrics', 'body_region_results', '*', 'matched_output_passages', '*', 'text'),
                     ('metrics', 'resource_candidate_urls', '*'),
                     ('metrics', 'resource_candidates', '*', 'url'),
-                    ('metrics', 'unexpected_resource_urls', '*')}:
+                    ('metrics', 'unexpected_resource_urls', '*'),
+                    ('provider_metadata', 'stderr')}:
             changed.append('/'.join(map(str, path)))
         elif validate_additional is not None and isinstance(left, str) and isinstance(right, str):
             additional.append(path)
