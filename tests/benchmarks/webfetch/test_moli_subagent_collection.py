@@ -1912,6 +1912,10 @@ def _saved_api_cohort(tmp_path, monkeypatch, variant):
         for name in ('tool_called','api_started','receipt_sent')), encoding="utf-8")
     payload={'result':{'main_text':'page content','title':'Native title','final_url':'https://example.test/final'}}
     if variant=='http_failure': payload={'error':{'message':'page content'}}
+    if variant == 'array':
+        payload = ["start...truncated...end"]
+    if variant == 'string':
+        payload = "start...truncated...end"
     raw=(b'not JSON: page content' if variant=='malformed' else json.dumps(payload).encode())
     if variant=='transport_error':
         (work/'error.json').write_text(json.dumps({'code':'ECONNRESET'}), encoding="utf-8")
@@ -1940,7 +1944,10 @@ def _saved_api_cohort(tmp_path, monkeypatch, variant):
     return collector,run,work,raw
 
 
-@pytest.mark.parametrize('variant', ['success','http_failure','malformed','transport_error','incomplete','changed_response','changed_projection'])
+@pytest.mark.parametrize('variant', [
+    'array', 'string', 'success', 'http_failure', 'malformed', 'transport_error',
+    'incomplete', 'changed_response', 'changed_projection',
+])
 def test_api_score_public_entry_replays_saved_native_evidence_without_calls(tmp_path, monkeypatch, capsys, variant):
     collector,run,work,raw=_saved_api_cohort(tmp_path,monkeypatch,variant)
     monkeypatch.setattr(subprocess,'Popen',lambda *a,**k:pytest.fail('Offline score started a process'))

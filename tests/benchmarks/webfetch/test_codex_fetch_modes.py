@@ -23,10 +23,13 @@ def trace(targets):
     events, session = [], []
     for i, target in enumerate(targets):
         events.append({"type": "item.completed", "item": {
-            "type": "web_search", "results": [{"ref_id": f"view{i}"}]}})
+            "type": "web_search", "action": {"type": "open_page", "url": targets[0]},
+            "results": [{"type": "text_result", "url": targets[0], "ref_id": f"view{i}"}]}})
         call = {"type": "custom_tool_call", "name": "exec", "call_id": str(i),
                 "input": 'const r = await tools.web__run({open:[{ref_id:"' + target +
                          '"}],response_length:"long"}); text(r)'}
+        if i:
+            call["input"] = call["input"].replace("}]", ",lineno:1}]")
         output = {"type": "custom_tool_call_output", "call_id": str(i),
                   "output": [{"text": f"L{i}: paragraph {i}"}]}
         session.extend({"type": "response_item", "payload": p} for p in (call, output))
@@ -446,3 +449,33 @@ def test_unavailable_identity_signals_reject_before_starting_a_cli(monkeypatch):
         assert provider.process is None
     finally:
         provider.work.cleanup()
+
+
+def test_codex_page_title_and_observed_session_version():
+    events, session = trace(["url"])
+    session.insert(0, {"type": "session_meta", "payload": {"cli_version": "1.2.3"}})
+    row = events[0]["item"]["results"][0]
+    row["title"] = "Explicit title"
+    result = parse_returns("url", "single", events, session)
+    assert result.ok and result.content == "paragraph 0"
+    assert result.title == result.metadata["page_information"]["title"] == "Explicit title"
+    assert result.metadata["cli_version"] == "1.2.3"
+    events[0]["item"]["results"].append({**row, "title": "Another title"})
+    assert parse_returns("url", "single", events, session).title is None
+
+
+@pytest.mark.parametrize("change", ["reopen", "external", "unknown", "negative", "conflict"])
+def test_continuation_rejects_unverified_page_data(change):
+    events, session = trace(["url", "url" if change == "reopen" else "view0"])
+    row = events[0]["item"]["results"][0]
+    if change == "external":
+        events[0]["item"]["results"].append({**row, "url": "other"})
+    elif change == "unknown":
+        del row["url"]
+    elif change == "negative":
+        call = session[2]["payload"]
+        call["input"] = call["input"].replace("lineno:1", "lineno:-1")
+    elif change == "conflict":
+        session[3]["payload"]["output"] = "L0: changed"
+    result = parse_returns("url", "same-page", events, session)
+    assert not result.ok and not result.content and not result.title
