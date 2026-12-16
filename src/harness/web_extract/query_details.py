@@ -325,6 +325,10 @@ def receipt_status(request, case, expected_prompt):
         prompt is not None and prompt != expected_prompt for prompt in prompts
     ):
         return "warning"
+    # A public schema projection may replace a complete property with text.
+    # Only the private task can establish an exact match in that case.
+    if "schema" in case.get("task_view_hashes", {}):
+        return "redacted"
     expected = instruction_schema(case["schema"], expected_prompt if any(prompts) else None)
     if request["schema"] == expected:
         return "match"
