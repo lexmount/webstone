@@ -420,6 +420,8 @@ def markdown_delimiter_pairs(text, *, maximum_span=None):
 
 def markdown_links(text: str) -> list[MarkdownLink]:
     """Return explicit balanced Markdown links without guessing from bare URLs."""
+    if '[' not in text:
+        return []
     links: list[MarkdownLink] = []
     syntax = _markdown_comment_mask(text)
     # Attribute values are HTML metadata, even when they contain balanced
@@ -435,6 +437,10 @@ def markdown_links(text: str) -> list[MarkdownLink]:
     tag_index = 0
     index = 0
     while index < len(text):
+        bracket = text.find('[', index)
+        if bracket == -1:
+            break
+        index = max(index, bracket - 1) if bracket and text[bracket - 1] == '!' else bracket
         while tag_index < len(tags) and tags[tag_index][1] <= index:
             tag_index += 1
         if tag_index < len(tags) and tags[tag_index][0] <= index < tags[tag_index][1]:
@@ -1076,7 +1082,7 @@ def visible_mixed_html_text(text: str, *, excluded_html_selectors=()) -> str:
         # a literal HTML tag (``<td\>``). Protect the complete token so the
         # unescaped opening bracket cannot turn a displayed code sample into
         # live HTML. A wholly unescaped tag remains markup and is projected.
-        r"|(?:\\</?[A-Za-z][^<>\n]*>|</?[A-Za-z][^<>\n]*\\>)|\\[\\<>]",
+        r"|(?:\\</?[A-Za-z][^<>\n]*>|</?[A-Za-z][^<>\n]*\\>)|(?:\\\\)+|\\[<>]",
         protect, protected,
     )
     for left, right in reversed(markdown_comment_spans(protected)):

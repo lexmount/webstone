@@ -748,8 +748,8 @@ def test_scoped_offline_revision_preserves_inputs(tmp_path, mutation):
     row = {'attempt_id': 'p__scoped', 'provider': 'p', 'case_id': 'scoped', 'ok': True,
         'artifact_path': 'answer.txt', 'elapsed_ms': 17, 'metrics': score_attempt(case, raw, ok=True)}
     assert not task_passed(True, row['metrics'])
-    (tmp_path/'dataset.json').write_text(json.dumps({'cases': [case], 'comparison': {}}))
-    (tmp_path/'results.jsonl').write_text(json.dumps(row)+'\n')
+    (tmp_path/'dataset.json').write_text(json.dumps({'cases': [case], 'comparison': {}}), encoding='utf-8')
+    (tmp_path/'results.jsonl').write_text(json.dumps(row)+'\n', encoding='utf-8')
     original = [(tmp_path/name).read_bytes() for name in ('dataset.json', 'results.jsonl')]
     revised = deepcopy(case)
     for name in ('main', 'full'):
@@ -770,14 +770,14 @@ def test_scoped_offline_revision_preserves_inputs(tmp_path, mutation):
     config.write_text(json.dumps({'cases': [revised], 'rule_revision': True,
         'authority': {'description': 'Independent reference establishes an equivalent contact label.'},
         'regression_ids': ['native-serialization-django-stable-alias',
-                           'native-serialization-django-other-release']}))
+                           'native-serialization-django-other-release']}), encoding='utf-8')
     if mutation != 'allowed':
         with pytest.raises(ValueError):
             revise_local_snapshot(tmp_path, config)
         assert original == [(tmp_path/name).read_bytes() for name in ('dataset.json', 'results.jsonl')]
         return
     receipt = revise_local_snapshot(tmp_path, config)
-    result = json.loads((tmp_path/'results.jsonl').read_text())
+    result = json.loads((tmp_path/'results.jsonl').read_text(encoding='utf-8'))
     assert receipt['changed_case_ids'] == ['scoped']
     assert receipt['provider_calls_added'] == 0
     assert task_passed(True, result['metrics'])

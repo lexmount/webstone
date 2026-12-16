@@ -91,15 +91,20 @@ def _unwrap_links(text, schema):
     Only explicit markup creates boundaries; text from separate cards is never
     flattened together. Image alt text is not a substitute for a visible title.
     """
+    if '[' not in text:
+        return text
     pairs = markdown_delimiter_pairs(text)
     output, i = [], 0
     while i < len(text):
-        image = is_markdown_image_start(text, i)
-        start = i + 1 if image else i
-        if text[start:start + 1] != "[":
-            output.append(text[i])
-            i += 1
-            continue
+        bracket = text.find('[', i)
+        if bracket == -1:
+            output.append(text[i:])
+            break
+        start = bracket
+        image = bracket > i and is_markdown_image_start(text, bracket - 1)
+        opening = bracket - 1 if image else bracket
+        output.append(text[i:opening])
+        i = opening
         end = pairs.get(start)
         destination = end + 1 if end is not None else len(text)
         close = pairs.get(destination) if text[destination:destination + 1] == "(" else None
@@ -286,10 +291,21 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
     def rendered_literal(match):
         raw = match[0]
         punctuation = match[1]
-        if punctuation is not None:
-            if schema == 'table_row' and punctuation in {'|', '\\'}:
+        if match[2] is not None:
+            # Keep adjacent escape pairs in one opaque token. Only the final
+            # pair can be a hard line break; an odd backslash remains separate.
+            if schema == 'table_row':
                 return raw
-            if punctuation == '\\' and re.match(r'[ \t]*\n', text[match.end():]):
+            token = marker + str(len(literals)) + '\ue027'
+            suffix = ''
+            if re.compile(r'[ \t]*\n').match(text, match.end()):
+                raw, suffix = raw[:-2], raw[-2:]
+                if not raw:
+                    return suffix
+            literals[token] = raw[:len(raw) // 2] if body_view else raw
+            return token + suffix
+        if punctuation is not None:
+            if schema == 'table_row' and punctuation == '|':
                 return raw
         elif normalized_html:
             return raw
@@ -300,8 +316,8 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
         # Keep emitted delimiters opaque until an owned record scalar is read.
         literals[token] = '\\' + value if not body_view and value in {'`', '\\'} else value
         return token
-    text = re.sub(r'\\([!"#$%&\'()*+,\-./:;<=>?@\[\]\\^_`{|}~])'
-                  r'|&(?:#[xX][0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]*);',
+    text = re.sub(r'\\([!"#$%&\'()*+,\-./:;<=>?@\[\]^_`{|}~])'
+                  r'|((?:\\\\)+)|&(?:#[xX][0-9a-fA-F]+|#\d+|[A-Za-z][A-Za-z0-9]*);',
                   rendered_literal, text)
     # An actual inline HTML break in Markdown is layout. Preserve escaped
     # markup and code spans, and decode character references only afterward.
