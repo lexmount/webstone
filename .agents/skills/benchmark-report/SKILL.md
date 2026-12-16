@@ -114,3 +114,39 @@ benchmark’s primary quality measures and denominator visible in the home compa
 do not replace them with a narrow diagnostic or hide them inside disclosure controls.
 Reorganization must account for each substantive finding, calculation and evidence
 entry before retiring a section.
+
+
+For frozen Web Extract query comparisons, use the maintained query renderer's
+`saved_query_runs` composition and preserve each source's measured values and
+review scope. Validate exact request and reference hashes across editions. The
+saved-only presentation path may retain a historical evaluator while acquisition
+continues to require the runtime evaluator. Dataset inventories must expose full
+queries, schemas and references and pass the semantic task-detail release gate.
+
+To show a complete published query edition directly on the home leaderboard,
+use `leaderboard_reports`: bind a report ZIP already declared in `assets`, its
+manifest hash, and source-method/participant/label selections. The owner verifies
+the complete archive and derives summary and latency rows from its saved matrix.
+Keep edition names visible in labels and preserve each source's denominators,
+references, scorer, review scope and full detail archive. These summary rows do
+not join the current edition's per-case comparison or get rescored against it.
+For presentation-only rebuilds of a complete frozen query matrix, a detail index
+may bind `published_report` to its source manifest (`path` and `sha256`). The
+existing detail reader verifies matching tasks, methods and saved verdicts before
+reusing the exact public bytes and original projection receipts. Keep source
+evidence immutable; do not reprocess private answers to change a public layout.
+
+Web Extract query reports with per-case detail inputs must use the maintained
+`query_details` reader and the existing report shell. Result links target the
+selected method on the case page. Verify the original answer, reference, scoring
+boundary, execution receipt and saved review scope; distinguish unavailable source
+files from empty answers. Apply the shared post-score evidence projection and
+retain original/public hashes. The release gate must reject wrong answers,
+verdicts, missing method panels, broken targets and missing error evidence even
+when distributable file hashes were refreshed. Check usable element widths during
+responsive browser tests; absence of horizontal overflow alone is insufficient.
+
+Keep a consistent reference-review location on case pages; state when no case-specific
+review is recorded instead of displaying empty JSON fields. Summarize matching
+scoring rechecks and retain their complete records behind a disclosure. Put failure
+context before long answers and keep matching-field comparisons collapsed.

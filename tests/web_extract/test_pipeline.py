@@ -44,7 +44,8 @@ def test_lexmount_jev_gateway_sends_native_task_and_extracts_result(
     input_url = "https://snapshot.example/page"
     endpoint = "https://api.lexmount.com/v1/extract"
 
-    def request(url, *, method, headers, timeout, allow_redirects, json_body):
+    def request(url, *, method, headers, timeout, allow_redirects, json_body, max_bytes):
+        assert max_bytes == 64 * 1024 * 1024
         assert url == endpoint
         assert method == "POST"
         assert headers == {"X-API-Key": "test-key", "X-Project-Id": "test-project"}
@@ -606,7 +607,7 @@ class PipelineScenarios(unittest.TestCase):
                     "<html>synthetic</html>", encoding="utf-8"
                 )
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 return {
                     "state": "response_received",
                     "http_status": 500 if url.endswith("/1") else 200,
@@ -660,7 +661,7 @@ class PipelineScenarios(unittest.TestCase):
             def sleep(seconds):
                 clock[0] += seconds
 
-            def call(method, html, url, fixture):
+            def call(method, html, url, fixture, **kwargs):
                 starts.append(clock[0])
                 clock[0] += 5
                 return {
