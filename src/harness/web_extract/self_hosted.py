@@ -50,6 +50,7 @@ class Engine:
     attest: Callable[[dict], None] = _no_change
     failure: Callable[[dict], tuple] = lambda native: (None, [])
     unavailable: Callable[[], str | None] = lambda: None
+    project_record: Callable[[object, dict], dict | None] | None = None
 
 
 # Engines register below, after their extraction functions.
@@ -525,15 +526,17 @@ async def crawl(value):
             value["url"],
             config=CrawlerRunConfig(cache_mode=CacheMode.BYPASS, extraction_strategy=strategy),
         )
+    # Keep the page status separate from the SDK's structured output.
+    evidence = {"extracted_content": result.extracted_content, "usage": vars(strategy.total_usage)}
     if not result.success:
-        return None, {"error": result.error_message, "extracted_content": result.extracted_content}
+        evidence["error"] = result.error_message
     try:
         native = json.loads(result.extracted_content)
     except (ValueError, TypeError) as exc:
-        return None, {"error": str(exc), "extracted_content": result.extracted_content}
-    return project_crawl4ai_native(native, value["schema"]), {
-        "extracted_content": native, "usage": vars(strategy.total_usage)
-    }
+        evidence.setdefault("error", str(exc))
+        return None, evidence
+    evidence["extracted_content"] = native
+    return project_crawl4ai_native(native, value["schema"]), evidence
 
 
 def graph(value):
@@ -988,6 +991,7 @@ ENGINES.register("crawl4ai", Engine(
     extract=lambda value: asyncio.run(crawl(value)),
     identity=lambda identity: crawl4ai_identity(identity),
     failure=lambda native: crawl4ai_failure(native),
+    project_record=project_crawl4ai_native,
 ))
 ENGINES.register("scrapegraph", Engine(
     version=lambda: importlib.metadata.version("scrapegraphai"),

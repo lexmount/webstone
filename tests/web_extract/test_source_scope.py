@@ -280,3 +280,13 @@ def test_version_one_review_contract_cannot_silently_acquire_new_decisions(tmp_p
     review = review_file(tmp_path, [row], ["not-target-supported"], version=1)
     with pytest.raises(ValueError, match="unsupported source review decision"):
         source_scope.require_verified([row], review)
+
+
+@pytest.mark.parametrize("key", ["decision", "reviews"])
+def test_duplicate_review_fields_are_not_authority(tmp_path, key):
+    row = attempt(page("https://other.example/article"))
+    review = review_file(tmp_path, [row], ["target-supported"])
+    text = review.read_text(encoding="utf-8")
+    review.write_text(text.replace(f'"{key}":', f'"{key}": null, "{key}":', 1), encoding="utf-8")
+    with pytest.raises(ValueError, match="Duplicate"):
+        source_scope.require_verified([row], review)

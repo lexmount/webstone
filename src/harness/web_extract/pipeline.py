@@ -31,9 +31,9 @@ from harness.adapters import Capabilities, Registry
 from harness.benchmark_execution import ExecutionPolicy, Job, run_jobs
 from harness.data_home import data_home as shared_data_home
 from harness.distribution import repository_root
-from harness.http_client import request
+from harness.http_client import ResponseTooLarge, request
 from harness.record_io import bytes_sha256 as digest
-from harness.record_io import json_dumps
+from harness.record_io import json_dumps, parse_utf8_json
 from harness.record_io import read_json as shared_read_json
 from harness.reporting.publication_privacy import capture_text_redactions
 from harness.runtime_env import load_runtime_env
@@ -58,6 +58,7 @@ PROFILE = Path(__file__).resolve().parents[1] / "benchmarks/cards" / PRODUCT.pro
 PRODUCT_FIELDS = PRODUCT.fields
 FIELDS = (*PRODUCT_FIELDS, *PRODUCT.derived_fields)
 SCHEMA = PRODUCT.schema
+PROVIDER_RESPONSE_BYTES = 64 * 1024 * 1024
 _RAW_SESSIONS = {}
 _COLLECTION_CLOCK = None
 _CAPTURE_METADATA_UNSET = object()
@@ -301,7 +302,7 @@ def selected_profile(home):
     return benchmark_config(home)["profile"]
 
 
-def validate_dataset(home: Path, profile=None):
+def validate_dataset(home: Path, profile=None, *, require_runtime_evaluator=True):
     preparation = home / "preparation.json"
     if preparation.exists() and read_json(preparation).get("state") == "draft":
         raise ValueError("Draft query catalogs cannot be collected or certified")
@@ -350,7 +351,7 @@ def validate_dataset(home: Path, profile=None):
     if len(truth) != pin["cases"] or not expected.issubset(manifest["files"]):
         raise ValueError("Incomplete extraction input population")
     config = benchmark_config(name=manifest.get("benchmark"))
-    if config["benchmark"].capabilities.has(EXPORTED_EVALUATOR):
+    if require_runtime_evaluator and config["benchmark"].capabilities.has(EXPORTED_EVALUATOR):
         if (root / "evaluate.py").read_bytes() != config["adapter"].exported_evaluator():
             raise ValueError(
                 "Pinned record evaluator differs from the runtime; use the original "
@@ -473,7 +474,7 @@ def redact_json_text(text, *, answer_fields=frozenset()):
     for token in re.finditer(r'"(?:\\.|[^"\\])*"', text):
         if token.start() < cursor:
             continue
-        colon = re.match(r"\s*:\s*", text[token.end():])
+        colon = re.compile(r"\s*:\s*").match(text, token.end())
         try:
             key = json.loads(token.group())
         except ValueError:
@@ -485,11 +486,11 @@ def redact_json_text(text, *, answer_fields=frozenset()):
                 parts.extend((text[cursor:token.start()], json_dumps(clean, ensure_ascii=False)))
                 cursor = token.end()
             continue
-        start = token.end() + colon.end()
+        start = colon.end()
         try:
             _, end = decoder.raw_decode(text, start)
-            suffix = text[end:].lstrip()
-            if suffix and suffix[0] not in ",}]":
+            suffix = re.compile(r"\s*(\S)?").match(text, end).group(1)
+            if suffix is not None and suffix not in ",}]":
                 end = len(text)
         except ValueError:
             # A malformed sensitive value must not fall back to unredacted text.
@@ -615,10 +616,27 @@ def validate_native_options(method, native_options):
         raise ValueError("Native input route must be html or url")
     for key in (
         "setJavaScriptEnabled", "discussion", "use_fixture_context", "norender",
-        "keepalive", "run_js", "retain_source"
+        "keepalive", "run_js", "retain_source", "render_js", "asp", "cache"
     ):
         if key in native_options and type(native_options[key]) is not bool:
             raise ValueError("Native extraction switches must be Boolean")
+    overrides = native_options.get("fetchConfigByMediaType", {})
+    if not isinstance(overrides, dict) or any(
+        not isinstance(key, str) or not re.fullmatch(r"[a-z0-9.+-]+/[a-z0-9.+-]+", key)
+        for key in overrides
+    ):
+        raise ValueError("Invalid media type configuration")
+    for config in [native_options.get("fetchConfig", {}), *overrides.values()]:
+        if not isinstance(config, dict) or set(config) - {"mode", "stealth"}:
+            raise ValueError("Unsupported native fetch configuration")
+        if config.get("mode", "auto") not in ("auto", "fast", "js"):
+            raise ValueError("Unsupported native fetch mode")
+        if "stealth" in config and type(config["stealth"]) is not bool:
+            raise ValueError("Native extraction switches must be Boolean")
+    if ("fetchConfig" in native_options or overrides) and (
+        native_options.get("input_route") != "url"
+    ):
+        raise ValueError("Native fetch configuration requires URL input")
     if "rejectResourceTypes" in native_options:
         types = native_options["rejectResourceTypes"]
         if not isinstance(types, list) or any(
@@ -1060,6 +1078,8 @@ def _scrapegraph_request(
             raise ValueError("ScrapeGraph URL extraction requires a frozen fixture")
         del body["html"]
         body["url"] = fixture_url
+    if native_options.get("fetchConfig"):
+        body["fetchConfig"] = native_options["fetchConfig"]
     return url, headers, body
 
 
@@ -1094,14 +1114,44 @@ def _scrapfly_request(method, html, source_url, fixture_url, *, timeout, home, n
     )
 
 
+def _scrapfly_json_request(
+    method, html, source_url, fixture_url, *, timeout, home, native_options,
+    schema=None, prompt=None,
+):
+    if not fixture_url:
+        raise ValueError("Scrapfly extraction requires a remotely reachable URL")
+    extraction_prompt = (
+        (prompt or "Extract the fields defined by the schema.")
+        + "\n\nReturn one JSON object matching this JSON Schema:\n"
+        + json_dumps(schema or SCHEMA, ensure_ascii=False)
+    )
+    params = {
+        "key": os.environ["SCRAPFLY_API_KEY"],
+        "url": fixture_url,
+        "extraction_prompt": extraction_prompt,
+        **{key: str(value).lower() for key, value in native_options.items()},
+    }
+    return _raw_html_call(
+        method, "https://api.scrapfly.io/scrape", params, html, source_url, fixture_url,
+        timeout=timeout, native_options=native_options,
+        request_fields={
+            "mode": "llm-prompt",
+            "schema": schema or SCHEMA,
+            "standalone_prompt": prompt,
+            "extraction_prompt": extraction_prompt,
+            "task_prompt": {"text": prompt, "location": "extraction_prompt"},
+        },
+    )
+
+
 def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, timeout,
-                   native_options, url_route=None):
+                   native_options, url_route=None, request_fields=None):
     """POST raw HTML, or GET a frozen fixture URL, through a per-method cookie-free session."""
     from urllib.parse import urlencode
 
     import requests
 
-    url_input = native_options.get("input_route") == "url"
+    url_input = method.input == "url" or native_options.get("input_route") == "url"
     if url_input:
         if not fixture_url:
             raise ValueError("Native URL extraction requires a frozen fixture")
@@ -1123,9 +1173,9 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
         stream=True,
         allow_redirects=False,
     ) as response:
-        raw = response.raw.read(10_000_001, decode_content=True)
-        if len(raw) > 10_000_000:
-            raise ValueError("Provider response exceeded limit")
+        raw = response.raw.read(PROVIDER_RESPONSE_BYTES + 1, decode_content=True)
+        if len(raw) > PROVIDER_RESPONSE_BYTES:
+            raise ResponseTooLarge(f"response exceeded max_bytes={PROVIDER_RESPONSE_BYTES}")
         payload = decoded_response(raw.decode("utf-8", "replace"))
         return {
             "state": "response_received",
@@ -1148,6 +1198,7 @@ def _raw_html_call(method, endpoint, params, html, source_url, fixture_url, *, t
                 "mode": "product",
                 "cookie_policy": "no_inherited_api_cookies",
                 "native_options": native_options,
+                **(request_fields or {}),
             },
         }
 
@@ -1196,6 +1247,40 @@ def _self_hosted_request(
     )
 
 
+
+
+_LEXMOUNT_JEV_FORMAT = "json"
+_LEXMOUNT_JEV_ENGINE = "auto"
+_LEXMOUNT_JEV_MAX_TIMEOUT_MS = 60_000
+
+
+def _lexmount_jev_request(
+    method, html, source_url, fixture_url, *, timeout, home, native_options,
+    schema=None, prompt=None,
+):
+    if not fixture_url:
+        raise ValueError("Lexmount Jev requires a benchmark input URL")
+    return (
+        "https://api.lexmount.com/v1/extract",
+        {
+            "X-API-Key": os.environ["LEXMOUNT_API_KEY"],
+            "X-Project-Id": os.environ["LEXMOUNT_PROJECT_ID"],
+        },
+        {
+            "extract": {
+                "url": fixture_url,
+                "format": _LEXMOUNT_JEV_FORMAT,
+                "options": {
+                    "engine_preference": _LEXMOUNT_JEV_ENGINE,
+                    "timeout_ms": min(_LEXMOUNT_JEV_MAX_TIMEOUT_MS, max(1, int(timeout * 1000))),
+                    "schema": schema if schema is not None else SCHEMA,
+                    "instruction": prompt or (
+                        method.schema_prompt if schema is not None else PRODUCT.instructions
+                    ),
+                },
+            },
+        },
+    )
 
 
 def _self_hosted_project(payload, preserve_native_types):
@@ -1333,6 +1418,23 @@ register_method(
     task_prompt_location="formats[0].prompt",
     project=_firecrawl_project,
 )
+register_method(
+    "lexmount-jev-json",
+    keys=("LEXMOUNT_API_KEY", "LEXMOUNT_PROJECT_ID"),
+    input="url",
+    custom_schema=True,
+    schema_prompt="Extract the fields defined by the schema from the main record.",
+    task_prompt_location="extract.options.instruction",
+    request=_lexmount_jev_request,
+    project=lambda payload, preserve_native_types: payload.get("result"),
+    request_settings={
+        "format": _LEXMOUNT_JEV_FORMAT,
+        "engine_preference": _LEXMOUNT_JEV_ENGINE,
+        "max_server_timeout_ms": _LEXMOUNT_JEV_MAX_TIMEOUT_MS,
+    },
+)
+
+
 def _record_projection_control(method):
     for fields in (
         {"author": ["Ada"], "price": ["12.50"]},
@@ -1392,7 +1494,7 @@ register_method(
     custom_schema=True,
     schema_prompt="Extract the fields defined by the schema.",
     task_prompt_location="prompt",
-    options=("input_route",),
+    options=("input_route", "fetchConfig", "fetchConfigByMediaType"),
     request=_scrapegraph_request,
     project=lambda payload, preserve_native_types: payload.get("json"),
 )
@@ -1407,6 +1509,20 @@ def _stock_projection_control(method):
             raise ValueError("Native stock projection regression failed")
         if native == "preorder" and any(f in actual for f in ("InStock", "OutOfStock")):
             raise ValueError("Unknown availability was promoted to known stock")
+
+
+register_method(
+    "scrapfly-json",
+    keys=("SCRAPFLY_API_KEY",),
+    input="url",
+    custom_schema=True,
+    task_prompt_location="extraction_prompt",
+    options=("render_js", "asp", "cache"),
+    request=_scrapfly_json_request,
+    project=lambda payload, preserve_native_types: _mapping(
+        _mapping(payload.get("result")).get("extracted_data")
+    ).get("data"),
+)
 
 
 register_method(
@@ -1530,10 +1646,19 @@ def provider_call(
     prompt=None,
     task_prompt=None,
     collection_context=None,
+    request_receipt=None,
+    source_media_type=None,
 ):
     """One native route per provider; no hidden fallback or quality retry."""
     native_options = validate_native_options(method, native_options)
     spec = METHODS.get(method)
+    if native_options.get("fetchConfigByMediaType"):
+        if not source_media_type:
+            raise ValueError("Media-specific options require a frozen source media type")
+        native_options = native_options.copy()
+        overrides = native_options.pop("fetchConfigByMediaType")
+        if source_media_type in overrides:
+            native_options["fetchConfig"] = overrides[source_media_type]
     if task_prompt is not None:
         if schema is None or not isinstance(task_prompt, str) or not task_prompt.strip():
             raise ValueError("Task instructions require a schema and nonempty text")
@@ -1570,6 +1695,30 @@ def provider_call(
     if isinstance(prepared, dict):
         return prepared
     url, headers, body = prepared
+    receipt = {
+        "endpoint": url,
+        "input": "url"
+        if native_options.get("input_route") == "url"
+        else spec.input,
+        "html_sha256": digest(html.encode()),
+        "schema": schema or SCHEMA,
+        "instructions": {"text": prompt, "location": "schema.properties.*.description"}
+        if prompt
+        else None,
+        "standalone_prompt": native_prompt if schema else None,
+        **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
+           if task_prompt is not None and spec.task_prompt_location else {}),
+        "fixture_url": fixture_url,
+        "source_url": source_url,
+        "native_options": native_options,
+        **({"source_media_type": source_media_type} if source_media_type else {}),
+        **spec.request_settings,
+    }
+    receipt.update(http_method="POST", timeout_seconds=timeout, body_sha256=digest(
+        body if isinstance(body, bytes) else json_dumps(body).encode("utf-8")
+    ))
+    if request_receipt is not None:
+        request_receipt.update(receipt)
     started = time.monotonic()
     response = request(
         url,
@@ -1577,6 +1726,7 @@ def provider_call(
         headers=headers,
         timeout=timeout,
         allow_redirects=False,
+        max_bytes=PROVIDER_RESPONSE_BYTES,
         **({"body": body} if isinstance(body, bytes) else {"json_body": body}),
     )
     payload = decoded_response(response.text())
@@ -1595,24 +1745,7 @@ def provider_call(
             },
             **native_usage,
         },
-        "request": {
-            "endpoint": url,
-            "input": "url"
-            if native_options.get("input_route") == "url"
-            else spec.input,
-            "html_sha256": digest(html.encode()),
-            "schema": schema or SCHEMA,
-            "instructions": {"text": prompt, "location": "schema.properties.*.description"}
-            if prompt
-            else None,
-            "standalone_prompt": native_prompt if schema else None,
-            **({"task_prompt": {"text": task_prompt, "location": spec.task_prompt_location}}
-               if task_prompt is not None and spec.task_prompt_location else {}),
-            "fixture_url": fixture_url,
-            "source_url": source_url,
-            "native_options": native_options,
-            **spec.request_settings,
-        },
+        "request": receipt,
     }
 
 
@@ -1714,6 +1847,36 @@ ACCESS_REASONS = {
 }
 
 
+def native_failure_stage(row):
+    """Classify explicit service errors only, never text from extracted fields."""
+    payload = _mapping(row.get("response"))
+    result = _mapping(payload.get("result"))
+    error = _mapping(payload.get("error")) or _mapping(result.get("error"))
+    code = error.get("type") or error.get("code")
+    if not isinstance(code, str) or row.get("compatibility") == "structured_output":
+        return None
+    if code == "fetch_provider_config":
+        return "fetch_configuration"
+    if code == "llm_failed":
+        return "generation"
+    if code == "ERR::EXTRACTION::CONTENT_TYPE_NOT_SUPPORTED":
+        return "unsupported_media"
+    if code == "ERR::SCRAPE::DOMAIN_NOT_ALLOWED":
+        return "target_restricted"
+    if code == "ERR::ASP::SHIELD_PROTECTION_FAILED":
+        return "challenge"
+    if code.startswith("ERR::EXTRACTION::"):
+        return "extraction"
+    if code in {"insufficient_credits", "ERR::SCRAPE::QUOTA_LIMIT_REACHED"}:
+        return "quota"
+    if code == "timeout":
+        return "timeout"
+    if (code.startswith(("fetch_", "ERR::SCRAPE::")) or error.get("stage") == "fetch"
+            or code == "not_found"):
+        return "provider_fetch"
+    return None
+
+
 def access_blocker(row):
     """Pause explicit account denials; ambiguous target denials need run-level evidence."""
     if row.get("state") == "input_blocked":
@@ -1721,6 +1884,8 @@ def access_blocker(row):
     if row.get("state") == "credentials_missing":
         return "credentials_missing"
     status, native = row.get("http_status"), row.get("response", {})
+    if status == 429 and native_failure_stage(row) == "quota":
+        return "quota_or_permission"
     failure = native.get("native_failure") if isinstance(native, dict) else None
     method = METHODS.get(row["method"]) if row.get("method") in METHODS else None
     self_hosted = method is not None and method.self_hosted
@@ -1962,11 +2127,10 @@ def _execute_collection_call(payload, *, collection_contexts=None):
                 **schema_options,
                 **({"collection_context": collection_contexts[method]}
                    if collection_contexts and method in collection_contexts else {}),
-                **(
-                    {"home": home, "native_options": native_options, "timeout": 120}
-                    if repair or native_options
-                    else {}
-                ),
+                home=home,
+                native_options=native_options,
+                timeout=row.get("timeout_seconds", 120),
+                request_receipt=row.setdefault("request", {}),
             )
         )
         if "elapsed_seconds" not in row:
@@ -1987,6 +2151,8 @@ def _execute_collection_call(payload, *, collection_contexts=None):
             else "no_structured_output"
         )
     except Exception as error:
+        if isinstance(error, ResponseTooLarge):
+            row["execution_blocked"] = True
         row.update(
             state="call_error",
             error=str(error),
@@ -2043,6 +2209,36 @@ def collection_session_binding(run):
         "collection_sessions_binding_sha256": digest(
             (run / "collection-sessions.binding.json").read_bytes())} if records else {})
 
+
+def dispatch_inputs(home, manifest, case_ids):
+    """Prefer frozen public request objects. Legacy captures have no request files."""
+    root = home / "dataset"
+    files = manifest["files"]
+    if not any(name.startswith("requests/") for name in files):
+        # Older captures bind their URL and schema identifier in the reference index.
+        allowed = {"url", "query", "domain", "schema_id", "source_media_type", "input_path"}
+        index = read_json(root / "dataset/ground-truth.json")
+        if any(index[cid].get("request_input") for cid in case_ids):
+            raise ValueError("Missing frozen extraction requests")
+        return {cid: {k: v for k, v in index[cid].items() if k in allowed} for cid in case_ids}
+    requests = {}
+    for cid in case_ids:
+        name = case_input_relative(cid, {"request_input": True})
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", cid) or name not in files:
+            raise ValueError("Missing frozen extraction request")
+        path = root / name
+        if path.is_symlink() or unsafe_parents(path):
+            raise ValueError("Symlink extraction request")
+        raw = path.read_bytes()
+        if digest(raw) != files[name]["sha256"]:
+            raise ValueError("Missing or changed frozen extraction request")
+        request = parse_utf8_json(raw, preserve_decimal=True)
+        if not isinstance(request, dict) or set(request) != {"url", "query", "schema"}:
+            raise ValueError("Unexpected extraction request fields")
+        requests[cid] = {**request, "request_input": True, "schema_id": cid}
+    return requests
+
+
 def collect_calls(
     home,
     methods,
@@ -2070,8 +2266,8 @@ def collect_calls(
     journal = run / "calls.journal.jsonl"
     if journal.is_symlink() or unsafe_parents(journal):
         raise ValueError("Symlink inputs are prohibited")
-    truth = read_json(home / "dataset/dataset/ground-truth.json")
     dataset_manifest = read_json(home / "dataset/manifest.json")
+    inputs = dispatch_inputs(home, dataset_manifest, case_ids)
     frozen_inputs = dataset_manifest["files"]
     qualifications = capture_qualifications(home, dataset_manifest)
     source_mode = input_mode(home)
@@ -2085,7 +2281,11 @@ def collect_calls(
     if custom_schema:
         from jsonschema import Draft202012Validator
 
-        for schema in read_json(home / "dataset/schemas.json").values():
+        schemas = read_json(home / "dataset/schemas.json")
+        for cid, case in inputs.items():
+            if case.get("request_input") and case["schema"] != schemas[cid]:
+                raise ValueError("Request schema differs from frozen schema")
+        for schema in schemas.values():
             Draft202012Validator.check_schema(schema)
     prior = {}
     physical = []
@@ -2137,7 +2337,7 @@ def collect_calls(
     def observe_denial(row):
         method = row["method"]
         if row.get("http_status") == 403 and row.get("compatibility") != "structured_output":
-            site = urlsplit(truth[row["case_id"]]["url"]).hostname
+            site = urlsplit(inputs[row["case_id"]]["url"]).hostname
             denied_sites.setdefault(method, set()).add(site)
         else:
             denied_sites.pop(method, None)
@@ -2214,22 +2414,28 @@ def collect_calls(
         ):
             raise PermissionError("Frozen physical call budget exhausted before dispatch")
         missing = METHODS.get(method).validate()
-        relative = case_input_relative(case_id, truth[case_id])
+        relative = case_input_relative(case_id, inputs[case_id])
         raw = (home / "dataset" / relative).read_bytes()
         if digest(raw) != frozen_inputs[relative]["sha256"]:
             raise ValueError("Frozen extraction input changed before dispatch")
         schema_options = {}
         if custom_schema:
             instructions = task_instructions(
-                home, truth[case_id],
+                home, inputs[case_id],
                 shared=contract.get("extraction_instructions", RECORD_INSTRUCTIONS),
             )
             schema_options = {
-                "schema": adapter.task_schema(home, truth[case_id]),
+                "schema": (schemas[case_id] if inputs[case_id].get("request_input")
+                           else adapter.task_schema(home, inputs[case_id])),
                 "prompt": instructions,
                 **({"task_prompt": instructions if METHODS.get(method).instructions_in_schema
-                   else truth[case_id]["query"]} if truth[case_id].get("query") else {}),
+                   else inputs[case_id]["query"]} if inputs[case_id].get("query") else {}),
             }
+        if (native_options or {}).get("fetchConfigByMediaType"):
+            source = ((qualifications or {}).get(case_id) or {}).get("source")
+            if not isinstance(source, dict):
+                raise ValueError("Missing frozen media provenance")
+            schema_options["source_media_type"] = source.get("media_type", "text/html")
         row = {
             "method": method,
             "case_id": case_id,
@@ -2238,6 +2444,7 @@ def collect_calls(
             if repair
             else ("structured_extraction_attempt" if full else "compatibility_probe"),
             "started_at": datetime.now(UTC).isoformat(),
+            "timeout_seconds": contract.get("timeout_seconds", 120),
         }
         if missing and full:
             raise PermissionError("Missing credentials before dispatch: " + ", ".join(missing))
@@ -2261,7 +2468,7 @@ def collect_calls(
             else captured_html(home, case_id, raw, qualifications=qualifications)
         )
         public_url = (
-            truth[case_id]["url"] if contract.get("input_mode") == "live"
+            inputs[case_id]["url"] if contract.get("input_mode") == "live"
             else fixture_url(fixture_base, case_id, fixture_suffix) if fixture_base else None
         )
         return (
@@ -2269,7 +2476,7 @@ def collect_calls(
             (
                 method,
                 html_input,
-                truth[case_id]["url"],
+                inputs[case_id]["url"],
                 public_url,
                 schema_options,
                 home,
@@ -2435,6 +2642,11 @@ def collect_calls(
     return records, physical
 
 
+def validate_timeout(seconds):
+    if type(seconds) is not int or not 1 <= seconds <= 3600:
+        raise ValueError("Timeout must be an integer between 1 and 3600 seconds")
+
+
 def _probe_unlocked(
     home: Path,
     methods: list[str],
@@ -2451,7 +2663,9 @@ def _probe_unlocked(
     snapshot_manifest=None,
     execution_policy=None,
     sample_case_ids=None,
+    timeout_seconds=120,
 ):
+    validate_timeout(timeout_seconds)
     policy = ExecutionPolicy.from_dict(execution_policy) if execution_policy else None
     if policy and policy.max_in_flight > 1 and policy.backend != "process":
         raise ValueError("Native signal deadlines require the process execution backend")
@@ -2552,7 +2766,7 @@ def _probe_unlocked(
         else ("input_size_boundary_only" if largest else "input_compatibility_only"),
         "case_ids": case_ids,
         "methods": methods,
-        "timeout_seconds": 120,
+        "timeout_seconds": timeout_seconds,
         "retries": 0,
         "access_resume_policy": (
             "Retain every call; after repairing access, retry blocked cases once "
@@ -2636,6 +2850,7 @@ def _probe_unlocked(
             "kind",
             "case_ids",
             "methods",
+            "timeout_seconds",
             "concurrency",
             "minimum_call_interval_seconds",
             "post_call_cooldown_seconds",
@@ -2853,6 +3068,12 @@ def verify_retry_history(run, manifest, contract):
 
 def load_run(run: Path):
     manifest = read_json(run / "manifest.json")
+    from harness.web_extract.admission_correction import verify as verify_admission_correction
+
+    verify_admission_correction(run, manifest=manifest)
+    from harness.web_extract.resource_admission import verify as verify_resource_admission
+
+    verify_resource_admission(run, manifest=manifest)
     contract = read_json(run / "contract.json")
     verify_execution_snapshot(run, contract)
     if digest((run / "contract.json").read_bytes()) != manifest["contract_sha256"]:

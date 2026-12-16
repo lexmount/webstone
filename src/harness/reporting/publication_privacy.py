@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
 from dataclasses import dataclass
+from decimal import InvalidOperation
 from functools import lru_cache
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from threading import Lock
@@ -1243,7 +1244,7 @@ def _project_json(name, data):
     lines = data.splitlines(keepends=True) if name.endswith('.jsonl') else [data]
     try:
         documents = [parse_utf8_json(line, preserve_decimal=True) if line.strip() else None for line in lines]
-    except (ValueError, UnicodeError):
+    except (ValueError, UnicodeError, InvalidOperation):
         return None
     replacements = 0
     kinds = set()
@@ -1305,8 +1306,8 @@ def _project_json(name, data):
 def project_result_diagnostics(name, data, *, validate_additional=None):
     """Redact quoted output diagnostics without changing result authority.
 
-    Only passage quotations and resource-URL diagnostics may differ. Original
-    records stay at source; callers must bind this separate presentation receipt
+    Passage quotations, resource URLs and native stderr diagnostics may differ.
+    Original records stay at source; callers must bind this presentation receipt
     and verify its projection against those originals at the report boundary.
     """
     public, receipt = project_file(name, data)
@@ -1330,7 +1331,8 @@ def project_result_diagnostics(name, data, *, validate_additional=None):
                     ('metrics', 'body_region_results', '*', 'matched_output_passages', '*', 'text'),
                     ('metrics', 'resource_candidate_urls', '*'),
                     ('metrics', 'resource_candidates', '*', 'url'),
-                    ('metrics', 'unexpected_resource_urls', '*')}:
+                    ('metrics', 'unexpected_resource_urls', '*'),
+                    ('provider_metadata', 'stderr')}:
             changed.append('/'.join(map(str, path)))
         elif validate_additional is not None and isinstance(left, str) and isinstance(right, str):
             additional.append(path)

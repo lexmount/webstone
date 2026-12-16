@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import queue
 import re
+import selectors
 import shutil
 import subprocess
 import tempfile
@@ -67,6 +69,7 @@ class AppServer:
             args, cwd=cwd, env=environment, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=self.stderr, start_new_session=True,
         )
+        os.set_blocking(self.process.stdin.fileno(), False)
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
 
@@ -80,33 +83,46 @@ class AppServer:
         finally:
             self.inbox.put(EOFError("Codex App Server closed its output"))
 
-    def send(self, message):
+    def send(self, message, deadline):
         self.events.append({"direction": "client", "message": message})
-        self.process.stdin.write((json.dumps(message) + "\n").encode())
-        self.process.stdin.flush()
+        remaining = memoryview((json.dumps(message) + "\n").encode())
+        with selectors.DefaultSelector() as writable:
+            writable.register(self.process.stdin, selectors.EVENT_WRITE)
+            while remaining:
+                budget = deadline - time.monotonic()
+                if budget <= 0 or not writable.select(budget):
+                    raise TimeoutError("Codex write deadline exceeded")
+                try:
+                    count = os.write(self.process.stdin.fileno(), remaining)
+                except BlockingIOError:
+                    continue
+                if not count:
+                    raise BrokenPipeError("Codex input closed")
+                remaining = remaining[count:]
 
     def receive(self, deadline):
         remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Codex event deadline exceeded")
         try:
-            value = self.inbox.get(timeout=remaining)
+            value = self.inbox.get(timeout=max(0, remaining))
         except queue.Empty as error:
             raise TimeoutError("Codex event deadline exceeded") from error
         if isinstance(value, Exception):
             raise value
         at, message = value
+        if at > deadline:
+            self.stash.append(value)
+            raise TimeoutError("Codex event arrived after the deadline")
         self.events.append({"direction": "server", "monotonic": at, "message": message})
         if "id" in message and "method" in message:
             self.send({"id": message["id"], "error": {
                 "code": -32000, "message": "Interactive requests are disabled for evaluation",
-            }})
+            }}, deadline)
         return at, message
 
     def rpc(self, method, params, deadline):
         self.sequence += 1
         request_id = self.sequence
-        self.send({"id": request_id, "method": method, "params": params})
+        self.send({"id": request_id, "method": method, "params": params}, deadline)
         while True:
             at, message = self.receive(deadline)
             if message.get("id") == request_id and "method" not in message:
@@ -178,7 +194,7 @@ class Session:
         server = self.server
         server.rpc("initialize", {"clientInfo": {"name": "webstone", "version": "1"},
                                   "capabilities": {"experimentalApi": True}}, deadline)
-        server.send({"method": "initialized", "params": {}})
+        server.send({"method": "initialized", "params": {}}, deadline)
         state = self.run / "dispatcher.json" if self.run else None
         params = {"cwd": self.workspace.name, "model": config["model"],
                   "approvalPolicy": "never", "sandbox": "workspace-write"}
@@ -313,7 +329,7 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
             if started is None or timed_out:
                 raise
             server.send({"id": "timeout-interrupt", "method": "turn/interrupt",
-                         "params": {"threadId": child, "turnId": turn}})
+                         "params": {"threadId": child, "turnId": turn}}, deadline + 5)
             timed_out = True
             interrupt_requests += 1
             continue
@@ -518,7 +534,11 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             server = session.server
             receipt = receipt or {"error": str(error), "elapsed_seconds": None,
                                   "response_text": None, "child_usage": None}
-            receipt["error"] = str(error)
+            if receipt.get("dispatcher_cleanup_error") and not receipt.get("error"):
+                receipt["verification_error"] = str(error)
+                receipt["cleanup_unresolved"] = True
+            else:
+                receipt["error"] = str(error)
             # Preserve observed child usage even when the transport cannot confirm completion.
             starts = [e["message"]["params"]["threadId"] for e in (server.events if server else [])
                       if e["direction"] == "server"
@@ -560,6 +580,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
         "provider_usage": receipt["child_usage"] or {},
         "stop_admission": receipt.get("stop_admission", False),
         "cleanup_unresolved": receipt.get("cleanup_unresolved", False),
+        "execution_blocked": bool(receipt.get("verification_error")),
         "source_evidence": {"policy": source_scope.POLICY, "target_url": url,
                             "attempt_id": receipt.get("child_id"),
                             "rollout": source_records},

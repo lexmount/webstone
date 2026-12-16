@@ -230,7 +230,7 @@ def test_existing_query_pipeline_plans_resumes_and_scores_codex(
         assert row["provider_usage"]["total"]["totalTokens"] == 123
         assert row["response"] == {"value": "ok"}
         journal = target / "collection-sessions.jsonl"
-        altered = [json.loads(line) for line in journal.read_text().splitlines()]
+        altered = [json.loads(line) for line in journal.read_text(encoding="utf-8").splitlines()]
         altered[-1]["cleanup_error"] = None
         journal.write_text("".join(json.dumps(r) + "\n" for r in altered), encoding="utf-8")
         with patch.object(codex, "AppServer") as launch:
@@ -603,3 +603,50 @@ def test_native_opaque_task_is_retained_without_claiming_plaintext_equality(
     assert row["codex"]["task_delivery"]["status"] == (
         "opaque-native-envelope-not-plaintext-verified")
     assert row["codex"]["dispatch_records"]
+
+
+def test_dispatcher_and_read_failure_retain_answer_but_block_scoring(native_cli, monkeypatch):
+    rpc = codex.AppServer.rpc
+
+    def fail_read(server, method, params, deadline):
+        if method == "thread/read":
+            raise TimeoutError("no child receipt")
+        return rpc(server, method, params, deadline)
+
+    monkeypatch.setattr(codex.AppServer, "rpc", fail_read)
+    with patch.object(codex, "stop_dispatcher", side_effect=TimeoutError("no stop")):
+        row = call(native_cli)
+    assert row["response"] == {"value": "ok"} and row["provider_usage"]
+    assert row["execution_blocked"] and row["cleanup_unresolved"] and row["stop_admission"]
+    with pytest.raises(ValueError, match="Incomplete execution"):
+        codex.source_scope.require_verified([row])
+
+
+def test_inbox_retains_completion_before_deadline():
+    import queue
+
+    server = object.__new__(codex.AppServer)
+    server.inbox, server.events, server.stash = queue.Queue(), [], []
+    for at, method, extra in [
+        (1, "turn/started", {}),
+        (2, "item/completed", {"turnId": "t", "item": {
+            "type": "agentMessage", "phase": "final_answer", "text": "{}"}}),
+        (3, "turn/completed", {"turn": {"id": "t", "status": "completed"}}),
+    ]:
+        server.inbox.put((at, {"method": method, "params": {
+            "threadId": "c", "turn": {"id": "t"}, **extra}}))
+    assert not codex.collect_child(server, "p", 4, 5)["timed_out"]
+
+
+def test_nonreading_server_cannot_block_request_write():
+    server = object.__new__(codex.AppServer)
+    server.events = []
+    reader, writer = os.pipe()
+    try:
+        os.set_blocking(writer, False)
+        with os.fdopen(writer, "wb") as stream:
+            server.process = type("Process", (), {"stdin": stream})()
+            with pytest.raises(TimeoutError, match="write deadline"):
+                server.send({"message": "x" * 2000000}, codex.time.monotonic() + 0.2)
+    finally:
+        os.close(reader)

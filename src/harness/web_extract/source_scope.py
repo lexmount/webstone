@@ -4,7 +4,6 @@ Tool exposure is not proof of final-answer reliance. Do not turn missing source
 evidence into a content failure, or infer page identity from a site's name.
 """
 
-import json
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -169,7 +168,9 @@ def require_verified(rows, review_path=None):
         if path.is_symlink():
             raise ValueError("Source review must not be a symlink")
         path = path.resolve()
-        value = json.loads(path.read_text(encoding="utf-8"))
+        from harness.web_extract.query_contract import strict_json
+
+        value = strict_json(path.read_text(encoding="utf-8"))
         version = value.get("schema")
         if version not in {"webextract.source-review/1", "webextract.source-review/2"}:
             raise ValueError("Unsupported source review")
@@ -194,6 +195,8 @@ def require_verified(rows, review_path=None):
         binding = {"path": str(path), "sha256": file_sha256(path), "evidence": evidence}
     pending, rejected, used = [], [], set()
     for row in rows:
+        if row.get("execution_blocked") or row.get("cleanup_unresolved"):
+            raise ValueError("Incomplete execution evidence cannot qualify for scoring")
         policy = row.get("request", {}).get("source_policy")
         if policy != POLICY:
             if isinstance(policy, str) and policy.startswith("target-page-extraction/"):
