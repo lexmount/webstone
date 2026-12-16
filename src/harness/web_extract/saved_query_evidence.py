@@ -1,11 +1,11 @@
 """Read frozen native-subagent measurements into the existing query report model."""
 
 import json
+import runpy
 from datetime import datetime
 from pathlib import Path
 
 from harness.web_extract.pipeline import digest, read_json
-from harness.web_extract.query_contract import score, strict_json
 
 
 def load_subagent(source, binding, home, truth):
@@ -35,6 +35,7 @@ def load_subagent(source, binding, home, truth):
     original_truth = verified("frozen-inputs/ground-truth.json")
     if original_truth != (home / "dataset/dataset/ground-truth.json").read_bytes():
         raise ValueError("Native measurement references differ from this report")
+    evaluator = runpy.run_path(str(home / "dataset/evaluate.py"))
     cases = contract["cases"]
     if (
         len(cases) != len(truth)
@@ -76,7 +77,7 @@ def load_subagent(source, binding, home, truth):
                 raise ValueError("Native final answer differs")
             text = raw.decode("utf-8")
         try:
-            prediction = strict_json(text) if text is not None else None
+            prediction = evaluator["strict_json"](text) if text is not None else None
         except (ValueError, TypeError):
             prediction = None
         predictions[cid] = prediction
@@ -102,7 +103,7 @@ def load_subagent(source, binding, home, truth):
             else "content_or_schema",
         }
     # Use the report's scorer, not the stored pass/fail labels. Preserve original verdicts too.
-    recalculated = score(truth, predictions)
+    recalculated = evaluator["score"](truth, predictions)
     if recalculated != saved:
         raise ValueError("Native saved scores do not reproduce under the report scorer")
     for verdict in recalculated["requests"]:
@@ -142,9 +143,12 @@ def load_calls(source, binding, home, truth):
     inventory = json.loads(bound_file({"path": binding["inventory"], "sha256": binding["sha256"]}))
     saved = json.loads(bound_file(binding["scores"]))[binding["method"]]
     summary = json.loads(bound_file(binding["summary"]))
+    dataset_hash = digest((home / "dataset/manifest.json").read_bytes())
     contracts = {}
     for item in binding["contracts"]:
         contract = json.loads(bound_file(item))
+        if contract.get("dataset_manifest_sha256") != dataset_hash:
+            raise ValueError("Saved call dataset manifest differs")
         run = (source / item["path"]).parent
         verify_execution_snapshot(run, contract)
         contracts[run.relative_to(source).as_posix()] = contract
@@ -177,8 +181,6 @@ def load_calls(source, binding, home, truth):
         raise ValueError("Saved segments have different execution settings")
     # Execute the independently hash-verified historical evaluator, keeping its
     # saved normalized answer boundary instead of applying newer projection fixes.
-    import runpy
-
     frozen_score = runpy.run_path(str(home / "dataset/evaluate.py"))["score"]
     recalculated = frozen_score(truth, {row["case_id"]: row["normalized_fields"] for row in rows})
     if recalculated != saved:
@@ -211,7 +213,7 @@ def load_calls(source, binding, home, truth):
     }
 
 
-def load_report(source, binding, home, truth):
+def load_report(source, binding, home, truth, *, scoring):
     """Retain measured values from a frozen report when run-local manifests retired."""
     from harness.web_extract.dataset import case_input_relative
 
@@ -231,6 +233,13 @@ def load_report(source, binding, home, truth):
     matrix = verified("data/query-results.json")
     profile = verified(manifest["input_profile"]["path"])
     current = json.loads((home / "dataset/manifest.json").read_bytes())
+    evaluator = current["files"]["evaluate.py"]["sha256"]
+    if (
+        not evaluator
+        or profile["dataset"]["files"].get("evaluate.py") != evaluator
+        or profile.get("scoring") != scoring
+    ):
+        raise ValueError("Frozen report scoring authority differs")
     if set(matrix["cases"]) != set(truth):
         raise ValueError("Frozen report population differs")
     for cid, value in truth.items():

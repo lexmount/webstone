@@ -9,7 +9,17 @@ from bs4 import BeautifulSoup
 
 from harness.record_io import json_bytes, json_dumps, parse_utf8_json
 from harness.web_extract import report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    decoded_response,
+    digest,
+    instruction_schema,
+    native_failure_stage,
+    read_json,
+    record_instructions,
+    redact,
+    save_json,
+    task_instructions,
+)
 
 
 def case_route(cid):
@@ -50,6 +60,13 @@ def input_authorities(model, content):
         raise ValueError("Query detail index must be beside the external content")
     _, index = read_bound({"path": str(path), "sha256": binding["sha256"]}, {})
     paths = [path]
+    if index.get("published_report"):
+        source = index["published_report"]
+        _, manifest = read_bound(source, {})
+        root = Path(source["path"]).parent
+        paths.extend(root / name for name in manifest["files"]
+                     if name == "data/query-results.json"
+                     or name.startswith("public-evidence/query-details/"))
 
     def visit(node):
         if isinstance(node, dict):
@@ -63,6 +80,45 @@ def input_authorities(model, content):
 
     visit(index)
     return tuple(dict.fromkeys(paths))
+
+
+def published_details(index, matrix, output):
+    """Reuse a frozen report's public views without reprocessing its private originals."""
+    binding = index["published_report"]
+    cache = {}
+    _, manifest = read_bound(binding, cache)
+    if (index.get("schema") != "web-extract-query-details/1"
+            or manifest.get("mode") != "query-diagnostic"):
+        raise ValueError("Published query details require a frozen query report")
+    root = Path(binding["path"]).parent
+
+    def verified(name):
+        if Path(name).is_absolute() or ".." in Path(name).parts:
+            raise ValueError("Unsafe published query detail path")
+        return read_bound({"path": str(root / name), "sha256": manifest["files"][name]}, cache)
+
+    _, previous = verified("data/query-results.json")
+    if any(previous[key] != matrix[key] for key in ("cases", "methods")):
+        raise ValueError("Published query detail population or scores differ")
+    receipts = {r["path"]: r for r in manifest["public_evidence_views"]
+                if r["path"].startswith("public-evidence/query-details/")}
+    records, selected = {}, []
+    for cid in matrix["cases"]:
+        name = "public-evidence/query-details/" + case_route(cid) + ".json"
+        raw, record = verified(name)
+        receipt = receipts[name]
+        if (record["case_id"] != cid or set(record["methods"]) != set(matrix["methods"])
+                or receipt["published_sha256"] != digest(raw)
+                or any(record["methods"][method]["summary"] != value["results"][cid]
+                       for method, value in matrix["methods"].items())):
+            raise ValueError("Published query detail identity or verdict differs")
+        records[cid] = record
+        selected.append(receipt)
+        if output is not None:
+            path = output / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+    return records, selected
 
 
 def _source(binding, kind):
@@ -84,31 +140,174 @@ def _audit(index, cache):
     return {row["case_id"]: row for row in rows}
 
 
-def _call_evidence(cid, spec, case, cache, evaluator):
-    binding = spec["calls"].get(cid)
-    if not binding:
-        return None
-    raw, row = read_bound(binding, cache)
+def _answer(cid, spec, cache):
+    binding = spec["calls"][cid]
+    _, row = read_bound(binding, cache)
     if row["case_id"] != cid or row["method"] != spec["method"]:
         raise ValueError("Query detail call identity differs")
     if row["input_sha256"] != spec["request_hashes"][cid]:
         raise ValueError("Query detail input binding differs")
-    request = row.get("request", {})
-    request_matches = (
-        request.get("source_url") == case["url"] and request.get("schema") == case["schema"]
-    )
-    if spec.get("answer_projection", "stored") == "native":
+    sources = [_source(binding, "original_call")]
+    projection = spec.get("answer_projection", "stored")
+    if projection in {"native", "native-replay"}:
         from harness.web_extract.queries import scored_prediction
 
         actual = scored_prediction(row, {})
-    else:
+        if projection == "native-replay" and actual is None:
+            actual = _replay_record(row)
+            if actual is not None:
+                sources.append(_source(binding, "offline_projection"))
+    elif projection == "stored":
         actual = row.get("normalized_fields")
+    else:
+        raise ValueError("Unknown query answer projection")
+    return row, actual, sources
+
+
+def _replay_record(row):
+    """Only decode the engine's own output, never a diagnostic or an intermediate model call."""
+    from harness.web_extract.pipeline import METHODS
+    from harness.web_extract.query_contract import strict_json
+    from harness.web_extract.self_hosted import ENGINES
+
+    method = METHODS.get(row["method"])
+    if not method.self_hosted or row.get("http_status") != 200:
+        return None
+    project = ENGINES.get(method.engine).project_record
+    if project is None:
+        return None
+    request = row["request"]
+    payload = strict_json(row["response_text"])
+    runtime = request["native_options"]["runtime_identity"]
+    if (
+        payload.get("success") is not False
+        or payload.get("data") is not None
+        or payload.get("runtime") != runtime
+        or runtime.get("engine") != method.engine
+    ):
+        return None
+    raw = (payload.get("native") or {}).get("extracted_content")
+    if not isinstance(raw, str):
+        return None
+    try:
+        record = strict_json(raw)
+    except ValueError:
+        return None
+    return project(record, request["schema"])
+
+
+def revised_measurement(home, truth, previous, spec):
+    """Replay a complete hash-bound selection with the retained evaluator before rendering."""
+    import runpy
+
+    if set(spec["calls"]) != set(truth):
+        raise ValueError("Revised selection must cover the complete query population")
+    cache, predictions, results = {}, {}, {}
+    for cid in truth:
+        row, predictions[cid], _ = _answer(cid, spec, cache)
+        request = home / "dataset/requests" / (cid + ".json")
+        if row["input_sha256"] != digest(request.read_bytes()):
+            raise ValueError("Revised request differs from the frozen input")
+        results[cid] = {
+            "http_status": row.get("http_status"),
+            "elapsed_seconds": row["elapsed_seconds"],
+            "structured": row.get("compatibility") == "structured_output",
+            "failure_stage": report.failure_stage(row),
+        }
+    raw, _ = read_bound(spec["scores"], cache)
+    saved = parse_utf8_json(raw)
+    for key in spec["scores"].get("selector", []):
+        saved = saved[key]
+    replay = runpy.run_path(str(home / "dataset/evaluate.py"))["score"](truth, predictions)
+    if replay != saved:
+        raise ValueError("Revised query scores do not reproduce")
+    original = previous["results"]
+    for item in replay["requests"]:
+        results[item["id"]].update(accepted=item["accepted"], schema_valid=item["schema_valid"])
+    # Anchor the original inventory in the saved measurement, independently of
+    # the revised selection. A replacement must not hide a displaced call or retry.
+    measurement = spec.get("original_measurement", {})
+    manifest = spec.get("original_manifest", {})
+    if not measurement or measurement["sha256"] != previous["measurement_sha256"]:
+        raise ValueError("Original measurement binding differs")
+    _, receipt = read_bound(measurement, cache)
+    if (
+        receipt["method"] != spec["method"]
+        or not manifest
+        or manifest["sha256"] != receipt["manifest_sha256"]
+    ):
+        raise ValueError("Original call manifest binding differs")
+    _, inventory = read_bound(manifest, cache)
+    attempts = inventory.get("physical_calls", inventory["calls"])
+    required = {item["sha256"] for item in attempts}
+    extras = []
+    seen = {item["sha256"] for item in spec["calls"].values()}
+    if len(seen) != len(results):
+        raise ValueError("Duplicate selected call in revised query evidence")
+    for binding in spec["prior_calls"]:
+        _, row = read_bound(binding, cache)
+        cid = row["case_id"]
+        if (
+            row["method"] != spec["method"]
+            or cid not in truth
+            or row["input_sha256"] != spec["request_hashes"][cid]
+            or binding["sha256"] in seen
+        ):
+            raise ValueError("Invalid prior call in revised query evidence")
+        seen.add(binding["sha256"])
+        extras.append(row["elapsed_seconds"])
+    if (
+        len(required) != len(attempts)
+        or len(required) != previous["physical_calls"]
+        or not required <= seen
+    ):
+        raise ValueError("Incomplete original call inventory in revised query evidence")
+    return {
+        **previous,
+        "results": results,
+        "page_all_correct": replay["page_all_correct"],
+        "measurement_sha256": spec["scores"]["sha256"],
+        "physical_calls": len(seen),
+        "retry_seconds": sum(extras),
+        "revision": {
+            "previous_accepted": sum(r["accepted"] for r in original.values()),
+            "changed_cases": [
+                cid for cid in truth if results[cid]["accepted"] != original[cid]["accepted"]
+            ],
+        },
+    }
+
+
+def receipt_status(request, case, expected_prompt):
+    if not request.get("source_url") or not request.get("schema"):
+        return "missing"
+    prompts = [
+        (request.get("instructions") or {}).get("text"),
+        (request.get("task_prompt") or {}).get("text"),
+    ]
+    if request["source_url"] != case["url"] or any(
+        prompt is not None and prompt != expected_prompt for prompt in prompts
+    ):
+        return "warning"
+    expected = instruction_schema(case["schema"], expected_prompt if any(prompts) else None)
+    if request["schema"] == expected:
+        return "match"
+    return "redacted" if request["schema"] == redact(expected) else "warning"
+
+
+def _call_evidence(cid, spec, case, cache, expected_prompt):
+    if not spec["calls"].get(cid):
+        return None
+    row, actual, sources = _answer(cid, spec, cache)
+    request = row.get("request", {})
+    request_status = receipt_status(request, case, expected_prompt)
     return {
         "actual_available": True,
         "actual": actual,
         "stored_projection": row.get("normalized_fields"),
         "errors": report.native_error(row),
-        "request_receipt_matches_task": request_matches,
+        "request_receipt_matches_task": {"match": True, "warning": False}.get(request_status),
+        "request_status": request_status,
         "raw_response": row.get("response_text", row.get("response")),
         "call": {
             key: row.get(key)
@@ -129,6 +328,7 @@ def _call_evidence(cid, spec, case, cache, evaluator):
             key: request.get(key)
             for key in (
                 "native_options",
+                "source_media_type",
                 "instructions",
                 "standalone_prompt",
                 "task_prompt",
@@ -137,7 +337,7 @@ def _call_evidence(cid, spec, case, cache, evaluator):
             )
             if request.get(key) is not None
         },
-        "sources": [_source(binding, "original_call")],
+        "sources": sources,
     }
 
 
@@ -213,6 +413,8 @@ def assemble(matrix, model, content, home, *, output=None):
         raise ValueError("Unsafe query detail index")
     cache = {}
     _, index = read_bound({"path": str(index_path), "sha256": binding["sha256"]}, cache)
+    if index.get("published_report"):
+        return published_details(index, matrix, output)
     if index.get("schema") != "web-extract-query-details/1" or set(index["methods"]) != set(
         matrix["methods"]
     ):
@@ -233,8 +435,10 @@ def assemble(matrix, model, content, home, *, output=None):
     score_rows = {method: _scores(spec, cache) for method, spec in index["methods"].items()}
     if any(set(rows) != set(matrix["cases"]) for rows in score_rows.values()):
         raise ValueError("Query detail scoring population differs")
+    shared = record_instructions(home)
     records, receipts = {}, []
     for cid, case in matrix["cases"].items():
+        expected_prompt = task_instructions(home, case, shared=shared)
         record = {
             "schema": "web-extract-query-detail/1",
             "case_id": cid,
@@ -260,8 +464,11 @@ def assemble(matrix, model, content, home, *, output=None):
             kind = spec["kind"]
             if kind not in {"calls", "native-subagent", "unavailable"}:
                 raise ValueError("Unknown query detail source kind")
-            loader = {"calls": _call_evidence, "native-subagent": _native_evidence}.get(kind)
-            details = loader(cid, spec, case, cache, evaluator) if loader else None
+            details = None
+            if kind == "calls":
+                details = _call_evidence(cid, spec, case, cache, expected_prompt)
+            elif kind == "native-subagent":
+                details = _native_evidence(cid, spec, case, cache, evaluator)
             if details is None:
                 if not spec.get("unavailable_reason"):
                     raise ValueError("Missing query detail evidence needs an explicit reason")
@@ -366,7 +573,34 @@ def _disclosure(label, body, *, attrs=""):
     return "<details " + attrs + "><summary>" + escape(label) + "</summary>" + body + "</details>"
 
 
-def case_body(cid, case, detail, labels):
+def diagnostic_stage(value):
+    """Explain a saved failure without replacing its score or historical stage."""
+    summary = value["summary"]
+    if summary["accepted"]:
+        return ""
+    if not value["actual_available"]:
+        return "unspecified"
+    if value["actual"] is not None:
+        if not value["scoring"]["schema_valid"]:
+            return "invalid_structure"
+        if isinstance(value["actual"], dict) and all(
+            item in (None, "", [], {}) for item in value["actual"].values()
+        ):
+            return "empty_values"
+        if any(check["state"] == "equal" for check in value.get("field_checks", [])):
+            return "partial_fields"
+        return "fields"
+    raw = value.get("raw_response")
+    payload = decoded_response(raw) if isinstance(raw, str) else raw
+    reason = native_failure_stage({"response": payload})
+    if reason:
+        return reason
+    if isinstance(payload, dict) and payload.get("raw") and payload.get("json") is None:
+        return "invalid_json"
+    return summary.get("failure_stage") or "unspecified"
+
+
+def case_body(cid, case, detail, labels, *, instructions=None):
     """Use native disclosures for long evidence while keeping one result summary."""
     from harness.web_extract.messages import message
 
@@ -454,14 +688,17 @@ def case_body(cid, case, detail, labels):
             + "</p>"
         )
         if not value["summary"]["accepted"]:
-            stage = value["summary"]["failure_stage"]
+            stage = diagnostic_stage(value)
             stage_label = (
                 report.STAGES[stage][0]
                 if stage in report.STAGES
                 else text(
                     "stage_" + stage
                     if stage
-                    in {"content_or_runtime", "content_or_schema", "invalid_json", "timeout"}
+                    in {"content_or_runtime", "content_or_schema", "invalid_json", "timeout",
+                        "challenge", "extraction", "generation", "unsupported_media", "quota",
+                        "fetch_configuration", "partial_fields", "invalid_structure",
+                        "empty_values", "target_restricted"}
                     else "stage_unspecified"
                 )
             )
@@ -510,8 +747,14 @@ def case_body(cid, case, detail, labels):
                     ),
                     attrs="data-query-equal-fields",
                 )
-            if value.get("request_receipt_matches_task") is False:
-                body += "<p data-query-request-warning>" + text("request_warning") + "</p>"
+            status = value.get("request_status")
+            if status is None and instructions and (value.get("settings") or {}).get("schema"):
+                expected = task_instructions(None, case, shared=instructions)
+                status = receipt_status(value["settings"], case, expected)
+                if status == "match" and value.get("request_receipt_matches_task") is False:
+                    body += "<p data-query-receipt-verified>" + text("receipt_verified") + "</p>"
+            if status and status != "match":
+                body += "<p data-query-request-warning>" + text("request_" + status) + "</p>"
             if value.get("stored_projection") != value["actual"]:
                 body += _disclosure(
                     text("stored_projection"), _json(value.get("stored_projection"))
@@ -644,7 +887,7 @@ def check_pages(output, matrix, labels):
                 "zh",
                 "results",
                 message("query_detail_title", "zh", query=case["query_id"]),
-                case_body(cid, case, value, labels),
+                case_body(cid, case, value, labels, instructions=matrix.get("instructions")),
                 detail=True,
                 state="query-diagnostic",
             ),
@@ -654,5 +897,5 @@ def check_pages(output, matrix, labels):
 
         check_presentation(page)
         # The shared shell rewrites anchors relative to the logical route.
-        if page.select_one("[data-query-detail]") != expected.select_one("[data-query-detail]"):
+        if page.select("[data-query-detail]") != expected.select("[data-query-detail]"):
             raise ValueError("Query detail evidence, verdict or target differs")

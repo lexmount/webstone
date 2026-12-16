@@ -1,5 +1,7 @@
 """Publish a diagnostic view of complete live Web Extract query measurements."""
 
+import json
+import zipfile
 from collections import Counter
 from html import escape, unescape
 from pathlib import Path
@@ -150,30 +152,142 @@ def verified_matrix(home, profile, model):
             "saved-calls": load_calls,
             "saved-report": load_report,
         }[binding["kind"]]
-        method, value = loader(Path(binding["path"]), binding, home, truth)
+        options = {"scoring": read_json(profile)["scoring"]} if loader is load_report else {}
+        method, value = loader(Path(binding["path"]), binding, home, truth, **options)
         participant = binding.get("participant", method)
         if not isinstance(participant, str) or not participant.strip():
             raise ValueError("Saved query participant must have a nonempty identity")
         if participant in methods:
             raise ValueError("Duplicate saved query participant")
+        if binding.get("revised"):
+            from harness.web_extract.query_details import read_bound, revised_measurement
+
+            detail = model["query_details"]
+            relative = Path(detail["path"])
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError("Unsafe query detail index")
+            content = read_json(profile)["research_report"]["content"]["path"]
+            path = (profile.parent / content).parent / relative
+            _, index = read_bound({**detail, "path": str(path)}, {})
+            spec = index["methods"][participant]
+            if spec["kind"] != "calls" or spec["method"] != method:
+                raise ValueError("Revised participant and detail method differ")
+            value = revised_measurement(home, truth, value, spec)
         methods[participant] = value
     if not methods or set(methods) != set(model["participants"]):
         raise ValueError("Query report must bind every declared method exactly once")
-    return {"cases": cases, "methods": methods}
+    matrix = {"cases": cases, "methods": methods}
+    instructions = read_json(profile).get("extraction_instructions")
+    if instructions:
+        matrix["instructions"] = instructions
+    if model.get("dataset_edition"):
+        matrix["dataset_edition"] = model["dataset_edition"]
+        matrix["result_reviews"] = model.get("result_reviews", {})
+    if model.get("leaderboard_reports"):
+        matrix["leaderboard_reports"] = archived_leaderboard_reports(model)
+    return matrix
+
+
+def archived_leaderboard_reports(model):
+    """Retain a published edition's scores without applying another edition's tasks."""
+    from harness.reporting.publication import archive_inventory
+
+    assets = {item["path"]: item for item in model.get("assets", [])}
+    sources = []
+    participants = set(model["participants"])
+    for binding in model.get("leaderboard_reports", []):
+        asset = assets[binding["archive"]]
+        path = Path(asset["source"])
+        if (not path.is_absolute() or path.is_symlink()
+                or digest(path.read_bytes()) != asset["sha256"]):
+            raise ValueError("Archived leaderboard requires an immutable absolute asset source")
+        with zipfile.ZipFile(path) as bundle:
+            raw = bundle.read("report-manifest.json")
+            manifest = json.loads(raw)
+            if digest(raw) != binding["manifest_sha256"] or manifest["mode"] != MODE:
+                raise ValueError("Archived leaderboard report identity differs")
+            expected = {**manifest["files"], "report-manifest.json": digest(raw)}
+            if archive_inventory(path) != expected:
+                raise ValueError("Archived leaderboard files differ from their frozen report")
+            matrix = json.loads(bundle.read(DATA))
+        if (not matrix["cases"] or not binding["methods"]
+                or len(matrix["cases"]) != manifest["case_count"]):
+            raise ValueError("Archived leaderboard task population differs")
+        source = {"archive": binding["archive"], "manifest_sha256": digest(raw),
+                  "methods": {}, "labels": {}, "prices": {}}
+        for method, selection in binding["methods"].items():
+            participant = selection["participant"]
+            value = matrix["methods"][method]
+            if participant in participants or set(value["results"]) != set(matrix["cases"]):
+                raise ValueError("Archived leaderboard participant or population differs")
+            participants.add(participant)
+            pages = {}
+            for cid, case in matrix["cases"].items():
+                pages.setdefault(case["page_id"], []).append(value["results"][cid]["accepted"])
+            if (value["page_all_correct"]["accepted"] != sum(all(v) for v in pages.values())
+                    or value["page_all_correct"]["total"] != len(pages)):
+                raise ValueError("Archived leaderboard page scores differ")
+            if manifest["method_labels"][method] != selection["source_label"]:
+                raise ValueError("Archived leaderboard source method differs")
+            if not isinstance(selection.get("replace_current", False), bool):
+                raise ValueError("replace_current must be a boolean")
+            if selection.get("replace_current"):
+                if method not in model["participants"]:
+                    raise ValueError("Replacement requires the same original method")
+                source.setdefault("replaces", {})[participant] = method
+                if model.get("result_reviews"):
+                    if method not in matrix.get("result_reviews", {}):
+                        raise ValueError("Replacement requires its own review coverage")
+                    source.setdefault("reviews", {})[participant] = matrix["result_reviews"][method]
+            if matrix.get("dataset_edition"):
+                source["dataset_edition"] = matrix["dataset_edition"]
+            source["methods"][participant] = value
+            source["labels"][participant] = selection["label"]
+            source["prices"][participant] = manifest["prices"][method]
+        sources.append(source)
+    return sources
+
+
+def leaderboard_view(matrix, labels, prices):
+    """Compose summary rows only; each edition keeps its original case-detail authority."""
+    methods, labels, prices = dict(matrix["methods"]), dict(labels), dict(prices)
+    editions = dict.fromkeys(methods, matrix.get("dataset_edition"))
+    for source in matrix.get("leaderboard_reports", []):
+        for participant, previous in source.get("replaces", {}).items():
+            if previous not in methods or participant not in source["methods"]:
+                raise ValueError("Missing or duplicate leaderboard replacement")
+            for mapping in (methods, labels, prices, editions):
+                mapping.pop(previous)
+        editions.update(dict.fromkeys(source["methods"], source.get("dataset_edition")))
+        methods.update(source["methods"])
+        labels.update(source["labels"])
+        prices.update(source["prices"])
+    if any(editions.values()) and not all(
+        isinstance(v, str) and v.strip() for v in editions.values()
+    ):
+        raise ValueError("Each ranked configuration needs a dataset edition")
+    return {**matrix, "methods": methods, "editions": editions}, labels, prices
 
 
 def metric_table(matrix, labels):
     records = []
-    total = len(matrix["cases"])
     for method, value in matrix["methods"].items():
         results = value["results"].values()
+        total = len(value["results"])
         accepted = sum(row["accepted"] for row in results)
         pages = value["page_all_correct"]
+        label = escape(labels[method])
+        edition = matrix.get("editions", {}).get(method)
+        if edition:
+            label = (
+                f'<span class="edition-label"><span>{label}</span> '
+                f'<sup class="dataset-edition" title="题集版本">{escape(edition)}</sup></span>'
+            )
         records.append(
             (
-                accepted,
+                accepted / total,
                 [
-                    escape(labels[method]),
+                    label,
                     f"{accepted} / {total}",
                     f"{accepted / total:.2%}",
                     str(sum(row["structured"] for row in results)),
@@ -195,7 +309,7 @@ def metric_table(matrix, labels):
             "无 HTTP 回应",
         ],
         [row for _, row in records],
-        {2: ("query-accuracy", "max", [n / total for n, _ in records])},
+        {2: ("query-accuracy", "max", [n for n, _ in records])},
         pin_method=True,
         rank_column=2,
     )
@@ -215,7 +329,8 @@ def timing_table(matrix, labels, prices):
         timing_rows(matrix),
         prices,
         "zh",
-        labels,
+        {key: f"{name} · {edition}" if (edition := matrix.get("editions", {}).get(key)) else name
+         for key, name in labels.items()},
         compared=(),
     )
 
@@ -376,11 +491,28 @@ def check_dataset_page(document, cases, detail_pages=()):
         ),
         "html.parser",
     )
-    if document.select_one("[data-query-dataset]") != expected.select_one("[data-query-dataset]"):
+    if document.select("[data-query-dataset]") != expected.select("[data-query-dataset]"):
         raise ValueError("Query dataset inventory or task details differ from frozen inputs")
 
 
-def review_table(model, labels):
+def home_reviews(model, matrix, labels):
+    """Keep historical reviews on the audit page and show the selected run on the home page."""
+    reviews = dict(model.get("result_reviews") or {})
+    methods = dict(matrix["methods"])
+    labels = dict(labels)
+    for source in matrix.get("leaderboard_reports", []):
+        for current, previous in source.get("replaces", {}).items():
+            if reviews:
+                reviews.pop(previous)
+                reviews[current] = source["reviews"][current]
+            methods.pop(previous)
+            labels.pop(previous)
+            methods[current] = source["methods"][current]
+            labels[current] = source["labels"][current]
+    return review_table({"result_reviews": reviews}, labels, methods)
+
+
+def review_table(model, labels, methods):
     reviews = model.get("result_reviews")
     if not reviews:
         return ""
@@ -389,7 +521,12 @@ def review_table(model, labels):
     rows = []
     for method, label in labels.items():
         item = reviews[method]
-        if not 0 <= item["reviewed"] <= item["total"]:
+        if (
+            type(item["total"]) is not int
+            or type(item["reviewed"]) is not int
+            or item["total"] != len(methods[method]["results"])
+            or not 0 <= item["reviewed"] <= item["total"]
+        ):
             raise ValueError("Invalid review coverage")
         rows.append(
             [
@@ -474,7 +611,8 @@ def result_table(matrix, labels, detail_pages=()):
 def pages(evidence, language, write):
     matrix, labels, model = evidence.details, evidence.labels, evidence.model
     methods = matrix["methods"]
-    comparison = metric_table(matrix, labels)
+    board, board_labels, board_prices = leaderboard_view(matrix, labels, evidence.prices)
+    comparison = metric_table(board, board_labels)
     cases = matrix["cases"]
     detail_pages = evidence.manifest.get("query_detail_cases", {})
 
@@ -484,8 +622,8 @@ def pages(evidence, language, write):
         + "</section>"
         + "<p>准确率越高越好。耗时以秒计，包含失败请求，越低越好。"
         "同一网页的查询全部通过才计为全对网页。</p>"
-        + timing_table(matrix, labels, evidence.prices)
-        + review_table(model, labels),
+        + timing_table(board, board_labels, board_prices)
+        + home_reviews(model, matrix, labels),
         "dataset": dataset_page(cases, detail_pages),
         "results": result_table(matrix, labels, detail_pages),
         "protocol": report.table(
@@ -507,8 +645,8 @@ def pages(evidence, language, write):
         '<p><a href="interpretation.html">查看结果解读</a> · '
         '<a href="review.html">查看审计与评分修正</a></p>',
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
-        "review": f"<p>机器评分 {evidence.observations:,} 条。独立结果复核覆盖 0 条。</p>"
-        + review_table(model, labels)
+        "review": f"<p>机器评分 {evidence.observations:,} 条。</p>"
+        + review_table(model, labels, methods)
         + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
         + comparison
@@ -527,7 +665,7 @@ def pages(evidence, language, write):
                 language,
                 "results",
                 report.message("query_detail_title", language, query=cases[cid]["query_id"]),
-                case_body(cid, cases[cid], record, labels),
+                case_body(cid, cases[cid], record, labels, instructions=matrix.get("instructions")),
                 detail_file=detail_pages[cid],
             )
 
@@ -571,18 +709,24 @@ def verify_authority(output, profile, home):
         method: item["label"] for method, item in model["participants"].items()
     }:
         raise ValueError("Query report method labels differ from the selected profile")
+    matrix = verified_matrix(home, profile, model)
     if (
         manifest["content_sha256"] != digest(content.read_bytes())
         or manifest["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
-        or read_json(output / DATA) != verified_matrix(home, profile, model)
+        or read_json(output / DATA) != matrix
     ):
         raise ValueError("Query report results or population differ from frozen measurements")
     for route in ("index", "review"):
         document = BeautifulSoup(
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
-        expected = BeautifulSoup(review_table(model, manifest["method_labels"]), "html.parser")
+        expected = BeautifulSoup(
+            home_reviews(model, matrix, manifest["method_labels"])
+            if route == "index"
+            else review_table(model, manifest["method_labels"], matrix["methods"]),
+            "html.parser",
+        )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
     from harness.web_extract import query_details
@@ -607,40 +751,6 @@ def verify_authority(output, profile, home):
     for asset in model.get("assets", []):
         if manifest["files"].get(asset["path"]) != asset["sha256"]:
             raise ValueError("Public report asset differs from its frozen content")
-
-
-def file_risk(name, raw):
-    """Frozen task definitions retain public documentation examples.
-
-    Frozen public task text is checked byte-for-byte against bound inputs separately.
-    The ordinary publication scanner still owns every other field and file.
-    """
-    if name == DATA:
-        value = read_json_bytes(raw)
-        value["cases"] = {
-            cid: {
-                key: item
-                for key, item in case.items()
-                if key not in {"query", "schema", "reference"}
-            }
-            for cid, case in value["cases"].items()
-        }
-        raw = json_dumps(value, ensure_ascii=False).encode()
-    elif name == "zh/dataset.html" or name.startswith("zh/case-"):
-        page = BeautifulSoup(raw, "html.parser")
-        for detail in page.select(
-            "[data-query-text], [data-query-schema], [data-query-reference], "
-            "[data-task-query], [data-task-schema], [data-task-reference]"
-        ):
-            detail.decompose()
-        raw = str(page).encode()
-    return report.public_risk(raw)
-
-
-def read_json_bytes(raw):
-    from harness.web_extract.query_contract import strict_json
-
-    return strict_json(raw.decode("utf-8"))
 
 
 def check(output, *, release=False, visual_receipt=None):
@@ -681,11 +791,12 @@ def check(output, *, release=False, visual_receipt=None):
         raw = path.read_bytes()
         if (
             path.is_symlink()
-            or file_risk(name, raw)
+            or report.public_risk(raw)
             or (name in manifest["files"] and digest(raw) != manifest["files"][name])
         ):
             raise ValueError("Unsafe or changed query report file: " + name)
-    comparison = BeautifulSoup(metric_table(matrix, labels), "html.parser").table
+    board, board_labels, board_prices = leaderboard_view(matrix, labels, manifest["prices"])
+    comparison = BeautifulSoup(metric_table(board, board_labels), "html.parser").table
     check_links(output)
     for route, selector in (
         ("index", "[data-core-metrics]"),
@@ -697,7 +808,7 @@ def check(output, *, release=False, visual_receipt=None):
         if document.select_one(selector + " table") != comparison:
             raise ValueError("Query report comparison differs from the measured results")
     home = BeautifulSoup((output / "zh/index.html").read_text(encoding="utf-8"), "html.parser")
-    timings = BeautifulSoup(timing_table(matrix, labels, manifest["prices"]), "html.parser")
+    timings = BeautifulSoup(timing_table(board, board_labels, board_prices), "html.parser")
     for anchor in timings.select('a[href="accounts.html"]'):
         anchor["href"] = "zh/accounts.html"
     if home.select_one("[data-operating-metrics]") != timings.select_one(

@@ -6,8 +6,51 @@ import pytest
 from bs4 import BeautifulSoup
 
 from harness.web_extract import query_contract, query_details, report
-from harness.web_extract.pipeline import digest, read_json, save_json
+from harness.web_extract.pipeline import (
+    digest,
+    instruction_schema,
+    read_json,
+    save_json,
+    task_instructions,
+)
 from tests.web_extract.test_saved_query_evidence import saved_native
+
+
+@pytest.mark.parametrize("damage", [None, "summary", "population"])
+def test_frozen_public_details_retain_views_and_reject_different_scores(detail_report, damage):
+    from copy import deepcopy
+
+    output, _, matrix, _, records, receipts, *_ = detail_report
+    save_json(output / "data/query-results.json", matrix)
+    cid = next(iter(records))
+    name = "public-evidence/query-details/" + query_details.case_route(cid) + ".json"
+    record = deepcopy(records[cid])
+    if damage == "summary":
+        method = next(iter(record["methods"]))
+        record["methods"][method]["summary"]["accepted"] = not (
+            record["methods"][method]["summary"]["accepted"]
+        )
+        save_json(output / name, record)
+        receipts = deepcopy(receipts)
+        receipts[0]["published_sha256"] = digest((output / name).read_bytes())
+    manifest = {"mode": "query-diagnostic", "public_evidence_views": receipts,
+                "files": {relative: digest((output / relative).read_bytes())
+                          for relative in ("data/query-results.json", name)}}
+    save_json(output / "report-manifest.json", manifest)
+    index = {"schema": "web-extract-query-details/1", "published_report": {
+        "path": str(output / "report-manifest.json"),
+        "sha256": digest((output / "report-manifest.json").read_bytes())}}
+    if damage == "population":
+        matrix = deepcopy(matrix)
+        matrix["cases"][cid]["reference"] = {"changed": True}
+    target = output.parent / "retained-public-views"
+    if damage:
+        with pytest.raises(ValueError, match="differ"):
+            query_details.published_details(index, matrix, target)
+    else:
+        actual, selected = query_details.published_details(index, matrix, target)
+        assert actual == records and selected == receipts
+        assert (target / name).read_bytes() == (output / name).read_bytes()
 
 
 @pytest.fixture
@@ -135,11 +178,14 @@ def test_real_api_native_and_missing_detail_sources_preserve_scores(detail_repor
     assert all(receipt["provider_calls_added"] == 0 for receipt in receipts)
 
 
-@pytest.mark.parametrize("damage", ["actual", "verdict", "target", "method", "error"])
+@pytest.mark.parametrize("damage", ["actual", "verdict", "target", "method", "error", "duplicate"])
 def test_detail_gate_rejects_wrong_evidence_and_broken_targets(detail_report, damage):
     output, path, matrix, labels, *_ = detail_report
     page = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
-    if damage == "actual":
+    if damage == "duplicate":
+        article = page.select_one("[data-query-detail]")
+        article.insert_after(BeautifulSoup(str(article), "html.parser"))
+    elif damage == "actual":
         page.select_one("[data-query-actual] pre").string = '{"invented":true}'
     elif damage == "verdict":
         page.select_one("[data-query-detail-summary] tbody tr td:nth-child(2)").string = "Wrong"
@@ -339,3 +385,125 @@ def test_reader_summary_preserves_uniform_review_and_collapses_duplicate_evidenc
     assert nodes.index(panel.select_one("[data-query-null-answer]")) < nodes.index(
         panel.select_one("[data-query-actual]")
     )
+
+
+@pytest.mark.parametrize("status", ["match", "missing", "warning", "redacted"])
+def test_detail_checks_delivered_schema_without_hiding_input_changes(detail_report, status):
+    _, _, matrix, _, _, _, model, content, home, call = detail_report
+    cid, case = next(iter(matrix["cases"].items()))
+    row = read_json(call)
+    prompt = task_instructions(home, case)
+    if status == "warning":
+        prompt = "Different instructions.\n\n" + case["query"]
+    if status == "redacted":
+        case["schema"]["properties"]["api_key"] = {"type": "string"}
+    request = row["request"]
+    request["instructions"] = {"text": prompt}
+    request["schema"] = instruction_schema(case["schema"], prompt)
+    if status == "missing":
+        row.pop("request")
+    if status == "redacted":
+        request["schema"]["properties"]["api_key"] = "[REDACTED]"
+    save_json(call, row)
+    index = read_json(content.parent / "detail-inputs.json")
+    del index["methods"]["native"], matrix["methods"]["native"]
+    _refresh_detail_binding(model, content, index, call, index["methods"]["api"]["calls"][cid])
+    records, _ = query_details.assemble(matrix, model, content, home)
+    result = records[cid]["methods"]["api"]
+    assert result["request_status"] == status
+    assert result["request_receipt_matches_task"] is {"match": True, "warning": False}.get(status)
+    assert result["replay_matches_saved"]
+
+
+@pytest.mark.parametrize(
+    "damage", [None, "input", "score", "source", "duplicate", "omit", "substitute", "manifest"]
+)
+def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
+    _, _, matrix, _, _, _, _, content, home, call = detail_report
+    truth = read_json(home / "dataset/dataset/ground-truth.json")
+    cid = next(iter(truth))
+    index = read_json(content.parent / "detail-inputs.json")
+    spec = index["methods"]["api"]
+    row = read_json(call)
+    import json
+
+    answer = row.pop("normalized_fields")
+    runtime = {"engine": "crawl4ai", "version": "test"}
+    row["method"] = spec["method"] = "crawl4ai-json"
+    spec["answer_projection"] = "native-replay"
+    row["request"]["native_options"] = {"runtime_identity": runtime}
+    row["response_text"] = json.dumps(
+        {
+            "success": False,
+            "data": None,
+            "runtime": {} if damage == "source" else runtime,
+            "native": {"extracted_content": json.dumps([{**answer, "error": False}])},
+        }
+    )
+    save_json(call, row)
+    binding = spec["calls"][cid]
+    binding["sha256"] = digest(call.read_bytes())
+
+    def bind(name, value):
+        path = call.parent / name
+        save_json(path, value)
+        return {"path": str(path), "sha256": digest(path.read_bytes())}
+
+    retry = bind("retry.json", {**row, "elapsed_seconds": 2})
+    displaced = bind("old.json", {**row, "elapsed_seconds": 3})
+    manifest = bind("manifest.json", {"calls": [displaced], "physical_calls": [retry, displaced]})
+    receipt = bind(
+        "measurement.json", {"method": row["method"], "manifest_sha256": manifest["sha256"]}
+    )
+    previous = matrix["methods"]["api"]
+    previous.update(physical_calls=2, measurement_sha256=receipt["sha256"])
+    spec.update(
+        original_measurement=receipt, original_manifest=manifest, prior_calls=[retry, displaced]
+    )
+    if damage == "omit":
+        spec["prior_calls"].pop()
+    if damage == "substitute":
+        spec["prior_calls"][0] = bind("other.json", {**row, "elapsed_seconds": 4})
+    if damage == "manifest":
+        spec["original_manifest"] = bind("other-manifest.json", {"calls": [retry, binding]})
+    if damage == "duplicate":
+        spec["prior_calls"].append(binding)
+    if damage == "input":
+        spec["request_hashes"][cid] = "wrong"
+    if damage == "score":
+        spec["scores"] = index["methods"]["missing"]["scores"]
+    if damage:
+        with pytest.raises(
+            ValueError, match="input|reproduce|projection|prior call|original call|manifest"
+        ):
+            query_details.revised_measurement(home, truth, previous, spec)
+        return
+    result = query_details.revised_measurement(home, truth, previous, spec)
+    assert result["results"][cid]["accepted"]
+    assert result["physical_calls"] == 3
+    assert result["retry_seconds"] == 5
+    assert result["revision"]["changed_cases"] == []
+
+
+@pytest.mark.parametrize(("response", "expected"), [
+    ({"error": {"type": "llm_failed"}}, "generation"),
+    ({"error": {"type": "fetch_provider_config"}}, "fetch_configuration"),
+    ({"result": {"error": {"code": "ERR::ASP::SHIELD_PROTECTION_FAILED"}}}, "challenge"),
+    ({"result": {"error": {"code": "ERR::EXTRACTION::DATA_ERROR"}}}, "extraction"),
+    ({"result": {"content": "llm_failed"}}, "provider_response"),
+])
+def test_saved_failure_explanation_keeps_original_stage(response, expected):
+    value = {"summary": {"accepted": False, "failure_stage": "provider_response"},
+             "actual_available": True, "actual": None, "raw_response": response}
+    assert query_details.diagnostic_stage(value) == expected
+    assert value["summary"]["failure_stage"] == "provider_response"
+    value["summary"]["accepted"] = True
+    assert query_details.diagnostic_stage(value) == ""
+
+
+def test_prompt_in_task_channel_verifies_enriched_schema():
+    case = {"url": "https://example.org", "schema": {"properties": {"name": {"type": "string"}}}}
+    settings = {"source_url": case["url"], "task_prompt": {"text": "Find the name"},
+                "schema": instruction_schema(case["schema"], "Find the name")}
+    assert query_details.receipt_status(settings, case, "Find the name") == "match"
+    assert query_details.receipt_status(settings, case, "Another question") == "warning"
