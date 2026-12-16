@@ -1134,7 +1134,7 @@ def test_bridge_close_failure_still_closes_browser_and_playwright() -> None:
 
     tool = _unit_tool(object(), object(), engine="kitesurf")
     tool._request_bridge_session = BridgeSession()
-    tool._layout_connection_poisoned = False
+    tool._connection_poisoned = False
     tool._browser = type("Browser", (), {"close": lambda self: events.append("browser")})()
     tool._playwright = type(
         "Playwright", (), {"stop": lambda self: events.append("playwright")}
@@ -1197,11 +1197,34 @@ def test_kitesurf_document_observer_enforces_action_timeout() -> None:
             time.sleep(1)
 
     tool = _unit_tool(Page(), object(), engine="kitesurf")
+    tool._connection_poisoned = False
 
     started = time.monotonic()
     with pytest.raises(TimeoutError, match="exceeded 20 ms"):
         tool.document_observer(tool._page, 20, 123)
     assert time.monotonic() - started < 0.5
+    assert tool.failure_capture_available is False
+
+
+@pytest.mark.parametrize("engine", ["moli", "kitesurf"])
+def test_poisoned_connection_skips_bridge_protocol_cleanup_but_releases_local_resources(engine):
+    class Context:
+        def unroute_all(self, **_kwargs):
+            pytest.fail("a timed-out protocol connection cannot perform route cleanup")
+
+        def close(self):
+            pytest.fail("a timed-out protocol connection cannot close its context")
+
+    events = []
+    tool = _unit_tool(object(), Context(), engine=engine)
+    tool._connection_poisoned = True
+    tool._request_bridge_session = type(
+        "Bridge", (), {"close": lambda self: events.append("bridge")})()
+    tool._browser = Context()
+    tool._playwright = type(
+        "Playwright", (), {"stop": lambda self: events.append("driver")})()
+    tool.close()
+    assert events == ["bridge", "driver"]
 
 
 def test_obscura_viewport_verification_rejects_configured_but_unapplied_size() -> None:
@@ -1333,7 +1356,7 @@ def test_poisoned_layout_connection_skips_graceful_close():
     tool._browser = MustNotClose()
     stops = []
     tool._playwright = type("Playwright", (), {"stop": lambda self: stops.append("stop")})()
-    tool._layout_connection_poisoned = True
+    tool._connection_poisoned = True
 
     tool.close()
     assert stops == ["stop"]

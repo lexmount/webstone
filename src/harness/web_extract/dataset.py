@@ -111,6 +111,7 @@ class ExtractBenchmark:
     capabilities: Capabilities = Capabilities()
     reference_format: str = "string-lists"
     task_units: tuple[str, ...] = ()
+    live_catalog_track: str | None = None
 
 
 # Prepared record datasets must hold the evaluator exported by this runtime.
@@ -263,6 +264,7 @@ BENCHMARKS.register("records", ExtractBenchmark(
 ))
 BENCHMARKS.register("queries", ExtractBenchmark(
     name="queries",
+    live_catalog_track="web-extract-queries",
     module="harness.web_extract.queries",
     reference_format="json",
     task_units=("query", "page"),
@@ -497,11 +499,13 @@ def materialize(home: Path, pin):
         save_json(stage / "manifest.json", {**manifest, "distribution_revision": revision})
         stage.rename(target)
 def case_input_relative(case_id, case):
-    """Resolve a case's original bytes without treating documents as HTML."""
+    """Resolve the file bound to the case: request JSON, HTML or a native document."""
     from harness.document_text import DOCUMENT_EXTENSIONS
 
     media_type = case.get("source_media_type", "text/html")
-    if media_type == "text/html":
+    if case.get("request_input"):
+        relative = "requests/" + case_id + ".json"
+    elif media_type == "text/html":
         relative = "html/" + case_id + ".html"
     elif media_type in DOCUMENT_EXTENSIONS:
         relative = "inputs/" + case_id + DOCUMENT_EXTENSIONS[media_type]

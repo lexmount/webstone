@@ -24,8 +24,8 @@ def build_parser(prog=None):
     parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--home", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
-    # The certified collection owner parses its own arguments, including --help.
-    sub.add_parser("run", help="Run a certified cohort", add_help=False)
+    # The frozen collection owner parses its own arguments, including --help.
+    sub.add_parser("run", help="Run a frozen cohort", add_help=False)
     p = sub.add_parser("model-compare", help="Collect a frozen model-only streaming diagnostic")
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -48,14 +48,21 @@ def build_parser(prog=None):
     p = sub.add_parser("prepare")
     p.add_argument("--benchmark", choices=BENCHMARKS.names(),
                    help="Registered benchmark; defaults to the single-schema product benchmark")
-    p.add_argument("--source", type=Path)
+    p.add_argument("--source", type=Path,
+                   help="Local source; live queries default to the pinned catalog when omitted")
     p.add_argument("--unit", choices=sorted({unit for _, item in BENCHMARKS.items()
                                             for unit in item.task_units}),
                    help="Compile the selected benchmark as one request per query or per page")
-    p.add_argument("--draft", action="store_true",
-                   help="Validate and export a query catalog without qualifying it for collection")
+    prepare_mode = p.add_mutually_exclusive_group()
+    prepare_mode.add_argument("--draft", action="store_true",
+                              help="Validate and export a query catalog for inspection")
+    prepare_mode.add_argument("--live-recheck", action="store_true",
+                              help="Prepare live queries for current-source verification")
+    p.add_argument("--page-id", action="append", dest="page_ids", metavar="ID",
+                   help="Select an explicit subset of a live recheck catalog; repeat for each page")
     p.add_argument("--dataset", help="Registered Hugging Face dataset; see datasets")
-    p.add_argument("--revision", help="Full dataset commit recorded by pin-dataset")
+    p.add_argument("--revision",
+                   help="Full locked commit for a registered dataset or pinned live queries")
     sub.add_parser("datasets", help="List registered datasets, editions and populations")
     p = sub.add_parser("source-inventory",
                        help="Inventory a locked source population for query authoring")
@@ -108,6 +115,10 @@ def build_parser(prog=None):
     p.add_argument(
         "--execution-purpose", choices=("quality", "latency", "throughput"), default="quality"
     )
+    p.add_argument("--timeout-seconds", type=int, default=120,
+                   help="Frozen wall-clock budget for every extraction call")
+    p.add_argument("--minimum-call-interval-seconds", type=float, default=0,
+                   help="Minimum start spacing shared by calls in each method lane")
     p.add_argument("--serial-reason", default="Isolated per-provider collection",
                    help="Reason for selecting one in-flight call")
     p.add_argument(
@@ -317,7 +328,7 @@ def main(argv=None, *, prog=None):
     elif args.command == "prepare":
         prepared = prepare(args.home, benchmark=args.benchmark, source=args.source,
                            dataset=args.dataset, revision=args.revision, unit=args.unit,
-                           draft=args.draft)
+                           draft=args.draft, live_recheck=args.live_recheck, page_ids=args.page_ids)
         print({"state": prepared.get("state", "prepared"), "cases": prepared["cases"]})
     elif args.command == "source-inventory":
         from harness.web_extract.queries import source_inventory
@@ -335,6 +346,8 @@ def main(argv=None, *, prog=None):
                 args.output,
                 snapshots=args.snapshots,
                 concurrency=args.concurrency,
+                timeout_seconds=args.timeout_seconds,
+                min_call_interval=args.minimum_call_interval_seconds,
                 execution_purpose=args.execution_purpose,
                 serial_reason=args.serial_reason,
                 require_execution_assessment=True,

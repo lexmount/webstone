@@ -101,7 +101,8 @@ class LiveSourceAccessError(ValueError):
         super().__init__(f"Live source unavailable: {case_id}; {attempts[-1]}")
 
 
-def prepare(home: Path, source: Path, *, distribution=None, definition=None, benchmark="records"):
+def prepare(home: Path, source: Path, *, distribution=None, definition=None, benchmark="records",
+            live_recheck=False):
     """Materialize both field-list and typed-JSON tasks through one source boundary."""
     from harness.web_extract.dataset import benchmark_config, case_input_relative
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
@@ -116,6 +117,8 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
     mode = definition.get("input_mode")
     if mode not in {"live", "snapshot"}:
         raise ValueError("Declare live URLs or immutable hosted inputs")
+    if live_recheck and (mode != "live" or not typed):
+        raise ValueError("Live recheck requires typed live URL inputs")
     live_policy = definition.get("live_reference_policy")
     if live_policy is not None:
         if (
@@ -148,11 +151,15 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             cid = case["id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", cid):
                 raise ValueError("Unsafe case identity")
-            raw = _source_bytes(source.parent, case["input"])
             media_type = case.get("source_media_type", "text/html")
-            if digest(raw) != case["input_sha256"]:
-                kind = "HTML" if media_type == "text/html" else "document"
-                raise ValueError("Source " + kind + " differs from qualification")
+            if live_recheck:
+                raw = json_dumps({key: case[key] for key in ("url", "query", "schema")},
+                                 sort_keys=True, ensure_ascii=False).encode("utf-8")
+            else:
+                raw = _source_bytes(source.parent, case["input"])
+                if digest(raw) != case["input_sha256"]:
+                    kind = "HTML" if media_type == "text/html" else "document"
+                    raise ValueError("Source " + kind + " differs from qualification")
             if media_type != "text/html" and mode != "live":
                 raise ValueError("Native document inputs currently require original live URLs")
             references = case["values"]
@@ -174,7 +181,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             receipt = case.get("qualification")
             if (
                 not receipt
-                or receipt.get("input_sha256") != digest(raw)
+                or receipt.get("input_sha256") != case["input_sha256"]
                 or receipt.get("reference_sha256")
                 != digest(json_dumps(references, sort_keys=True, ensure_ascii=False).encode())
             ):
@@ -195,13 +202,21 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             encoding = receipt.get("encoding")
             if encoding is not None and (not isinstance(encoding, str) or not encoding.strip()):
                 raise ValueError("Captured HTTP encoding must be a nonempty charset name")
-            encoding = source_encoding(raw, encoding) if media_type == "text/html" else encoding
+            base = case["url"]
+            input_case = case
+            if live_recheck:
+                receipt = {
+                    **receipt, "input_sha256": digest(raw), "verification": "current_required"
+                }
+                input_case = {**case, "request_input": True}
+            elif media_type == "text/html":
+                encoding = source_encoding(raw, encoding)
+                base = document_base_url(
+                    html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
+                    case.get("final_url", case["url"]),
+                )
             receipt = {**receipt, "encoding": encoding}
-            base = document_base_url(
-                html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
-                case.get("final_url", case["url"]),
-            ) if media_type == "text/html" else case["url"]
-            relative = case_input_relative(cid, case)
+            relative = case_input_relative(cid, input_case)
             path = root / relative
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(raw)
@@ -215,6 +230,7 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
                 "source_value_counts": case.get("source_value_counts", {}),
                 **({"source_media_type": media_type, "input_path": relative}
                    if media_type != "text/html" else {}),
+                **({"request_input": True} if live_recheck else {}),
                 **({"document_base_url": base} if base != case["url"] else {}),
                 **({"query": case["query"]} if case.get("query") else {}),
                 **({"task": case["task"]} if "task" in case else {}),
@@ -267,7 +283,8 @@ def prepare(home: Path, source: Path, *, distribution=None, definition=None, ben
             "selection": definition["selection"],
             "files": files,
             **({"task_unit": definition["task_unit"]} if "task_unit" in definition else {}),
-            **({"live_reference_policy": live_policy} if live_policy is not None else {}),
+            **({"live_reference_policy": live_policy}
+               if live_policy is not None and not live_recheck else {}),
         }
         execution = {
             case["id"]: case["task"]["snapshot_execution"] for case in cases
@@ -402,12 +419,13 @@ def score(truth, predictions, **options):
 
 
 def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None,
-                 source_responses=None):
+                 source_responses=None, source_groups=None):
     """Check declared original values on the current source, independently of answers."""
     import time
     from collections import defaultdict
     from concurrent.futures import ThreadPoolExecutor
     from email.message import Message
+    from http.client import IncompleteRead
     from urllib.parse import urlsplit
 
     from harness.http_client import request
@@ -420,6 +438,11 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
     source_responses = {} if source_responses is None else source_responses
     if not isinstance(source_responses, dict) or set(source_responses) - set(case_ids):
         raise ValueError("Preacquired source responses must name selected cases")
+    source_groups = ({cid: cid for cid in case_ids}
+                     if source_groups is None else source_groups)
+    if (not isinstance(source_groups, dict) or set(source_groups) != set(case_ids)
+            or any(not isinstance(group, str) or not group for group in source_groups.values())):
+        raise ValueError("Source groups must name every selected case")
 
     def value_count(value):
         if isinstance(value, dict):
@@ -469,27 +492,21 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
             "source_attempts": attempts,
         }
 
-    def one(cid):
-        reference = truth[cid]
+    def acquire(url):
         attempts = []
-        if cid in source_responses:
-            response = source_responses[cid]
-            if response is None:
-                return unavailable(cid, [{"source_observation_unavailable": True}])
-            attempts.append({"http_status": response.status,
-                             "route": "browser_navigation_response"})
-        for index in range(0 if cid in source_responses else 3):
+        response = None
+        for index in range(3):
             try:
                 response = request(
-                    reference["url"],
+                    url,
                     timeout=timeout,
                     max_bytes=8_000_000,
                     headers={"User-Agent": "Mozilla/5.0 (compatible; benchmark-source-check/1.0)"},
                 )
-            except OSError as error:
+            except (OSError, IncompleteRead) as error:
                 attempts.append({"error": type(error).__name__})
                 if index == 2:
-                    return unavailable(cid, attempts)
+                    return None, attempts
                 delay = 2 ** (index + 1)
             else:
                 attempts.append({"http_status": response.status})
@@ -498,6 +515,21 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
                 retry_after = getattr(response, "headers", {}).get("retry-after", "")
                 delay = min(30, int(retry_after)) if retry_after.isdigit() else 2 ** (index + 1)
             time.sleep(delay)
+        return response, attempts
+
+    def one(cid, acquired=None):
+        reference = truth[cid]
+        if cid in source_responses:
+            response = source_responses[cid]
+            if response is None:
+                return unavailable(cid, [{"source_observation_unavailable": True}])
+            attempts = [{"http_status": response.status,
+                         "route": "browser_navigation_response"}]
+        else:
+            response, attempts = acquire(reference["url"]) if acquired is None else acquired
+            attempts = list(attempts)
+            if response is None:
+                return unavailable(cid, attempts)
         if response.status != 200:
             return unavailable(cid, attempts)
         native = reference.get("source_media_type", "text/html") != "text/html"
@@ -541,17 +573,29 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
             "source_attempts": attempts,
         }
 
-    # One request at a time per origin prevents validation itself triggering rate limits.
-    origins = defaultdict(list)
+    # One current response validates every case explicitly authored from that source page.
+    sources = {}
     for cid in case_ids:
-        origins[urlsplit(truth[cid]["url"]).netloc].append(cid)
+        url = truth[cid]["url"]
+        source = sources.setdefault(source_groups[cid], {"url": url, "case_ids": []})
+        if source["url"] != url:
+            raise ValueError("A source group must use one URL")
+        source["case_ids"].append(cid)
+    # Keep distinct pages serial within an origin so validation itself does not trigger limits.
+    origins = defaultdict(list)
+    for source in sources.values():
+        origins[urlsplit(source["url"]).netloc].append(source)
 
-    def origin_cases(ids):
+    def origin_cases(sources):
         rows = []
-        for index, cid in enumerate(ids):
-            if index and cid not in source_responses:
+        for index, source in enumerate(sources):
+            url, ids = source["url"], source["case_ids"]
+            pending = [cid for cid in ids if cid not in source_responses]
+            if index and pending:
                 time.sleep(1)
-            rows.append(one(cid))
+            acquired = acquire(url) if pending else None
+            for cid in ids:
+                rows.append(one(cid, acquired if cid in pending else None))
         return rows
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -560,7 +604,12 @@ def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_sour
 
 
 def access_interstitial(raw):
-    """Recognize affirmative gate markup, not articles discussing access challenges."""
+    """Classify source-observation markup, never task acceptance.
+
+    A gate leaves current source validity unresolved; it does not prove stale
+    references or authorize dropping a task. Native answers use the independent
+    scorer regardless of this source diagnostic.
+    """
     from lxml import html
     from lxml.etree import ParserError
 
@@ -585,8 +634,17 @@ def access_interstitial(raw):
     login = title in {"sign in", "log in", "login", "authentication required"} and tree.xpath(
         "//form//input[@type='password']"
     )
-    anubis = tree.xpath("//script[@id='anubis_version']") and tree.xpath(
-        "//script[contains(@src, '/anubis/static/js/')]"
+    anubis_version = tree.xpath("//script[@id='anubis_version']")
+    anubis = anubis_version and (
+        tree.xpath("//script[contains(@src, '/anubis/static/js/')]")
+        or all(
+            tree.xpath(f"//script[@id='{runtime_id}' and @type='application/json']")
+            for runtime_id in (
+                "anubis_challenge",
+                "anubis_base_prefix",
+                "anubis_public_url",
+            )
+        )
     )
     slider = tree.xpath(
         "//*[@id='capture-container'][.//*[@id='tips_title'] and .//*[@id='tips_message']]"

@@ -1,6 +1,53 @@
 # Agent workflows
 
-Webstone is designed for agents working on a user's behalf. The **skill plans the task and enforces evidence boundaries**; the **CLI executes maintained stage owners**. There is no universal run-all command and no automatic conversion of arbitrary reports into leaderboard scores. Choose the Track and benchmark contract first.
+Webstone runs through its CLI without an agent runtime. Choose the track and benchmark contract first. `webstone workflow` runs a declared sequence of maintained stages and saves its progress; the optional skill helps prepare that plan. Arbitrary reports do not automatically become leaderboard scores.
+
+## Unattended workflows
+
+Save a workflow profile outside Git and run:
+
+```sh
+webstone workflow --profile /path/to/workflow.json --output /path/to/run
+```
+
+This credential-free example collects the offline Web Fetch fixture and builds its report:
+
+```json
+{
+  "schema": "webstone_workflow/1",
+  "track": "webfetch",
+  "stages": [
+    {
+      "id": "collect", "command": "run",
+      "args": ["--delay", "0", "--no-report", "--max-failure-retries", "0", "--output", "{run}/calls"],
+      "inputs": [], "outputs": ["calls/results.jsonl"], "timeout_seconds": 60
+    },
+    {
+      "id": "report", "command": "report", "args": ["{run}/calls"],
+      "inputs": ["calls/results.jsonl"], "outputs": ["calls/report/reliability.json"], "timeout_seconds": 60
+    }
+  ]
+}
+```
+
+Commands must belong to the selected track's stage registry. `{run}` expands to the output directory. Input and output artifact names are relative to that directory. Declare immutable files or directories that establish each stage's completion, including its status receipt when available. Declare the complete report directory so resume verifies HTML and assets as well as its manifest. Publication owners retain their own mutable target profiles and transaction journals; do not list those as immutable outputs. Set realistic stage deadlines for a full run.
+
+The workflow locks its output, freezes the profile, bounds child processes and records stage status in `workflow-state.json`. Run the same command after an interruption: completed stages are skipped only after their declared hashes verify. The incomplete stage runs again through its existing owner, so select collection commands that support evidence-preserving resume. Changed inputs or completed artifacts cause a nonzero exit. Stage logs remain beside the state file. A service manager may restart the same command after a host reboot; no agent is required.
+
+Stages and service-restart commands save process ownership before launch. Resume stops
+surviving commands before starting another attempt. Linux receipts include the boot ID:
+a confirmed reboot clears obsolete process ownership, while missing boot information
+keeps the normal cleanup checks. Journal updates sync the file and its parent directory.
+
+A stage's outputs must not contain, replace or sit inside an input or an earlier output.
+Later stages may read earlier outputs. Invalid path overlaps are rejected before any calls.
+After each command, the runner checks saved inputs and earlier outputs before recording success.
+New journals use `webstone_workflow_state/2`, whose artifact hashes distinguish files
+from directories. Resuming a version 1 journal retains its original hash contract.
+
+For a real comparison, list admission, environment preparation, collection, scoring or acceptance validation, report, check and package stages in dependency order. Shared writable sites require sequential method stages. Use the existing reset owner before each method when the protocol requires it; never add per-task resets during resume. Credentials remain in the repository `.env` and are not embedded in the plan.
+
+Hosted Browser Trajectory Replay supports a bounded restart/readiness policy through `catalog-run --runtime-recovery`; see the [replay protocol](trajectory-replay-protocol.md#unattended-hosted-collection). Add its `--status-receipt` output to the workflow's completion artifacts. Publication additionally requires `workflow --publish` and a host-bound publication profile. Independent result review remains opt-in. An explicitly selected report profile with `independent_result_review_scope: "none"` builds from machine scores and saved errors without a reviewer; requested failure review retains its evidence-bound release gate.
 
 ## Install software and skill
 

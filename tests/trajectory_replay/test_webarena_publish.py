@@ -32,6 +32,26 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_implicit_review_is_guarded_during_publication(monkeypatch, tmp_path):
+    import zipfile
+
+    from harness.reporting.publication import snapshot_publication
+
+    monkeypatch.chdir(tmp_path)
+    review = Path('research/trajectory-replay-failure-review.json')
+    review.parent.mkdir()
+    review.write_text('{"review":"original"}', encoding='utf-8')
+    monkeypatch.setattr(publisher, 'REVIEW', None)
+    publisher.PROFILE.write_text('{}', encoding='utf-8')
+    archive = tmp_path / 'archive.zip'
+    with zipfile.ZipFile(archive, 'w') as bundle:
+        bundle.writestr('index.html', 'report')
+    with snapshot_publication(archive, inputs=publisher.track().inputs) as release:
+        review.write_text('{"review":"changed during upload"}', encoding='utf-8')
+        with pytest.raises(ValueError, match='changed'):
+            release.check()
+
+
 def test_public_share_must_be_same_origin_and_supported_share_route() -> None:
     base = "https://reports.example"
     assert public_share_context(base, base + "/v/token") == (
@@ -113,7 +133,10 @@ def test_running_operation_does_not_resubmit_upload(tmp_path: Path) -> None:
     ]
 
 
-def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("review_scope", ["machine_failures", "none"])
+def test_package_binds_report_evidence_and_release_gate(
+    monkeypatch, tmp_path: Path, review_scope
+) -> None:
     report = tmp_path / "report"
     report.mkdir()
     (report / "index.html").write_text("<html><head></head></html>", encoding="utf-8")
@@ -124,7 +147,8 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     review = tmp_path / "review.json"
     dataset.write_text("{}", encoding="utf-8")
     profile.write_text(
-        json.dumps({"dataset": {"path": str(dataset), "sha256": _sha256(dataset)}}),
+        json.dumps({"dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+                    "independent_result_review_scope": review_scope}),
         encoding="utf-8",
     )
     review.write_text("{}", encoding="utf-8")
@@ -136,6 +160,8 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     monkeypatch.setattr(packager, "PROFILE", profile)
     monkeypatch.setattr(packager, "REVIEW", review)
     monkeypatch.setattr(packager, "ATTESTATION", attestation)
+    if review_scope == "none":
+        review.unlink()
     monkeypatch.setattr(
         packager,
         "validate_release",
@@ -147,12 +173,92 @@ def test_package_binds_report_evidence_and_release_gate(monkeypatch, tmp_path: P
     assert result["archive_sha256"] == _sha256(output)
     assert result["evidence_sha256"] == _sha256(evidence)
     assert result["file_count"] == 2
+    assert result["review_sha256"] == (None if review_scope == "none" else _sha256(review))
     profile.write_text(json.dumps({
         "dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+        "independent_result_review_scope": review_scope,
         "scoring": {"require_all_reference_validity": True},
     }), encoding="utf-8")
     with pytest.raises(ValueError, match="registered methods and the declared task set"):
         packager.package(report, evidence, output, tmp_path / "visual.json")
+
+
+def test_large_package_keeps_lossless_compact_files_for_later_publication(monkeypatch, tmp_path):
+    report = tmp_path / "report"
+    for name in ("task", "result", "data/evidence", "data/trajectory", "assets"):
+        (report / name).mkdir(parents=True, exist_ok=True)
+    (report / "index.html").write_text('<a href="task/1.html">Task</a>', encoding="utf-8")
+    (report / "task/1.html").write_text(
+        '<a href="../result/browser-1.html">Result</a>', encoding="utf-8"
+    )
+    (report / "result/browser-1.html").write_text(
+        "<p>" + "Recorded task output\n" * 4_000 + "</p>", encoding="utf-8"
+    )
+    (report / "data/evidence/browser-1.json").write_text('{"score":0}', encoding="utf-8")
+    (report / "data/trajectory/browser-1.json").write_text('{"actions":[]}', encoding="utf-8")
+    (report / "assets/app.js").write_text("window.ready=true", encoding="utf-8")
+    (report / 'assets/style.css').write_text('body{color:blue}', encoding='utf-8')
+    dataset, evidence, profile = [tmp_path / name for name in (
+        "dataset.json", "results.json", "profile.json"
+    )]
+    dataset.write_text("{}", encoding="utf-8")
+    evidence.write_text("{}", encoding="utf-8")
+    profile.write_text(json.dumps({
+        "dataset": {"path": str(dataset), "sha256": _sha256(dataset)},
+        "independent_result_review_scope": "none",
+    }), encoding="utf-8")
+    (report / "report-manifest.json").write_text(json.dumps({
+        "task_count": 1, "logical_results": 1, "languages": ["zh"],
+        "dataset_sha256": _sha256(dataset), "results_sha256": _sha256(evidence),
+    }), encoding="utf-8")
+    visual, archive, receipt = [tmp_path / name for name in (
+        "visual.json", "package.zip", "attestation.json"
+    )]
+    visual.write_text("{}", encoding="utf-8")
+    monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 30_000)
+    monkeypatch.setattr(packager, "validate_release", lambda *a, **k: {})
+    monkeypatch.setattr(packager, "check_compact_navigation", lambda *a, **k: None)
+    proof = packager.package(report, evidence, archive, visual,
+                             profile_path=profile, attestation_path=receipt)
+    compact = Path(proof["packaged_report"])
+    assert compact.is_dir()
+    assert (compact / "pages/result-01.json.gz").is_file()
+    assert proof["expanded_bytes"] < 30_000
+    for key, value in (("PROFILE", profile), ("REVIEW", None), ("ARCHIVE", archive),
+                       ("ATTESTATION", receipt)):
+        monkeypatch.setattr(publisher, key, value)
+    assert publisher.validate_package()["archive_sha256"] == proof["archive_sha256"]
+    (compact / 'assets/style.css').write_text('body{display:none}', encoding='utf-8')
+    rebuilt = packager.package(report, evidence, archive, visual,
+                                profile_path=profile, attestation_path=receipt)
+    assert (Path(rebuilt['packaged_report']) / 'assets/style.css').read_bytes() == (
+        report / 'assets/style.css'
+    ).read_bytes()
+    (report / 'index.html').write_text('<p>Updated overview</p>', encoding='utf-8')
+    (report / 'assets/app.js').write_text('window.ready="updated"', encoding='utf-8')
+    (report / 'assets/style.css').write_text('body{color:navy}', encoding='utf-8')
+    (report / 'result/browser-1.html').write_text(
+        '<p>' + 'Updated detail\n' * 4_000 + '</p>', encoding='utf-8'
+    )
+    updated = packager.package(report, evidence, archive, visual,
+                               profile_path=profile, attestation_path=receipt)
+    assert updated['packaged_report'] != str(compact)
+    assert compact.is_dir()
+    latest = Path(updated['packaged_report'])
+    assert (latest / 'index.html').read_bytes() == (report / 'index.html').read_bytes()
+    assert (latest / 'assets/app.js').read_bytes().endswith(
+        (report / 'assets/app.js').read_bytes()
+    )
+    assert (latest / 'assets/style.css').read_bytes() == (report / 'assets/style.css').read_bytes()
+    assert publisher.validate_package()['archive_sha256'] == updated['archive_sha256']
+    before = archive.read_bytes(), receipt.read_bytes()
+    monkeypatch.setattr(packager, "MAX_EXPANDED_BYTES", 1)
+    retained = set(tmp_path.iterdir())
+    with pytest.raises(ValueError, match="expanded byte limit"):
+        packager.package(report, evidence, archive, visual,
+                         profile_path=profile, attestation_path=receipt)
+    assert before == (archive.read_bytes(), receipt.read_bytes())
+    assert set(tmp_path.iterdir()) == retained
 
 
 def test_package_reruns_private_preview_gate_for_old_receipt(monkeypatch, tmp_path: Path) -> None:

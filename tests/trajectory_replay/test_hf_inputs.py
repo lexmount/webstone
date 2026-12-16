@@ -306,6 +306,8 @@ def test_default_catalog_output_is_private_and_only_created_after_validation(
     )
     monkeypatch.setattr(catalog_runner, "remote_benchmark", lambda *a: None)
     monkeypatch.setattr(catalog_runner, "_recover_completed_attempts", lambda *a: {1, 2})
+    # This test owns private output creation, not execution completeness.
+    monkeypatch.setattr(catalog_runner, "_require_complete_catalog", lambda *a: None)
     argv = [
         "catalog",
         "--site-map",

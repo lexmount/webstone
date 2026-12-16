@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from harness.trajectory_replay.webarena_report_check import check as check_repor
 from harness.trajectory_replay.webarena_report_publish import tree_sha256
 from harness.trajectory_replay.webarena_report_visual import check as check_visual
 from harness.trajectory_replay.webarena_report_visual import receipt_is_current
+from harness.trajectory_replay.webarena_review import selected_review_path
 
 PROFILE: Path | None = None
 REVIEW = Path("research/trajectory-replay-failure-review.json")
@@ -30,6 +32,7 @@ ATTESTATION = Path("publish/trajectory-replay-artifact-site.attestation.json")
 VISUAL_RECEIPT = Path("publish/trajectory-replay-visual-qa.json")
 MAX_FILES = 2_000
 MAX_ARCHIVE_BYTES = 300_000_000
+MAX_EXPANDED_BYTES = 300_000_000
 
 
 def validate_release(
@@ -58,28 +61,48 @@ def package(
     review_path: Path | None = None,
     attestation_path: Path | None = None,
 ) -> dict:
-    if package_report is None and sum(path.is_file() for path in report.rglob("*")) > MAX_FILES:
+    report_files = [path for path in report.rglob("*") if path.is_file()]
+    if package_report is None and (
+        len(report_files) > MAX_FILES
+        or sum(path.stat().st_size for path in report_files) > MAX_EXPANDED_BYTES
+    ):
         output.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="replay-package-", dir=output.parent) as temporary:
-            compact = Path(temporary) / "report"
-            compact_report(report, compact)
+        with tempfile.TemporaryDirectory(
+            prefix="replay-package-", dir=output.parent
+        ) as temporary:
+            candidate = Path(temporary) / "report"
+            compact_report(report, candidate, compressed_json=True)
+            compact = output.with_name(output.stem + "-report-" + Path(temporary).name)
+            candidate.rename(compact)
+        try:
             return package(report, evidence, output, visual_receipt, package_report=compact,
                            profile_path=profile_path, review_path=review_path,
                            attestation_path=attestation_path)
+        except BaseException:
+            shutil.rmtree(compact)
+            raise
     packaged = package_report or report
     profile_path = profile_path or PROFILE
     if profile_path is None:
         raise ValueError("Select an external report instance with --profile")
-    review_path = review_path or REVIEW
     attestation_path = attestation_path or ATTESTATION
     if not evidence.is_file():
         raise ValueError(f"missing replay evidence: {evidence}")
     profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    review_path = selected_review_path(profile, review_path if profile.get(
+        "independent_result_review_scope") == "none" else review_path or REVIEW)
     dataset_path = bound_dataset_path(profile)
-    inputs = [report, evidence, profile_path, dataset_path, review_path]
+    inputs = [report, evidence, profile_path, dataset_path]
+    if review_path is not None:
+        inputs.append(review_path)
     summary = {}
 
     def validate() -> None:
+        expanded_bytes = sum(
+            path.stat().st_size for path in packaged.rglob("*") if path.is_file()
+        )
+        if expanded_bytes > MAX_EXPANDED_BYTES:
+            raise ValueError("publication package exceeds the expanded byte limit")
         summary.update(validate_release(report, visual_receipt, profile_path=profile_path))
         report_manifest = json.loads((report / "report-manifest.json").read_text(encoding="utf-8"))
         profile = json.loads(profile_path.read_text(encoding="utf-8"))
@@ -119,6 +142,9 @@ def package(
             "archive": str(output),
             "archive_sha256": file_sha256(archive),
             "archive_bytes": archive.stat().st_size,
+            "expanded_bytes": sum(
+                path.stat().st_size for path in packaged.rglob("*") if path.is_file()
+            ),
             "report": str(report),
             "report_tree_sha256": tree_sha256(report),
             "packaged_report": str(packaged),
@@ -126,7 +152,7 @@ def package(
             "file_count": sum(path.is_file() for path in packaged.rglob("*")),
             "profile_sha256": file_sha256(profile_path),
             "dataset_sha256": file_sha256(dataset_path),
-            "review_sha256": file_sha256(review_path),
+            "review_sha256": file_sha256(review_path) if review_path is not None else None,
             "evidence": str(evidence),
             "evidence_sha256": file_sha256(evidence),
             **summary,
@@ -147,7 +173,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=ARCHIVE)
     parser.add_argument("--visual-receipt", type=Path, default=VISUAL_RECEIPT)
     parser.add_argument("--profile", type=Path, required=True)
-    parser.add_argument("--review", type=Path, default=REVIEW)
+    parser.add_argument("--review", type=Path)
     parser.add_argument("--attestation", type=Path, default=ATTESTATION)
     args = parser.parse_args()
     print(

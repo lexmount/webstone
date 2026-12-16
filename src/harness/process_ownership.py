@@ -5,25 +5,50 @@ detached children. This is lifecycle bookkeeping for cooperative local tools,
 not containment of a program deliberately discarding its ownership environment.
 """
 
-import json
 import ctypes
 import errno
+import json
 import os
-from pathlib import Path
 import re
 import signal
 import subprocess
 import sys
 import time
-from uuid import uuid4
-
+from pathlib import Path
+from uuid import UUID, uuid4
 
 OWNER_VARIABLE = 'WEBSTONE_PROCESS_OWNER'
 
 
+def bind_parent_lifetime():
+    """Stop an isolated multiprocessing worker when its supervisor exits."""
+    import multiprocessing
+    import threading
+
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def stop_orphan():
+            parent.join()
+            os._exit(1)
+
+        threading.Thread(target=stop_orphan, daemon=True).start()
+
+
+def boot_identity():
+    """Return a positively verified Linux boot ID, or no reboot evidence."""
+    if sys.platform != 'linux':
+        return None
+    try:
+        value = Path('/proc/sys/kernel/random/boot_id').read_text(encoding='ascii').strip()
+        return value if str(UUID(value)) == value else None
+    except (OSError, ValueError):
+        return None
+
+
 def identity_signals_available():
     if sys.platform == 'linux':
-        if not callable(getattr(os, 'pidfd_open', None)) or not callable(getattr(signal, 'pidfd_send_signal', None)):
+        if (not callable(getattr(os, 'pidfd_open', None))
+                or not callable(getattr(signal, 'pidfd_send_signal', None))):
             return False
         try:
             descriptor = os.pidfd_open(os.getpid())
@@ -35,7 +60,8 @@ def identity_signals_available():
         except OSError:
             return False
     if sys.platform == 'darwin':
-        return getattr(ctypes.CDLL('libproc.dylib'), 'proc_signal_with_audittoken', None) is not None
+        return getattr(ctypes.CDLL('libproc.dylib'),
+                       'proc_signal_with_audittoken', None) is not None
     return False
 
 
@@ -204,7 +230,7 @@ def _darwin_environment(pid):
             return None
         offset = end + 1
     values = [value for value in raw[offset:].split(b'\0') if value]
-    return values or None
+    return values
 
 
 def _marked_environment(environment, owner):
@@ -236,7 +262,8 @@ def _darwin_snapshot(owner, *, deadline=None):
             info = _darwin_info(pid, 3, 136)  # PROC_PIDTBSDINFO
             status = ctypes.c_uint32.from_buffer(info, 4).value
             uid = ctypes.c_uint32.from_buffer(info, 20).value
-            started = ctypes.c_uint64.from_buffer(info, 120).value + ctypes.c_uint64.from_buffer(info, 128).value/1e6
+            started = (ctypes.c_uint64.from_buffer(info, 120).value
+                       + ctypes.c_uint64.from_buffer(info, 128).value/1e6)
             if status == 5 or uid != os.getuid() or started < born-.001:
                 continue
             environment = _darwin_environment(pid)
@@ -290,6 +317,83 @@ def cleanup_runtime():
     return {'python': sys.executable, 'source': str(Path(__file__).resolve()),
             'sha256': file_sha256(Path(__file__)), 'platform':sys.platform,
             'identity_signals':identity_signals_available()}
+
+
+def terminate_owned_process_tree(process):
+    """Stop an owned POSIX session, including detached descendant groups.
+
+    If the process tree cannot be observed, leave the worker alive so the
+    caller can quarantine unresolved work instead of claiming it stopped.
+    """
+    if process is None:
+        return True
+    owner = getattr(process, '_webstone_owner', None)
+    if isinstance(owner, str):
+        return terminate_process_owner(owner)
+    leader_exited = process.poll() is not None
+    if leader_exited:
+        # A reaped unmarked leader leaves no retained identity. Its numeric
+        # PID/group can now belong to unrelated work; never signal it.
+        return False
+    if os.name != 'posix':
+        return False
+    try:
+        observed = subprocess.run(
+            ['ps', '-axo', 'pid=,ppid=,pgid='], capture_output=True,
+            text=True, check=True, timeout=.5,
+        )
+        rows = [tuple(map(int, line.split())) for line in observed.stdout.splitlines()]
+        if any(len(row) != 3 for row in rows):
+            return False
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return False
+    parents = {pid: parent for pid, parent, _ in rows}
+    groups = {pid: group for pid, _, group in rows}
+    if groups.get(process.pid) != process.pid:
+        return False
+    owned = {pid for pid, group in groups.items() if group == process.pid} | {process.pid}
+    while True:
+        descendants = {pid for pid, parent in parents.items() if parent in owned}
+        expanded = owned | descendants
+        if expanded == owned:
+            break
+        owned = expanded
+    owned_groups = {groups[pid] for pid in owned if pid in groups}
+    if os.getpgrp() in owned_groups:
+        return False
+    # Descendants may call setsid (Playwright does this for Chromium). Stop
+    # their groups first, then the original worker, preserving its diagnostics.
+    for group in sorted(owned_groups, key=lambda value: value == process.pid):
+        try:
+            os.killpg(group, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            return False
+    # SIGKILL delivery is asynchronous. Confirm the owned groups are quiescent
+    # before releasing the next call; zombies cannot perform physical work.
+    deadline = time.monotonic() + .5
+    while True:
+        try:
+            observed = subprocess.run(
+                ['ps', '-axo', 'pgid=,stat='], capture_output=True,
+                text=True, check=True, timeout=.5,
+            )
+            survivors = [parts for line in observed.stdout.splitlines()
+                         if len(parts := line.split()) == 2
+                         and int(parts[0]) in owned_groups
+                         and not parts[1].startswith('Z')]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
+        if not survivors:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(.01)
+
+
+class ProcessCleanupError(RuntimeError):
+    """An owned worker survived a best-effort kill and may still do work."""
 
 
 if __name__ == '__main__':

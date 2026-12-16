@@ -32,7 +32,9 @@ from harness.environments.webarena.topology import (
     TRUSTED_RECORDED_HOSTS,
     require_site_credentials,
 )
+from harness.process_ownership import bind_parent_lifetime
 from harness.record_io import file_sha256
+from harness.safety import unlinked_path
 from harness.trajectory_replay.catalog_contracts import (
     RUN_SCHEMA,
     apply_action_overrides,
@@ -46,7 +48,7 @@ from harness.trajectory_replay.catalog_contracts import (
 )
 from harness.trajectory_replay.core.runner import replay_attempts
 from harness.trajectory_replay.remote_execution import (
-    finalize_timed_out_task,
+    finalize_interrupted_task,
     run_replay_task,
     sanitize_remote_text,
     start_local_browser,
@@ -56,6 +58,11 @@ from harness.trajectory_replay.remote_runtime import (
     load_remote_sites,
     rebind_remote_calls,
     remote_benchmark,
+)
+from harness.trajectory_replay.runtime_deadline import (
+    RuntimeDeadlineExceeded,
+    check_deadline,
+    deadline_path,
 )
 from harness.trajectory_replay.webarena_corrections import load_corrections
 from harness.trajectory_replay.webarena_runtime_source import verify_webarena_runtime_source
@@ -114,6 +121,19 @@ def _task_origins(benchmark: object, task_id: int, sites: dict) -> set[str]:
     }
 
 
+def _committed_attempt(task_dir: Path, task_id: int) -> dict | None:
+    result_path = task_dir / "result.json"
+    if result_path.is_symlink():
+        raise ValueError("Committed result must not be a symlink")
+    if not result_path.is_file():
+        return None
+    row = json.loads(result_path.read_text(encoding="utf-8"))
+    if row.get("task_id") != task_id:
+        raise ValueError(f"task {task_id} committed result identity changed")
+    verify_physical_evidence(task_dir.parent, row)
+    return row
+
+
 def _recover_completed_attempts(output: Path, progress: Path, ids: list[int]) -> set[int]:
     """Commit a finished result left between task completion and progress append."""
 
@@ -123,16 +143,12 @@ def _recover_completed_attempts(output: Path, progress: Path, ids: list[int]) ->
         task_dir = output / f"task-{task_id}"
         if not task_dir.exists():
             break
-        result_path = task_dir / "result.json"
-        if result_path.is_symlink() or not result_path.is_file():
+        row = _committed_attempt(task_dir, task_id)
+        if row is None:
             raise ValueError(
                 f"task {task_id} has interrupted evidence without a committed result; "
                 "use a fresh prepared deployment before retrying"
             )
-        row = json.loads(result_path.read_text(encoding="utf-8"))
-        if row.get("task_id") != task_id:
-            raise ValueError(f"task {task_id} committed result identity changed")
-        verify_physical_evidence(output, row)
         _append(progress, row)
         done.add(task_id)
     return done
@@ -226,6 +242,33 @@ def _probe_hosted_runtime(
     return _run_forked_with_watchdog(probe, timeout_ms=timeout_ms)
 
 
+def _authorization_error(error: Exception) -> bool:
+    return any(marker in str(error).lower() for marker in (
+        "401 unauthorized", "403 forbidden", "http 401", "http 403",
+        "response: 401", "response: 403",
+    ))
+
+
+def _recover_hosted_runtime(recovery, adapter, endpoint, headers, *, expected=None):
+    metadata = None
+
+    def verify(remaining):
+        nonlocal metadata
+        try:
+            metadata = _probe_hosted_runtime(
+                adapter, endpoint, headers, timeout_ms=max(1, int(min(30, remaining) * 1000)))
+        except Exception as error:
+            if _authorization_error(error):
+                raise PermissionError("Hosted browser authorization failed") from None
+            return False
+        if expected is not None and metadata != expected:
+            raise ValueError("Hosted browser identity changed after recovery")
+        return True
+
+    recovery(verify=verify)
+    return metadata
+
+
 def _host_resolver_rules(environment_profile: dict, engine: str) -> str | None:
     """Compile deployment-neutral host overrides into launch rules, with legacy read support."""
 
@@ -309,7 +352,19 @@ def _run_with_setup_recovery(
             stop_browser(current)
 
         started = time.monotonic()
-        timer = threading.Timer(task_timeout_ms / 1_000, expire)
+        deadline_path(task_dir).unlink(missing_ok=True)
+        watch_done = threading.Event()
+
+        def watch() -> None:
+            while not watch_done.wait(0.02):
+                try:
+                    check_deadline(task_dir, started, task_timeout_ms)
+                except RuntimeDeadlineExceeded as exc:
+                    state["timeout_state"] = exc.state
+                    expire()
+                    return
+
+        timer = threading.Thread(target=watch)
         timer.daemon = True
         timer.start()
         error: Exception | None = None
@@ -322,18 +377,20 @@ def _run_with_setup_recovery(
             with lock:
                 state["finished"] = True
                 timed_out = state["timed_out"]
-            timer.cancel()
+            watch_done.set()
             timer.join()
+            deadline_path(task_dir).unlink(missing_ok=True)
         if timed_out:
             if not task_dir.is_dir():
                 raise TimeoutError(
                     f"task {task_id} exceeded its {task_timeout_ms} ms budget before evidence began"
                 )
-            return finalize_timed_out_task(
+            return finalize_interrupted_task(
                 task_dir,
                 row,
-                duration_ms=max(task_timeout_ms, int((time.monotonic() - started) * 1_000)),
+                duration_ms=int((time.monotonic() - started) * 1_000),
                 task_timeout_ms=task_timeout_ms,
+                timeout_state=state.get("timeout_state"),
             )
         if error is not None:
             raise error
@@ -370,10 +427,13 @@ def _run_with_pre_evidence_recovery(
 
     try:
         return run_once()
-    except FileExistsError:
+    except (ValueError, FileExistsError, PermissionError):
         raise
     except Exception:
         first_error = traceback.format_exc()
+        committed = _committed_attempt(task_dir, task_id)
+        if committed is not None:
+            return committed
         if task_dir.exists():
             (task_dir / ".trace.partial.json").unlink(missing_ok=True)
             return {
@@ -384,9 +444,12 @@ def _run_with_pre_evidence_recovery(
     recover()
     try:
         return run_once()
-    except FileExistsError:
+    except (ValueError, FileExistsError, PermissionError):
         raise
     except Exception:
+        committed = _committed_attempt(task_dir, task_id)
+        if committed is not None:
+            return committed
         if task_dir.exists():
             (task_dir / ".trace.partial.json").unlink(missing_ok=True)
         return {
@@ -397,15 +460,20 @@ def _run_with_pre_evidence_recovery(
 
 
 def _fork_worker(sender, run_task) -> None:
+    bind_parent_lifetime()
     try:
         sender.send(("result", run_task()))
-    except BaseException:
-        sender.send(("error", traceback.format_exc()))
+    except BaseException as exc:
+        category = next((kind.__name__ for kind in (PermissionError, FileExistsError, ValueError)
+                         if isinstance(exc, kind)), "RuntimeError")
+        sender.send(("error", (category, traceback.format_exc())))
     finally:
         sender.close()
 
 
-def _run_forked_with_watchdog(run_task, *, timeout_ms: int) -> dict:
+def _run_forked_with_watchdog(
+    run_task, *, timeout_ms: int, task_dir: Path | None = None,
+) -> dict:
     """Run one hosted-browser operation behind a killable process boundary."""
 
     if "fork" not in multiprocessing.get_all_start_methods():
@@ -416,12 +484,27 @@ def _run_forked_with_watchdog(run_task, *, timeout_ms: int) -> dict:
     worker.start()
     sender.close()
     try:
-        if not receiver.poll(timeout_ms / 1_000):
+        started = time.monotonic()
+        expired = None
+        while not receiver.poll(min(0.02, timeout_ms / 1_000)):
+            if task_dir is not None:
+                try:
+                    check_deadline(task_dir, started, timeout_ms)
+                except RuntimeDeadlineExceeded as exc:
+                    expired = exc
+                    break
+            elif time.monotonic() - started >= timeout_ms / 1_000:
+                break
+        else:
+            expired = False
+        if expired is not False:
             worker.terminate()
             worker.join(timeout=10)
             if worker.is_alive():
                 worker.kill()
                 worker.join(timeout=10)
+            if expired is not None:
+                raise expired
             raise TimeoutError(f"hosted browser operation exceeded {timeout_ms} ms")
         kind, payload = receiver.recv()
         worker.join(timeout=10)
@@ -430,12 +513,21 @@ def _run_forked_with_watchdog(run_task, *, timeout_ms: int) -> dict:
             worker.join(timeout=10)
             raise RuntimeError("hosted browser worker did not exit after returning a result")
         if kind == "error":
-            raise RuntimeError(payload)
+            category, message = payload
+            error_type = {"PermissionError": PermissionError, "FileExistsError": FileExistsError,
+                          "ValueError": ValueError}.get(category, RuntimeError)
+            raise error_type(message)
         if worker.exitcode != 0:
             raise RuntimeError(f"hosted browser worker exited with code {worker.exitcode}")
         return payload
     finally:
         receiver.close()
+        if worker.is_alive():
+            worker.terminate()
+            worker.join(timeout=2)
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=2)
 
 
 def _run_remote_with_setup_recovery(
@@ -448,33 +540,57 @@ def _run_remote_with_setup_recovery(
     remote_endpoint: str,
     remote_headers: dict[str, str],
     run_task,
+    recover_runtime=None,
 ) -> dict:
     """Run a hosted task with the shared setup retry and a whole-task watchdog."""
 
     def run_once() -> dict:
         started = time.monotonic()
         try:
-            return _run_forked_with_watchdog(run_task, timeout_ms=task_timeout_ms)
-        except TimeoutError:
+            deadline_path(task_dir).unlink(missing_ok=True)
+            return _run_forked_with_watchdog(
+                run_task, timeout_ms=task_timeout_ms, task_dir=task_dir,
+            )
+        except TimeoutError as exc:
+            committed = _committed_attempt(task_dir, task_id)
+            if committed is not None:
+                return committed
             if not task_dir.is_dir():
                 raise
-            return finalize_timed_out_task(
+            return finalize_interrupted_task(
                 task_dir,
                 row,
-                duration_ms=max(
-                    task_timeout_ms, int((time.monotonic() - started) * 1_000)
-                ),
+                duration_ms=int((time.monotonic() - started) * 1_000),
                 task_timeout_ms=task_timeout_ms,
+                timeout_state=getattr(exc, "state", None),
                 runtime_metadata=runtime_metadata,
                 remote_endpoint=remote_endpoint,
                 remote_headers=remote_headers,
             )
+        except Exception as error:
+            if _authorization_error(error):
+                raise PermissionError("Hosted browser authorization failed") from None
+            if isinstance(error, (ValueError, FileExistsError, PermissionError)):
+                raise
+            committed = _committed_attempt(task_dir, task_id)
+            if committed is not None:
+                return committed
+            if task_dir.is_dir():
+                return finalize_interrupted_task(
+                    task_dir, row, duration_ms=int((time.monotonic() - started) * 1000),
+                    task_timeout_ms=task_timeout_ms, runtime_metadata=runtime_metadata,
+                    remote_endpoint=remote_endpoint, remote_headers=remote_headers,
+                    interruption_error=str(error) or type(error).__name__,
+                )
+            raise
+        finally:
+            deadline_path(task_dir).unlink(missing_ok=True)
 
     return _run_with_pre_evidence_recovery(
         task_id=task_id,
         task_dir=task_dir,
         run_once=run_once,
-        recover=lambda: None,
+        recover=recover_runtime or (lambda: None),
     )
 
 
@@ -561,6 +677,8 @@ class HostedBrowserBackend:
         runtime_metadata: dict[str, str],
         bound_row,
         execute_task,
+        recover_runtime=None,
+        runtime_recovered: bool = False,
     ) -> None:
         self._output = output
         self._task_timeout_ms = task_timeout_ms
@@ -569,8 +687,29 @@ class HostedBrowserBackend:
         self._runtime_metadata = runtime_metadata
         self._bound_row = bound_row
         self._execute_task = execute_task
+        self._previous: dict | None = None
+        self._recover_runtime = recover_runtime
+        progress = output / "progress.jsonl"
+        if progress.is_file():
+            rows = [json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+            if rows:
+                self._previous = rows[-1]
+        if runtime_recovered:
+            self._previous = None
 
     def run(self, _engine: str, frozen: dict, _attempt: int) -> dict:
+        if self._previous is not None and (
+            self._previous.get("runtime_poisoned")
+            or self._previous.get("status") == "candidate_setup_failure"
+        ):
+            if self._recover_runtime is not None:
+                self._recover_runtime()
+            else:
+                raise RuntimeError(
+                    "Recover the hosted browser before resuming the remaining tasks; "
+                    f"task {self._previous['task_id']} evidence has been preserved"
+                )
         task_id = frozen["task_id"]
         row = self._bound_row(frozen)
         outcome = _run_remote_with_setup_recovery(
@@ -582,11 +721,13 @@ class HostedBrowserBackend:
             remote_endpoint=self._endpoint,
             remote_headers=self._headers,
             run_task=lambda: self._execute_task(frozen, row, self._endpoint, self._headers),
+            recover_runtime=self._recover_runtime,
         )
         if outcome.get("error"):
             outcome["error"] = sanitize_remote_text(
                 str(outcome["error"]), self._endpoint, self._headers
             )
+        self._previous = outcome
         return outcome
 
 
@@ -650,7 +791,20 @@ def main() -> None:
     parser.add_argument("--backend", choices=("browsertool", "playwright"), default="browsertool")
     parser.add_argument("--cowagent", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--action-timeout-ms", type=int, default=30_000)
+    parser.add_argument(
+        "--runtime-recovery", type=Path,
+        help="Explicit restart/readiness profile for unattended hosted-browser recovery",
+    )
+    parser.add_argument(
+        "--status-receipt", type=Path,
+        help="Write a machine-readable running, complete, interrupted or failed receipt",
+    )
+    parser.add_argument(
+        '--runtime-recovered-after-task', type=int,
+        help='Confirm an operator restarted the hosted runtime after this task; '
+             'resume still verifies the pinned browser identity',
+    )
+    parser.add_argument("--action-timeout-ms", type=int, default=45_000)
     parser.add_argument(
         "--navigation-wait-until", choices=("domcontentloaded", "load"),
         help="Default navigation readiness for Playwright; explicit action waits take priority",
@@ -680,6 +834,105 @@ def main() -> None:
     args = parser.parse_args()
     if args.navigation_wait_until is not None and args.backend != "playwright":
         parser.error("--navigation-wait-until requires --backend playwright")
+    if args.status_receipt is None:
+        _execute_catalog(args)
+        _require_complete_catalog(args.output)
+        return
+    from harness.workflow import atomic_json
+
+    receipt = args.status_receipt.resolve()
+    temporary = receipt.with_suffix(receipt.suffix + '.tmp')
+    output = args.output.resolve()
+    selected = [path.resolve() for key, path in vars(args).items()
+                if isinstance(path, Path) and key not in {'status_receipt', 'output'}]
+    for target in (receipt, temporary):
+        if (target == output or output in target.parents
+                or any(target == path or target in path.parents or path in target.parents
+                       or (target.exists() and path.exists() and target.samefile(path))
+                       for path in selected)):
+            parser.error('--status-receipt must be separate from run artifacts and inputs')
+    if receipt.exists():
+        try:
+            previous_status = json.loads(receipt.read_text(encoding='utf-8'))
+        except (ValueError, OSError):
+            parser.error('--status-receipt may replace only a catalog status receipt')
+        if (not isinstance(previous_status, dict)
+                or previous_status.get('schema') != 'webstone_catalog_status/1'):
+            parser.error('--status-receipt may replace only a catalog status receipt')
+    status = {"schema": "webstone_catalog_status/1", "status": "running"}
+    atomic_json(args.status_receipt, status)
+    try:
+        _execute_catalog(args)
+        status.update(status="complete", **_require_complete_catalog(args.output))
+    except BaseException as error:
+        status.update(status="interrupted" if isinstance(error, KeyboardInterrupt) else "failed",
+                      error_type=type(error).__name__)
+        atomic_json(args.status_receipt, status)
+        raise
+    atomic_json(args.status_receipt, status)
+
+
+def _require_complete_catalog(output: Path) -> dict:
+    inputs = json.loads((output / "inputs.json").read_text(encoding="utf-8"))
+    progress = output / "progress.jsonl"
+    rows = ([json.loads(line) for line in progress.read_text(encoding="utf-8").splitlines()
+             if line] if progress.is_file() else [])
+    if ([row["task_id"] for row in rows] != inputs["execution_order"]
+            or any(row.get("status") == "candidate_setup_failure" for row in rows)):
+        raise RuntimeError("Catalog has unexecuted tasks; collection is incomplete")
+    return {"completed_tasks": len(rows),
+            "passed_tasks": sum(row.get("status") == "pass" for row in rows)}
+
+
+def _recovery_binding(progress: Path, metadata: dict) -> dict | None:
+    if not progress.is_file():
+        return None
+    rows = [json.loads(line) for line in progress.read_text(encoding='utf-8').splitlines()
+            if line.strip()]
+    previous = rows[-1] if rows else {}
+    if not (previous.get('runtime_poisoned')
+            or previous.get('status') == 'candidate_setup_failure'):
+        return None
+    return {'task_id': previous['task_id'], 'progress_sha256': file_sha256(progress),
+            'runtime_metadata': metadata}
+
+
+def _record_verified_recovery(output: Path, progress: Path, metadata: dict) -> None:
+    from harness.workflow import atomic_json
+
+    binding = _recovery_binding(progress, metadata)
+    if binding is not None:
+        atomic_json(output / 'runtime-confirmation.json', {
+            'schema': 'webstone_hosted_recovery_confirmation/1', **binding,
+        })
+
+
+def _has_verified_recovery(output: Path, progress: Path, metadata: dict) -> bool:
+    binding = _recovery_binding(progress, metadata)
+    if binding is None:
+        return False
+    saved = unlinked_path(output / 'runtime-confirmation.json')
+    if saved.is_file():
+        try:
+            record = json.loads(saved.read_text(encoding='utf-8'))
+            if (record.get('schema') == 'webstone_hosted_recovery_confirmation/1'
+                    and all(record.get(key) == value for key, value in binding.items())):
+                return True
+        except (ValueError, AttributeError):
+            pass
+    legacy = unlinked_path(output / 'manual-runtime-recoveries.jsonl')
+    if legacy.is_file():
+        for line in legacy.read_text(encoding='utf-8').splitlines():
+            try:
+                record = json.loads(line)
+                if all(record.get(key) == value for key, value in binding.items()):
+                    return True
+            except (ValueError, AttributeError):
+                continue
+    return False
+
+
+def _execute_catalog(args: argparse.Namespace) -> None:
     select_env_file(args.credential_env_file)
     if args.catalog is None and args.action_overrides is not None:
         raise ValueError('--action-overrides requires an explicit qualified --catalog')
@@ -689,6 +942,22 @@ def main() -> None:
     if args.task_timeout_ms < 1:
         raise ValueError("task timeout must be positive")
     adapter = BROWSERS.get(args.engine)
+    runtime_recovered = False
+    if args.runtime_recovered_after_task is not None and adapter.hosted_cdp is None:
+        raise ValueError('Manual runtime recovery applies only to hosted browsers')
+    recovery = None
+    if args.runtime_recovery is not None:
+        if adapter.hosted_cdp is None:
+            raise ValueError("Local browsers already own their restart lifecycle")
+        from harness.workflow import RuntimeRecovery
+
+        recovery = RuntimeRecovery(args.runtime_recovery, args.output / "runtime-recovery.json")
+        previous_inputs = args.output / "inputs.json"
+        if previous_inputs.is_file() and (
+            json.loads(previous_inputs.read_text(encoding="utf-8")).get("runtime_recovery_sha256")
+            != recovery.digest
+        ):
+            raise ValueError("Runtime recovery profile changed during the run")
     if adapter.hosted_cdp is not None:
         if args.backend != "playwright":
             raise ValueError(f"{adapter.label} trajectory replay requires the Playwright backend")
@@ -705,9 +974,17 @@ def main() -> None:
             args.environment_profile, args.engine, args.credential_env_file.expanduser()
         )
         try:
-            remote_binding["runtime_metadata"] = _probe_hosted_runtime(
-                adapter, remote_endpoint, remote_headers
-            )
+            try:
+                remote_binding["runtime_metadata"] = _probe_hosted_runtime(
+                    adapter, remote_endpoint, remote_headers
+                )
+            except Exception as error:
+                if recovery is None or _authorization_error(error):
+                    raise
+                remote_binding["runtime_metadata"] = _recover_hosted_runtime(
+                    recovery, adapter, remote_endpoint, remote_headers
+                )
+                runtime_recovered = True
         except Exception as exc:
             raise RuntimeError(
                 sanitize_remote_text(str(exc), remote_endpoint, remote_headers)
@@ -770,6 +1047,7 @@ def main() -> None:
             "backend": args.backend,
             "action_timeout_ms": args.action_timeout_ms,
             "task_timeout_ms": args.task_timeout_ms,
+            "runtime_phase_timeout_policy": "remaining_task_budget",
             "corrections_sha256": corrections.source_sha256,
             "webarena_revision": webarena_runtime.revision,
             "runner_revision": subprocess.check_output(
@@ -791,6 +1069,8 @@ def main() -> None:
         }
         if args.navigation_wait_until is not None:
             binding["navigation_wait_until"] = args.navigation_wait_until
+        if recovery is not None:
+            binding["runtime_recovery_sha256"] = recovery.digest
         if "host_overrides" in environment_profile and "host_overrides_env" in environment_profile:
             # The profile bytes only name the routing variables; bind the resolved values.
             binding["environment_host_overrides_sha256"] = hashlib.sha256(
@@ -895,6 +1175,33 @@ def main() -> None:
     engines = (args.engine,)
     if remote_endpoint is not None:
         assert remote_headers is not None and remote_binding is not None
+        if runtime_recovered:
+            _record_verified_recovery(args.output, progress, remote_binding['runtime_metadata'])
+        if args.runtime_recovered_after_task is not None:
+            rows = [json.loads(line) for line in progress.read_text(encoding='utf-8').splitlines()
+                    if line.strip()] if progress.exists() else []
+            previous = rows[-1] if rows else {}
+            if (previous.get('task_id') != args.runtime_recovered_after_task
+                    or not (previous.get('runtime_poisoned')
+                            or previous.get('status') == 'candidate_setup_failure')):
+                raise ValueError('Manual recovery must name the last interrupted hosted task')
+            _append(args.output / 'manual-runtime-recoveries.jsonl', {
+                'task_id': args.runtime_recovered_after_task,
+                'progress_sha256': file_sha256(progress),
+                'runtime_metadata': remote_binding['runtime_metadata'],
+            })
+            _record_verified_recovery(args.output, progress, remote_binding['runtime_metadata'])
+            runtime_recovered = True
+        runtime_recovered = runtime_recovered or _has_verified_recovery(
+            args.output, progress, remote_binding['runtime_metadata'],
+        )
+
+        def recover_and_verify() -> None:
+            assert recovery is not None
+            metadata = _recover_hosted_runtime(recovery, adapter, remote_endpoint, remote_headers,
+                                                expected=remote_binding["runtime_metadata"])
+            _record_verified_recovery(args.output, progress, metadata)
+
         hosted = HostedBrowserBackend(
             output=args.output,
             task_timeout_ms=args.task_timeout_ms,
@@ -903,6 +1210,8 @@ def main() -> None:
             runtime_metadata=remote_binding["runtime_metadata"],
             bound_row=bound_row,
             execute_task=execute_task,
+            recover_runtime=recover_and_verify if recovery is not None else None,
+            runtime_recovered=runtime_recovered,
         )
         replay_attempts(pending, engines, hosted.run, max_retries=0, record=record_outcome)
         return
