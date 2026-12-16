@@ -1,17 +1,35 @@
 """Assemble independently certified cohorts without fixed provider counts or copied work trees."""
 
 import copy
+import functools
 import hashlib
 import json
 
 import pytest
 
 from harness.record_io import file_sha256
+from harness.web_fetch import webmainbench_assembly as assembly_module
 from harness.web_fetch.webmainbench_assembly import assemble
 from harness.web_fetch.webmainbench_certification import verify_shard
+from harness.web_fetch.webmainbench_dataset import load_source
 from harness.web_fetch.webmainbench_evidence import read_jsonl, read_method_binding
 from harness.web_fetch.webmainbench_scoring import CORE_METRICS, aggregate, verify_score
 from tests.helpers import write_json
+
+# A five-case synthetic population exercises every assembly rule; the 545 count is
+# a dataset constant checked by the dataset loader tests, not by assembly.
+CASES = 5
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _synthetic_population():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            assembly_module,
+            "load_source",
+            functools.partial(load_source, expected_count=CASES),
+        )
+        yield
 
 
 def write_rows(path, rows):
@@ -57,6 +75,9 @@ def freeze_cohort(root, profile_path, source, scorer, *, retry=False):
                         "provider": provider,
                         "track_id": case,
                         "attempt_id": f"{provider}__{case}__p{physical:02d}",
+                        "physical_attempt": physical,
+                        "ok": physical == attempts,
+                        "elapsed_ms": 10,
                         "physical_artifact_path": physical_path,
                         "output_sha256": file_sha256(shard / physical_path),
                     }
@@ -128,9 +149,8 @@ def freeze_cohort(root, profile_path, source, scorer, *, retry=False):
     (root / "worker-queue/log.txt").write_text("internal diagnostics", encoding="utf-8")
 
 
-@pytest.fixture
-def evidence(tmp_path):
-    source = tmp_path / "source.jsonl"
+def build_evidence(directory):
+    source = directory / "source.jsonl"
     write_rows(
         source,
         [
@@ -141,26 +161,38 @@ def evidence(tmp_path):
                 "url": f"https://example.invalid/{i}",
                 "meta": {},
             }
-            for i in range(545)
+            for i in range(CASES)
         ],
     )
-    scorer = tmp_path / "scorer"
+    scorer = directory / "scorer"
     scorer.mkdir()
     (scorer / "metric.py").write_text("# synthetic pinned scorer source\n", encoding="utf-8")
     profile = {
         "dataset_id": "synthetic-full",
-        "case_count": 545,
+        "case_count": CASES,
         "source_dataset_sha256": file_sha256(source),
         "case_ids_sha256": hashlib.sha256(b"synthetic cases").hexdigest(),
         "providers": ["engine-a", "engine-b"],
         "official_scorer_commit": "synthetic",
         "metric_config": {"use_llm": False},
     }
-    profile_path = tmp_path / "baseline.json"
+    profile_path = directory / "baseline.json"
     write_json(profile_path, profile)
-    baseline = tmp_path / "baseline"
+    baseline = directory / "baseline"
     freeze_cohort(baseline, profile_path, source, scorer)
-    return tmp_path, baseline, source, scorer, profile_path
+    return directory, baseline, source, scorer, profile_path
+
+
+@pytest.fixture
+def evidence(tmp_path):
+    """Fresh cohorts for tests that damage or change their inputs."""
+    return build_evidence(tmp_path)
+
+
+@pytest.fixture(scope="module")
+def shared_evidence(tmp_path_factory):
+    """Cohorts frozen once for tests that only read them; they assert inputs stay unchanged."""
+    return build_evidence(tmp_path_factory.mktemp("webmainbench-shared"))
 
 
 def variants(evidence, count):
@@ -170,33 +202,30 @@ def variants(evidence, count):
     for index in range(count):
         provider = f"variant-{index}"
         profile_path = directory / f"{provider}.json"
-        write_json(
-            profile_path,
-            {
-                **profile,
-                "providers": ["engine-a"],
-                "binary_sha256": f"binary-{index}",
-                "source_commit": f"commit-{index}",
-            },
-        )
         cohorts[provider] = directory / provider
-        freeze_cohort(cohorts[provider], profile_path, source, scorer, retry=True)
+        if not cohorts[provider].exists():
+            write_json(
+                profile_path,
+                {
+                    **profile,
+                    "providers": ["engine-a"],
+                    "binary_sha256": f"binary-{index}",
+                    "source_commit": f"commit-{index}",
+                },
+            )
+            freeze_cohort(cohorts[provider], profile_path, source, scorer, retry=True)
         entries.append(
             {"provider": provider, "profile": profile_path.name, "label": provider}
         )
-    registry = directory / "variants.json"
+    registry = directory / f"variants-{count}.json"
     write_json(registry, {"variants": entries})
     return registry, cohorts
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("count", [0, 1, 3])
-def test_complete_assembly_follows_registry_and_retains_all_physical_calls(
-    evidence, count
-):
+def assemble_shared(evidence, count):
     directory, baseline, source, scorer, profile = evidence
     registry, cohorts = variants(evidence, count) if count else (None, {})
-    output = directory / "package"
+    output = directory / f"package-{count}"
     before = {
         path: file_sha256(path)
         for root in (baseline, *cohorts.values())
@@ -212,11 +241,28 @@ def test_complete_assembly_follows_registry_and_retains_all_physical_calls(
         cohorts=cohorts,
         scorer=scorer,
     )
+    return output, registry, cohorts, before
+
+
+@pytest.fixture(scope="module")
+def two_variant_package(shared_evidence):
+    """One 2-variant assembly, checked in full and reused as the previous package."""
+    return assemble_shared(shared_evidence, 2)
+
+
+@pytest.mark.parametrize("count", [0, 2])
+def test_complete_assembly_follows_registry_and_retains_all_physical_calls(
+    shared_evidence, request, count
+):
+    if count:
+        output, _, cohorts, before = request.getfixturevalue("two_variant_package")
+    else:
+        output, _, cohorts, before = assemble_shared(shared_evidence, 0)
     rows, calls = (
         read_jsonl(output / "results.jsonl"),
         read_jsonl(output / "physical-attempts.jsonl"),
     )
-    assert len(rows) == 545 * (2 + count)
+    assert len(rows) == CASES * (2 + count)
     assert len(calls) == len(rows) + count
     assert {row["provider"] for row in rows} == {"engine-a", "engine-b", *cohorts}
     for row in rows:
@@ -249,18 +295,14 @@ def test_complete_assembly_follows_registry_and_retains_all_physical_calls(
             ).read_text(encoding="utf-8") == provider + "-ca"
 
 
-@pytest.mark.parametrize(
-    "damage",
-    [
-        "missing_cohort",
-        "changed_output",
-        "wrong_profile",
-        "missing_call",
-        "wrong_source",
-        "wrong_scorer",
-    ],
-)
-def test_invalid_evidence_cannot_leave_a_publishable_partial_package(evidence, damage):
+def test_invalid_evidence_cannot_leave_a_publishable_partial_package(tmp_path):
+    for damage in ("missing_cohort", "changed_output", "wrong_profile", "missing_call",
+                   "wrong_source", "wrong_scorer"):
+        (tmp_path / damage).mkdir()
+        damage_evidence(build_evidence(tmp_path / damage), damage)
+
+
+def damage_evidence(evidence, damage):
     directory, baseline, source, scorer, profile = evidence
     registry, cohorts = variants(evidence, 1)
     candidate = cohorts["variant-0"]
@@ -351,22 +393,11 @@ def test_input_changed_after_materialization_cannot_commit_package(
     assert not list(directory.glob(".webmainbench-assemble-*"))
 
 
-@pytest.mark.slow
 def test_new_certified_variant_replaces_only_its_method_and_preserves_previous_package(
-    evidence,
+    shared_evidence, two_variant_package
 ):
-    directory, baseline, source, scorer, profile = evidence
-    registry, cohorts = variants(evidence, 2)
-    previous = directory / "previous"
-    assemble(
-        baseline,
-        previous,
-        source,
-        profile,
-        registry_path=registry,
-        cohorts=cohorts,
-        scorer=scorer,
-    )
+    directory, baseline, source, scorer, profile = shared_evidence
+    previous, registry, cohorts, _ = two_variant_package
     frozen = {path: file_sha256(path) for path in previous.rglob("*") if path.is_file()}
     previous_rows = read_jsonl(previous / "results.jsonl")
     replacement_profile = directory / "variant-0-v2.json"

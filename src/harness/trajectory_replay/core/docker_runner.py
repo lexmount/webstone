@@ -1,8 +1,7 @@
-"""Docker runner code shared by both Trajectory Replay tracks.
+"""Docker helpers for the shared Trajectory Replay runner loop.
 
-Each track keeps its own ``run_evaluation`` and ``_run_task`` on top of these
-helpers. Its task loop, evaluator, manifest protocol, report target and denominator
-stay separate.
+``core/runner.py`` owns the task loop; each benchmark adapter keeps its own
+attempt, evaluator kinds, manifest protocol, report target and denominator.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ import tiktoken
 from playwright.sync_api import Browser, Page
 
 from harness.environments.browser import (
-    ENGINE_PORTS,
+    engine_cdp_port,
     published_endpoint,
     start_browser_container,
     wait_cdp,
@@ -268,7 +267,7 @@ def start_engine(
         },
     )
     runtime.networks[engine] = network
-    cdp_port = ENGINE_PORTS[engine]
+    cdp_port = engine_cdp_port(engine)
     container = start_browser_container(
         client,
         image=image,

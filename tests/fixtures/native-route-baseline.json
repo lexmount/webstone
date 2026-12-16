@@ -1,106 +1,154 @@
 {
-  "claude_web_fetch:configured": {
+  "brightdata_unlocker:defaults": {
     "cells": 192,
-    "sha256": "eb89d2e73f5581b52368a4bffee442606a3431676a90c60d9010f64dbf378d4c"
+    "sha256": "796e1f8884990f946d020726a24aa733c2cf567b0a9cf76a47d89f41474a0bf9"
+  },
+  "brightdata_unlocker:configured": {
+    "cells": 192,
+    "sha256": "f9f2b04dc8805c2e66f8c0936ec4da84e5bf07d3b6d409bc7868b477ce2e8bbe"
+  },
+  "browser_use_fetch:defaults": {
+    "cells": 192,
+    "sha256": "c4154596ddd79fbb9a6572724f7295bdf05e2d95f6ce54dff40df7ffcf87713d"
+  },
+  "browser_use_fetch:configured": {
+    "cells": 192,
+    "sha256": "927793c5cc65bb330831b0e3001a5557df0147b559f3b3ffe32a040a9a193d53"
+  },
+  "browserbase_fetch:defaults": {
+    "cells": 192,
+    "sha256": "9ae35207374f57af0455025e447aa685cdcfbd48af33a0c8b83e57a2b836d435"
+  },
+  "browserbase_fetch:configured": {
+    "cells": 192,
+    "sha256": "3f7478a5a3418b6ae0bd34ff6c40ab254027a698a0131aae0b968212df50e5d5"
   },
   "claude_web_fetch:defaults": {
     "cells": 192,
-    "sha256": "2d8e38b338c2e5d6ad54477d5a42b5b8cf1517ac3295be99e15069587a77599f"
+    "sha256": "fd51ff9c0c6d69a8fb253660998663955443771445cd33e9e7537667c8653388"
   },
-  "cloudflare_content:configured": {
+  "claude_web_fetch:configured": {
     "cells": 192,
-    "sha256": "80df530d4c9c133a7ac9f702d0d7773c5b653d05f50acf62613a8806fcdf13f2"
+    "sha256": "9c0e06c8e850e19f3ccb388769a65e8019b6a708c987615d25e297c1c3940691"
   },
   "cloudflare_content:defaults": {
     "cells": 192,
-    "sha256": "97b83534509d6453c531c6bd30b95c22e269017ff06b1dfc21c960ae3b36228b"
+    "sha256": "da1691928055761a236af85777070a9749ee80a9527f04d1052b0a9323b7afc4"
   },
-  "cloudflare_markdown:configured": {
+  "cloudflare_content:configured": {
     "cells": 192,
-    "sha256": "23376e0687071fb2e169309d49391e2eb5bcb8c576f702a67cad849c36767d31"
+    "sha256": "17648ca9beff9f473e315f1857c0fea0dfd4af7fe69330829513228d52041803"
   },
   "cloudflare_markdown:defaults": {
     "cells": 192,
-    "sha256": "544cf893b25969b5231171fed2c2025b5e4e7fbcd3afa99cf7844da20daab67b"
+    "sha256": "2f356b5e0c440a23d2866ea7946315267ae7078bc541244eb06ad07f7940ccd5"
   },
-  "cowagent_builtin:configured": {
+  "cloudflare_markdown:configured": {
     "cells": 192,
-    "sha256": "295fb1c398e538e1816acd63abbd7e751d16f852555d34d9515835a8422d145a"
+    "sha256": "34b1d7e58b2f8d9e1d723735eca04b1b706a7af15f4cbc31557ed56249a37fd4"
   },
   "cowagent_builtin:defaults": {
     "cells": 192,
-    "sha256": "e119fcdc7e6b465320ba9c94bd27ddb5473b4517a1decf2fc449b015f22e9957"
+    "sha256": "281a6726a7cf4bdc85bcc231242d184ff529c26b5ff121818fac1153a490f964"
   },
-  "exa_contents:configured": {
+  "cowagent_builtin:configured": {
     "cells": 192,
-    "sha256": "97dea96d47711edf6bde700c03f3c4269e26457cca9edfbaff13bab9a09ac12c"
+    "sha256": "49a0580bebdc035c51d41df70982c0387b1dcb8dabb2f241d56843d27b197354"
+  },
+  "crawl4ai_cloud:defaults": {
+    "cells": 192,
+    "sha256": "401efdb6311d7d54ff0fd037ca6ee91606ddb49e3a64416f898282e772a7cbd8"
+  },
+  "crawl4ai_cloud:configured": {
+    "cells": 192,
+    "sha256": "7e8e7ff1a7b8be319b134792eea95e9f452b7943ba6a77429e9e36d8c0d6d053"
+  },
+  "deepseek_fetch:defaults": {
+    "cells": 192,
+    "sha256": "5e2b3632bcec533d28fb2824bdb22d806455dd36eac29846152c610cf5388ec5"
+  },
+  "deepseek_fetch:configured": {
+    "cells": 192,
+    "sha256": "6b55fbd936bfbf51186c8ebde92b44c3c233f87603d627216e050c954309edb8"
   },
   "exa_contents:defaults": {
     "cells": 192,
-    "sha256": "fe7ca3144b4c3c68003369a492283a8a3963037a9628692c36468ff881eaff11"
+    "sha256": "cd16946a9dc6a086ed146baad4ea06f505300ef6be5786194552430751ba0a91"
   },
-  "firecrawl:configured": {
+  "exa_contents:configured": {
     "cells": 192,
-    "sha256": "49193ebd461f14c1a7407ed55300c2cf35b7c9bb278396bf3a483acb268fb99e"
+    "sha256": "d0836dcb951593c1b701e90ee5cc5fd0cd3387139cf089d565befc8a870df131"
   },
   "firecrawl:defaults": {
     "cells": 192,
-    "sha256": "2b20f1c424190dd53c4682c425a1ec9fa572a64a93cbeebcba6e8ed5711cf6cf"
+    "sha256": "b386d7dc2886df2d4ff0fe3c3415fdf1ee642ac21b3a4ec83cc08ba8ced709f1"
   },
-  "fixture:configured": {
+  "firecrawl:configured": {
     "cells": 192,
-    "sha256": "5064b2f01cda4d538e974c91ec630c34c52e51e52a9bc726e7b8c4ee40d62b63"
+    "sha256": "26d12d84b67f7d355dab23b7bf0ff934b25de2da489d012e8b9440604842764a"
   },
   "fixture:defaults": {
     "cells": 192,
-    "sha256": "8cde15dc2b9d9bc4a32725a2a4fc95c1d9e2d8b8288aa9cd472db805ff0c607b"
+    "sha256": "20e6009036dc583f21193927f8013d37ee7c0e79e63bb011b40217338f7633cb"
   },
-  "kimi_fetch:configured": {
+  "fixture:configured": {
     "cells": 192,
-    "sha256": "b6cd55ee7233495d7152307ca7cedb4bbf2a2a83b2d63f54da5f470057e3fda7"
+    "sha256": "9449fce9922a90adbe8c0594c46daf7a074b00abda536d66a2aa94f46f808eb4"
   },
   "kimi_fetch:defaults": {
     "cells": 192,
-    "sha256": "17f83b363175360daa2a51f84aeb9eaba4cc205e1f434f6f896a1ef43a5792c5"
+    "sha256": "f6247f8e00a7464e971f8570dc167e07535cc39347b40eff71f3b3fd426e0f9c"
   },
-  "lexmount:configured": {
+  "kimi_fetch:configured": {
     "cells": 192,
-    "sha256": "f907725d719bc625af671b795797007bad198fd6e44292ab85199a3de0c75d09"
+    "sha256": "904678ffc650e592ed4f5bb10af94be5d83d14bbf23c6c62cbd15a2ff18830f2"
   },
   "lexmount:defaults": {
     "cells": 192,
-    "sha256": "9fef7eb76ba01b5a3a9e821b5111c78d3f033438bb1b6528330df76ccc6b35ad"
+    "sha256": "60682051fb2ac45134e1c112f66dda8c22931c705388f6161d29070b9abe0940"
   },
-  "moli_webfetch:configured": {
+  "lexmount:configured": {
     "cells": 192,
-    "sha256": "9c401dbe841aab1a3294ee547fcfad999fcd0fb367fe4950146d894a3717b573"
+    "sha256": "6c13091b78dc93b940443404081b87bc7ec37c9e3d303d14797a2aac0a087862"
+  },
+  "lexmount_cn:defaults": {
+    "cells": 192,
+    "sha256": "b84f349a5d52fee4ab28c7c3f000a6c09e8bab4a61d619f67c90c28885d7b9f0"
+  },
+  "lexmount_cn:configured": {
+    "cells": 192,
+    "sha256": "ac5d273cb6fc423cdbc2161a777daccd1a4709becf823936da54c9403af7676a"
   },
   "moli_webfetch:defaults": {
     "cells": 192,
-    "sha256": "472efa0aa9a2c0afd0462e33a05bd74dc4623a87c99e683aebbefa5e2d1310b3"
+    "sha256": "7f4f434dee96f4508fc97aadeb9034c30b80eaf9c9f0f7e80d3a7381a1323349"
   },
-  "subprocess_jsonl:configured": {
+  "moli_webfetch:configured": {
     "cells": 192,
-    "sha256": "ff240030f4f45b42dffcf16685b738dfeb977f044c6f2ad749f66434a0104b58"
+    "sha256": "72373346e1a792ab9b7c5bfb327f687f2721aa2c46f7c1024bf0cccad94af347"
   },
   "subprocess_jsonl:defaults": {
     "cells": 192,
-    "sha256": "0550c941de13b6a0be669ca9947380a63af9cd7fe211a5770692529f8150b240"
+    "sha256": "1e23e32fac67f863e5fdc75c1814bb5d8fb21c3fbffecd0bddaa99c20ae09146"
   },
-  "tavily_extract:configured": {
+  "subprocess_jsonl:configured": {
     "cells": 192,
-    "sha256": "1f937268e7678c3b035fbccc085116131fb14ba5afcd46990205a41d82638d7d"
+    "sha256": "9beaf2a1a02c90bc8cb0e0fc7ec1b395a1f0975faef7aae0905b5ebc20b55cad"
   },
   "tavily_extract:defaults": {
     "cells": 192,
-    "sha256": "6e8f96ab7ee60f8a133a765397e0318d043dcd11b2f3ad36843ed15ab57ec082"
+    "sha256": "3abe1011e1b5c709b0046e3fe4f0946655c5fd5a30dba62b74e4df9da3c15a9b"
   },
-  "zai_reader:configured": {
+  "tavily_extract:configured": {
     "cells": 192,
-    "sha256": "6cef9c736e13ebc951c5ee9aea6552bb5083044101d3eb96b5d2f8c093627f89"
+    "sha256": "1e5d04e6974f59f5f07d735bdfb1925e89763747265fcdcc34a08fd16cf388c7"
   },
   "zai_reader:defaults": {
     "cells": 192,
-    "sha256": "bcc596c15be3c7f052bd9e81a96f28ce44d823750f995a9577687f0035c5f206"
+    "sha256": "980578ce8fe26cbc5e9bcccffd1a52b526d9d02cd0794bb4ac13a72a74a43b49"
+  },
+  "zai_reader:configured": {
+    "cells": 192,
+    "sha256": "5ad8cbe7c2c2dc383d73897cce6b89f990134be55019c8b91ed62a9e066e5f9d"
   }
 }

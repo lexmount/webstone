@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
-from harness.reporting.certified_cli import main
+from harness.cli import certified_main as main
 from harness.web_extract.certification import create_plan
 from harness.web_extract.example import create
 from harness.web_extract.pipeline import read_json
@@ -31,6 +31,31 @@ def test_public_plan_defaults_to_isolation_and_keeps_explicit_quality_parallelis
     assert received["concurrency"] == expected
     assert received["serial_reason"].strip()
     assert received["execution_purpose"] == "quality"
+
+
+@pytest.mark.parametrize("arguments", [
+    ["web-extract", "--home", "HOME", "run", "--method", "m"],
+    ["web-extract", "run", "--home", "HOME", "--method", "m"],
+])
+def test_run_stage_forwards_home_and_arguments_to_certified_collection(
+    tmp_path, monkeypatch, arguments
+):
+    from harness.cli import main as webstone
+    from harness.web_extract import certification
+
+    received = []
+    monkeypatch.setattr(certification, "main", received.append)
+    webstone([str(tmp_path) if value == "HOME" else value for value in arguments])
+    assert received == [["--home", str(tmp_path), "--method", "m"]]
+
+
+def test_track_help_lists_the_run_stage(capsys):
+    from harness.cli import main as webstone
+
+    with pytest.raises(SystemExit) as stopped:
+        webstone(["web-extract", "--help"])
+    assert stopped.value.code == 0
+    assert "run" in capsys.readouterr().out.split("{", 1)[1].split("}", 1)[0].split(",")
 
 
 def test_certified_default_keeps_webfetch_arguments():
@@ -145,3 +170,35 @@ def test_certified_dispatch_does_not_consume_backend_abbreviations(argv):
     with patch("harness.web_fetch.certification.main", return_value="legacy") as run:
         assert main(argv) == "legacy"
     run.assert_called_once_with(argv)
+
+
+def test_plan_cli_freezes_common_deadline_and_start_spacing(tmp_path, monkeypatch):
+    from harness.web_extract.cli import main as extract
+    received = {}
+    monkeypatch.setattr("harness.web_extract.certification.create_plan",
+                        lambda *args, **kwargs: received.update(kwargs))
+    extract(["--home", str(tmp_path), "plan", "--methods", "cloudflare-json",
+             "--output", str(tmp_path / "plan.json"), "--timeout-seconds", "180",
+             "--minimum-call-interval-seconds", "2"])
+    assert received["timeout_seconds"] == 180
+    assert received["min_call_interval"] == 2
+
+
+@pytest.mark.parametrize("seconds", [0, -1, True, 1.5, 3601])
+def test_invalid_deadline_fails_before_creating_a_plan(tmp_path, seconds):
+    with pytest.raises(ValueError, match="Timeout"):
+        create_plan(tmp_path, ["cloudflare-json"], tmp_path / "plan.json",
+                    timeout_seconds=seconds)
+    assert not (tmp_path / "plan.json").exists()
+
+
+def test_plan_persists_deadline_and_start_spacing(tmp_path):
+    home = create(tmp_path / "example")
+    output = tmp_path / "plan.json"
+    with (patch("harness.web_extract.certification.validate_dataset"),
+          patch("harness.web_extract.certification.input_mode", return_value="live")):
+        create_plan(home, ["cloudflare-json"], output,
+                    timeout_seconds=180, min_call_interval=2)
+    plan = read_json(output)
+    assert plan["timeout_seconds"] == 180
+    assert plan["participants"]["cloudflare-json"]["minimum_call_interval_seconds"] == 2

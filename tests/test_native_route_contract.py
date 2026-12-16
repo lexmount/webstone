@@ -114,7 +114,7 @@ def test_actual_native_http_requests_are_locked_before_transport(tmp_path):
     from datetime import datetime, timezone
     from unittest.mock import patch
     from harness.web_fetch.native_routes import verify_native_route_contract
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     provider, cases, ledger, manifest, dataset = _route_http_fixture(tmp_path)
     records = []
     seen = []
@@ -188,7 +188,7 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
     from unittest.mock import patch
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.runner import run_evaluation
     cases = [EvalCase(label, label, 'https://example.test/'+label, 'control', [],
                       source_benchmark={'input_media_kind': 'html_page'}) for label in ('one', 'two')]
@@ -244,17 +244,17 @@ def test_jsonl_worker_receives_declared_media_and_records_actual_packet(tmp_path
     ('firecrawl', 'firecrawl'), ('cloudflare_markdown', 'cloudflare'),
     ('cloudflare_content', 'cloudflare'),
 ])
+# One cell per distinct request shape; the frozen synthetic baseline covers every cell.
 @pytest.mark.parametrize('track,kind,media', [
     ('web', 'body', 'html_page'), ('document', 'body', 'direct_pdf'),
-    ('image', 'resource', 'html_page'), ('video', 'resource', 'html_page'),
-    ('file', 'file', 'direct_text'),
+    ('image', 'resource', 'html_page'),
 ])
 def test_each_http_adapter_matches_its_pre_call_contract(tmp_path, method, module, track, kind, media):
     from unittest.mock import patch
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.native_routes import NativeRouteLedger
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     config = {'type': method, 'uniform_native_parameters': True,
               'api_key': 'fixture', 'api_token': 'fixture', 'account_id': 'fixture',
               'include_resource_links': True, 'rich_links_limit': 12, 'include_images': True,
@@ -282,7 +282,7 @@ def test_custom_firecrawl_without_auth_still_matches_actual_request(tmp_path):
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.native_routes import NativeRouteLedger
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     provider = build_provider('firecrawl', {'type': 'firecrawl', 'base_url': 'https://fixture.test',
                                            'uniform_native_parameters': True})
     case = EvalCase('case', 'Case', 'https://example.test/', 'control', [],
@@ -345,18 +345,25 @@ def test_contract_survives_aggregation_and_complete_declared_subset(tmp_path):
         materialize_native_route_contracts(tmp_path/'another', output, [deepcopy(manifest)])
 
 
-@pytest.mark.parametrize('media,kind', [('html_page', 'body'), ('direct_pdf', 'body'),
-                                        ('html_page', 'resource'), ('direct_text', 'file')])
-def test_moli_actual_cli_obeys_declared_route_without_network(tmp_path, media, kind):
-    import hashlib
+@pytest.fixture(scope='module')
+def fake_moli(tmp_path_factory):
+    # Created once: macOS assesses each new executable on its first launch (~1.5 s).
     import sys
-    from lexbench_webfetch.models import EvalCase
-    from harness.web_fetch.native_routes import NativeRouteLedger
-    from harness.web_fetch.providers.base import build_provider
-    binary = tmp_path/'fake-moli'
+    binary = tmp_path_factory.mktemp('moli')/'fake-moli'
     binary.write_text('#!'+sys.executable+'\nimport sys\n'
                       'print("moli 1.1.4" if sys.argv[1:]==["--version"] else "answer")\n', encoding='utf-8')
     binary.chmod(0o700)
+    return binary
+
+
+@pytest.mark.parametrize('media,kind', [('html_page', 'body'), ('direct_pdf', 'body'),
+                                        ('html_page', 'resource'), ('direct_text', 'file')])
+def test_moli_actual_cli_obeys_declared_route_without_network(tmp_path, fake_moli, media, kind):
+    import hashlib
+    from lexbench_webfetch.models import EvalCase
+    from harness.web_fetch.native_routes import NativeRouteLedger
+    from harness.web_fetch.providers.base import build_provider
+    binary = fake_moli
     provider = build_provider('moli', {'type': 'moli_webfetch', 'binary': str(binary),
         'expected_reported_version': 'moli 1.1.4',
         'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(),
@@ -464,7 +471,7 @@ def test_http_native_answers_survive_persistence_and_reject_tampering(tmp_path, 
     from unittest.mock import patch
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.native_routes import NativeRouteLedger
     from harness.web_fetch.runner import persist_result_artifacts
     from harness.web_fetch.call_boundary import prepare_answer
@@ -603,7 +610,7 @@ def test_failed_native_envelope_retains_provable_result_context(tmp_path, method
     from unittest.mock import patch
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.runner import persist_result_artifacts
     provider = build_provider('method', {'type': method, 'api_key': 'fixture', 'api_token': 'fixture',
         'account_id': 'fixture', 'uniform_native_parameters': True})
@@ -622,7 +629,7 @@ def test_resource_adapter_uses_returned_address_before_resolving_relative_attrib
     from unittest.mock import patch
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.runner import persist_result_artifacts
     provider = build_provider('method', {'type': 'cloudflare_markdown', 'api_token': 'fixture',
         'account_id': 'fixture', 'uniform_native_parameters': True})
@@ -722,7 +729,7 @@ def test_native_http_retries_keep_each_physical_route_receipt(tmp_path, retries)
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.native_routes import verify_native_route_contract
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.runner import run_evaluation
 
     case = EvalCase('one', 'One', 'https://example.test/one', 'control', ['Expected'],
@@ -792,7 +799,7 @@ def test_shared_http_builder_controls_freeze_and_fetch(tmp_path, method, module)
     from lexbench_webfetch.models import EvalCase
     from harness.web_fetch.native_routes import NativeRouteLedger, normalized_http_parameters
     from harness.web_fetch.providers.base import build_provider
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     provider = build_provider('method', {
         'type': method, 'uniform_native_parameters': True, 'api_key': 'fixture',
         'api_token': 'fixture', 'account_id': 'fixture', 'max_bytes': 12345,
@@ -817,7 +824,7 @@ def test_shared_http_builder_controls_freeze_and_fetch(tmp_path, method, module)
     assert transport.call_count == 1
     endpoint, arguments = transport.call_args
     assert arguments['max_bytes'] == 54321
-    assert normalized_http_parameters(case, arguments) == next(iter(ledger.cells.values()))['request_parameters']
+    assert normalized_http_parameters(provider, case, arguments) == next(iter(ledger.cells.values()))['request_parameters']
     assert not ledger.errors
 
 
@@ -854,13 +861,14 @@ def _synthetic_route_baseline():
     from lexbench_webfetch.models import EvalCase, TRACKS, TASK_KINDS
     from harness.record_io import canonical_json_sha256
     from harness.web_fetch.native_routes import native_route_cell, normalized_http_parameters
-    from harness.web_fetch.providers.base import build_provider
-    methods = ('moli_webfetch', 'firecrawl', 'tavily_extract', 'exa_contents', 'lexmount',
-               'cloudflare_markdown', 'cloudflare_content', 'subprocess_jsonl',
-               'cowagent_builtin', 'fixture', 'kimi_fetch', 'zai_reader', 'claude_web_fetch')
+    from harness.web_fetch.providers.base import PROVIDERS, Provider, build_provider, provider_class
+    # Every registered type that declares a fixed-native route.
+    methods = [name for name in PROVIDERS.names()
+               if provider_class(name).native_route is not Provider.native_route]
     baseline = {}
     for method, configured in product(methods, (False, True)):
-        config = {'type': method, 'uniform_native_parameters': True}
+        # Account fields a vendor requires before it can build any request.
+        config = {'type': method, 'uniform_native_parameters': True, 'zone': 'synthetic-zone'}
         if configured:
             config.update(api_key='synthetic-key', api_token='synthetic-token',
                           account_id='synthetic-account', browser='chromium',
@@ -886,16 +894,23 @@ def _synthetic_route_baseline():
             row = {'key': key, 'cell': cell}
             if cell['transport'] == 'http':
                 endpoint, arguments = provider.native_http_arguments(case, 45)
-                row.update(endpoint=endpoint, parameters=normalized_http_parameters(case, arguments))
+                row.update(endpoint=endpoint, parameters=normalized_http_parameters(provider, case, arguments))
             rows.append(row)
         baseline[method + (':configured' if configured else ':defaults')] = {
             'cells': len(rows), 'sha256': canonical_json_sha256(rows)}
     return baseline
 
 
-def test_synthetic_all_provider_route_declarations_match_frozen_baseline():
+def test_synthetic_all_provider_route_declarations_match_frozen_baseline(monkeypatch):
     import json
+    from functools import cache
     from pathlib import Path
+    from harness.web_fetch import native_projection, native_routes
+    # Source bytes do not change during the test; reading them once per provider
+    # type instead of once per cell removes most of the cost.
+    source = cache(native_projection.native_projection_source)
+    monkeypatch.setattr(native_projection, 'native_projection_source', source)
+    monkeypatch.setattr(native_routes, 'native_projection_source', source)
     expected = json.loads((Path(__file__).parent / 'fixtures/native-route-baseline.json').read_text(encoding='utf-8'))
     assert _synthetic_route_baseline() == expected
 
@@ -921,12 +936,12 @@ def test_nondefault_timeout_is_used_for_freeze_observation_and_receipt(tmp_path)
     ledger.write(tmp_path, dataset_sha256='dataset', runtime_source_sha256='runtime')
     endpoint, options = arguments(case, 30)
     ledger.observe(provider, case, transport='http', endpoint=endpoint,
-                   parameters=normalized_http_parameters(case, options))
+                   parameters=normalized_http_parameters(provider, case, options))
     assert ledger.receipt(provider, case)['transport_state'] == 'started'
     assert seen and set(seen) == {30}
     with pytest.raises(ValueError, match='endpoint differs'):
         ledger.observe(provider, case, transport='http', endpoint=endpoint+'changed',
-                       parameters=normalized_http_parameters(case, options))
+                       parameters=normalized_http_parameters(provider, case, options))
 
 
 def test_provider_declares_safe_configuration_without_central_route_changes():
@@ -1033,7 +1048,7 @@ def test_native_route_declaration_is_immutable():
         route.interface = '/other'
 
 
-@pytest.mark.parametrize('field,bad_value', [
+MALFORMED_REQUEST_FIELDS = [
     ('requests', {}), ('requests', None), ('requests', 'wrong'),
     ('item', None), ('item', []), ('signature', None), ('signature', []),
     ('transport', None), ('transport', []), ('interface', None), ('interface', []),
@@ -1041,8 +1056,11 @@ def test_native_route_declaration_is_immutable():
     ('sha256', None), ('sha256', []),
     *[(name, '__missing__') for name in ('signature', 'transport', 'interface',
                                          'endpoint_sha256', 'parameters', 'sha256')],
-])
-def test_release_rejects_malformed_request_fields_with_named_errors(tmp_path, field, bad_value):
+]
+
+
+def test_release_rejects_malformed_request_fields_with_named_errors(tmp_path, subtests):
+    from copy import deepcopy
     from datetime import datetime, timezone
     from unittest.mock import Mock
     from harness.web_fetch.native_routes import verify_native_route_contract
@@ -1055,22 +1073,25 @@ def test_release_rejects_malformed_request_fields_with_named_errors(tmp_path, fi
                         'started_at': datetime.now(timezone.utc).isoformat(), 'ok': True,
                         'provider_metadata': {'native_route_receipt': ledger.receipt(provider, case)}})
     assert verify_native_route_contract(tmp_path, manifest, dataset, records)
-    receipt = records[0]['provider_metadata']['native_route_receipt']
-    if bad_value == '__missing__':
-        owner = receipt['requests'][0]
-        if field not in {'signature', 'sha256'}:
-            owner = owner['signature']
-        del owner[field]
-    elif field == 'requests':
-        receipt['requests'] = bad_value
-    elif field == 'item':
-        receipt['requests'][0] = bad_value
-    elif field in {'signature', 'sha256'}:
-        receipt['requests'][0][field] = bad_value
-    else:
-        receipt['requests'][0]['signature'][field] = bad_value
-    with pytest.raises(ValueError, match='Native route requests' if field == 'item' else field):
-        verify_native_route_contract(tmp_path, manifest, dataset, records)
+    for field, bad_value in MALFORMED_REQUEST_FIELDS:
+        with subtests.test(field=field, bad_value=bad_value):
+            changed = deepcopy(records)
+            receipt = changed[0]['provider_metadata']['native_route_receipt']
+            if bad_value == '__missing__':
+                owner = receipt['requests'][0]
+                if field not in {'signature', 'sha256'}:
+                    owner = owner['signature']
+                del owner[field]
+            elif field == 'requests':
+                receipt['requests'] = bad_value
+            elif field == 'item':
+                receipt['requests'][0] = bad_value
+            elif field in {'signature', 'sha256'}:
+                receipt['requests'][0][field] = bad_value
+            else:
+                receipt['requests'][0]['signature'][field] = bad_value
+            with pytest.raises(ValueError, match='Native route requests' if field == 'item' else field):
+                verify_native_route_contract(tmp_path, deepcopy(manifest), dataset, changed)
 
 
 def test_parsed_request_signature_detaches_mutable_parameter_inputs():
@@ -1149,7 +1170,7 @@ def test_parameter_report_requires_authorized_native_execution(tmp_path, defect)
     from datetime import datetime, timezone
     from dataclasses import asdict
     from unittest.mock import patch
-    from harness.web_fetch.providers.http_client import HttpResponse
+    from harness.http_client import HttpResponse
     from harness.web_fetch.report_saved_matrix import _parameter_execution, _SourceBindings
     provider, cases, ledger, manifest, _ = _route_http_fixture(tmp_path)
     case = cases[0]

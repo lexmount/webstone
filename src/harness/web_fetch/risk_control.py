@@ -18,7 +18,8 @@ from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import file_sha256
 from harness.web_fetch.artifacts import diagnostic_log_binding
-from harness.web_fetch.config import load_dataset, load_provider_config, load_runtime_env
+from harness.web_fetch.config import add_run_arguments, load_dataset, load_provider_config
+from harness.runtime_env import load_runtime_env
 from harness.web_fetch.reference_inputs import benchmark_input_path, read_dataset_bytes
 from harness.web_fetch.retrieval_hints import plan_for_case
 from harness.data_home import data_home
@@ -275,13 +276,6 @@ def rooted(value: str) -> Path:
     return path.resolve() if path.is_absolute() else (source_path(path, root=ROOT)).resolve()
 
 
-def implementation_identity(provider, *, refresh: bool = False) -> dict:
-    if refresh or not isinstance(getattr(provider, "_implementation_identity", None), dict):
-        if errors := provider.validate():
-            raise ValueError("Moli identity/configuration error: " + ", ".join(errors))
-    return dict(provider._implementation_identity)
-
-
 def require_complete_diagnostic_logs(records: list[dict]) -> None:
     """Fail closed unless every logical call retained its complete raw stderr."""
     incomplete = [
@@ -360,7 +354,7 @@ def validate(profile_path: Path) -> tuple[dict, dict, list, object, Path]:
     provider = build_provider(provider_name, config[provider_name])
     if errors := provider.validate():
         raise ValueError("Moli identity/configuration error: " + ", ".join(errors))
-    identity = implementation_identity(provider)
+    identity = provider.implementation_identity()
     if identity != {
         "reported_version": profile["provider"]["reported_version"],
         "binary_sha256": profile["provider"]["binary_sha256"],
@@ -373,15 +367,12 @@ def validate(profile_path: Path) -> tuple[dict, dict, list, object, Path]:
 
 def main(argv: list[str] | None = None, *, certified: bool = False) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--profile", type=Path, default=DEFAULT_PROFILE)
-    parser.add_argument(
-        "--env-file",
-        type=Path,
-        help="Load runtime paths from the repository .env or another explicit file",
+    add_run_arguments(
+        parser, "profile", "env_file", "output", "no_report",
+        profile={"default": DEFAULT_PROFILE},
+        env_file={"help": "Load runtime paths from the repository .env or another explicit file"},
+        no_report={"help": "Save certified evidence without building local HTML"},
     )
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--no-report", action="store_true",
-                        help="Save certified evidence without building local HTML")
     parser.add_argument(
         "--execute",
         action="store_true",
@@ -401,7 +392,7 @@ def main(argv: list[str] | None = None, *, certified: bool = False) -> None:
                     "status": profile["status"],
                     "unresolved_case_ids": profile["unresolved_case_ids"],
                     "cases": len(cases),
-                    "provider": implementation_identity(provider),
+                    "provider": provider.implementation_identity(),
                     "provider_calls": 0,
                 },
                 ensure_ascii=False,
@@ -427,7 +418,7 @@ def main(argv: list[str] | None = None, *, certified: bool = False) -> None:
     measured_dataset = measured_risk_control_dataset(profile, dataset, profile_sha256)
     execution = profile["execution"]
     proof_before = frozen_risk_control_input_snapshot(profile_path)
-    pre_identity = implementation_identity(provider)
+    pre_identity = provider.implementation_identity()
 
     from harness.web_fetch.runner import run_evaluation
 
@@ -447,7 +438,7 @@ def main(argv: list[str] | None = None, *, certified: bool = False) -> None:
     if len(records) != 100 or len({row["case_id"] for row in records}) != 100:
         raise ValueError("Incomplete risk-control Moli matrix")
     require_complete_diagnostic_logs(records)
-    post_identity = implementation_identity(provider, refresh=True)
+    post_identity = provider.implementation_identity(refresh=True)
     if post_identity != pre_identity:
         raise ValueError("Moli implementation identity changed during execution")
     proof_after = frozen_risk_control_input_snapshot(profile_path)
@@ -522,3 +513,25 @@ def main(argv: list[str] | None = None, *, certified: bool = False) -> None:
 
         result["report"] = str(build_report(output, output / "report"))
     print(json.dumps(result, ensure_ascii=False, indent=2))
+
+
+def require_report_certification(source: Path, dataset: dict, records: list[dict]) -> None:
+    """Validate the complete profile-bound risk-control cohort before reporting."""
+    path = contained_path(source, "certification.json")
+    if not path.is_file() or path.is_symlink():
+        raise ValueError("Risk-control report requires a certification receipt")
+    profile_path = repository_root() / "evaluation/risk-control/run-profile.json"
+    receipt = json.loads(path.read_text(encoding="utf-8"))
+    validate_risk_control_certification(source, dataset, records, receipt, profile_path)
+    for record in records:
+        metadata = record.get("provider_metadata", {})
+        if (diagnostic_log_binding(metadata) is None
+                or metadata.get("diagnostic_log_truncated") is not False):
+            raise ValueError("Risk-control certification requires complete diagnostic logs")
+
+
+def certification_files(source: Path) -> tuple[str, ...]:
+    """Evidence files a certified risk-control report keeps beside its receipt."""
+    receipt = json.loads((source / "certification.json").read_text(encoding="utf-8"))
+    verification_name, _ = risk_control_verification_binding(receipt)
+    return ("dataset.json", "manifest.json", "execution.json", verification_name)

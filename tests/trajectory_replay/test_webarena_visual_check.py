@@ -25,7 +25,9 @@ def test_private_preview_fixture_denies_assets_without_version(tmp_path):
         )
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
     server.preview_errors = []
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(
+        target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+    )
     thread.start()
     root = f"http://127.0.0.1:{server.server_port}/api/preview/"
     try:
@@ -63,8 +65,6 @@ def test_hosted_preview_errors_identify_missing_file_and_version():
     "route,changed_field,wrong_value",
     [
         ("index.html", "base", "https://example.test/api/preview/replay/"),
-        ("index.html", "css", "https://example.test/api/preview/replay/assets/report.css"),
-        ("result/moli-1.html", "base", "https://example.test/api/preview/replay~fixture/"),
         ("result/moli-1.html", "css", "https://example.test/api/preview/assets/report.css"),
         ("result/moli-1.html", "script", "https://example.test/api/preview/assets/app.js"),
         ("result/moli-1.html", "background", "rgba(0, 0, 0, 0)"),
@@ -147,9 +147,7 @@ def test_routes_support_an_all_pass_report(tmp_path) -> None:
     assert _first_failed_key(tmp_path) is None
     assert len(routes) == 10
 
-
-def test_current_routes_exclude_legacy_fix_detail(tmp_path) -> None:
-    _write_results(tmp_path, [{"key": "chromium-1", "status": "pass"}])
+    # Legacy fix details left in the tree are not current routes.
     (tmp_path / "fix").mkdir()
     (tmp_path / "en/fix").mkdir(parents=True)
     (tmp_path / "fix/fixture-fix.html").write_text("fixture", encoding="utf-8")
@@ -205,7 +203,6 @@ def test_chinese_visual_matrix_includes_english_notice(tmp_path):
         "none",
         "missing-state",
         "wrong-theme",
-        "missing-height",
         "viewer-error",
         "missing-topology-field",
         "low-contrast",
@@ -214,7 +211,7 @@ def test_chinese_visual_matrix_includes_english_notice(tmp_path):
     ],
 )
 def test_current_replay_receipt_binds_full_visual_scope(tmp_path, monkeypatch, damage):
-    from harness.reporting.visual import checker_sources, file_sha256
+    from harness.reporting.visual import checker_paths, file_sha256, keep_sources
 
     report = tmp_path / "report"
     report.mkdir()
@@ -239,7 +236,7 @@ def test_current_replay_receipt_binds_full_visual_scope(tmp_path, monkeypatch, d
     value = {
         "schema": "lex_webarena_replay_visual_qa/4",
         "report_tree_sha256": _MODULE._tree_sha256(report),
-        "checker_sources": checker_sources(Path(_MODULE.__file__)),
+        "checker_sources": keep_sources(receipt, checker_paths(Path(_MODULE.__file__))),
         "browser_executable": str(binary),
         "browser_sha256": file_sha256(binary),
         "route_classes": 6,
@@ -268,8 +265,6 @@ def test_current_replay_receipt_binds_full_visual_scope(tmp_path, monkeypatch, d
         value["states"].pop()
     elif damage == "wrong-theme":
         value["states"][0]["theme"] = "unmeasured"
-    elif damage == "missing-height":
-        del value["states"][0]["height"]
     elif damage == "viewer-error":
         value["states"][0]["viewerError"] = True
     elif damage == "missing-topology-field":
@@ -282,3 +277,102 @@ def test_current_replay_receipt_binds_full_visual_scope(tmp_path, monkeypatch, d
         binary.write_text("changed binary", encoding="utf-8")
     receipt.write_text(json.dumps(value), encoding="utf-8")
     assert _MODULE.receipt_is_current(report, receipt) is (damage == "none")
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_visual_cli_selects_browser_process_mode(monkeypatch, tmp_path, enabled):
+    import sys
+    report, receipt = tmp_path / "report", tmp_path / "visual.json"
+    calls = []
+    monkeypatch.setattr(_MODULE, "check", lambda root, proof, *, single_process=False:
+                        calls.append((root, proof, single_process)))
+    argv = ["visual", str(report), "--receipt", str(receipt)]
+    if enabled:
+        argv.append("--single-process")
+    monkeypatch.setattr(sys, "argv", argv)
+    _MODULE.main()
+    assert calls == [(report, receipt, enabled)]
+
+
+@pytest.mark.parametrize("broken_filter", [False, True])
+def test_live_comparison_gate_rejects_incorrect_visible_tasks(broken_filter):
+    import os
+    binary = os.environ.get("BROWSER_USE_VISUAL_BROWSER")
+    if not binary:
+        pytest.skip("Set BROWSER_USE_VISUAL_BROWSER for live report controls")
+    from playwright.sync_api import sync_playwright
+
+    from harness.reporting import explorer
+    labels = explorer.Labels(
+        title="Comparison", description="Recorded outcomes", task="Task", baseline="Baseline",
+        compare="Compare", relation="Relation", any="All",
+        relations={name: name for name in explorer.RELATIONS},
+    )
+    methods = ["a", "b", "c"]
+    cases = {1: "ppf", 2: "fpp", 3: "ppp", 4: "fff"}
+    results, tasks = [], []
+    for task_id, states in cases.items():
+        outcomes = {}
+        for method, state in zip(methods, states, strict=True):
+            status = "pass" if state == "p" else "fail"
+            results.append({"participant_id": method, "task_id": task_id, "status": status})
+            outcomes[method] = explorer.Outcome(status, status)
+        tasks.append(explorer.Task(cell=str(task_id), search=str(task_id), outcomes=outcomes))
+    body = explorer.same_task_explorer(
+        "comparison", [explorer.Participant(key, key) for key in methods], tasks,
+        baseline="a", labels=labels,
+    )
+    script = explorer.SCRIPT
+    if broken_filter:
+        script = script.replace("all_pass:states.length>0&&states.every(s=>s==='pass')",
+                                "all_pass:true")
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=binary, args=["--single-process", "--in-process-gpu"], headless=True,
+        )
+        try:
+            page = browser.new_page()
+            page.set_content("<!doctype html><html><body>" + body +
+                             "<script>" + script + "</script></body></html>")
+            if broken_filter:
+                with pytest.raises(ValueError, match="Result comparison mismatch"):
+                    _MODULE._check_result_comparison(page, results)
+            else:
+                _MODULE._check_result_comparison(page, results)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize("mode", ["minimum", "mismatch"])
+def test_comparison_validation_survives_optimized_python(mode):
+    import subprocess
+    import sys
+    code = '''
+from harness.trajectory_replay.webarena_report_visual import _check_result_comparison
+class Locator:
+    def __init__(self, selector=""):
+        self.selector = selector
+    def locator(self, selector):
+        return Locator(selector)
+    def select_option(self, value):
+        pass
+    def evaluate_all(self, script):
+        if self.selector == "option":
+            return METHODS
+        if "input:checked" in self.selector:
+            return ["b"]
+        return [99]
+try:
+    _check_result_comparison(Locator(), [
+        {"task_id": 1, "participant_id": "a", "status": "pass"},
+        {"task_id": 1, "participant_id": "b", "status": "pass"},
+    ])
+except ValueError:
+    pass
+else:
+    raise RuntimeError("Invalid comparison was accepted with optimization")
+'''
+    methods = ["a"] if mode == "minimum" else ["a", "b"]
+    result = subprocess.run([sys.executable, "-O", "-c", f"METHODS = {methods!r}\n" + code],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr

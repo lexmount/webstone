@@ -18,14 +18,15 @@ from lexbench_webfetch.metrics import percentile
 from lexbench_webfetch.paths import contained_path, safe_identifier
 
 from harness.record_io import file_sha256, json_bytes, parse_jsonl
+from harness.record_schema import NUMBER, TEXT, RecordSchema, validate_records
 from harness.reporting.privacy import WCXB_ERROR
 from harness.reporting.publication import atomic_create
 from harness.web_fetch import wcxb_metrics
-from harness.web_fetch.safety import reject_evidence_symlinks
-from harness.web_fetch.wcxb_dataset import validate_manifest
+from harness.web_fetch.models import FROZEN_CALL_RECORD, FROZEN_RESULT
+from harness.safety import reject_evidence_symlinks
+from harness.web_fetch.wcxb_dataset import load_wcxb_source, selected_wcxb_input, validate_manifest
 from harness.web_fetch.wcxb_latency import load_full_paired_latency
 from harness.web_fetch.wcxb_metrics import snippet_check, word_f1
-from harness.web_fetch.webmainbench_runner import load_wcxb_source, selected_wcxb_input
 
 # Provenance of the adapted metric in wcxb_metrics.py; upstream code is never loaded.
 UPSTREAM_EVALUATOR_SHA256 = 'ae4ad6299e190177fbb04a7c1190077fc6086b3fa0f31fb37a6538a5e979c559'
@@ -99,6 +100,33 @@ def metric_implementation_binding(profile: dict, *, read=None, certificate=None,
         if not binds_current(summary.get(key, None if required else actual)):
             raise ValueError('WCXB summary metric implementation binding mismatch')
     return actual
+
+
+METRIC_KEYS = ("precision", "recall", "f1", "with_rate", "without_rate")
+# One scored row per method and case in ``wcxb-scores.jsonl``.
+SCORED_RESULT = RecordSchema(
+    "webfetch.wcxb_scored_result", 1,
+    {"method": "provider", "case": "case_id", "elapsed": "total_elapsed_ms",
+     "evidence": "output_sha256", "verdict": "ok"},
+    {"attempt_id": TEXT, "delivered": (bool,), **{key: NUMBER for key in METRIC_KEYS}},
+)
+
+
+def case_metrics(predicted: str, ground_truth: dict) -> dict[str, float]:
+    """The five official metrics of one output against its frozen ground truth."""
+    precision, recall, f1 = word_f1(predicted, ground_truth["main_content"])
+    with_rate = snippet_check(predicted, ground_truth["with"])
+    without_rate = snippet_check(predicted, ground_truth["without"])
+    values = (precision, recall, f1, with_rate, without_rate)
+    if any(
+        not isinstance(value, Real)
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+        or not 0 <= value <= 1
+        for value in values
+    ):
+        raise ValueError("WCXB evaluator returned invalid metrics")
+    return dict(zip(METRIC_KEYS, map(float, values), strict=True))
 
 
 def public_error(value: str | None) -> str | None:
@@ -423,7 +451,7 @@ def _score(*, source, sample_manifest, evidence_root, profile_path, staging):
             result_bytes = inputs.read(run_dir / "results.jsonl")
             if hashlib.sha256(result_bytes).hexdigest() != bound["results_sha256"]:
                 raise ValueError("Certified results changed: " + provider)
-            rows = parse_jsonl(result_bytes)
+            rows = validate_records(parse_jsonl(result_bytes), FROZEN_RESULT, source="results.jsonl")
             execution = json.loads(inputs.read(run_dir / "execution.json"))
             validate_execution(execution, bound, source_hash, sample_hash, case_count, profile)
             if len(rows) != case_count or {row["track_id"] for row in rows} != set(ground_truth):
@@ -432,7 +460,8 @@ def _score(*, source, sample_manifest, evidence_root, profile_path, staging):
                 raise ValueError("Duplicate WCXB logical attempt IDs")
             physical_file = run_dir / "physical-attempts.jsonl"
             physical_bytes = inputs.read(physical_file)
-            physical = parse_jsonl(physical_bytes, skip_blank=True)
+            physical = validate_records(parse_jsonl(physical_bytes, skip_blank=True), FROZEN_CALL_RECORD,
+                                        source="physical-attempts.jsonl")
             if len({row["attempt_id"] for row in physical}) != len(physical):
                 raise ValueError("Duplicate WCXB physical attempt IDs")
             by_case = {}
@@ -498,19 +527,9 @@ def _score(*, source, sample_manifest, evidence_root, profile_path, staging):
                 if len(predicted) != row["output_chars"]:
                     raise ValueError("WCXB logical output length differs")
                 reference = gt["main_content"]
-                precision, recall, f1 = word_f1(predicted, reference)
-                with_rate = snippet_check(predicted, gt["with"])
-                without_rate = snippet_check(predicted, gt["without"])
-                if any(
-                    not isinstance(value, Real)
-                    or isinstance(value, bool)
-                    or not math.isfinite(value)
-                    or not 0 <= value <= 1
-                    for value in (precision, recall, f1, with_rate, without_rate)
-                ):
-                    raise ValueError("WCXB evaluator returned invalid metrics")
-                precision, recall, f1, with_rate, without_rate = map(
-                    float, (precision, recall, f1, with_rate, without_rate)
+                metrics = case_metrics(predicted, gt)
+                precision, recall, f1, with_rate, without_rate = (
+                    metrics[key] for key in METRIC_KEYS
                 )
                 diagnosis = classify(row, predicted, precision, recall, reference)
                 diagnoses["excluded" if case_id in exclusions else diagnosis] += 1

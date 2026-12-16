@@ -6,12 +6,66 @@ does not generate questions or answers and does not infer values from provider o
 
 from __future__ import annotations
 
-import json
 import re
 import tempfile
 from datetime import UTC
 from pathlib import Path
 from urllib.parse import urljoin
+
+from harness.record_io import json_dumps
+
+
+def source_text(node):
+    """Preserve inline adjacency and structural value boundaries in source evidence."""
+    return "".join(text for _, text in source_text_parts(node))
+
+
+def source_text_parts(node):
+    """Retain physical text-slot identities alongside the shared source projection."""
+    # Ordinary inline markup preserves words. Blocks, controls and neighboring
+    # labelled fields delimit values; comments do not contribute text.
+    blocks = set(
+        (
+            "address article aside blockquote br caption dd details dialog div dl dt fieldset "
+            "figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre "
+            "section summary table tbody td text tfoot th thead tr ul"
+        ).split()
+    )
+
+    def labelled(node):
+        return (
+            node is not None
+            and node.tag == "span"
+            and any(
+                child.tag in {"strong", "label"} and child.text_content().strip().endswith(":")
+                for child in node
+            )
+        )
+
+    def visible(node):
+        if not isinstance(node.tag, str) or node.tag in {"script", "style"}:
+            return
+        previous = node.getprevious()
+        before = (
+            node.tag in blocks
+            or node.tag == "button"
+            or (labelled(node) and labelled(previous) and not (previous.tail or ""))
+        )
+        after = (
+            node.tag in blocks
+            or node.tag == "button"
+            or (labelled(node) and labelled(node.getnext()) and not (node.tail or ""))
+        )
+        if before:
+            yield None, " "
+        yield (node, "text"), node.text or ""
+        for child in node:
+            yield from visible(child)
+            yield (child, "tail"), child.tail or ""
+        if after:
+            yield None, " "
+
+    yield from visible(node)
 
 
 def source_encoding(raw, encoding=None):
@@ -47,16 +101,24 @@ class LiveSourceAccessError(ValueError):
         super().__init__(f"Live source unavailable: {case_id}; {attempts[-1]}")
 
 
-def prepare(home: Path, source: Path, *, distribution=None):
+def prepare(home: Path, source: Path, *, distribution=None, definition=None, benchmark="records",
+            live_recheck=False):
+    """Materialize both field-list and typed-JSON tasks through one source boundary."""
+    from harness.web_extract.dataset import benchmark_config, case_input_relative
     from harness.web_extract.pipeline import digest, read_json, require_external_output, save_json
 
     require_external_output(home)
-    definition = read_json(source)
-    if definition.get("schema") != "source-qualified-extraction-cohort/1":
+    definition = read_json(source) if definition is None else definition
+    config = benchmark_config(name=benchmark)
+    typed = config["benchmark"].reference_format == "json"
+    version = "2" if typed else "1"
+    if definition.get("schema") != "source-qualified-extraction-cohort/" + version:
         raise ValueError("A source-qualified cohort definition is required")
     mode = definition.get("input_mode")
     if mode not in {"live", "snapshot"}:
         raise ValueError("Declare live URLs or immutable hosted inputs")
+    if live_recheck and (mode != "live" or not typed):
+        raise ValueError("Live recheck requires typed live URL inputs")
     live_policy = definition.get("live_reference_policy")
     if live_policy is not None:
         if (
@@ -89,25 +151,39 @@ def prepare(home: Path, source: Path, *, distribution=None):
             cid = case["id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", cid):
                 raise ValueError("Unsafe case identity")
-            raw = _source_bytes(source.parent, case["input"])
-            if digest(raw) != case["input_sha256"]:
-                raise ValueError("Source HTML differs from qualification")
+            media_type = case.get("source_media_type", "text/html")
+            if live_recheck:
+                raw = json_dumps({key: case[key] for key in ("url", "query", "schema")},
+                                 sort_keys=True, ensure_ascii=False).encode("utf-8")
+            else:
+                raw = _source_bytes(source.parent, case["input"])
+                if digest(raw) != case["input_sha256"]:
+                    kind = "HTML" if media_type == "text/html" else "document"
+                    raise ValueError("Source " + kind + " differs from qualification")
+            if media_type != "text/html" and mode != "live":
+                raise ValueError("Native document inputs currently require original live URLs")
             references = case["values"]
             schema = case["schema"]
             if not references or set(references) != set(schema.get("properties", {})):
                 raise ValueError("Scored fields and requested fields differ")
-            if any(
+            if not typed and any(
                 not isinstance(values, list) or any(not isinstance(v, str) for v in values)
                 for values in references.values()
             ):
                 raise ValueError("References must be explicit string lists")
-            validate_value_counts(case)
+            if typed:
+                from harness.web_extract.query_contract import Validator, scoring_schema
+
+                Validator.check_schema(schema)
+                Validator(scoring_schema(schema)).validate(references)
+            else:
+                validate_value_counts(case)
             receipt = case.get("qualification")
             if (
                 not receipt
-                or receipt.get("input_sha256") != digest(raw)
+                or receipt.get("input_sha256") != case["input_sha256"]
                 or receipt.get("reference_sha256")
-                != digest(json.dumps(references, sort_keys=True, ensure_ascii=False).encode())
+                != digest(json_dumps(references, sort_keys=True, ensure_ascii=False).encode())
             ):
                 raise ValueError("Every input needs its source qualification receipt")
             if live_policy is not None:
@@ -126,13 +202,24 @@ def prepare(home: Path, source: Path, *, distribution=None):
             encoding = receipt.get("encoding")
             if encoding is not None and (not isinstance(encoding, str) or not encoding.strip()):
                 raise ValueError("Captured HTTP encoding must be a nonempty charset name")
-            encoding = source_encoding(raw, encoding)
+            base = case["url"]
+            input_case = case
+            if live_recheck:
+                receipt = {
+                    **receipt, "input_sha256": digest(raw), "verification": "current_required"
+                }
+                input_case = {**case, "request_input": True}
+            elif media_type == "text/html":
+                encoding = source_encoding(raw, encoding)
+                base = document_base_url(
+                    html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
+                    case.get("final_url", case["url"]),
+                )
             receipt = {**receipt, "encoding": encoding}
-            base = document_base_url(
-                html.fromstring(raw, parser=html.HTMLParser(encoding=encoding)),
-                case.get("final_url", case["url"]),
-            )
-            (root / "html" / (cid + ".html")).write_bytes(raw)
+            relative = case_input_relative(cid, input_case)
+            path = root / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
             truth[cid] = {
                 "url": case["url"],
                 "domain": case["domain"],
@@ -141,8 +228,13 @@ def prepare(home: Path, source: Path, *, distribution=None):
                 "schema_id": cid,
                 "value_kinds": case.get("value_kinds", {}),
                 "source_value_counts": case.get("source_value_counts", {}),
+                **({"source_media_type": media_type, "input_path": relative}
+                   if media_type != "text/html" else {}),
+                **({"request_input": True} if live_recheck else {}),
                 **({"document_base_url": base} if base != case["url"] else {}),
                 **({"query": case["query"]} if case.get("query") else {}),
+                **({"task": case["task"]} if "task" in case else {}),
+                **({"asset_scope": case["asset_scope"]} if "asset_scope" in case else {}),
             }
             schemas[cid] = schema
             provenance[cid] = {
@@ -150,20 +242,28 @@ def prepare(home: Path, source: Path, *, distribution=None):
                 "original_reference": case.get("original_reference", references),
                 "unscored_fields": case.get("unscored_fields", {}),
             }
-            for asset in case.get("assets", []):
-                name = Path(asset["path"])
-                if name.is_absolute() or ".." in name.parts or name.parts[:2] != ("assets", cid):
-                    raise ValueError("Assets must belong to their case")
-                blob = _source_bytes(source.parent, asset["input"])
-                if digest(blob) != asset["sha256"]:
-                    raise ValueError("Source resource differs from qualification")
-                path = root / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(blob)
+            for prefix, resources in (("assets", case.get("assets", [])),
+                                      ("references", case.get("reference_files", []))):
+                scope = case.get("asset_scope", cid) if prefix == "assets" else cid
+                if not isinstance(scope, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", scope):
+                    raise ValueError("Invalid source resource scope")
+                for asset in resources:
+                    name = Path(asset["path"])
+                    if (name.is_absolute() or ".." in name.parts
+                            or name.parts[:2] != (prefix, scope)):
+                        raise ValueError("Source resources must belong to their declared scope")
+                    blob = _source_bytes(source.parent, asset["input"])
+                    if digest(blob) != asset["sha256"]:
+                        raise ValueError("Source resource differs from qualification")
+                    path = root / name
+                    if path.exists() and path.read_bytes() != blob:
+                        raise ValueError("Conflicting shared source resource")
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(blob)
         save_json(root / "dataset/ground-truth.json", truth)
         save_json(root / "schemas.json", schemas)
         save_json(root / "provenance.json", provenance)
-        (root / "evaluate.py").write_bytes(exported_evaluator())
+        (root / "evaluate.py").write_bytes(config["adapter"].exported_evaluator())
         (root / "LICENSE").write_text(definition["source_license"], encoding="utf-8")
         save_json(root / "source-versions.json", definition["source_versions"])
         files = {
@@ -174,16 +274,26 @@ def prepare(home: Path, source: Path, *, distribution=None):
             for path in sorted(root.rglob("*"))
             if path.is_file()
         }
-        commit = digest(json.dumps(definition["source_versions"], sort_keys=True).encode())
+        commit = digest(json_dumps(definition["source_versions"], sort_keys=True).encode())
         manifest = {
-            "benchmark": "records",
+            "benchmark": benchmark,
             "input_mode": mode,
             "commit": commit,
             "cases": len(cases),
             "selection": definition["selection"],
             "files": files,
-            **({"live_reference_policy": live_policy} if live_policy is not None else {}),
+            **({"task_unit": definition["task_unit"]} if "task_unit" in definition else {}),
+            **({"live_reference_policy": live_policy}
+               if live_policy is not None and not live_recheck else {}),
         }
+        execution = {
+            case["id"]: case["task"]["snapshot_execution"] for case in cases
+            if case.get("task", {}).get("snapshot_execution") is not None
+        }
+        if execution:
+            if mode != "snapshot":
+                raise ValueError("Snapshot execution requires snapshot input mode")
+            manifest["snapshot_execution"] = execution
         profile = {
             **({"source_distribution": distribution} if distribution is not None else {}),
             "name": definition["name"],
@@ -195,14 +305,14 @@ def prepare(home: Path, source: Path, *, distribution=None):
                 "cases": len(cases),
                 "files": {name: entry["sha256"] for name, entry in files.items()},
                 "inventory_sha256": digest(
-                    json.dumps(files, sort_keys=True, separators=(",", ":")).encode()
+                    json_dumps(files, sort_keys=True, separators=(",", ":")).encode()
                 ),
             },
-            "scoring": {
+            "scoring": definition.get("scoring", {
                 "primary": "value_micro",
                 "text_matching": "whitespace",
                 "official_reproduction": False,
-            },
+            }),
             "source_versions": definition["source_versions"],
             **(
                 {"extraction_instructions": definition["extraction_instructions"]}
@@ -308,19 +418,38 @@ def score(truth, predictions, **options):
     return score_fields(truth, predictions, **options)
 
 
-def qualify_live(home, case_ids, *, timeout=30):
+def qualify_live(home, case_ids, *, timeout=30, source_check=None, captured_source_check=None,
+                 source_responses=None, source_groups=None):
     """Check declared original values on the current source, independently of answers."""
     import time
     from collections import defaultdict
     from concurrent.futures import ThreadPoolExecutor
     from email.message import Message
+    from http.client import IncompleteRead
     from urllib.parse import urlsplit
 
+    from harness.http_client import request
     from harness.web_extract.pipeline import digest, read_json
-    from harness.web_fetch.providers.http_client import request
 
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     policy = read_json(home / "dataset/manifest.json").get("live_reference_policy")
+    check = reference_support if source_check is None else source_check
+    captured_check = check if captured_source_check is None else captured_source_check
+    source_responses = {} if source_responses is None else source_responses
+    if not isinstance(source_responses, dict) or set(source_responses) - set(case_ids):
+        raise ValueError("Preacquired source responses must name selected cases")
+    source_groups = ({cid: cid for cid in case_ids}
+                     if source_groups is None else source_groups)
+    if (not isinstance(source_groups, dict) or set(source_groups) != set(case_ids)
+            or any(not isinstance(group, str) or not group for group in source_groups.values())):
+        raise ValueError("Source groups must name every selected case")
+
+    def value_count(value):
+        if isinstance(value, dict):
+            return sum(value_count(child) for child in value.values())
+        if isinstance(value, list):
+            return sum(map(value_count, value))
+        return 1
 
     def unavailable(cid, attempts):
         if policy is None:
@@ -331,13 +460,15 @@ def qualify_live(home, case_ids, *, timeout=30):
         receipt = read_json(home / "dataset/provenance.json")[cid]["qualification"]
         observed = datetime.fromisoformat(receipt["observed_at"].replace("Z", "+00:00"))
         age = (datetime.now(UTC) - observed).total_seconds()
-        raw = (home / "dataset/html" / (cid + ".html")).read_bytes()
+        from harness.web_extract.dataset import case_input_relative
+
+        raw = (home / "dataset" / case_input_relative(cid, reference)).read_bytes()
         if (
             not 0 <= age <= policy["maximum_observation_age_seconds"]
             or receipt["source_url"] != reference["url"]
             or digest(raw) != receipt["input_sha256"]
             or access_interstitial(raw)
-            or reference_support(
+            or captured_check(
                 reference,
                 raw,
                 encoding=receipt.get("encoding"),
@@ -356,26 +487,26 @@ def qualify_live(home, case_ids, *, timeout=30):
             "reference_observed_at": receipt["observed_at"],
             "encoding": receipt.get("encoding"),
             "observed_html_sha256": digest(raw),
-            "reference_sha256": digest(json.dumps(reference["values"], sort_keys=True).encode()),
-            "reference_values_verified": sum(map(len, reference["values"].values())),
+            "reference_sha256": digest(json_dumps(reference["values"], sort_keys=True).encode()),
+            "reference_values_verified": value_count(reference["values"]),
             "source_attempts": attempts,
         }
 
-    def one(cid):
-        reference = truth[cid]
+    def acquire(url):
         attempts = []
+        response = None
         for index in range(3):
             try:
                 response = request(
-                    reference["url"],
+                    url,
                     timeout=timeout,
                     max_bytes=8_000_000,
                     headers={"User-Agent": "Mozilla/5.0 (compatible; benchmark-source-check/1.0)"},
                 )
-            except OSError as error:
+            except (OSError, IncompleteRead) as error:
                 attempts.append({"error": type(error).__name__})
                 if index == 2:
-                    return unavailable(cid, attempts)
+                    return None, attempts
                 delay = 2 ** (index + 1)
             else:
                 attempts.append({"http_status": response.status})
@@ -384,28 +515,51 @@ def qualify_live(home, case_ids, *, timeout=30):
                 retry_after = getattr(response, "headers", {}).get("retry-after", "")
                 delay = min(30, int(retry_after)) if retry_after.isdigit() else 2 ** (index + 1)
             time.sleep(delay)
+        return response, attempts
+
+    def one(cid, acquired=None):
+        reference = truth[cid]
+        if cid in source_responses:
+            response = source_responses[cid]
+            if response is None:
+                return unavailable(cid, [{"source_observation_unavailable": True}])
+            attempts = [{"http_status": response.status,
+                         "route": "browser_navigation_response"}]
+        else:
+            response, attempts = acquire(reference["url"]) if acquired is None else acquired
+            attempts = list(attempts)
+            if response is None:
+                return unavailable(cid, attempts)
         if response.status != 200:
             return unavailable(cid, attempts)
-        if access_interstitial(response.body):
-            attempts[-1]["access_interstitial"] = True
-            return unavailable(cid, attempts)
+        native = reference.get("source_media_type", "text/html") != "text/html"
         content_type = Message()
         content_type["content-type"] = getattr(response, "headers", {}).get("content-type", "")
+        html_response = content_type.get_content_type() in {"text/html", "application/xhtml+xml"}
+        if (not native or html_response) and access_interstitial(response.body):
+            attempts[-1]["access_interstitial"] = True
+            return unavailable(cid, attempts)
         from lxml import html
         from lxml.etree import ParserError
 
         try:
-            encoding = source_encoding(response.body, content_type.get_content_charset())
-            html.fromstring(response.body, parser=html.HTMLParser(encoding=encoding))
+            encoding = content_type.get_content_charset()
+            if not native:
+                encoding = source_encoding(response.body, encoding)
+                html.fromstring(response.body, parser=html.HTMLParser(encoding=encoding))
         except (ParserError, LookupError) as error:
             attempts[-1]["error"] = type(error).__name__
             return unavailable(cid, attempts)
-        missing = reference_support(
-            reference,
-            response.body,
-            source_url=response.url,
-            encoding=encoding,
-        )
+        try:
+            missing = check(
+                reference,
+                response.body,
+                source_url=response.url,
+                encoding=encoding,
+            )
+        except LiveSourceAccessError as error:
+            attempts.extend(error.source_attempts)
+            return unavailable(cid, attempts)
         if missing:
             raise ValueError("Live reference no longer supported: " + cid + "; " + str(missing[:3]))
         return {
@@ -414,22 +568,34 @@ def qualify_live(home, case_ids, *, timeout=30):
             "http_status": response.status,
             "encoding": encoding,
             "observed_html_sha256": digest(response.body),
-            "reference_sha256": digest(json.dumps(reference["values"], sort_keys=True).encode()),
-            "reference_values_verified": sum(map(len, reference["values"].values())),
+            "reference_sha256": digest(json_dumps(reference["values"], sort_keys=True).encode()),
+            "reference_values_verified": value_count(reference["values"]),
             "source_attempts": attempts,
         }
 
-    # One request at a time per origin prevents validation itself triggering rate limits.
-    origins = defaultdict(list)
+    # One current response validates every case explicitly authored from that source page.
+    sources = {}
     for cid in case_ids:
-        origins[urlsplit(truth[cid]["url"]).netloc].append(cid)
+        url = truth[cid]["url"]
+        source = sources.setdefault(source_groups[cid], {"url": url, "case_ids": []})
+        if source["url"] != url:
+            raise ValueError("A source group must use one URL")
+        source["case_ids"].append(cid)
+    # Keep distinct pages serial within an origin so validation itself does not trigger limits.
+    origins = defaultdict(list)
+    for source in sources.values():
+        origins[urlsplit(source["url"]).netloc].append(source)
 
-    def origin_cases(ids):
+    def origin_cases(sources):
         rows = []
-        for index, cid in enumerate(ids):
-            if index:
+        for index, source in enumerate(sources):
+            url, ids = source["url"], source["case_ids"]
+            pending = [cid for cid in ids if cid not in source_responses]
+            if index and pending:
                 time.sleep(1)
-            rows.append(one(cid))
+            acquired = acquire(url) if pending else None
+            for cid in ids:
+                rows.append(one(cid, acquired if cid in pending else None))
         return rows
 
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -438,12 +604,20 @@ def qualify_live(home, case_ids, *, timeout=30):
 
 
 def access_interstitial(raw):
-    """Recognize affirmative gate markup, not articles discussing access challenges."""
+    """Classify source-observation markup, never task acceptance.
+
+    A gate leaves current source validity unresolved; it does not prove stale
+    references or authorize dropping a task. Native answers use the independent
+    scorer regardless of this source diagnostic.
+    """
     from lxml import html
     from lxml.etree import ParserError
 
     try:
-        tree = html.fromstring(raw)
+        tree = html.fromstring(
+            raw, parser=html.HTMLParser(encoding=source_encoding(raw))
+            if isinstance(raw, bytes) else None,
+        )
     except (ParserError, ValueError):
         return False
     title = " ".join(tree.xpath("//title/text()")).strip().lower()
@@ -460,7 +634,40 @@ def access_interstitial(raw):
     login = title in {"sign in", "log in", "login", "authentication required"} and tree.xpath(
         "//form//input[@type='password']"
     )
-    return bool((challenge_title and markers) or login)
+    anubis_version = tree.xpath("//script[@id='anubis_version']")
+    anubis = anubis_version and (
+        tree.xpath("//script[contains(@src, '/anubis/static/js/')]")
+        or all(
+            tree.xpath(f"//script[@id='{runtime_id}' and @type='application/json']")
+            for runtime_id in (
+                "anubis_challenge",
+                "anubis_base_prefix",
+                "anubis_public_url",
+            )
+        )
+    )
+    slider = tree.xpath(
+        "//*[@id='capture-container'][.//*[@id='tips_title'] and .//*[@id='tips_message']]"
+        "//*[@id='captcha-element']//*[starts-with(@id, 'aliyunCaptcha-')]"
+    )
+    request_block = (
+        tree.xpath("//script[not(@src) and contains(., 'window.EO_REQ_ID')]")
+        and tree.xpath("//form//input[@type='hidden' and @name='reqid']")
+        and tree.xpath("//*[@id='requestId']")
+        and "您的访问被阻止了" in source_text(tree)
+    )
+    cerberus = tree.xpath(
+        "//script[@id='challenge-script' and @x-challenge "
+        "and contains(@src, '/.cerberus/')]"
+    )
+    wechat = tree.xpath("//a[@id='js_verify']") and tree.xpath(
+        "//script[not(@src) and contains(., 'PAGE_MID') "
+        "and contains(., 'mmbizwap:secitptpage/verify.html')]"
+    )
+    return bool(
+        (challenge_title and markers) or login or anubis or slider or request_block
+        or cerberus or wechat
+    )
 
 
 def reference_support(reference, raw, *, source_url=None, encoding=None, document_base=None):
@@ -476,6 +683,12 @@ def reference_support(reference, raw, *, source_url=None, encoding=None, documen
     from harness.web_extract.swde import canonical_text, record_value_key
 
     validate_value_counts(reference)
+    media_type = reference.get("source_media_type", "text/html")
+    if media_type != "text/html":
+        from harness.document_text import document_view
+
+        raw, _ = document_view(raw, media_type, encoding=encoding or "utf-8")
+        encoding = "utf-8"
 
     def text_key(value):
         return canonical_text(value)
@@ -490,50 +703,7 @@ def reference_support(reference, raw, *, source_url=None, encoding=None, documen
         ]
     for node in tree.xpath("//script|//style"):
         node.drop_tree()
-    # Ordinary inline markup preserves words. Blocks, controls and neighboring
-    # labelled fields delimit values; comments do not contribute text.
-    blocks = set(
-        (
-            "address article aside blockquote br caption dd details dialog div dl dt fieldset "
-            "figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr li main nav ol p pre "
-            "section summary table tbody td tfoot th thead tr ul"
-        ).split()
-    )
-
-    def labelled(node):
-        return (
-            node is not None
-            and node.tag == "span"
-            and any(
-                child.tag in {"strong", "label"} and child.text_content().strip().endswith(":")
-                for child in node
-            )
-        )
-
-    def visible(node):
-        if not isinstance(node.tag, str):
-            return
-        previous = node.getprevious()
-        before = (
-            node.tag in blocks
-            or node.tag == "button"
-            or (labelled(node) and labelled(previous) and not (previous.tail or ""))
-        )
-        after = (
-            node.tag in blocks
-            or node.tag == "button"
-            or (labelled(node) and labelled(node.getnext()) and not (node.tail or ""))
-        )
-        if before:
-            yield " "
-        yield node.text or ""
-        for child in node:
-            yield from visible(child)
-            yield child.tail or ""
-        if after:
-            yield " "
-
-    text = text_key("".join(visible(tree)))
+    text = text_key(source_text(tree))
     base = (
         document_base
         if document_base is not None

@@ -140,46 +140,44 @@ def delivered_page_title(content: str, explicit_title: str | None = None) -> str
 
 
 def markdown_heading_label(title: str) -> str:
-    """Read a heading title without its separately identified permalink controls."""
-    # Keep literal delimiters: this title is projected as HTML again later.
-    # Restoring only code text would turn a displayed tag into live markup.
-    literals = {}
-    marker = '\ue012heading-literal'
-    while marker in title:
-        marker += 'X'
-    for start, end in reversed(markdown_literal_spans(title)):
-        token = marker + str(len(literals)) + '\ue013'
-        literals[token] = title[start:end]
-        title = title[:start] + token + title[end:]
+    """Remove separately marked controls before the single document HTML pass."""
+    if '#' not in title and '<' not in title:
+        return title
+    # Keep code, escaped markup, and HTML containers intact. Only an empty
+    # anchor at the leading edge can own a following plain-text control.
+    title = re.sub(
+        r'(?i)^\s*<(span|a)\b[^>]*\bid\s*=[^>]*>\s*</\1>\s*(?:Copy link to this section\s+)?',
+        '', title)
     links = markdown_links(title)
-    marker = bool(re.search(r'<(?:span|a|h[1-6])\b[^>]*\bid\s*=', title, re.I)
-                  or any(link.destination.startswith('#') for link in links))
-    if marker:
-        action = re.compile(
-            r'(?i)^(?:copy (?:anchor(?: link)?|link)(?: to .*)?|导航到标题[:：].*)$')
-        for link in reversed(links):
-            if link.destination.startswith('#') and (
-                    action.fullmatch(link.label.strip()) or link.label.strip() in {'', '¶', '#', '🔗'}):
-                title = title[:link.start] + title[link.end:]
-        title = re.sub(r'<(?:span|a)\b[^>]*>\s*</(?:span|a)\s*>', '', title, flags=re.I)
-    title = visible_markdown_links(visible_mixed_html_text(title))
-    if marker:
-        title = re.sub(r'(?i)\bCopy link to this section\b|\bCopy Anchor Link\b', '', title)
-        title = re.sub(r'(?i)\s+Copy anchor to .+$', '', title)
-    for token, literal in literals.items():
-        title = title.replace(token, literal)
-    return title.strip()
+    if not links:
+        return title
+    pieces = []
+    cursor = 0
+    for link in links:
+        if not link.destination.startswith('#') or link.start < cursor:
+            continue
+        if re.fullmatch(r'(?i)(?:copy (?:anchor(?: link)?|link)(?: to .*)?|¶|#|🔗)', link.label.strip()):
+            pieces.append(title[cursor:link.start])
+            cursor = link.end
+        elif re.fullmatch(r'(?i)\s+Copy Anchor Link\s*', title[link.end:]):
+            pieces.append(title[cursor:link.end])
+            cursor = len(title)
+            break
+    return (''.join(pieces) + title[cursor:]).strip()
 
 
 def markdown_heading_text(text: str, *, preserve_markers: bool = False) -> str:
     """Remove ATX presentation markers while retaining visible heading words."""
     output = []
     fence = None
-    html_blocks = _markdown_html_block_spans(text, excluded_spans=markdown_literal_spans(text))
+    blocks = iter(_markdown_html_block_spans(text, excluded_spans=markdown_literal_spans(text)))
+    block = next(blocks, None)
     offset = 0
     for line in text.splitlines(keepends=True):
         start, offset = offset, offset + len(line)
-        if any(left <= start < right for left, right in html_blocks):
+        while block and block[1] <= start:
+            block = next(blocks, None)
+        if block and block[0] <= start:
             output.append(line)
             continue
         opening = re.match(r"^[ ]{0,3}(`{3,}|~{3,})", line)
@@ -1033,19 +1031,21 @@ def visible_mixed_html_text(text: str, *, excluded_html_selectors=()) -> str:
     from .dynamic_lists import visible_html_text
 
     literals = []
-    marker = "\ue010"
-    while marker in unescape(text):
-        marker += "\ue010"
+    # A single absent character cannot be assembled by joining adjacent nodes.
+    used = set(unescape(text))
+    marker = next(chr(i) for i in range(0xe010, 0x110000) if chr(i) not in used)
 
     def restore_literals(value):
-        # Resolve nested placeholders in creation order, then scan the projected
-        # answer once instead of rescanning it for every escaped character.
-        pattern = re.compile(re.escape(marker) + r'(\d+)' + re.escape(marker))
-        resolved = []
+        if not literals:
+            return value
+        pattern = re.compile(re.escape(marker) + r'[0-9]+' + re.escape(marker))
+        resolved = {}
+
         def restore(match):
-            return resolved[int(match[1])]
-        for literal in literals:
-            resolved.append(pattern.sub(restore, literal))
+            return resolved.get(match[0], match[0])
+
+        for index, literal in enumerate(literals):
+            resolved[f"{marker}{index}{marker}"] = pattern.sub(restore, literal)
         return pattern.sub(restore, value)
 
     def protect_text(value):

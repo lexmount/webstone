@@ -9,6 +9,7 @@ from harness.report_languages import (
     generated_languages,
     write_language_contract,
 )
+from harness.web_fetch.report_model import RenderContext
 
 
 @pytest.fixture(autouse=True)
@@ -29,25 +30,25 @@ def test_local_language_setting_and_process_override(tmp_path, monkeypatch):
     assert resolve_report_language(tmp_path, "zh") == "zh"
 
 
-@pytest.mark.parametrize("supported", [("en", "zh"), ("zh",)])
-@pytest.mark.parametrize("saved", [None, "en", "zh", "legacy"])
-@pytest.mark.parametrize("requested", [None, "en", "zh"])
-def test_language_resolution_respects_choice_and_renderer_capability(
-    tmp_path, supported, saved, requested, monkeypatch
-):
+def test_language_resolution_respects_choice_and_renderer_capability(tmp_path, monkeypatch):
     from harness.report_languages import resolve_report_language
     monkeypatch.delenv("WEBSTONE_REPORT_LANGUAGE", raising=False)
-    if saved:
-        contract = {"languages": ["zh"]} if saved == "legacy" else {"primary_language": saved}
-        (tmp_path / "report-languages.json").write_text(json.dumps(contract), encoding="utf-8")
-    expected = requested or ("zh" if saved == "legacy" else saved) or (
-        "en" if "en" in supported else supported[0]
-    )
-    if expected in supported:
-        assert resolve_report_language(tmp_path, requested, supported=supported) == expected
-    else:
-        with pytest.raises(ValueError, match="supports only zh"):
-            resolve_report_language(tmp_path, requested, supported=supported)
+    contract = tmp_path / "report-languages.json"
+    for saved in (None, "en", "zh", "legacy"):
+        contract.unlink(missing_ok=True)
+        if saved:
+            saved_contract = {"languages": ["zh"]} if saved == "legacy" else {"primary_language": saved}
+            contract.write_text(json.dumps(saved_contract), encoding="utf-8")
+        for supported in (("en", "zh"), ("zh",)):
+            for requested in (None, "en", "zh"):
+                expected = requested or ("zh" if saved == "legacy" else saved) or (
+                    "en" if "en" in supported else supported[0]
+                )
+                if expected in supported:
+                    assert resolve_report_language(tmp_path, requested, supported=supported) == expected
+                else:
+                    with pytest.raises(ValueError, match="supports only zh"):
+                        resolve_report_language(tmp_path, requested, supported=supported)
 
 
 def test_chinese_output_has_notice_without_translated_routes(tmp_path):
@@ -195,9 +196,9 @@ def test_evidence_translate_no_preserves_nested_text_and_attributes(monkeypatch)
     raw = "记录来源" * 1000
     original = report_i18n.translate_text
 
-    def translate(value, translations=None):
+    def translate(value, catalog=None):
         assert raw not in value, "Raw evidence reached narrative translation"
-        return original(value, translations)
+        return original(value, catalog)
 
     monkeypatch.setattr(report_i18n, "translate_text", translate)
     page = ('<p translate="no" title="记录来源"><span>' + raw + '</span><br/>'
@@ -219,7 +220,7 @@ def test_body_contract_conclusion_is_localized(passed, anchors, expected):
     from harness.web_fetch.report_i18n import localize_html
     record = {'ok': True, 'metrics': {'stable_task_pass': passed,
               'stable_task_schema': 'body_text', 'stable_anchor_results': anchors}}
-    conclusion = reason(record, {'task_kind': 'body'})
+    conclusion = reason(record, {'task_kind': 'body'}, ctx=RenderContext())
     assert localize_html('<p>' + conclusion + '</p>', PurePosixPath('attempts/example.html')) == '<p>' + expected + '</p>'
 
 
@@ -264,3 +265,44 @@ def test_nested_header_navigation_rewrites_every_chinese_home_link(tmp_path):
     from bs4 import BeautifulSoup
     page = BeautifulSoup((tmp_path / "en/index.html").read_text(encoding="utf-8"), "html.parser")
     assert [a["href"] for a in page.select("header a")] == ["../index.html?report-language=zh"] * 2
+
+
+def test_published_report_text_is_read_only_for_that_report(tmp_path):
+    """Frozen sentences of a published report translate only when the build is that report."""
+    import json
+    from harness.web_fetch.report_i18n import _historical_release_ids, legacy_report_text, published_report_catalog, translate_text
+    sentence, english = next(iter(legacy_report_text('web-fetch-published')['text'].items()))
+    other = tmp_path / 'other'
+    other.mkdir()
+    (other / 'report-changes.json').write_text(json.dumps({'releases': [{'id': 'new-report-release'}]}), encoding='utf-8')
+    assert translate_text(sentence, published_report_catalog(other)) == sentence
+    published = tmp_path / 'published'
+    published.mkdir()
+    release = sorted(_historical_release_ids())[0]
+    (published / 'report-changes.json').write_text(json.dumps({'releases': [{'id': release}]}), encoding='utf-8')
+    assert translate_text(sentence, published_report_catalog(published)) == english
+
+
+def test_rendering_a_published_message_does_not_leak_into_other_reports(tmp_path):
+    import json
+    from harness.web_fetch.report_i18n import (
+        _historical_release_ids, legacy_report_text, published_ranking_basis, published_report_catalog,
+        translate_text)
+    message = legacy_report_text('web-fetch-published')['messages']['every_method_runs_the_same_150_tasks']
+    chinese = published_ranking_basis(150, 6)
+    assert chinese == message['zh'] and published_ranking_basis(150, 5) is None
+    assert translate_text(chinese) == chinese
+    assert translate_text(chinese, published_report_catalog(tmp_path)) == chinese
+    (tmp_path / 'report-changes.json').write_text(
+        json.dumps({'releases': [{'id': sorted(_historical_release_ids())[0]}]}), encoding='utf-8')
+    assert translate_text(chinese, published_report_catalog(tmp_path)) == message['en']
+
+
+def test_published_release_identity_is_packaged_with_the_frozen_text():
+    """Installed builds identify published reports without the checkout's research history."""
+    import json
+    from harness.distribution import repository_root
+    from harness.web_fetch.report_i18n import LEGACY_REPORT_TEXT, _historical_release_ids
+    assert LEGACY_REPORT_TEXT.parent.name == 'data'  # packaged as harness.web_fetch data/*.json
+    history = json.loads((repository_root() / 'research/report-changes.json').read_text(encoding='utf-8'))
+    assert _historical_release_ids() == {row['id'] for row in history['releases']}

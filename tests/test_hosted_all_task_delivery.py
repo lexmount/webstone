@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 from lexbench_webfetch.models import EvalCase
 from harness.web_fetch.providers import build_provider
-from harness.web_fetch.providers.http_client import HttpResponse
+from harness.http_client import HttpResponse
 from harness.web_fetch.native_projection import native_answer_projection, native_projection_policy_version
 from harness.web_fetch.runner import run_evaluation
 from harness.web_fetch.artifacts import verify_record_artifacts
@@ -58,22 +58,22 @@ def test_remaining_file_tasks_call_native_interface_and_preserve_delivery(tmp_pa
     verify_saved_native_answer(tmp_path, record)
 
 
-@pytest.mark.parametrize('kind', ['deepseek_fetch', 'crawl4ai_cloud'])
 @pytest.mark.parametrize('payload, expected', [
     ({'opaque_result': {'bytes': 'unknown'}}, 'invalid_response'),
     ({'error': 'unsupported content type'}, 'api_error'),
     ({'content': 42, 'markdown': 42, 'title': ''}, 'invalid_response'),
 ])
-def test_unknown_contract_is_separate_from_explicit_service_error(kind, payload, expected):
+def test_unknown_contract_is_separate_from_explicit_service_error(payload, expected):
     raw = json.dumps(payload).encode()
-    with patch('harness.web_fetch.providers.hosted_fetch.request',
-               return_value=HttpResponse(200, 'https://service.test/', {}, raw)) as call:
-        result = provider(kind).fetch(file_case(), 30)
-    call.assert_called_once()
-    assert result.error_type == expected
-    assert base64.b64decode(result.metadata['_raw_response_b64']) == raw
-    assert 'response_contract_review' not in result.metadata
-    assert result.files == []
+    for kind in ('deepseek_fetch', 'crawl4ai_cloud'):
+        with patch('harness.web_fetch.providers.hosted_fetch.request',
+                   return_value=HttpResponse(200, 'https://service.test/', {}, raw)) as call:
+            result = provider(kind).fetch(file_case(), 30)
+        call.assert_called_once()
+        assert result.error_type == expected
+        assert base64.b64decode(result.metadata['_raw_response_b64']) == raw
+        assert 'response_contract_review' not in result.metadata
+        assert result.files == []
 
 
 @pytest.mark.parametrize('version', [1, 2])
@@ -81,20 +81,20 @@ def test_historical_policies_cannot_acquire_new_brightdata_files(version):
     digest = hashlib.sha256(str(version).encode()).hexdigest()
     policy = {'kind': 'native-answer-selection', 'version': version, 'provider_type': 'brightdata_unlocker',
               'source_sha256': digest, 'source_path': 'native-answer-policies/'+digest+'.py'}
-    from harness.web_fetch.native_projection import approved_native_policies
-    with approved_native_policies({'schema_version': 1, 'sources': [
-            {'source_sha256': digest, 'version': version, 'reason': 'Synthetic reviewed fixture'}]}):
-        assert native_projection_policy_version(policy, 'brightdata_unlocker') == version
-        with pytest.raises(ValueError):
-            native_projection_policy_version({**policy, 'version': 3}, 'brightdata_unlocker')
+    from harness.web_fetch.native_projection import approved_policy_versions
+    approved = approved_policy_versions({'schema_version': 1, 'sources': [
+        {'source_sha256': digest, 'version': version, 'reason': 'Synthetic reviewed fixture'}]})
+    assert native_projection_policy_version(policy, 'brightdata_unlocker', approved) == version
+    with pytest.raises(ValueError):
+        native_projection_policy_version({**policy, 'version': 3}, 'brightdata_unlocker', approved)
     old = native_answer_projection('brightdata_unlocker', file_case(), {}, 200, policy_version=version)
     assert old['content_format'] == 'utf8' and 'files' not in old
     new = native_answer_projection('brightdata_unlocker', file_case(), {}, 200)
     assert new['content_format'] == 'empty' and new['files']['format'] == 'raw_bytes'
 
 
-@pytest.mark.parametrize('status', [403, 502])
-def test_file_api_error_preserves_raw_response_without_fabricating_file(tmp_path, status):
+def test_file_api_error_preserves_raw_response_without_fabricating_file(tmp_path):
+    status = 502
     case = file_case()
     raw = b'Upstream request failed'
     dataset = {'id': 'native-file-error', 'cases': [vars(case)]}

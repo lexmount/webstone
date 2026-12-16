@@ -79,7 +79,13 @@ The export verifies the full dataset and declared reference files before materia
 
 Benchmark tasks, references, acceptance contracts and execution bindings must be updated through Hugging Face pull requests. Do not bypass review with an ad hoc upload or commit to `main`, even with a write-capable token. Repository creation, settings and documentation-only maintenance may use ordinary authorized writes; card configuration that changes dataset selection follows the data-review rule. Supported dataset publishers always propose a PR and cannot merge it or create tags. Tokens may retain Lexmount repository creation and write access for those other operations. HF has no GitHub-style required-PR branch protection, so this is enforced by the supported publishers, their behavior tests and the repository maintenance rules.
 
-A formal dataset proposal selects `--dataset-version MAJOR.MINOR.PATCH` and includes a committed `VERSIONING.md`. The manifest's `edition.version` and matching `edition.tag` identify the distribution; the card displays the same version. Rebuilds retain that authority. A consistent legacy root `version` migrates to the edition; conflicting values fail. A new proposal must be newer than released tags and the main manifest, and cannot reuse a version in an open PR. Unnumbered historical snapshots remain readable, but new proposals require an explicit version. A first distribution release uses `1.0.0`; preserve an established edition series. Changed task populations or task contracts require a major release, reference corrections on the same tasks a minor release, and score-preserving metadata or packaging corrections a patch. Retain upstream versions separately from LexBench distribution versions.
+A formal dataset proposal selects `--dataset-version MAJOR.MINOR.PATCH` and includes a committed `VERSIONING.md`. The manifest's `edition.version` and matching `edition.tag` identify the distribution; the card displays the same version. Rebuilds retain that authority. A consistent legacy root `version` migrates to the edition; conflicting values fail. A new version must be newer than released tags and the main manifest, and cannot reuse a version in an open PR. Unnumbered historical snapshots remain readable. A first distribution release uses `1.0.0`; preserve an established edition series. Changed task populations or task contracts require a major release, reference corrections on the same tasks a minor release, and score-preserving metadata or packaging corrections a patch. Retain upstream versions separately from LexBench distribution versions.
+
+Before a release is requested, `--unreleased --create-pr HF_REPOSITORY` can submit
+unversioned definitions for review. This mode rejects a dataset version and returns
+an `unreleased_review_pending` receipt. It uses the same parent and open-PR guards,
+cannot update main or create a tag, and does not select an edition in the data lock.
+The dataset card must describe the proposal's unfinished or external input scope.
 
 [The data lock](../src/harness/benchmarks/data-lock.json) selects dataset commits, records archive/file hashes and retains earlier snapshots. [Fetch](../evaluation/lexbench-webfetch.json) and [Search](../evaluation/lexbench-websearch.json) import bindings preserve logical historical paths and exact definition hashes. Existing experiment profiles and certificates retain their original identities.
 
@@ -264,7 +270,7 @@ and the existing same-window comparison contract.
 
 ## Report instances
 
-Local reports are optional outputs from saved evidence. The public CLI supports `run --no-report` and `rescore --no-report`; `report <run-directory>` can build HTML later without new calls. Local use requires no report-hosting account. Formal release checks and packaging apply when preparing a release; upload requires an explicit publication request and authorization. See [local reports and optional sharing](report-hosting.md).
+Local reports are optional outputs from saved evidence. The public CLI supports `run --no-report` and `score --no-report`; `report <run-directory>` can build HTML later without new calls. Local use requires no report-hosting account. Formal release checks and packaging apply when preparing a release; upload requires an explicit publication request and authorization. See [local reports and optional sharing](report-hosting.md).
 
 Each report track uses its maintained build, check and package entry points.
 Browser Use and Browser Trajectory Replay accept an instance profile at each boundary. Keep the profile and measured evidence outside
@@ -358,9 +364,12 @@ its file-count limit. It verifies every task/result page and evidence payload
 against the uncompressed report, then exercises exported routes in every saved
 language. Compression preserves all logical results and physical-call evidence.
 
-The Make targets accept `PROFILE`, `OUTPUT` and `VISUAL_RECEIPT` for these tracks;
-replay build/package targets also accept `REVIEW`, and packaging accepts `ARCHIVE`
-and `ATTESTATION`. Packaging creates a local archive and does not publish it.
+The report and release-check Make targets accept `PROFILE`, `OUTPUT` and
+`VISUAL_RECEIPT` for these tracks, and the replay build target also accepts `REVIEW`.
+Packaging creates a local archive and does not publish it. Publishing is a separate,
+explicitly authorized step on a packaged report:
+`uv run --frozen python -m harness.trajectory_replay publish --profile /absolute/instance/profile.json`
+(or `make publish TRACK=trajectory-replay ARGS="--profile ..."`).
 
 For WCXB, select a profile-bound evidence directory and a fresh output with
 `scripts/build_report.py --profile /absolute/instance/profile.json`. Keep its

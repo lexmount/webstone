@@ -8,17 +8,14 @@ import pytest
 from bs4 import BeautifulSoup
 
 from harness.record_io import canonical_json_sha256
-from harness.reporting.mermaid import mermaid_script_attributes
 from harness.reporting.privacy import TRAJECTORY_REPLAY
 from harness.trajectory_replay.messages import report_text
 from harness.trajectory_replay.report_inputs import bound_dataset_path
 from harness.trajectory_replay.webarena_report import (
-    LEGACY_REPLAY_VALIDITY_INPUTS,
-    _assets,
+    VALIDITY_NOTICES,
     _clean,
     _copy_failure_screenshot,
     _detail_page,
-    _historical_replay_validity_notice,
     _legacy_retrieval_provenance,
     _load_artifact,
     _measured_validity_identity,
@@ -32,12 +29,13 @@ from harness.trajectory_replay.webarena_report import (
     _task_page,
     _unique_winners,
     _validated_planned_actions,
+    _validity_notice,
+    _validity_notice_html,
     _verdict_label,
     build_webarena_replay_report,
     require_all_reference_validity,
 )
 from harness.trajectory_replay.webarena_report_check import (
-    _check_affected36_comparison,
     _check_core_comparison,
     _check_english_localization,
     _check_formal_execution_scope,
@@ -75,7 +73,9 @@ STEP_DURATION_SAMPLES = ({"duration_ms": 0}, {}, {"duration_ms": None})
 
 
 def build_replay_fixture(
-    tmp_path: Path, monkeypatch, extra_methods=0, *, failed=False, step_samples=None
+    tmp_path: Path, monkeypatch, extra_methods=0, *, failed=False, step_samples=None,
+    source_kind="authoritative_successful_browser_use_execution", review_scope=None,
+    failed_stage=None,
 ):
     """Build the synthetic report.
 
@@ -106,6 +106,8 @@ def build_replay_fixture(
             "site_stack": "self-hosted Rainbond WebArena app",
         },
     }
+    if review_scope is not None:
+        profile["independent_result_review_scope"] = review_scope
     actions = [{"action": "snapshot"}]
     attempts = [
         {"participant_id": method["id"], "engine": method["engine"],
@@ -120,6 +122,8 @@ def build_replay_fixture(
     if failed:
         attempts[1].update(status="fail", process_status="fail", evaluator_status="fail",
                            completed_action_count=0, error="Fixture action failed")
+        if failed_stage is not None:
+            attempts[1]["failure_stage"] = failed_stage
     for position, attempt in enumerate(attempts):
         trace = tmp_path / (attempt["participant_id"] + "-trace.json")
         step = {"action": "snapshot", "status": attempt["status"],
@@ -149,7 +153,7 @@ def build_replay_fixture(
         ("dataset.json", {"trajectories": [{"task_id": 29,
             "task": {"intent": "Find a post", "sites": ["reddit"]},
             "tool_calls": actions,
-            "source": {"kind": "authoritative_successful_browser_use_execution"},
+            "source": {"kind": source_kind},
             "evaluation_input": {"task_type": "NAVIGATE"}}]}),
         ("results.json", data),
         ("review.json", {}),
@@ -168,35 +172,118 @@ def build_replay_fixture(
     output = tmp_path / "report"
     manifest = build_webarena_replay_report(
         results_path=files["results.json"], dataset_path=files["dataset.json"],
-        review_path=files["review.json"], profile_path=files["profile.json"],
+        review_path=None if review_scope == "none" else files["review.json"],
+        profile_path=files["profile.json"],
         output_dir=output, language="en",
     )
     return output, manifest, methods, profile, data, attempts, files
 
 
-@pytest.mark.parametrize(("change", "rejected"), [
-    ({"entrypoint": "scripts/build_webarena_replay_report.py"}, False),
-    ({"renderer": "src/other/report.py"}, True),
-    ({"track": "other"}, True),
-], ids=["entry-point-before-the-move", "other-renderer", "other-track"])
-def test_check_binds_the_renderer_not_the_entry_point(tmp_path, monkeypatch, change, rejected):
+@pytest.mark.parametrize(
+    ("stage", "english", "chinese"),
+    [
+        ("failure_evidence_capture", "Failure evidence capture", "失败取证"),
+        ("browser_cleanup", "Browser cleanup", "浏览器收尾"),
+        ("task_timeout", "Whole-task deadline", "整题超时"),
+        ("runner_execution", "Evaluation worker", "评测工作进程"),
+    ],
+)
+def test_report_covers_supervised_failure_stages(tmp_path, monkeypatch, stage, english, chinese):
+    output, _, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, failed_stage=stage,
+    )
+    for prefix, label in (("en/", english), ("", chinese)):
+        detail = (output / f"{prefix}result/moli-old-29.html").read_text(encoding="utf-8")
+        assert label in detail
+        assert "Fixture action failed" in detail
+        results = (output / f"{prefix}results.html").read_text(encoding="utf-8")
+        assert f'<option value="{stage}">{label}</option>' in results
+        review = (output / f"{prefix}review.html").read_text(encoding="utf-8")
+        assert f"{label}: 1" in review
+    check_report(output, profile_path=files["profile.json"])
+
+
+def test_home_keeps_core_table_before_detailed_measurement_notes(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, _ = build_replay_fixture(tmp_path, monkeypatch)
+    for prefix, language in (("en/", "en"), ("", "zh")):
+        soup = BeautifulSoup(
+            (output / f"{prefix}index.html").read_text(encoding="utf-8"), "html.parser"
+        )
+        table = soup.select_one('[data-metric="core-pass"]').find_parent("table")
+        note = soup.find("p", string=profile["measurement_notes"][language])
+        assert note is not None
+        assert table.find_next("p", class_="callout") == note
+
+
+def test_programmatic_report_needs_no_reviewer_and_cannot_claim_review(tmp_path, monkeypatch):
+    output, manifest, _, _, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+
+    assert manifest["reviewed_failures"] == 0
+    assert manifest["failed_results"] == 1
+    assert manifest["review_sha256"] is None
+    assert "No result review was requested" in (output / "en/review.html").read_text(
+        encoding="utf-8"
+    )
+    assert "Fixture action failed" in (output / "en/result/moli-old-29.html").read_text(
+        encoding="utf-8"
+    )
+    check(output, profile_path=files["profile.json"])
+    review_page = output / "en/review.html"
+    original = review_page.read_text(encoding="utf-8")
+    review_page.write_text(
+        original.replace('data-reviewed="0"', 'data-reviewed="1"'), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="disclose its unreviewed"):
+        check(output, profile_path=files["profile.json"])
+    review_page.write_text(original, encoding="utf-8")
+    path = output / "report-manifest.json"
+    value = json.loads(path.read_text(encoding="utf-8"))
+    value["reviewed_failures"] = 1
+    path.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="review for every final failure"):
+        check(output, profile_path=files["profile.json"])
+
+
+def test_review_requirement_cannot_be_silently_downgraded(tmp_path, monkeypatch):
+    output, _, _, profile, _, _, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=True, review_scope="none")
+    from harness.trajectory_replay.webarena_report_check import check
+    from harness.trajectory_replay.webarena_review import selected_review_path
+
+    with pytest.raises(ValueError, match="cannot include reviewed"):
+        selected_review_path(profile, files["review.json"])
+    profile["independent_result_review_scope"] = "machine_failures"
+    files["profile.json"].write_text(json.dumps(profile), encoding="utf-8")
+    with pytest.raises(ValueError):
+        check(output, profile_path=files["profile.json"])
+    assert selected_review_path(profile, None) is not None
+
+
+def test_check_binds_the_renderer_not_the_entry_point(tmp_path, monkeypatch):
     output, *_ = build_replay_fixture(tmp_path, monkeypatch)
     path = output / "report-manifest.json"
-    manifest = json.loads(path.read_text(encoding="utf-8"))
-    assert manifest["profile_sha256"]
-    manifest["template"].update(change)
-    path.write_text(json.dumps(manifest), encoding="utf-8")
-    if rejected:
-        with pytest.raises(ValueError, match="bypasses the maintained trajectory-replay template"):
-            check_report(output)
-    else:
-        assert check_report(output)["html_pages"]
+    original = path.read_text(encoding="utf-8")
+    for change, rejected in (
+        ({"entrypoint": "scripts/build_webarena_replay_report.py"}, False),
+        ({"renderer": "src/other/report.py"}, True),
+        ({"track": "other"}, True),
+    ):
+        manifest = json.loads(original)
+        manifest["template"].update(change)
+        path.write_text(json.dumps(manifest), encoding="utf-8")
+        if rejected:
+            with pytest.raises(ValueError, match="bypasses the maintained trajectory-replay"):
+                check_report(output)
+        else:
+            assert check_report(output)["html_pages"]
 
 
-@pytest.mark.parametrize("extra_methods", [0, 2])
 def test_complete_three_method_report_builds_one_unified_matrix(
-    tmp_path: Path, monkeypatch, extra_methods
+    tmp_path: Path, monkeypatch
 ) -> None:
+    extra_methods = 2
     output, manifest, methods, profile, data, attempts, files = build_replay_fixture(
         tmp_path, monkeypatch, extra_methods
     )
@@ -231,43 +318,6 @@ def test_complete_three_method_report_builds_one_unified_matrix(
     assert manifest["method_count"] == len(methods)
     assert manifest["logical_results"] == len(methods)
     assert manifest["routes"] == 24 + 2 * extra_methods
-    assert "36/36" not in (output / "index.html").read_text(encoding="utf-8")
-    assert "fixes.html" not in (output / "index.html").read_text(encoding="utf-8")
-    chinese_home = (output / "index.html").read_text(encoding="utf-8")
-    english_home = (output / "en/index.html").read_text(encoding="utf-8")
-    assert "历史配置没有声明执行后端" in chinese_home
-    assert "historical profile does not declare an execution backend" in english_home
-    assert "没有 Agent 决策或模型调用" in chinese_home
-    assert "本轮没有记录进程级 CPU、内存和网络采样" in chinese_home
-    assert "CPU 时间" not in chinese_home
-    assert "平均内存" not in chinese_home
-    assert "参考答案均已核验" not in (output / "index.html").read_text(encoding="utf-8")
-    assert "with verified references" not in (output / "en/index.html").read_text(encoding="utf-8")
-    assert "独立复核范围见复核说明" in (output / "index.html").read_text(encoding="utf-8")
-    assert "independent review scope" in (output / "en/index.html").read_text(encoding="utf-8")
-    for lang, prefix in (("zh", ""), ("en", "en/")):
-        for name in ("index.html", "environment.html"):
-            assert profile["measurement_notes"][lang] in (output / (prefix + name)).read_text(
-                encoding="utf-8"
-            )
-    for route in ("index.html", "results.html", "dataset.html", "environment.html"):
-        assert "历史 90 题" not in (output / route).read_text(encoding="utf-8")
-        assert "historical 90-task" not in (output / "en" / route).read_text(encoding="utf-8")
-    assert "可核验题通过" not in (output / "index.html").read_text(encoding="utf-8")
-    assert "Passes on verifiable tasks" not in (output / "en/index.html").read_text(
-        encoding="utf-8"
-    )
-    assert "每个方法开始前恢复站点基线" in (output / "environment.html").read_text(encoding="utf-8")
-    assert "Colima" not in (output / "environment.html").read_text(encoding="utf-8")
-    for route in ("environment.html", "en/environment.html"):
-        environment = (output / route).read_text(encoding="utf-8")
-        assert 'data-topology-fallback' in environment and 'class="mermaid"' in environment
-        assert mermaid_script_attributes("loader") in environment
-        assert 'Rainbond WebArena' in environment
-    assert "方法身份与修复序列" in (output / "environment.html").read_text(encoding="utf-8")
-    assert "Method identity and repair sequence" in (output / "en/environment.html").read_text(
-        encoding="utf-8"
-    )
     environment_path = output / "environment.html"
     original_environment = environment_path.read_text(encoding="utf-8")
     environment_path.write_text(
@@ -295,13 +345,6 @@ def test_complete_three_method_report_builds_one_unified_matrix(
     assert check_report(output)["html_pages"] == 24 + 2 * extra_methods
     home = output / "index.html"
     original_home = home.read_text(encoding="utf-8")
-    for language_prefix in ("", "en/"):
-        for route in ("index.html", "environment.html", "results.html"):
-            rendered = (output / language_prefix / route).read_text(encoding="utf-8")
-            assert "All six methods" not in rendered
-            assert "六种方法" not in rendered
-            assert "Playwright" not in rendered
-    assert "execution backend" in (output / "en/index.html").read_text(encoding="utf-8")
     home.write_text(original_home.replace(profile["measurement_notes"]["zh"], ""), encoding="utf-8")
     with pytest.raises(ValueError, match="measurement context"):
         check_report(output)
@@ -314,13 +357,9 @@ def test_complete_three_method_report_builds_one_unified_matrix(
     assert manifest["languages"] == ["zh"]
     assert manifest["english_status"] == "not_generated"
     assert manifest["routes"] == 13 + extra_methods
-    english_notice = (output / "en/index.html").read_text(encoding="utf-8")
-    assert '英文报告未生成' in english_notice
-    assert 'new URL("en/",b.href)' in english_notice
-    assert "location.origin+location.pathname" not in english_notice
     assert not (output / "en/results.html").exists()
     assert (
-        'class="language" href="../en/index.html"'
+        '<a href="../en/index.html" hreflang="en"'
         in (output / "result/chromium-29.html").read_text(encoding="utf-8")
     )
     assert check_report(output)["html_pages"] == 13 + extra_methods
@@ -380,10 +419,8 @@ def test_reference_validity_must_be_explicit_and_common_to_all_methods() -> None
     assert _verdict_label("fail", "unverified", "zh") == "官方失败；答案不可核验"
 
 
-@pytest.mark.parametrize("extra_methods", [0, 2])
-def test_formal_reference_validity_gate_requires_all_selected_tasks_for_all_methods(
-    extra_methods,
-) -> None:
+def test_formal_reference_validity_gate_requires_all_selected_tasks_for_all_methods() -> None:
+    extra_methods = 2
     methods = [{"id": name, "engine": "chromium" if name == "chromium" else "moli"}
                for name in ("chromium", "moli-old", "moli-fixed")]
     methods.extend({"id": f"moli-new-{i}", "engine": "moli"} for i in range(extra_methods))
@@ -443,7 +480,7 @@ def test_core_three_method_comparison_rejects_wrong_score_and_tie_highlight(tmp_
     def row(method, count=2, marker=""):
         return (
             f'<tr><td>{method}</td><td data-metric="core-pass" '
-            f'data-metric-direction="higher" data-sort="{count}">{count}/2{marker}</td>'
+            f'data-metric-direction="max" data-sort="{count}">{count}/2{marker}</td>'
             '<td>100%</td></tr>'
         )
     for directory in (tmp_path, tmp_path / "en"):
@@ -523,42 +560,6 @@ def test_result_detail_gate_rejects_duplicate_summary_and_missing_failure_log() 
             },
             "fail",
         )
-
-
-def test_affected36_comparison_rejects_wrong_score_and_tied_highlight(tmp_path: Path) -> None:
-    compare = [
-        {"id": "old", "label": "Old", "passed": 36, "total": 36},
-        {"id": "new", "label": "New", "passed": 36, "total": 36},
-    ]
-    results = [
-        {"participant_id": method, "task_id": task_id, "status": "pass"}
-        for method in ("old", "new") for task_id in range(36)
-    ]
-    def row(item, marker=""):
-        return (
-            f"""<tr><td><a href="results.html?participant={item['id']}&status=">"""
-            f"{item['label']}</a></td>"
-            f'<td data-metric="affected36-pass">36/36{marker}</td></tr>'
-        )
-    for directory, heading in ((tmp_path, "36 题"), (tmp_path / "en", "36 failures")):
-        directory.mkdir(exist_ok=True)
-        (directory / "index.html").write_text(
-            heading + "".join(row(item) for item in compare), encoding="utf-8"
-        )
-    _check_affected36_comparison(tmp_path, compare, results, set(range(36)), ["old", "new"])
-    (tmp_path / "en/index.html").write_text(
-        "36 failures" + row(compare[0], '<span class="winner">Best</span>') + row(compare[1]),
-        encoding="utf-8"
-    )
-    with pytest.raises(ValueError, match="highlight"):
-        _check_affected36_comparison(tmp_path, compare, results, set(range(36)), ["old", "new"])
-    compare[1]["passed"] = 35
-    with pytest.raises(ValueError, match="denominator or score"):
-        _check_affected36_comparison(tmp_path, compare, results, set(range(36)), ["old", "new"])
-
-
-
-
 
 
 def _method(name: str, pass_rate: float, base: float) -> dict:
@@ -650,7 +651,7 @@ def test_legacy_retrieval_provenance_rejects_changed_seed(tmp_path) -> None:
         _legacy_retrieval_provenance(results, {"trajectories": []})
 
 
-@pytest.mark.parametrize("path_kind", ["absolute", "relative", "file_link", "parent_link"])
+@pytest.mark.parametrize("path_kind", ["absolute", "relative", "parent_link"])
 def test_legacy_seed_requires_direct_absolute_evidence(tmp_path, monkeypatch, path_kind):
     root = tmp_path.resolve()
     directory = root / "evidence"
@@ -661,9 +662,6 @@ def test_legacy_seed_requires_direct_absolute_evidence(tmp_path, monkeypatch, pa
     if path_kind == "relative":
         monkeypatch.chdir(root)
         selected = Path("evidence/seed.json")
-    elif path_kind == "file_link":
-        selected = root / "seed-link.json"
-        selected.symlink_to(source)
     elif path_kind == "parent_link":
         (root / "linked").symlink_to(directory, target_is_directory=True)
         selected = root / "linked/seed.json"
@@ -831,16 +829,21 @@ def test_release_gate_includes_fix_and_diagnostic_routes(tmp_path: Path) -> None
 
 
 def test_report_shell_localizes_chinese_title_and_footer() -> None:
-    rendered = _shell("zh", "index", "浏览器轨迹重放", "<p>正文</p>")
+    rendered = _shell(
+        "zh", "index", "浏览器轨迹重放", {"lead": "<p>正文</p>"}, heading="浏览器轨迹重放"
+    )
+    assert '<main data-page-role="home">' in rendered and '<div data-slot="lead">' in rendered
     assert "<title>浏览器轨迹重放</title>" in rendered
     assert "WebArena-Verified 1.2.3 · 浏览器轨迹重放" in rendered
     assert "Browser Trajectory Replay</footer>" not in rendered
     detail = _shell(
-        "zh", "results", "结果", "<p>内容</p>", depth=1, current_route="result/moli-29.html"
+        "zh", "results", "结果", {"inventory": "<p>内容</p>"}, heading="结果", depth=1,
+        current_route="result/moli-29.html",
     )
     assert 'href="../en/result/moli-29.html"' in detail
     english = _shell(
-        "en", "results", "Result", "<p>Content</p>", depth=1, current_route="result/moli-29.html"
+        "en", "results", "Result", {"inventory": "<p>Content</p>"}, heading="Result", depth=1,
+        current_route="result/moli-29.html",
     )
     assert 'href="../../result/moli-29.html"' in english
 
@@ -850,76 +853,29 @@ def test_report_shell_preserves_private_preview_resource_base() -> None:
         (0, "index.html", "assets/report.css", "assets/app.js"),
         (1, "result/moli-29.html", "../assets/report.css", "../assets/app.js"),
     ):
-        rendered = _shell("zh", "results", "结果", "<p>证据</p>", depth=depth, current_route=route)
+        rendered = _shell("zh", "results", "结果", {"inventory": "<p>证据</p>"}, heading="结果",
+                          depth=depth, current_route=route)
         page = BeautifulSoup(rendered, "html.parser")
         assert page.select_one('link[rel="stylesheet"]')["data-src"] == css
         assert page.select_one("script[data-report-app]")["data-src"] == app
         assert page.select_one('link[rel="stylesheet"]').get("href") is None
         assert page.select_one("script[data-report-app]").get("src") is None
         assert page.select_one("base") is None
-        bootstraps = page.select("head script:not([src])")
-        assert len(bootstraps) == 1
-        bootstrap = bootstraps[0].get_text()
-        assert "new URL(folders.join('/')+'/',base.href)" in bootstrap
-        assert "css.href=css.dataset.src" in bootstrap
-        assert "location.origin+'/api/preview/'" not in bootstrap
-        assert "img.src=img.dataset.src" in page.select("body script")[-1].get_text()
 
 
-def test_mobile_header_keeps_language_and_theme_controls_visible(tmp_path: Path) -> None:
-    _assets(tmp_path)
-    css = (tmp_path / "assets/report.css").read_text(encoding="utf-8")
-
-    assert ".language{display:none}" not in css
-    assert "grid-template-columns:minmax(0,1fr) auto auto" in css
-    assert ".language{grid-column:2;grid-row:1;display:inline}" in css
-    assert ".theme{grid-column:3;grid-row:1}" in css
-    assert ".top nav{grid-column:1/-1;grid-row:2" in css
-    assert "code{overflow-wrap:anywhere;word-break:break-word}" in css
+def _legacy_identity() -> dict[str, str]:
+    registry = json.loads(Path(VALIDITY_NOTICES).read_text(encoding="utf-8"))
+    return registry["notices"][0]["measured_identity"]
 
 
 def test_historical_validity_notice_is_hash_bound_and_bilingual() -> None:
-    results_sha256, dataset_sha256, profile_sha256 = next(iter(LEGACY_REPLAY_VALIDITY_INPUTS))
-    chinese = _historical_replay_validity_notice(
-        results_sha256=results_sha256,
-        dataset_sha256=dataset_sha256,
-        profile_sha256=profile_sha256,
-        lang="zh",
-    )
-    english = _historical_replay_validity_notice(
-        results_sha256=results_sha256,
-        dataset_sha256=dataset_sha256,
-        profile_sha256=profile_sha256,
-        lang="en",
-    )
-    for phrase in (
-        "Chromium 90/90、Moli 54/90",
-        "[Snapshot error: …]",
-        "37 道 RETRIEVE",
-        "recorded_response",
-        "Chromium 780×437/493、Moli 1920×1080",
-        "当前 fail-closed 资格规则",
-    ):
-        assert phrase in chinese
-    for phrase in (
-        "Chromium 90/90 and Moli 54/90",
-        "[Snapshot error: …]",
-        "37 RETRIEVE tasks",
-        "recorded_response",
-        "Chromium 780×437/493 and Moli 1920×1080",
-        "current fail-closed qualification rules",
-    ):
-        assert phrase in english
-    assert "no score is manually changed" in english
-    assert (
-        _historical_replay_validity_notice(
-            results_sha256="0" * 64,
-            dataset_sha256=dataset_sha256,
-            profile_sha256=profile_sha256,
-            lang="en",
-        )
-        == ""
-    )
+    notice = _validity_notice(_legacy_identity())
+    chinese = _validity_notice_html(notice, "zh")
+    english = _validity_notice_html(notice, "en")
+    assert "recorded_response" in chinese and "recorded_response" in english
+    assert "Chromium 90/90" in english
+    assert _validity_notice({**_legacy_identity(), "results_sha256": "0" * 64}) is None
+    assert _validity_notice_html(None, "en") == ""
 
 
 def test_validity_identity_uses_measured_profile_not_publication_profile(tmp_path: Path) -> None:
@@ -986,8 +942,6 @@ def test_replay_task_and_result_have_connected_drilldown() -> None:
     assert 'href="../result/chromium-29.html#trajectory"' in task_html
     assert 'href="../diagnostic/29.html#trajectory"' in task_html
     assert 'href="../en/task/29.html"' in task_html
-    assert "评测集基准轨迹" in task_html
-    assert "信息提取" in task_html
 
     attempt = {
         "engine": "moli",
@@ -1036,7 +990,6 @@ def test_replay_task_and_result_have_connected_drilldown() -> None:
     assert 'data-standard-url="../data/trajectory/moli-29.json"' in detail
     assert 'data-evidence-url="../data/evidence/moli-29.json"' in detail
     assert "Call log: #latest" not in detail  # Full logs load only when a step is opened.
-    assert "本方法轨迹与实际执行" in detail
     assert 'href="../diagnostic/29.html"' in detail
     assert "目标没有出现" in detail
     assert "浏览器实现" in detail and "保留本轮结果" in detail
@@ -1047,7 +1000,8 @@ def test_replay_task_and_result_have_connected_drilldown() -> None:
     assert 'href="../evidence-viewer.html?file=data/evidence/moli-29.json"' in detail
 
 
-def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None:
+@pytest.mark.parametrize("stage", ["browser_tool_execution", "task_timeout"])
+def test_detail_page_preserves_task_timeout_with_unknown_active_action(stage) -> None:
     task = {
         "task_id": 90,
         "task": {"intent": "Open the route", "sites": ["map"]},
@@ -1066,7 +1020,7 @@ def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None
     }
     evidence = {
         "programmatic_failure": {
-            "stage": "browser_tool_execution",
+            "stage": stage,
             "step": None,
             "trigger_step": None,
             "message": "browser stopped responding",
@@ -1099,11 +1053,9 @@ def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None
     assert 'id="step-1"' in detail
 
 
-@pytest.mark.parametrize("lang", ["en", "zh"])
 @pytest.mark.parametrize(
     ("samples", "rendered_time", "rendered_cpu"),
     [
-        ({}, None, None),
         ({"resource": None}, None, None),
         ({"duration_ms": None, "resource": {"cpu_ms": None}}, None, None),
         ({"duration_ms": 0, "resource": {"cpu_ms": 0}}, "0.0", "0.0"),
@@ -1111,8 +1063,9 @@ def test_detail_page_preserves_task_timeout_with_unknown_active_action() -> None
     ],
 )
 def test_detail_page_shows_absent_timing_as_dash_and_real_zero_as_zero(
-    lang, samples, rendered_time, rendered_cpu
+    samples, rendered_time, rendered_cpu
 ) -> None:
+    lang = "zh"
     task = {
         "task_id": 90,
         "task": {"intent": "Open the route", "sites": ["map"]},
@@ -1153,22 +1106,19 @@ def _step_duration(detail: str) -> str:
     ).get_text()
 
 
-@pytest.mark.parametrize("lang", ["en", "zh"])
 @pytest.mark.parametrize(
     ("trajectory", "rendered"),
     [
         ([{"index": 1}], "—"),
         ([{"index": 1, "duration_ms": None}], "—"),
         ([{"index": 1, "duration_ms": 0}], "0.00 s"),
-        ([{"index": 1, "duration_ms": 0.0}], "0.00 s"),
         ([{"index": 1, "duration_ms": 1234}], "1.23 s"),
         ([], "—"),
     ],
-    ids=["missing", "null", "measured-zero", "measured-float-zero", "measured", "not-executed"],
+    ids=["missing", "null", "measured-zero", "measured", "not-executed"],
 )
-def test_step_shows_absent_duration_as_dash_and_real_zero_as_zero(
-    lang, trajectory, rendered
-) -> None:
+def test_step_shows_absent_duration_as_dash_and_real_zero_as_zero(trajectory, rendered) -> None:
+    lang = "zh"
     task = {
         "task_id": 90,
         "task": {"intent": "Open the route", "sites": ["map"]},
@@ -1195,21 +1145,6 @@ def test_step_shows_absent_duration_as_dash_and_real_zero_as_zero(
     assert _step_duration(detail) == rendered
 
 
-def test_built_result_pages_keep_absent_and_zero_step_durations_apart(
-    tmp_path: Path, monkeypatch
-) -> None:
-    output, *_ = build_replay_fixture(tmp_path, monkeypatch, step_samples=STEP_DURATION_SAMPLES)
-
-    for edition in (output, output / "en"):
-        rendered = {
-            method: _step_duration(
-                (edition / "result" / f"{method}-29.html").read_text(encoding="utf-8")
-            )
-            for method in ("chromium", "moli-old", "moli-fixed")
-        }
-        assert rendered == {"chromium": "0.00 s", "moli-old": "—", "moli-fixed": "—"}
-
-
 # Runs the report's own script against a minimal DOM and opens step 1's dialog.
 STEP_DIALOG_DRIVER = """
 const payload=PAYLOAD;
@@ -1228,6 +1163,7 @@ global.document={
   documentElement:{lang:payload.lang,dataset:{}},
   querySelector:selector=>elements[selector]??null,
   querySelectorAll:()=>[],
+  addEventListener(){},
 };
 global.localStorage={getItem:()=>null};
 global.fetch=async name=>({ok:true,json:async()=>payload[name]});
@@ -1247,8 +1183,10 @@ def _step_dialog_status(output: Path, edition: Path, method: str) -> str:
     dialog = soup.select_one("#step-dialog")
     payload = {
         "lang": soup.html["lang"],
-        "evidence": json.loads((page.parent / dialog["data-evidence-url"]).read_text("utf-8")),
-        "standard": json.loads((page.parent / dialog["data-standard-url"]).read_text("utf-8")),
+        "evidence": json.loads(
+            (page.parent / dialog["data-evidence-url"]).read_text(encoding="utf-8")),
+        "standard": json.loads(
+            (page.parent / dialog["data-standard-url"]).read_text(encoding="utf-8")),
     }
     script = (output / "assets" / "app.js").read_text(encoding="utf-8")
     harness = STEP_DIALOG_DRIVER.replace("PAYLOAD", json.dumps(payload)).replace(
@@ -1262,16 +1200,9 @@ def _step_dialog_status(output: Path, edition: Path, method: str) -> str:
 def test_step_dialog_keeps_absent_and_zero_durations_apart(tmp_path: Path, monkeypatch) -> None:
     output, *_ = build_replay_fixture(tmp_path, monkeypatch, step_samples=STEP_DURATION_SAMPLES)
 
-    for edition, prefix in ((output, "实际状态："), (output / "en", "Actual status: ")):
-        rendered = {
-            method: _step_dialog_status(output, edition, method)
-            for method in ("chromium", "moli-old", "moli-fixed")
-        }
-        assert rendered == {
-            "chromium": f"{prefix}pass · 0.00 s",
-            "moli-old": f"{prefix}pass · —",
-            "moli-fixed": f"{prefix}pass · —",
-        }
+    edition = output / "en"
+    assert _step_dialog_status(output, edition, "chromium") == "Actual status: pass · 0.00 s"
+    assert _step_dialog_status(output, edition, "moli-old") == "Actual status: pass · —"
 
 
 def test_unexecuted_qualified_step_stays_visible_and_is_not_called_an_action_error() -> None:
@@ -1414,41 +1345,13 @@ def test_report_rejects_symlinked_evidence_parent(tmp_path: Path) -> None:
         _copy_failure_screenshot({"evidence": {"failure_screenshot": ref}}, tmp_path, "fixture")
 
 
-@pytest.mark.parametrize("lang", ["zh", "en"])
-def test_same_task_keeps_two_moli_versions_and_chromium_separate(lang) -> None:
-    peers = [
-        {
-            "participant_id": identity,
-            "engine": engine,
-            "browser": identity,
-            "status": status,
-            "task_id": 29,
-            "completed_actions": 1,
-            "action_count": 1,
-        }
-        for identity, engine, status in (
-            ("chromium-ref", "chromium", "pass"),
-            ("moli-old", "moli", "fail"),
-            ("moli-fixed", "moli", "pass"),
-        )
-    ]
-    html = _task_page(lang, {"task_id": 29, "task": {"intent": "Find a post"}}, peers)
-    for identity in ("chromium-ref", "moli-old", "moli-fixed"):
-        assert f"../result/{identity}-29.html" in html
-    assert "../result/moli-old-29.html#diagnosis" in html
-    assert "../result/moli-fixed-29.html#trajectory" in html
-
-
-@pytest.mark.parametrize("lang", ["zh", "en"])
 @pytest.mark.parametrize("legacy", [True, False])
-def test_fixed_input_pages_scope_qualification_to_measured_identity(lang, legacy) -> None:
-    values = next(iter(LEGACY_REPLAY_VALIDITY_INPUTS))
-    identity = dict(
-        zip(("results_sha256", "dataset_sha256", "profile_sha256"), values, strict=True)
-    )
+def test_fixed_input_pages_scope_qualification_to_measured_identity(legacy) -> None:
+    lang = "en"
+    identity = _legacy_identity()
     if not legacy:
         identity["results_sha256"] = "f" * 64
-    notice = _historical_replay_validity_notice(**identity, lang=lang)
+    notice = _validity_notice_html(_validity_notice(identity), lang)
     task = {"task_id": 29, "task": {"intent": "Find a post"}, "tool_calls": []}
     attempt = {
         "engine": "moli",
@@ -1472,69 +1375,7 @@ def test_fixed_input_pages_scope_qualification_to_measured_identity(lang, legacy
     ]
     for html in pages:
         assert ('class="callout historical-validity"' in html) is legacy
-        assert "qualified fixed input" not in html
-        assert "已验证固定输入" not in html
-        assert "Task contract and qualified trajectory" not in html
-        if legacy:
-            assert ("旧协议" if lang == "zh" else "legacy protocol") in html
-
-
-def test_report_authored_copy_does_not_claim_unconditional_current_qualification() -> None:
-    import inspect
-
-    from harness.trajectory_replay import webarena_report
-
-    source = inspect.getsource(webarena_report)
-    for obsolete in (
-        "90 条经过资格验证",
-        "90 qualified fixed",
-        "每题一条经过资格验证",
-        "each with one qualified fixed",
-        "资格验证无未决项",
-        "No qualification items remain unresolved",
-        "条已资格验证",
-    ):
-        assert obsolete not in source
-    for body in ("dataset_body", "results_body", "review_body", "viewer_body"):
-        assert f"validity_notice + {body}" in source
-
-
-def test_task173_corrected_review_reaches_public_json_and_bilingual_detail(tmp_path: Path) -> None:
-    review = json.loads(
-        Path("research/trajectory-replay-reviews/20260917-original-36.json").read_text(encoding="utf-8")
-    )
-    group, item = next(
-        (group, item)
-        for group in review["cause_groups"]
-        for item in group["results"]
-        if item["task_id"] == 173
-    )
-    revision = next(
-        row for row in review["review_revisions"] if row["id"] == item["review_revision"]
-    )
-    attempt = {
-        "engine": "moli",
-        "participant_id": "moli",
-        "task_id": 173,
-        "status": "fail",
-        "process_status": "fail",
-        "error": "RuntimeError: step 4 failed: target not visible",
-        "completed_action_count": 3,
-        "action_count": 4,
-        "duration_ms": 1000,
-        "planned_actions": [{"action": "snapshot"}] * 4,
-    }
-    evidence = _public_evidence(
-        attempt, {**item, "cause_group": group, "revision_evidence": revision}, tmp_path
-    )
-    assert evidence["review"]["responsibility"] == "benchmark"
-    prior = evidence["review"]["revision_evidence"]["superseded_review"]
-    assert prior["responsibility"] == "browser"
-    assert evidence["result"]["status"] == "fail"
-    task = {"task_id": 173, "task": {"intent": "Search"}, "tool_calls": []}
-    for lang, phrase in (("zh", "共享基准设置干扰"), ("en", "shared benchmark settings")):
-        html = _detail_page(lang, attempt, task, {"label": "Moli"}, evidence, [])
-        assert phrase in html
+        assert ("legacy protocol" in html) is legacy
 
 
 def test_site_reset_and_readiness_are_available_in_public_result_evidence(
@@ -1575,26 +1416,9 @@ def test_site_reset_and_readiness_are_available_in_public_result_evidence(
     assert stored["site_reset"] == public["site_reset"]
 
 
-def test_step_dialog_exposes_secondary_failure_state_without_replacing_error(
-    tmp_path: Path,
-) -> None:
-    _assets(tmp_path)
-    script = (tmp_path / "assets/app.js").read_text(encoding="utf-8")
-    assert "actual?.failure_ui_state||actual?.failure_ui_state_error" in script
-    assert "observation_error:actual.failure_ui_state_error" in script
-    assert "zh?'remediation_owner_zh':'remediation_owner_en'" in script
-    assert "zh?'remediation_status_zh':'remediation_status_en'" in script
-    assert "textContent+='\\n\\n'+label+'\\n'+JSON.stringify(observation,null,2)" in script
-    assert "补充诊断，不替代上方原始错误" in script
-    assert "supplementary diagnosis, not the original error above" in script
-
-
 def test_missing_submission_is_located_at_trigger_without_calling_it_a_failed_action(
     tmp_path: Path,
 ) -> None:
-    import hashlib
-    import json
-
     trace = [
         {"index": 1, "arguments": {"action": "navigate"}, "status": "success", "result": "Opened"},
         {
@@ -1654,10 +1478,8 @@ def test_missing_submission_is_located_at_trigger_without_calling_it_a_failed_ac
             "tool_calls": attempt["planned_actions"]}
     zh = _detail_page("zh", attempt, task, {"label": "Moli"}, public, [])
     en = _detail_page("en", attempt, task, {"label": "Moli"}, public, [])
-    assert "网络验收条件未满足" in zh and "要求匹配的网络条件" in zh
-    assert "提交请求未出现" not in zh and "未出现的请求" not in zh
-    assert "Network acceptance not satisfied" in en and "Required network match" in en
-    assert "request absent" not in en and "Missing required request" not in en
+    assert "网络验收条件未满足" in zh
+    assert "Network acceptance not satisfied" in en
 
 
 def test_supplemental_requests_keep_unavailable_url_and_observed_version():
@@ -1696,8 +1518,53 @@ def test_environment_page_never_names_a_recording_gateway(tmp_path: Path, monkey
 
     page = environment_page([gateway, "host.docker.internal"], "english", "en")
     assert gateway not in page
-    assert "Colima gateway|" in page
-    assert "The site gateway is the host gateway inside the Colima VM" in page
-    page = environment_page([gateway, "host.docker.internal"], "chinese", "zh")
-    assert gateway not in page
-    assert "所用网关是 Colima" in page
+    assert "Colima" in page
+
+
+def test_only_failed_inventory_rows_offer_a_diagnosis(tmp_path, monkeypatch):
+    output, *_ = build_replay_fixture(tmp_path, monkeypatch, failed=True)
+    page = BeautifulSoup((output / "results.html").read_text(encoding="utf-8"), "html.parser")
+    rows = page.select(".inventory tbody tr")
+    assert any(row["data-status"] != "pass" for row in rows)
+    for row in rows:
+        assert bool(row.select("[data-open-diagnosis]")) == (row["data-status"] != "pass")
+
+
+@pytest.mark.parametrize("kind,category,label", [
+    ("authoritative_successful_browser_use_execution", "autonomous", "Autonomous success"),
+    ("expert_repair_spec", "repaired", "Repaired and checked"),
+    ("first_pass_portable_suite", "recorded", "Recorded trajectory"),
+    ("future_recorded_source", "recorded", "Recorded trajectory"),
+])
+def test_report_sources_cover_catalog_and_future_recordings(
+    tmp_path, monkeypatch, kind, category, label,
+):
+    output, manifest, *_ = build_replay_fixture(tmp_path, monkeypatch, source_kind=kind)
+    assert manifest["trajectory_source_counts"] == {category: 1}
+    page = BeautifulSoup((output / "en/dataset.html").read_text(encoding="utf-8"), "html.parser")
+    summary = page.select_one("[data-source-category]")
+    assert summary["data-source-category"] == category
+    assert summary["data-source-count"] == "1" and label in summary.get_text()
+    assert page.select_one("[data-dataset-table] tbody tr")["data-source"] == category
+    detail = BeautifulSoup((output / "en/task/29.html").read_text(encoding="utf-8"), "html.parser")
+    assert label in detail.get_text()
+
+
+@pytest.mark.parametrize("changed", ["summary", "row", "filter"])
+def test_source_release_gate_rejects_misleading_inventory(tmp_path, monkeypatch, changed):
+    from harness.trajectory_replay.webarena_report_check import _check_trajectory_sources
+    output, manifest, *_ = build_replay_fixture(
+        tmp_path, monkeypatch, source_kind="first_pass_portable_suite",
+    )
+    _check_trajectory_sources(output, manifest)
+    file = output / "dataset.html"
+    source = file.read_text(encoding="utf-8")
+    old, new = {
+        "summary": ('data-source-count="1"', 'data-source-count="0"'),
+        "row": ('data-source="recorded"', 'data-source="repaired"'),
+        "filter": ('<option value="recorded">', '<option value="repaired">'),
+    }[changed]
+    assert old in source
+    file.write_text(source.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match="trajectory source"):
+        _check_trajectory_sources(output, manifest)

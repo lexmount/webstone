@@ -10,16 +10,12 @@ import re
 import subprocess
 import tarfile
 from dataclasses import dataclass, replace
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 from harness.benchmarks.data import canonical_source_name
 from harness.record_io import bytes_sha256
 
 CARDS = Path(__file__).with_name("cards")
-HEADLESS_REPOSITORY = "https://github.com/lexmount/Lexbench-Headless-Browser"
-HEADLESS_INPUTS = ("tasks", "fixtures", "config", "manifest.json", "harness_pins.json",
-                   "LICENSE", "THIRD_PARTY_NOTICES.md")
 DATASET_VERSION = r'(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
 
 
@@ -99,11 +95,11 @@ def publish_snapshot_metadata(repository, metadata, *, parent_revision, readme, 
     )
 
 
-def _derived_field(reference: str):
-    """Resolve a ``module:function`` projection named by track card metadata."""
+def _declared_callable(reference: str, purpose: str = "derived viewer field"):
+    """Resolve a ``module:function`` hook named by track card metadata."""
     module, _, name = reference.partition(":")
     if not module.startswith("harness.") or not name:
-        raise ValueError("Invalid derived viewer field: " + reference)
+        raise ValueError(f"Invalid {purpose}: " + reference)
     return getattr(importlib.import_module(module), name)
 
 
@@ -185,72 +181,6 @@ def _hub_definitions(checkout: Path, revision: str, identity: dict) -> dict[str,
     return files
 
 
-def _headless_definitions(checkout: Path, revision: str) -> dict[str, bytes]:
-    originals = _git_blobs(checkout, revision, HEADLESS_INPUTS)
-    files, source_files = {}, {}
-    for name, content in originals.items():
-        if set(Path(name).parts) & {"runs", "reports", "generated", "private_artifacts"}:
-            raise ValueError("Unexpected headless input: " + name)
-        files["definitions/" + name] = content
-        source_files[name] = {"sha256": bytes_sha256(content), "size": len(content)}
-        if name in {"LICENSE", "THIRD_PARTY_NOTICES.md"}:
-            files[name] = content
-    required = ("manifest.json", "harness_pins.json", "LICENSE", "THIRD_PARTY_NOTICES.md",
-                "config/browser_driver_bindings.json")
-    if any("definitions/" + name not in files for name in required):
-        raise ValueError("Incomplete upstream headless data contract")
-    manifest = json.loads(files["definitions/manifest.json"])
-    bindings = json.loads(files["definitions/config/browser_driver_bindings.json"])
-    datasets, used = {}, set()
-    for layer in manifest["layers"]:
-        for subset in layer["subsets"]:
-            identity, pattern = subset["subset_id"], subset["task_glob"]
-            if (not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", identity)
-                    or identity in datasets or identity == "scenario-specs"
-                    or not pattern.startswith("tasks/") or ".." in Path(pattern).parts
-                    or "**" in pattern):
-                raise ValueError("Unsafe or duplicate headless subset")
-            names = sorted(name for name in files if name.startswith("definitions/tasks/")
-                           and len(Path(name).parts[1:]) == len(Path(pattern).parts)
-                           and all(fnmatchcase(value, glob) for value, glob in
-                                   zip(Path(name).parts[1:], Path(pattern).parts, strict=True)))
-            if not names or used.intersection(names):
-                raise ValueError("Missing or overlapping headless task population: " + identity)
-            used.update(names)
-            cases = [json.loads(files[name]) for name in names]
-            path = "viewer/" + identity + ".json"
-            payload = encoded({"cases": cases})
-            files["definitions/" + path] = payload
-            datasets[identity] = {"path": path, "sha256": bytes_sha256(payload), "count": len(cases),
-                                  "id_field": "task_id", "driver": subset["driver"],
-                                  "layer": layer["layer_id"], "protocol": subset,
-                                  "source_paths": {case["task_id"]: name.removeprefix("definitions/")
-                                                   for case, name in zip(cases, names, strict=True)}}
-    scenarios = sorted(name for name in files if name.startswith("definitions/tasks/scenarios/")
-                       and name.endswith(".json"))
-    cases = [json.loads(files[name]) for name in scenarios]
-    if not cases:
-        raise ValueError("Missing headless scenario specifications")
-    path, payload = "viewer/scenario-specs.json", encoded({"cases": cases})
-    files["definitions/" + path] = payload
-    datasets["scenario-specs"] = {"path": path, "sha256": bytes_sha256(payload), "count": len(cases),
-                                 "id_field": "scenario_id", "population": "scenario-specifications",
-                                 "source_paths": {case["scenario_id"]: name.removeprefix("definitions/")
-                                                  for case, name in zip(cases, scenarios, strict=True)}}
-    task_files = {name for name in files if name.startswith("definitions/tasks/") and name.endswith(".json")}
-    if task_files != used | set(scenarios):
-        raise ValueError("Unregistered headless task definitions")
-    source = {"repository": HEADLESS_REPOSITORY, "revision": revision,
-              "bench_id": manifest["bench_id"], "bench_version": manifest["bench_version"],
-              "task_count": len(used), "scenario_count": len(scenarios), "subset_count": len(datasets) - 1,
-              "fixture_count": sum(name.startswith("definitions/fixtures/") for name in files),
-              "config_count": sum(name.startswith("definitions/config/") for name in files),
-              "driver_count": len(bindings["driver_ids"]), "driver_ids": bindings["driver_ids"],
-              "file_count": len(originals)}
-    files["definitions/registry.json"] = encoded({"datasets": datasets, "source": source, "source_files": source_files})
-    return files
-
-
 @dataclass(frozen=True)
 class DatasetRelease:
     """A public definition snapshot; working-tree files never enter a release."""
@@ -282,10 +212,13 @@ class DatasetRelease:
             raise ValueError("A release requires a Git commit, not a tree or blob")
         hub = subprocess.run(["git", "cat-file", "-e", revision + ":definitions"],
                              cwd=checkout, capture_output=True).returncode == 0
-        if track == "headless-browser" and not hub:
-            files = _headless_definitions(checkout, revision)
+        upstream = registered[track].get("upstream_source")
+        if upstream and not hub:
+            # The track declares how a checkout of its upstream source becomes definitions.
+            files = _declared_callable(upstream, "upstream source")(checkout, revision)
             files.update(_git_blobs(checkout, revision, ('VERSIONING.md',)))
-            return cls(track, revision, files, HEADLESS_REPOSITORY)
+            source = json.loads(files["definitions/registry.json"])["source"]
+            return cls(track, revision, files, source["repository"])
         if hub:
             committed = subprocess.run(
                 ["git", "show", revision + ":manifest.json"],
@@ -313,7 +246,7 @@ class DatasetRelease:
             files = {}
             for original_name, content in _git_blobs(checkout, revision, (prefix, *notices)).items():
                 name = "definitions/" + original_name[len(prefix):] if original_name.startswith(prefix) else original_name
-                allowed = (track == "headless-browser" or Path(name).suffix in {".json", ".jsonl", ".txt", ".md"}
+                allowed = (Path(name).suffix in {".json", ".jsonl", ".txt", ".md"}
                            or Path(name).name in {"LICENSE", "NOTICE"}
                            or any(name.endswith(suffix) for suffix in registered[track].get("definition_suffixes", [])))
                 if name.startswith("definitions/") and not allowed:
@@ -485,36 +418,21 @@ class DatasetRelease:
         external = self.external_definitions(context)
         definition_files = {name: raw for name, raw in self.files.items() if name not in external}
         files = dict(definition_files)
-        if self.track == 'simpleqa-verified':
-            from lexbench_websearch.simpleqa import (
-                repair_cases,
-                validate_reference_evidence,
-                validate_repair_evidence,
-            )
-
-            for name, raw in files.items():
-                if name.startswith('definitions/datasets/') and name.endswith('.json'):
-                    dataset = json.loads(raw)
-                    if dataset.get('case_repairs'):
-                        from harness.web_search.revisions import validate_revision_controls
-
-                        validate_revision_controls(dataset['case_repairs'])
-                        if repair_cases(dataset['cases'], dataset['case_repairs'], reuse_calls=True) != dataset['cases']:
-                            raise ValueError('Published task repairs must already be applied')
-                        validate_repair_evidence(dataset, lambda path: files['definitions/' + path])
-                    validate_reference_evidence(dataset, lambda path: files['definitions/' + path])
-        if self.track == "headless-browser":
+        metadata = json.loads((CARDS / "metadata.json").read_bytes())[self.track]
+        if metadata.get("definitions_check"):
+            # The owning track validates its published definitions before release.
+            _declared_callable(metadata["definitions_check"], "definitions check")(self.track, files)
+        if metadata.get("upstream_source"):
             registry = json.loads(files["definitions/registry.json"])
             for name, binding in registry["source_files"].items():
                 content = files["definitions/" + name]
                 if bytes_sha256(content) != binding["sha256"] or len(content) != binding["size"]:
-                    raise ValueError("Original headless input does not match inventory: " + name)
+                    raise ValueError("Original upstream input does not match inventory: " + name)
         configurations = []
         summary = []
         languages = set()
         used_annotations = {}
-        metadata = json.loads((CARDS / "metadata.json").read_bytes())[self.track]
-        derived = {field: _derived_field(reference)
+        derived = {field: _declared_callable(reference)
                    for field, reference in metadata.get("derived_fields", {}).items()}
         filters = metadata if self.viewer_filters is None else self.viewer_filters
         annotations = self.language_annotations
@@ -604,7 +522,7 @@ class DatasetRelease:
             manifest['edition'] = dict(self.edition or {})
             if version is not None:
                 manifest['edition'].update(version=version, tag='v' + version)
-        if self.track == "headless-browser":
+        if metadata.get("upstream_source"):
             manifest["upstream"] = json.loads(self.files["definitions/registry.json"])["source"]
         files["manifest.json"] = encoded(manifest)
         output.mkdir(parents=True, exist_ok=True)
@@ -635,8 +553,14 @@ class DatasetRelease:
                 raise ValueError("Dataset hash mismatch: " + identity)
             if binding.get("format", "json") not in {"json", "jsonl"}:
                 raise ValueError("Unknown dataset format: " + identity)
+            records_key = binding.get('records_key', 'cases')
+            if not isinstance(records_key, str) or not records_key:
+                raise ValueError('Dataset requires a nonempty records key: ' + identity)
+            payload = json.loads(raw) if binding.get('format', 'json') == 'json' else None
+            if payload is not None and (not isinstance(payload, dict) or records_key not in payload):
+                raise ValueError('Dataset records key is absent: ' + identity)
             cases = ([json.loads(line) for line in raw.splitlines() if line.strip()]
-                     if binding.get("format") == "jsonl" else json.loads(raw)["cases"])
+                     if binding.get("format") == "jsonl" else payload[records_key])
             identity_field = binding.get("id_field", "id")
             if (not isinstance(cases, list) or not cases or any(
                     not isinstance(case, dict) or not isinstance(case.get(identity_field), str)
@@ -695,7 +619,7 @@ class DatasetRelease:
                 else:
                     body = body.rstrip() + '\n\n' + version_section
         body = body.replace("{{total_records}}", f"{sum(row['count'] for row in populations):,}")
-        if self.track == "headless-browser":
+        if metadata.get("upstream_source"):
             for key, value in manifest["upstream"].items():
                 if isinstance(value, (str, int)):
                     replacement = f"{value:,}" if isinstance(value, int) else value
@@ -711,21 +635,27 @@ class DatasetRelease:
         return {**manifest, "archive": {"path": "definitions.tar.gz", "sha256": bytes_sha256(bundle), "size": len(bundle)}}
 
 
-def propose_release(release, output, repository, *, api=None, parent_revision=None, pull_request=None):
+def propose_release(release, output, repository, *, api=None, parent_revision=None,
+                    pull_request=None, unreleased=False):
     """Build a release and propose its exact files without updating main."""
     from huggingface_hub import HfApi
 
-    if release.dataset_version is None:
+    if unreleased and release_version({'edition': getattr(release, 'edition', None),
+                                       'version': release.dataset_version}) is not None:
+        raise ValueError('An unreleased proposal must not assign a dataset version')
+    if release.dataset_version is None and not unreleased:
         raise ValueError('Publishing requires an explicit dataset version')
     if pull_request is not None and (type(pull_request) is not int or pull_request < 1):
         raise ValueError('A dataset update must name a pull request number')
     result = release.build(output)
     client = api or HfApi()
     if pull_request is None:
-        info = proposal_target(client, repository, release.dataset_version)
+        info = (client.repo_info(repo_id=repository, repo_type='dataset') if unreleased
+                else proposal_target(client, repository, release.dataset_version))
         review = None
     else:
-        proposal_target(client, repository, release.dataset_version, exclude_pr=pull_request)
+        if not unreleased:
+            proposal_target(client, repository, release.dataset_version, exclude_pr=pull_request)
         review = client.get_discussion_details(repository, pull_request, repo_type='dataset')
         if not review.is_pull_request or review.status not in {'open', 'draft'}:
             raise ValueError('Dataset updates require an open pull request')
@@ -741,7 +671,8 @@ def propose_release(release, output, repository, *, api=None, parent_revision=No
                                  create_pr=review is None,
                                  commit_message='Publish verified ' + release.track + ' definitions')
     return result, dict(repository=repository, pr_revision=commit.oid,
-                        pull_request=getattr(commit, 'pr_url', None) or review.url, state='review_pending')
+                        pull_request=getattr(commit, 'pr_url', None) or review.url,
+                        state='unreleased_review_pending' if unreleased else 'review_pending')
 
 
 def main() -> None:
@@ -752,23 +683,30 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--tooling-revision", help="Full Webstone commit for executable examples and code links")
     parser.add_argument("--dataset-version", help="Explicit dataset release number, MAJOR.MINOR.PATCH")
+    parser.add_argument('--unreleased', action='store_true',
+                        help='Propose unversioned definitions for review without creating an edition')
     parser.add_argument("--create-pr", metavar="HF_REPOSITORY", help="Open a Hugging Face pull request for the built dataset")
     parser.add_argument('--parent-revision', help='Expected immutable main or existing PR head commit')
     parser.add_argument('--pull-request', type=int, help='Update this open dataset PR instead of creating one')
     args = parser.parse_args()
     if (args.parent_revision or args.pull_request is not None) and not args.create_pr:
         parser.error('--parent-revision and --pull-request require --create-pr')
+    if args.unreleased and not args.create_pr:
+        parser.error('--unreleased requires --create-pr')
     release = DatasetRelease.from_git(args.checkout, args.track, args.revision)
     if args.dataset_version is not None:
         edition = dict(release.edition or {}, version=args.dataset_version, tag='v' + args.dataset_version)
         release = replace(release, dataset_version=args.dataset_version, edition=edition)
-    if args.create_pr and release.dataset_version is None:
+    if args.unreleased and release.dataset_version is not None:
+        parser.error('--unreleased cannot assign or reuse a dataset version')
+    if args.create_pr and release.dataset_version is None and not args.unreleased:
         parser.error('Publishing requires --dataset-version or a committed manifest version')
     if args.tooling_revision is not None:
         release = replace(release, tooling_revision=args.tooling_revision)
     if args.create_pr:
         result, proposal = propose_release(release, args.output, args.create_pr,
-                                          parent_revision=args.parent_revision, pull_request=args.pull_request)
+                                          parent_revision=args.parent_revision, pull_request=args.pull_request,
+                                          **({'unreleased': True} if args.unreleased else {}))
     else:
         result = release.build(args.output)
     print(json.dumps({"track": result["track"], "source_revision": result["source_revision"], "archive": result["archive"]}))

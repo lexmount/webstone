@@ -1,8 +1,8 @@
 # Create and share a report
 
-Report generation is optional. When you need a report, build it locally from saved results. Local builds need no Artifact Site account or publication token.
+Report generation is optional. When you need a report, build it locally from saved results. Local builds need no Yours account or publication token.
 
-The Web Fetch CLI builds a local report after `run` and `rescore` by default. Add `--no-report` to either command to save the evaluation or scoring outputs without generating HTML. `rescore --no-report` leaves any existing report unchanged; rebuild it to inspect the updated scores.
+The Web Fetch CLI builds a local report after `run` and `score` by default. Add `--no-report` to either command to save the evaluation or scoring outputs without generating HTML. `score --no-report` leaves any existing report unchanged; rebuild it to inspect the updated scores.
 
 To build a report later from a saved Web Fetch CLI run:
 
@@ -28,13 +28,33 @@ identity. See [benchmark editions](benchmarks.md#benchmark-editions) for the
 version and comparison rules. A newer task package must not silently update
 an older report.
 
+## Report checks after code changes
+
+A report check verifies the report's own bytes: the bound file inventory and
+hashes, the bound profile and evidence, and pages that the check re-renders
+from the saved model. It does not bind the renderer's source files, so an
+unrelated code change leaves a built report valid. A renderer change that
+alters output fails the comparison of the affected pages; refresh such a report
+by rebuilding it from the same profile and evidence with the track's `report`
+command, then run `check` again. Visual receipts still name the checker that
+produced them and need a new visual check after that checker changes.
+
+The Browser Trajectory Replay `visual` command accepts `--single-process` for
+hosts without Chromium IPC services. It keeps one browser context open across
+the page checks and records the Chromium launch arguments in the visual receipt.
+
+Yours limits HTML preview preparation to 100,000 nodes per document. The
+Browser Trajectory Replay package uses its existing page loader for larger
+top-level documents, preserving their complete HTML in a source-bound JSON
+bundle. Package checks validate both the loader and the retained page.
+
 ## Report languages
 
 The Web Fetch CLI falls back to English. `WEBSTONE_REPORT_LANGUAGE=zh` changes the environment default, and `--language` overrides it. A rebuild without `--language` keeps the saved choice.
 
 | Builder | Language selection |
 | --- | --- |
-| `webstone run`, `report`, `rescore` | `--language en` or `--language zh`; fallback English, environment configurable |
+| `webstone run`, `report`, `score` | `--language en` or `--language zh`; fallback English, environment configurable |
 | `scripts/build_report.py`: standard Web Fetch, local audit, WCXB, WebMainBench sample, research companion | `--language en` or `--language zh`; fallback English, environment configurable |
 | `uv run --frozen python -m harness.browser_use report` | `--language en` or `--language zh`; fallback English, environment configurable |
 | `uv run --frozen python -m harness.trajectory_replay report` | `--language en` or `--language zh`; fallback English, environment configurable |
@@ -57,9 +77,9 @@ Only `en` and `zh` are supported. Unsupported codes fail before a run starts or 
 
 ## Optional sharing
 
-Upload to Artifact Site only when the user has authorized publication to the selected target. Until then, keep the report local.
+Upload to Yours only when the user has authorized publication to the selected target. Until then, keep the report local.
 
-To share a report, open Artifact Site ([Global .com](https://yours.lexmount.com/artifact-site) · [China .cn](https://yours.lexmount.cn/artifact-site)) and install the skill provided there. Use it to publish the report bundle and set access permissions. Keep the remaining run files local for rebuilding and auditing.
+To share a report, open Yours ([Global .com](https://yours.lexmount.com/artifact-site) · [China .cn](https://yours.lexmount.cn/artifact-site)) and install the skill provided there. Use it to publish the report bundle and set access permissions. Keep the remaining run files local for rebuilding and auditing.
 
 ## Maintained benchmark releases
 

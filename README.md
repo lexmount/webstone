@@ -1,20 +1,24 @@
 <div align="center">
 
-<img src="docs/assets/overview.png" alt="Webstone: the touchstone for your agent's web tools." width="640">
+<img src="docs/assets/overview.png" alt="Webstone logo" width="640">
 
 **English** · [简体中文](docs/README.zh-CN.md)
 
 [![CI](https://github.com/lexmount/webstone/actions/workflows/ci.yml/badge.svg)](https://github.com/lexmount/webstone/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/code-Apache--2.0-51735b)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356a91)](pyproject.toml)
+[![Leaderboard](https://img.shields.io/badge/Leaderboard-webstone.lexmount.io-51735b)](https://webstone.lexmount.io)
+[![Datasets](https://img.shields.io/badge/%F0%9F%A4%97-Datasets-ffd21e)](https://huggingface.co/Lexmount)
 
 [Quickstart](#quickstart) · [Tracks](#evaluation-tracks) · [Approach](#evaluation-approach) · [Reports](#reports) · [Submit results](#submit-benchmark-results) · [Datasets and code](#datasets-and-code) · [Versions](#versions) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
-**The touchstone for your agent's web tools.**
+**The touchstone for your agent’s web browsing.**
 
-Webstone runs the same benchmark tasks across browsers and web tools for AI agents. Compare correctness, latency, resource use, and recorded cost, with per-task evidence in the reports.
+Webstone evaluates web tools, browsers and browser agents on repeatable tasks. Compare correctness, latency, resource use and recorded cost, with per-task evidence in the reports.
+
+See the [Webstone leaderboard](https://webstone.lexmount.io) for published benchmark results and comparison reports.
 
 ## For agents
 
@@ -23,6 +27,8 @@ Copy this into your agent:
 ```text
 Install and use the Webstone evaluation skill at https://github.com/lexmount/webstone/blob/main/.agents/skills/webstone/SKILL.md to evaluate [what you want to compare].
 ```
+
+For manual setup, see [installing the software and skill](docs/agent-workflows.md#install-software-and-skill).
 
 ## Quickstart
 
@@ -40,13 +46,15 @@ Open the report path printed in the terminal. The example has one expected pass 
 
 Next, [try HTTP, Moli or Chromium on a local article](examples/web_fetch/README.md). The track guides cover adapters, credentials, and live evaluation commands.
 
-Install the evaluation skill for Codex. For another agent, use its skills directory.
+### Commands
 
-```sh
-webstone skills install --directory "$HOME/.codex/skills"
+Tracks share stage names, but each exposes only the stages it supports. Use `webstone <track> --help` for its commands and preparation steps:
+
+```text
+webstone <track> run | score | report | check | package | publish | export
 ```
 
-If your installed package lacks the `skills` command, see the [source installation instructions](docs/agent-workflows.md#install-software-and-skill).
+Tracks are `webfetch`, `web-search`, `web-extract`, `trajectory-replay` `browser-use` and `captcha` (`webstone tracks` prints them as JSON). Web Fetch is the default track, so its stages also run at the top level (`webstone run` is `webstone webfetch run`). `score` recomputes scores from saved evidence; `webstone webfetch compose` writes a saved-matrix specification from several run directories. `make <stage> TRACK=<track> ARGS="..."` runs the same verbs. The [repository specification](docs/spec.md#command-surface) defines the stages and their artifacts.
 
 ## Evaluation tracks
 
@@ -56,7 +64,8 @@ Choose a workflow for its task contract, setup and runnable example.
 | --- | --- | --- |
 | Web Fetch | [LexBench-Web-Fetch](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch), [LexBench-WebMainBench](https://huggingface.co/datasets/Lexmount/LexBench-WebMainBench), [LexBench-WCXB](https://huggingface.co/datasets/Lexmount/LexBench-WCXB) | [Local example](examples/web_fetch/README.md) · [Full guide](src/harness/web_fetch/README.md) |
 | Web Search | [LexBench-Web-Search](https://huggingface.co/datasets/Lexmount/LexBench-Web-Search): scenario queries and [LexBench-SimpleQA-Verified](https://huggingface.co/datasets/Lexmount/LexBench-SimpleQA-Verified) retrieval tasks | [Local example](examples/web_search/README.md) · [Full guide](src/harness/web_search/README.md) |
-| Web Extract | [Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction): 140 product pages; [SWDE](examples/web_extract/README.md#swde-multi-domain-extraction): 800 pages from 80 sites; [Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE), [NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) and [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE): independently versioned datasets for frozen-page and live-URL extraction | [Structured field extraction](examples/web_extract/README.md) |
+| Web Extract | [LexBench-Web-Extract](https://huggingface.co/datasets/Lexmount/LexBench-Web-Extract): page-specific queries; [Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction): 140 product pages; [SWDE](examples/web_extract/README.md#swde-multi-domain-extraction): 800 pages from 80 sites; [Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE), [NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) and [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE): independently versioned datasets for frozen-page and live-URL extraction | [Structured field extraction](examples/web_extract/README.md) |
+| CAPTCHA | Native service acceptance, risk scores, protected-page access and a fixed text demo, kept as separate populations | [Guide and offline example](examples/captcha/README.md) |
 | Browser Trajectory Replay | [LexBench-Headless-Browser](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser) scenarios; [curated fixed-action tasks](https://huggingface.co/datasets/Lexmount/LexBench-Trajectory-Replay) with explicit checks; [WebArena replay](https://huggingface.co/datasets/Lexmount/LexBench-WebArena-Replay) with the official evaluator | [Headless inputs and upstream runner](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser#execute-with-the-original-runner) · [Curated suite](examples/trajectory_replay/README.md) · [WebArena replay](examples/trajectory_replay/public_webarena/README.md) |
 
 Use these suites or [bring your own tasks](docs/benchmarks.md). Add browsers and tools through the existing [adapter contracts](docs/provider-contract.md).
@@ -154,32 +163,32 @@ Webstone aims for stable, reproducible results and a controlled, trustworthy eva
 
     When a task has clear answers and acceptance criteria, use code to check the result and reduce variation from model judgment. This does not exclude LLM judges entirely: graded Web Search relevance is a suitable use, with an explicit rubric and retained scoring evidence and grades.
 
-2. **Do not introduce LLMs or Agents to execute the evaluation**
+2. **Use direct tool calls and fixed actions for replay**
 
     Web Fetch and Web Search call tools directly; trajectory replay follows predetermined actions to check browser compatibility or website task completion. Participants follow the same task contracts, avoiding extra variation from LLM decisions and Agent planning. Each run retains its task inputs, code revisions and execution settings.
 
 3. **Make results easy to review and verify**
 
-    Use an LLM as a verifier to add a check of programmatic verdicts and their supporting evidence. Trigger verification only on request; it does not run by default. Generate local HTML reports with drilldown from aggregate metrics to every individual result, including raw responses, action traces, logs and scoring evidence. Reviewing every result manually is expensive, so reports must also support human sampling. Upload to Artifact Site only when publication is requested and authorized.
+    Use an LLM as a verifier to add a check of programmatic verdicts and their supporting evidence. Trigger verification only on request; it does not run by default. Generate local HTML reports with drilldown from aggregate metrics to every individual result, including raw responses, action traces, logs and scoring evidence. Reviewing every result manually is expensive, so reports must also support human sampling.
 
 See [evaluation design](docs/benchmarks.md#evaluation-design) for detailed scoring and verification requirements.
 
 ## Reports
 
-Results and evidence are saved locally under `~/.webstone/runs/`; use `--output ./fixture-run` to choose a new directory. HTML reports include comparisons, task results, full responses and failure evidence. Local evaluation, scoring and HTML inspection need no Artifact Site account or publishing authorization.
+Results and evidence are saved locally under `~/.webstone/runs/`; use `--output ./fixture-run` to choose a new directory. HTML reports include comparisons, task results, full responses and failure evidence. Local evaluation, scoring and HTML inspection need no Yours account or publishing authorization.
 
-The `run` command builds a local report by default. Add `--no-report` to save results without HTML; `rescore --no-report` updates scores without rebuilding HTML. Save to a new directory, then build or rebuild the report from saved evidence without repeating calls:
+In the Quickstart’s Web Fetch workflow, `run` builds a local report by default. Add `--no-report` to save results without HTML; `score --no-report` updates scores without rebuilding HTML. Save to a new directory, then build or rebuild the report from saved evidence without repeating calls:
 
 ```sh
 webstone run --delay 0 --no-report --output ./fixture-run
 webstone report ./fixture-run
 ```
 
-English is the default; add `--language zh` when running or rebuilding for Chinese. A rebuild without that option keeps the saved language.
+This example defaults to English; add `--language zh` for Chinese. A rebuild keeps the saved language unless overridden. See [report languages](docs/report-hosting.md#report-languages) for other formats.
 
 ### Optional sharing
 
-When sharing is requested and publication is authorized, open Artifact Site ([Global .com](https://yours.lexmount.com/artifact-site) · [China .cn](https://yours.lexmount.cn/artifact-site)), install the skill offered there, and follow it to publish the local report and choose who can access it. Uploading is a separate action; creating a local report does not publish it.
+When sharing is requested and publication is authorized, open Yours ([Global .com](https://yours.lexmount.com/artifact-site) · [China .cn](https://yours.lexmount.cn/artifact-site)), install the skill offered there, and follow it to publish the local report and choose who can access it. Uploading is a separate action; creating a local report does not publish it.
 
 Scoring code ships with Webstone; dataset commits and file hashes are selected in [the data lock](src/harness/benchmarks/data-lock.json). Each report records its Webstone build and selected benchmark edition. See [versioning](docs/benchmarks.md#benchmark-editions) for comparison rules, [reference inputs](docs/reference-inputs.md) for historical data, and the [report guide](docs/report-hosting.md) for local builds and formal releases.
 
@@ -190,7 +199,7 @@ Scoring code ships with Webstone; dataset commits and file hashes are selected i
 flowchart LR
     A["Saved results<br/>and evidence"]:::evidence -->|Optional build / rebuild| B["Local HTML report"]:::run
     B --> C["Drill down to each result<br/>Responses · actions · logs"]:::evidence
-    B -. Requested and authorized .-> D["Share through<br/>Artifact Site"]:::evidence
+    B -. Requested and authorized .-> D["Share through<br/>Yours"]:::evidence
     A -. On request .-> V["LLM verifier"]:::score
     V -. Review findings .-> B
     classDef input fill:#eff6ff,stroke:#60a5fa,color:#1e3a8a
@@ -199,7 +208,7 @@ flowchart LR
     classDef score fill:#fffbeb,stroke:#fbbf24,color:#78350f
 ```
 
-Rebuild from valid saved evidence without new participant calls. Verification adds review findings and does not automatically replace scores.
+Verification adds review findings and does not automatically replace scores.
 
 </details>
 
@@ -278,7 +287,7 @@ make setup-test
 make ci
 ```
 
-[Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Third-party content](THIRD_PARTY.md) · [Apache 2.0](LICENSE)
+[Specification](docs/spec.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Third-party content](THIRD_PARTY.md) · [Apache 2.0](LICENSE)
 
 ## Cite Webstone
 

@@ -1,6 +1,6 @@
 # Architecture
 
-Use this page to find the code responsible for a change. For running evaluations, start with the [README](../README.md).
+Use this page to find the code responsible for a change. For running evaluations, start with the [README](../README.md). The [repository specification](spec.md) defines the stage interfaces and rules a change must meet.
 
 [Data flow](#data-flow) · [Code owners](#code-boundaries) · [Stored inputs](#repository-and-external-inputs) · [Report releases](#reports-and-publication) · [Review tools](#verification)
 
@@ -10,6 +10,7 @@ Webstone owns scoring, execution, evidence handling and local report generation 
 | --- | --- | --- |
 | Web Search | `src/harness/web_search/` | [Search guide](../src/harness/web_search/README.md) |
 | Web Fetch | `src/harness/web_fetch/` | [Web Fetch guide](../src/harness/web_fetch/README.md), [frozen HTML comparisons](../src/harness/web_fetch/HEADLESS.md) |
+| Web Extract | `src/harness/web_extract/` | [Structured field extraction](../examples/web_extract/README.md) |
 | Browser Trajectory Replay | `src/harness/trajectory_replay/` | [Fixed-action examples](../examples/trajectory_replay/README.md) |
 | Browser Use | `src/harness/browser_use/` | [Autonomous Agent examples](../examples/browser_use/README.md) |
 
@@ -66,21 +67,34 @@ through configuration, registries or explicit parameters.
 
 | Responsibility | Shared owner or boundary |
 | --- | --- |
+| `webstone <track> <stage>` dispatch and the track registry that `webstone tracks` reports | `src/harness/cli.py`, each track's `cli.py` (`STAGES`) |
+| Adapter contracts: `Registry`, `Capabilities`, `MethodAdapter`, `BenchmarkAdapter`, `TrackStages` | `src/harness/adapters.py` |
 | JSONL framing and finalized/live readers | `src/harness/record_io.py` |
+| HTTP transport and observed per-call events | `src/harness/http_client.py`, `src/harness/call_diagnostics.py` |
+| Filesystem and URL safety checks; repository `.env` application; Yours publishing credential | `src/harness/safety.py`, `src/harness/runtime_env.py`, `src/harness/artifact_auth.py` |
 | Web Fetch task execution and certification | `benchmark_runner.py`, `certification.py`, `reference_lifecycle.py` |
-| Browser adapters and results | [Provider contract](provider-contract.md), `src/harness/web_fetch/providers/` |
+| Web Fetch benchmark adapters (default, WebMainBench, WCXB) and frozen-page serving | `benchmarks.py`, `frozen_inputs.py` |
+| Web Fetch method adapters, their registry (`PROVIDERS`), capability flags and native task-route contracts | [Provider contract](provider-contract.md), `src/harness/web_fetch/providers/` |
+| Saved-matrix specification from several run directories (`webstone webfetch compose`) | `saved_matrix_compose.py` |
+| Web Search benchmark adapters and method adapters | `src/harness/web_search/benchmarks.py`, `src/harness/web_search/adapters.py` |
+| Browser engine adapters (`BROWSERS`) and profile participants for both browser tracks | `src/harness/environments/browser/`, `src/harness/environments/participants.py` |
 | Web Fetch scoring and task acceptance | Local `lexbench_webfetch.scoring`, `lexbench_webfetch.metrics`, HF task configuration |
 | Search scoring and acceptance | Local `src/lexbench_websearch/` and HF query/reference definitions |
 | Dataset download, verification and version selection | `src/harness/benchmarks/` and `src/harness/benchmarks/data-lock.json` |
+| Dataset release hooks named by card metadata (`definitions_check`, `upstream_source`) | `src/harness/benchmarks/cards/metadata.json`; for example `src/harness/benchmarks/headless_source.py` |
 | Bound artifact copying and aggregation | `artifacts.py`, `evidence.py`, `assembly.py` |
 | Reference and scoring corrections | `reference_revision.py`, `scoring_revision.py`, `rescoring.py` |
 | WebMainBench certification, scoring and aggregation | `webmainbench_certification.py`, `webmainbench_scoring.py`, `webmainbench_assembly.py` |
 | WCXB scoring, paired timing and publication | `wcxb_metrics.py`, `wcxb_scoring.py`, `wcxb_latency.py`, `wcxb_publication.py` |
 | Web Fetch report construction and rendering | `report_build.py`, `report.py` |
-| Common report assets, links, presentation and publication lifecycles (`publish.py`, with each track as an adapter) | `src/harness/reporting/` |
+| Common report assets, links, presentation, the release gate (`release_check.py`) and the publisher (`publish.py`) | `src/harness/reporting/` |
+| Report template contract: page roles, slot order, track templates, variants and section hooks ([spec](spec.md#report-templates)) | `src/harness/reporting/templates.py` |
+| Shared page shell and components (navigation, theme, language switch, tables, directional highlights, evidence links) and the message catalog API | `src/harness/reporting/shell.py`, `src/harness/reporting/locales.py` |
+| Same-task explorer: tasks by registered participants, with a baseline, compared participants and outcome relations | `src/harness/reporting/explorer.py` |
+| Public evidence projection and the shared report stylesheet | `src/harness/reporting/publication_privacy.py`, `src/harness/reporting/style.py` |
 | Generated-language inventory and absent-English notice | `src/harness/report_languages.py` |
 | Independent reviewer subprocess execution | `src/harness/review_runner.py` |
-| Shared WebArena deployment and network capture | `src/harness/environments/webarena/` |
+| Shared WebArena deployment and network capture; per-site login and reset adapters | `src/harness/environments/webarena/`, `src/harness/environments/webarena/sites.py` |
 
 Unqualified Python filenames in the table are under `src/harness/web_fetch/`.
 Browser Use and trajectory replay own their Agent/action orchestration,
@@ -104,7 +118,7 @@ Reuse the runner and renderer. Method names must not select special scoring rule
 
 Current public benchmark definitions, acceptance contracts and reference bindings are versioned on Hugging Face. Historical hash-bound inputs keep their original identities; new runs select a current HF edition through the data lock.
 
-External files live under `WEBSTONE_DATA_HOME` (default `~/.webstone/`) or a pinned Artifact Site release. Evaluation credentials come from `.env`; publishing uses separate authorization for its host.
+External files live under `WEBSTONE_DATA_HOME` (default `~/.webstone/`) or a pinned Yours release. Evaluation credentials come from `.env`; publishing uses separate authorization for its host.
 
 External report-instance profiles, selected with `--profile`, bind a track's
 exact task population, methods, versions, evidence and publication target. None
@@ -120,13 +134,28 @@ capture proves what was observed, not permission to redistribute it.
 
 ## Reports and publication
 
-Local HTML is an optional view of saved scores and evidence. `run` builds it by default; `run --no-report` and `rescore --no-report` keep evaluation/scoring independent of HTML generation. `report <run-directory>` builds it later without new provider calls. Local builds require no hosting account or publication authorization.
+Local HTML is an optional view of saved scores and evidence. `run` builds it by default; `run --no-report` and `score --no-report` keep evaluation/scoring independent of HTML generation. `report <run-directory>` builds it later without new provider calls. Local builds require no hosting account or publication authorization.
 
 Builders validate evidence and write a private staging directory before replacing
 a marked generated report. The current profile selects external report assets;
 missing assets do not fall back to an unversioned report or repository copy.
 The report owns its selected template identity, input hashes and generated
-languages. The public CLI defaults to English; a rebuild retains the saved language unless explicitly changed. Each track declares its renderer capabilities, including historical Chinese-only formats. Explicit bilingual builds require matching
+languages. Ported tracks record the base template, track template, variant and
+their versions in the report manifest, mark each page's role and slots, and
+their release checks compare the built pages with that recorded template; Web
+Search, Browser Use and Browser Trajectory Replay are on the template
+(`src/harness/web_search/template.py`, `src/harness/browser_use/template.py`,
+`src/harness/trajectory_replay/template.py`, whose curated, catalog,
+catalog-acceptance and public variants share one shell and the same-task
+explorer). Web Fetch declares its page sets in `src/harness/web_fetch/template.py`;
+each build mode is a registered variant in `src/harness/web_fetch/report_variants.py`
+that adapts its inputs into one validated `ReportModel` (`report_model.py`), selected
+by the profile or one `--variant`. One entry, `render_report` in `report.py`, writes every
+variant: WCXB and WebMainBench contribute their page sets as benchmark `views()`
+(`PageSetHook`), and the report manifest records the rendered variant. Comparison kinds
+declare their evidence (local measurement, diagnostic, headless cohort, certification
+owner) in `report_variants.py`; build, check and package read those declarations. `check_template_pages` in
+`src/harness/reporting/release_check.py` runs that comparison for every edition. The public CLI defaults to English; a rebuild retains the saved language unless explicitly changed. Each track declares its renderer capabilities, including historical Chinese-only formats. Explicit bilingual builds require matching
 routes, measurements and evidence links; absent English has only a notice and
 return link.
 
@@ -141,8 +170,8 @@ uv run --frozen python scripts/restore_report_content.py \
   --output /absolute/data-home/report-assets/webmainbench-sample/report-content.json
 ```
 
-The binding pins the export by version and hashes, not by link, because Artifact
-Site share links stay out of this public repository. To obtain the export, a
+The binding pins the export by version and hashes, not by link, because Yours
+share links stay out of this public repository. To obtain the export, a
 maintainer with access to the hosting site opens the report through the private
 publication target kept beside its external evidence, then downloads the version
 named by `source.version`. The site identities removed from older release records
@@ -170,8 +199,10 @@ languages; [report and release](../.agents/skills/benchmark-report/references/re
 owns the reader pass and its scope. Packaging copies only declared public files,
 rejects symlinks and checks that source and authority bytes remain unchanged.
 
-For an explicitly requested and authorized publication, use the selected track's publisher after its release gates pass. Each
-publisher is an adapter that names its own target over the lifecycles in `src/harness/reporting/publish.py`. Publishers
+For an explicitly requested and authorized publication, use the selected track's publisher after its release gates pass. Every
+track publishes through `publish(release, mode)` in `src/harness/reporting/publish.py`: the release names its package,
+its publication target (host, site, expected version, visibility and share link, one `PublicationTarget` schema read
+from each track's stored format) and optional hooks, and the mode is `create`, `update` or `reuse`. Publishers
 freeze the archive and authority, check the expected remote version, retain
 private operation journals for interrupted requests, and verify deployed bytes
 before updating local bindings. Keep journals and receipts until recovery

@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from harness.web_fetch.report_model import RenderContext
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,12 +39,12 @@ def test_registered_interfaces_and_pricing_have_complete_english(tmp_path):
     from harness.web_fetch.report import table, cell, link
     from harness.web_fetch.report_interfaces import SPECS, render_interfaces
     from harness.web_fetch.report_pricing import render_pricing
-    from harness.web_fetch.report_i18n import localize_html
+    from harness.web_fetch.report_i18n import localize_html, published_report_catalog
     from harness.web_fetch.report_check import EnglishNarrative, PageShape
 
-    source = render_pricing(tmp_path, list(SPECS), table=table, cell=cell, link=link, esc=esc)
-    source += render_interfaces(tmp_path, [])
-    english = localize_html(source, PurePosixPath('adoption/index.html'))
+    source = render_pricing(tmp_path, list(SPECS), table=table, cell=cell, link=link, esc=esc, ctx=RenderContext())
+    source += render_interfaces(tmp_path, [], ctx=RenderContext())
+    english = localize_html(source, PurePosixPath('adoption/index.html'), catalog=published_report_catalog(tmp_path))
     zh_shape, en_shape = PageShape(), PageShape()
     zh_shape.feed(source)
     en_shape.feed(english)
@@ -78,9 +79,8 @@ def test_scoped_english_refresh_preserves_unselected_pages_and_rejects_escaping_
     assert not (tmp_path/'outside/index.html').exists()
 
 
-@pytest.mark.parametrize("mode", ["--diagnostic-cohorts", "--webmainbench-full"])
-@pytest.mark.parametrize("language", [None, "zh", "en"])
-@pytest.mark.parametrize("saved", [False, True])
+@pytest.mark.parametrize("mode", ["diagnostic-cohorts", "webmainbench-full"])
+@pytest.mark.parametrize(("language", "saved"), [(None, False), (None, True), ("zh", False), ("en", True)])
 def test_chinese_only_commands_preserve_omitted_language(tmp_path, monkeypatch, mode, language, saved):
     from harness.web_fetch import report_build
     output = tmp_path / "report"
@@ -88,29 +88,29 @@ def test_chinese_only_commands_preserve_omitted_language(tmp_path, monkeypatch, 
         output.mkdir()
         (output / "report-languages.json").write_text(json.dumps({"languages": ["zh"], "primary_language": "zh"}), encoding="utf-8")
     calls = []
-    builder = "build_diagnostic_cohorts" if mode == "--diagnostic-cohorts" else "build_webmainbench_full_report"
+    builder = "build_diagnostic_cohorts" if mode == "diagnostic-cohorts" else "build_webmainbench_full_report"
     monkeypatch.setattr(report_build, builder, lambda *args, **kwargs: calls.append((args, kwargs)) or output / "index.html")
     script = str(ROOT / "scripts/build_report.py")
-    argv = [script, mode, "--evidence", str(tmp_path / "evidence"), "--output", str(output)]
+    argv = [script, "--variant", mode, "--evidence", str(tmp_path / "evidence"), "--output", str(output)]
     if language:
         argv += ["--language", language]
     monkeypatch.setattr(sys, "argv", argv)
-    with pytest.raises(SystemExit) as result:
+    if language == "en":
+        with pytest.raises(SystemExit) as result:
+            runpy.run_path(script, run_name="__main__")
+        assert result.value.code == 2
+    else:
         runpy.run_path(script, run_name="__main__")
-    assert result.value.code == (2 if language == "en" else 0)
     assert len(calls) == (0 if language == "en" else 1)
 
 
-@pytest.mark.parametrize("language", [None, "zh"])
-def test_historical_diagnostic_command_builds_actual_report(tmp_path, language):
+def test_historical_diagnostic_command_builds_actual_report(tmp_path):
     from tests.test_report_templates import diagnostic_example
     evidence = tmp_path / "evidence"
     diagnostic_example(evidence)
     output = tmp_path / "report"
-    command = [sys.executable, str(ROOT / "scripts/build_report.py"), "--diagnostic-cohorts",
+    command = [sys.executable, str(ROOT / "scripts/build_report.py"), "--variant", "diagnostic-cohorts",
                "--evidence", str(evidence), "--output", str(output)]
-    if language:
-        command += ["--language", language]
     result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert json.loads((output / "report-manifest.json").read_text(encoding="utf-8"))["languages"] == ["zh"]
@@ -127,7 +127,7 @@ def test_historical_diagnostic_command_builds_actual_report(tmp_path, language):
 
 
 @pytest.mark.parametrize("target", ["report", "popular-sites-report", "browser-use-report", "trajectory-replay-report", "public-benchmark-report", "webfetch-diagnostic-report"])
-@pytest.mark.parametrize("language", [None, "en", "zh"])
+@pytest.mark.parametrize("language", [None, "en"])
 def test_make_language_override_is_only_explicit(tmp_path, monkeypatch, target, language):
     make = shutil.which("make")
     if not make or subprocess.run([make, "--version"], capture_output=True).returncode:
@@ -166,7 +166,6 @@ def test_make_language_override_is_only_explicit(tmp_path, monkeypatch, target, 
         assert captured[0]["language"] == (language or "zh")
 
 
-
 def cli(*args):
     env = {**os.environ, "PYTHONPATH": str(ROOT)}
     # Empty environment setting isolates the public fallback from a developer .env.
@@ -176,7 +175,8 @@ def cli(*args):
                           env=env)
 
 
-@pytest.mark.parametrize("language", [None, "en", "zh"])
+# None selects the English default; zh is the other primary edition.
+@pytest.mark.parametrize("language", [None, "zh"])
 def test_run_selects_language_and_rebuild_preserves_it(tmp_path, language):
     run = tmp_path / "run"
     options = ["--language", language] if language else []

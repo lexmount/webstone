@@ -44,8 +44,7 @@ def test_revision_authority_is_explicit_and_binds_cause_and_controls():
         validate_revision_binding(revision, authority=authority)
 
 
-@pytest.mark.parametrize('field', ['source_bindings', 'packets'])
-@pytest.mark.parametrize('relative', ['/absolute/outside.json', '../outside.json'])
+@pytest.mark.parametrize('field,relative', [('source_bindings', '/absolute/outside.json'), ('packets', '../outside.json')])
 def test_review_rejects_paths_outside_frozen_bundle(tmp_path, field, relative):
     from harness.web_search import review
     from tests.web_search.test_review import example
@@ -77,9 +76,10 @@ def test_new_adapter_envelope_survives_collection_report_and_review(tmp_path, mo
     profile['cases'][0]['reference_answer'] = 'needleanswer'
     profile['methods'][0].update(adapter='custom-envelope', key_env='CUSTOM_TEST_KEY')
     path.write_text(json.dumps(profile), encoding='utf-8')
-    monkeypatch.setitem(adapters.ADAPTERS, 'custom-envelope', adapters.Adapter(
+    # A registered adapter is all a new provider needs; remove it again after the test.
+    monkeypatch.setitem(adapters.ADAPTERS._items, 'custom-envelope', adapters.Adapter(
         adapters.lexmount_request, response=lambda payload: {'results': payload['items']},
-        output_fields=dict(primary_preview='snippet',extra_text=[],answer=None,page_body=None)))
+        output_fields=dict(primary_preview='snippet',extra_text=[],answer=None,page_body=None), name='custom-envelope'))
     monkeypatch.setattr(runner, 'load_runtime_env', lambda: None)
     monkeypatch.setenv('CUSTOM_TEST_KEY', 'fixture')
     target = profile['cases'][0]['anchors'][0]

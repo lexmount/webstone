@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.trajectory_replay.participants import bind_participant, participant_registry
+from harness.environments.participants import bind_participant, participant_registry
 from harness.trajectory_replay.webarena_review import (
     load_validated_failure_review,
     programmatic_failure,
@@ -31,53 +31,77 @@ def _write(path: Path, value: object) -> Path:
     return path
 
 
-def test_programmatic_failure_keeps_location_separate_from_root_cause() -> None:
-    result = programmatic_failure(
-        {
-            "process_status": "fail",
-            "error": "RuntimeError: step 7 failed: Click failed: target missing\n",
-        }
-    )
-    assert result == {
-        "stage": "browser_tool_execution",
-        "step": 7,
-        "message": "Click failed: target missing",
-    }
+@pytest.mark.parametrize("scope_ids", [[1], [1, 2], [1, 1], [3], []])
+def test_review_reuses_only_explicit_unchanged_results_after_a_correction(
+    tmp_path, scope_ids
+) -> None:
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    unchanged = {"participant_id": "moli", "engine": "moli", "task_id": 1,
+                 "status": "fail", "answer": "missing"}
+    prior = _write(tmp_path / "prior.json", {
+        "attempts": [unchanged, {"engine": "moli", "task_id": 2, "status": "pass"}],
+    })
+    results = _write(tmp_path / "results.json", {
+        "engines": ["moli"],
+        "attempts": [unchanged, {"engine": "moli", "task_id": 2, "status": "pass",
+                                 "answer": "new execution"}],
+    })
+    revision = "retained-failure"
+    review = _write(tmp_path / "review.json", {
+        "schema": "lex_webarena_trajectory_replay_failure_review/1",
+        "bindings": {"effective_results_sha256": digest(results)},
+        "inherited_result_cohorts": [{"path": str(prior), "sha256": digest(prior),
+                                      "scope": [{"engine": "moli", "task_id": i}
+                                                for i in scope_ids]}],
+        "review_revisions": [{"id": revision, "scope": [{"engine": "moli", "task_id": 1}],
+                              "evidence_bindings": {"effective_results_sha256": digest(prior)}}],
+        "coverage": {"failed_results": 1, "verified_results": 1},
+        "cause_groups": [{"code": "missing", "label_en": "Missing answer",
+                          "label_zh": "缺少答案", "responsibility": "browser",
+                          "remediation_owner": "browser", "remediation_status": "open",
+                          "results": [{"engine": "moli", "task_id": 1,
+                                       "reason_en": "The answer is missing.",
+                                       "reason_zh": "缺少答案。", "review_revision": revision}]}],
+    })
+    if scope_ids == [1]:
+        assert set(load_validated_failure_review(results, review)["by_result"]) == {("moli", 1)}
+    else:
+        with pytest.raises(ValueError, match="inherited result cohort"):
+            load_validated_failure_review(results, review)
 
 
-def test_programmatic_failure_preserves_browser_session_setup_stage() -> None:
-    result = programmatic_failure(
-        {
-            "process_status": "fail",
-            "failure_stage": "browser_session_setup",
-            "error": "Traceback: login_context failed before trajectory execution",
-        }
-    )
-    assert result == {
-        "stage": "browser_session_setup",
-        "step": None,
-        "message": "Traceback: login_context failed before trajectory execution",
-    }
+@pytest.mark.parametrize(
+    ("attempt", "expected"),
+    [
+        ({"error": "RuntimeError: step 7 failed: Click failed: target missing\n"},
+         {"stage": "browser_tool_execution", "step": 7,
+          "message": "Click failed: target missing"}),
+        ({"failure_stage": "browser_session_setup",
+          "error": "Traceback: login_context failed before trajectory execution"},
+         {"stage": "browser_session_setup", "step": None,
+          "message": "Traceback: login_context failed before trajectory execution"}),
+        ({"failure_stage": "browser_session_setup",
+          "error": (
+              "Traceback (most recent call last):\n"
+              '  File "remote_execution.py", line 322, in _run_task\n'
+              "    source text from another checkout revision\n"
+              "playwright._impl._errors.TimeoutError: Locator.click timed out\n"
+              "Call log:\n  - element is outside of the viewport\n"
+          )},
+         {"stage": "browser_session_setup", "step": None,
+          "message": "playwright._impl._errors.TimeoutError: Locator.click timed out\n"
+                     "Call log:\n  - element is outside of the viewport"}),
+    ],
+    ids=["step-location", "setup-stage", "traceback-source-omitted"],
+)
+def test_programmatic_failure_keeps_location_separate_from_root_cause(attempt, expected) -> None:
+    assert programmatic_failure({"process_status": "fail", **attempt}) == expected
 
 
-def test_programmatic_failure_omits_mutable_traceback_source_excerpt() -> None:
-    result = programmatic_failure(
-        {
-            "process_status": "fail",
-            "failure_stage": "browser_session_setup",
-            "error": (
-                "Traceback (most recent call last):\n"
-                '  File "remote_execution.py", line 322, in _run_task\n'
-                '    source text from another checkout revision\n'
-                "playwright._impl._errors.TimeoutError: Locator.click timed out\n"
-                "Call log:\n  - element is outside of the viewport\n"
-            ),
-        }
-    )
-    assert result["message"] == (
-        "playwright._impl._errors.TimeoutError: Locator.click timed out\n"
-        "Call log:\n  - element is outside of the viewport"
-    )
+def test_programmatic_failure_rejects_an_unknown_stage() -> None:
+    with pytest.raises(ValueError, match="unsupported process failure stage"):
+        programmatic_failure({"process_status": "fail", "failure_stage": "unknown_stage"})
 
 
 @pytest.mark.parametrize("tamper", ["row", "digest", "symlink", "new-result"])
@@ -149,35 +173,6 @@ def test_append_methods_keeps_old_diagnostics_bound_to_unchanged_results(
     _write(review, payload)
     with pytest.raises(ValueError, match="inherited.*changed|not bound to the reviewed cohort"):
         load_validated_failure_review(results, review)
-
-
-def test_historical_task173_review_supersedes_browser_attribution_with_bound_evidence() -> None:
-    review = json.loads(
-        Path("research/trajectory-replay-reviews/20260917-original-36.json").read_text(encoding="utf-8")
-    )
-    matches = [
-        (group, row)
-        for group in review["cause_groups"]
-        for row in group["results"]
-        if row["task_id"] == 173
-    ]
-    assert len(matches) == 1
-    group, row = matches[0]
-    assert group["responsibility"] == "benchmark"
-    assert group["code"] == "shared_viewport_configuration"
-    assert "separate navigation observation error" in row["reason_en"]
-    revision = next(
-        item for item in review["review_revisions"] if item["id"] == row["review_revision"]
-    )
-    assert revision["superseded_review"]["responsibility"] == "browser"
-    assert (
-        revision["evidence_bindings"]["effective_results_sha256"]
-        == review["bindings"]["effective_results_sha256"]
-    )
-    observations = revision["historical_trace_observations"]
-    assert observations["css_rule"] == ".d-lg-none{display:none !important}"
-    assert len(observations["artifacts"]) == 4
-    assert {item["viewport"]["width"] for item in observations["artifacts"]} == {780, 1920}
 
 
 def test_review_requires_exact_hash_bound_failure_coverage(tmp_path: Path) -> None:

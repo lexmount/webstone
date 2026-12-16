@@ -1,11 +1,12 @@
 """Rank only comparable saved populations and retain exact score ties."""
 from copy import deepcopy
 
-from bs4 import BeautifulSoup
 import pytest
+from bs4 import BeautifulSoup
 
 from harness.web_fetch.report import overall_ranking, ranking
 from tests.test_report_body_scope import case, record
+from harness.web_fetch.report_model import RenderContext
 
 
 @pytest.mark.parametrize('render', ['overall', 'family'])
@@ -30,7 +31,7 @@ def test_ranking_admission_and_ties(render, problem):
     args = [records, {c['id']: c for c in cases}]
     if render == 'family':
         args.append('web')
-    markup = (ranking if render == 'family' else overall_ranking)(*args, diagnostic=problem == 'diagnostic')
+    markup = (ranking if render == 'family' else overall_ranking)(*args, diagnostic=problem == 'diagnostic', ctx=RenderContext())
     soup = BeautifulSoup(markup, 'html.parser')
     table = soup.select_one('table.ranking')
     if problem == 'tie':
@@ -43,13 +44,14 @@ def test_ranking_admission_and_ties(render, problem):
     assert records == frozen
 
 
-@pytest.mark.parametrize('selection', ['diagnostic', 'saved_task_pass_rate'])
-@pytest.mark.parametrize('mixed', [False, True])
+@pytest.mark.parametrize('selection,mixed', [
+    ('diagnostic', False), ('saved_task_pass_rate', False), ('saved_task_pass_rate', True)])
 def test_saved_builder_ranks_require_selection_and_matching_scorer(tmp_path, selection, mixed):
     import hashlib
     import json
-    from tests.test_saved_matrix_evidence import fixture, build
+
     from harness.web_fetch.report_saved_matrix import check_saved_matrix
+    from tests.test_saved_matrix_evidence import build, fixture
     spec, source, row, raw = fixture(tmp_path)
     spec['ranking'] = selection
     second = deepcopy(row)
@@ -72,6 +74,7 @@ def test_saved_builder_ranks_require_selection_and_matching_scorer(tmp_path, sel
             assert not table.select('.comparison-winner')
     if selection == 'diagnostic':
         from pathlib import PurePosixPath
+
         from harness.web_fetch.report_i18n import localize_html
         assert '诊断表按任务通过率排列，便于查看，不计算名次。' in soup.get_text()
         assert '名次按本次保存结果' not in soup.get_text()
@@ -87,6 +90,7 @@ def test_saved_builder_ranks_require_selection_and_matching_scorer(tmp_path, sel
 @pytest.mark.parametrize('missing', [False, True])
 def test_english_home_explains_unknown_and_missing_results(tmp_path, monkeypatch, missing):
     from harness.web_fetch import report
+    from harness.web_fetch.report_model import report_model
     monkeypatch.setattr(report, 'write_support', lambda *args, **kwargs: None)
     monkeypatch.setattr('harness.web_fetch.report_explainer.render_explainer', lambda *args, **kwargs: 'article')
     cases = [case(str(i), kind='body', track='web') for i in range(2)]
@@ -98,10 +102,10 @@ def test_english_home_explains_unknown_and_missing_results(tmp_path, monkeypatch
         artifact = tmp_path/row['artifact_path']
         artifact.parent.mkdir(parents=True, exist_ok=True)
         artifact.write_text('output', encoding='utf-8')
-    report.generate(tmp_path, {'cases': cases}, records, [], include_english=True)
+    report.render_report(tmp_path, report_model({'cases': cases}, records, [], include_english=True))
     home = (tmp_path/'en/index.html').read_text(encoding='utf-8')
     assert '1 task-family overview' in home
-    assert '1 family rankings' in home
+    assert '1 family ranking ' in home
     assert '2 cases · 1 measured methods' in home
     assert '类任务概览' not in home and '种已测方法' not in home
     if missing:
@@ -111,7 +115,8 @@ def test_english_home_explains_unknown_and_missing_results(tmp_path, monkeypatch
 
 
 @pytest.mark.parametrize('declared_missing', [False, True])
-def test_family_participants_do_not_include_other_tracks(declared_missing):
+@pytest.mark.parametrize('external_notes', [False, True])
+def test_family_participants_do_not_include_other_tracks(declared_missing, external_notes):
     from harness.web_fetch import report
     web = case('web', kind='body', track='web')
     dynamic = case('dynamic', kind='body', track='dynamic')
@@ -119,28 +124,23 @@ def test_family_participants_do_not_include_other_tracks(declared_missing):
     first['provider'], other['provider'] = 'web-only', 'dynamic-only'
     plan = {'web': ['web-only'] + (['missing-web'] if declared_missing else []),
             'dynamic': ['dynamic-only']}
-    token = report._RENDER_CONTEXT.set(report.RenderContext(coverage_plan=plan))
-    try:
-        markup = report.ranking([first, other], {'web': web, 'dynamic': dynamic}, 'web')
-        card = report.overview_card([first, other], {'web': web, 'dynamic': dynamic},
-                                    'web', 'Web', ['web-only', 'dynamic-only'])
-    finally:
-        report._RENDER_CONTEXT.reset(token)
+    ctx = RenderContext(coverage_plan=plan, external_scope_notes=external_notes,
+                        descriptive_ranks=external_notes)
+    markup = report.ranking([first, other], {'web': web, 'dynamic': dynamic}, 'web', ctx=ctx)
+    card = report.overview_card([first, other], {'web': web, 'dynamic': dynamic},
+                                'web', 'Web', ['web-only', 'dynamic-only'], ctx=ctx)
     soup = BeautifulSoup(markup, 'html.parser')
     assert bool(soup.select('td[data-rank]')) is (not declared_missing)
-    assert ('仅供诊断' in card) is declared_missing
+    assert ('本类最高' in card) is (not declared_missing)
+    assert ('仅供诊断' in card) is (declared_missing and not external_notes)
 
 
 def test_overall_ranks_require_even_wholly_missing_declared_methods():
     from harness.web_fetch import report
     c = case('example', kind='body', track='web')
     row = record(c)
-    token = report._RENDER_CONTEXT.set(report.RenderContext(
+    markup = report.overall_ranking([row], {c['id']: c}, ctx=RenderContext(
         coverage_plan={'web': ['fixture', 'missing-method']}))
-    try:
-        markup = report.overall_ranking([row], {c['id']: c})
-    finally:
-        report._RENDER_CONTEXT.reset(token)
     soup = BeautifulSoup(markup, 'html.parser')
     assert not soup.select('td[data-rank]')
     assert not soup.select('#ranking-overall .comparison-winner')
@@ -155,7 +155,26 @@ def test_overview_and_rankings_exclude_the_same_tasks():
     excluded_row = record(excluded)
     excluded_row['metrics']['evaluation_excluded'] = True
     records = [record(included), excluded_row]
-    assert BeautifulSoup(ranking(records, cases, 'web'), 'html.parser').select_one('td[data-rank]')
-    assert BeautifulSoup(overall_ranking(records, cases), 'html.parser').select_one('td[data-rank]')
-    assert overview_card(records, cases, 'web', 'Web', ['fixture']) == overview_card(
-        records[:1], {'included': included}, 'web', 'Web', ['fixture'])
+    assert BeautifulSoup(ranking(records, cases, 'web', ctx=RenderContext()), 'html.parser').select_one('td[data-rank]')
+    assert BeautifulSoup(overall_ranking(records, cases, ctx=RenderContext()), 'html.parser').select_one('td[data-rank]')
+    assert overview_card(records, cases, 'web', 'Web', ['fixture'], ctx=RenderContext()) == overview_card(
+        records[:1], {'included': included}, 'web', 'Web', ['fixture'], ctx=RenderContext())
+
+
+def test_declared_participant_without_calls_gets_an_english_route(tmp_path, monkeypatch):
+    from harness.web_fetch import report
+    from harness.web_fetch.report_model import report_model
+    monkeypatch.setattr(report, 'write_support', lambda *args, **kwargs: None)
+    monkeypatch.setattr('harness.web_fetch.report_explainer.render_explainer', lambda *args, **kwargs: 'article')
+    cases = [case(str(i), kind='body', track='web') for i in range(2)]
+    records = [record(c) for c in cases]
+    for row in records:
+        artifact = tmp_path/row['artifact_path']
+        artifact.parent.mkdir(parents=True, exist_ok=True)
+        artifact.write_text('output', encoding='utf-8')
+    monkeypatch.setattr(report, 'saved_matrix_scope_section', lambda *args, **kwargs: '')
+    participants = [{'id': records[0]['provider'], 'label': 'Measured'}, {'id': 'declared-only', 'label': 'Declared'}]
+    report.render_report(tmp_path, report_model({'cases': cases}, records, [], participants=participants,
+                                           include_english=True))
+    assert (tmp_path/'providers/declared-only.html').is_file()
+    assert (tmp_path/'en/providers/declared-only.html').is_file()

@@ -8,6 +8,7 @@ from unittest.mock import patch, Mock
 import pytest
 
 from lexbench_webfetch.models import EvalCase
+from harness.web_fetch.benchmarks import BENCHMARKS
 from harness.web_fetch.cli import build_parser
 from harness.web_fetch.providers.base import build_provider
 from harness.web_fetch.native_routes import normalized_http_parameters, verify_saved_native_answer
@@ -30,7 +31,8 @@ def case():
 
 def test_defaults():
     args = build_parser().parse_args(['run'])
-    assert args.timeout == 30
+    assert args.timeout is None  # resolved from the selected benchmark adapter
+    assert BENCHMARKS.get(args.benchmark).default_timeout == 30
     assert args.max_failure_retries == 1
 
 
@@ -52,7 +54,7 @@ def test_request_is_independent_of_grading_requirements(name):
     endpoint, args = p.native_http_arguments(first, 30)
     other_endpoint, other = p.native_http_arguments(second, 30)
     assert endpoint == other_endpoint
-    assert normalized_http_parameters(first, args) == normalized_http_parameters(second, other)
+    assert normalized_http_parameters(p, first, args) == normalized_http_parameters(p, second, other)
     assert args['timeout'] == 30
     if name == 'exa':
         assert args['json_body']['extras']['richLinks'] == 100
@@ -64,8 +66,11 @@ def test_request_is_independent_of_grading_requirements(name):
         assert 'multipart' not in doc_args
 
 
-@pytest.mark.parametrize('name', SELECTED[5:])
-@pytest.mark.parametrize('answers', [('Expected',), ('wrong', 'Expected'), ('wrong', 'still wrong'), ('HTTP_ERROR', 'Expected')])
+# Every retry shape on one hosted adapter; each other hosted response format once.
+@pytest.mark.parametrize('name,answers', [
+    ('browserbase', answers) for answers in
+    [('Expected',), ('wrong', 'Expected'), ('wrong', 'still wrong'), ('HTTP_ERROR', 'Expected')]] + [
+    (name, ('wrong', 'Expected')) for name in SELECTED[5:] if name != 'browserbase'])
 def test_hosted_native_retry_persists_every_physical_answer(tmp_path, name, answers):
     p, c = provider(name), case()
     texts = iter(answers)
@@ -78,7 +83,7 @@ def test_hosted_native_retry_persists_every_physical_answer(tmp_path, name, answ
         assert kwargs['timeout'] <= 30
         return Mock(status=503 if text == 'HTTP_ERROR' else 200, headers={}, read=Mock(return_value=raw),
                     geturl=Mock(return_value=request.full_url))
-    with patch('harness.web_fetch.providers.http_client.urllib.request.build_opener') as opener:
+    with patch('harness.http_client.urllib.request.build_opener') as opener:
         opener.return_value.open.side_effect = respond
         rows, _ = run_evaluation(output_dir=tmp_path, dataset_meta={'id':'offline', 'cases':[asdict(c)]},
             dataset_path=tmp_path/'dataset.json', cases=[c], providers=[p],
@@ -111,7 +116,7 @@ def test_native_preparation_does_not_consume_response_budget():
 @pytest.mark.parametrize('name', SELECTED[6:])
 def test_malformed_api_response_is_retained_as_failure(tmp_path, name):
     p, c = provider(name), case()
-    with patch('harness.web_fetch.providers.http_client.urllib.request.build_opener') as opener:
+    with patch('harness.http_client.urllib.request.build_opener') as opener:
         opener.return_value.open.return_value = Mock(status=200, headers={},
             read=Mock(return_value=b'not valid JSON'), geturl=Mock(return_value='https://service.test/'))
         rows, _ = run_evaluation(output_dir=tmp_path, dataset_meta={'id':'offline', 'cases':[asdict(c)]},
@@ -171,15 +176,20 @@ def test_configured_cli_selection_reaches_runner(tmp_path):
     assert run.call_args.kwargs['max_failure_retries'] == 1
 
 
-@pytest.mark.parametrize('name,route', [(name, 'body') for name in SELECTED] +
-                         [(name, 'document') for name in SELECTED[5:]] +
-                         [('cloudflare-markdown', 'image'), ('cloudflare-markdown', 'video'),
-                          ('moli-webfetch', 'file')])
-@pytest.mark.parametrize('origin_status', [200, 404, None])
-def test_selected_origin_status_policy_controls_acceptance_and_retry(tmp_path, name, route, origin_status):
+# An origin 404 separates exposing from non-exposing adapters, so every adapter runs it on
+# the body route; missing status and the other routes each run on representative adapters.
+@pytest.mark.parametrize('name,route,origin_status', [(name, 'body', 404) for name in SELECTED] + [
+    ('firecrawl', 'body', None), ('tavily', 'body', None), ('browser-use-fetch', 'body', None),
+    ('browserbase', 'body', None), ('exa', 'body', 200),
+    ('browserbase', 'document', 404), ('brightdata', 'document', 404), ('crawl4ai-cloud', 'document', 404),
+    ('deepseek-fetch-api', 'document', 200), ('cloudflare-markdown', 'image', 404),
+    ('cloudflare-markdown', 'video', 200), ('moli-webfetch', 'file', 200)])
+def test_selected_origin_status_policy_controls_acceptance_and_retry(tmp_path, monkeypatch, name, route, origin_status):
     import hashlib
     import sys
     from lexbench_webfetch.metrics import task_passed
+    # A provider's minimum request interval (Firecrawl: seconds) must not wall-clock wait here.
+    monkeypatch.setattr('harness.web_fetch.runner.time.sleep', lambda seconds: None)
     p, c = provider(name), case()
     file_bytes = b'\x89PNG\r\n\x1a\n' + b'fixture bytes' * 8
     if route == 'document':
@@ -228,7 +238,7 @@ def test_selected_origin_status_policy_controls_acceptance_and_retry(tmp_path, n
                     geturl=Mock(return_value=request.full_url))
     with patch('harness.web_fetch.network_preflight.socket.getaddrinfo',
                return_value=[(2, 1, 6, '', ('93.184.216.34', 443))]), \
-            patch('harness.web_fetch.providers.http_client.urllib.request.build_opener') as opener:
+            patch('harness.http_client.urllib.request.build_opener') as opener:
         opener.return_value.open.side_effect = respond
         rows, _ = run_evaluation(output_dir=tmp_path / 'run',
             dataset_meta={'id': 'origin-control', 'cases': [asdict(c)]},

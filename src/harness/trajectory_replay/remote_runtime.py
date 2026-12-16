@@ -23,18 +23,21 @@ from webarena_verified.types.config import EnvironmentConfig, WebArenaVerifiedCo
 from webarena_verified.types.task import WebArenaSite
 
 from harness.distribution import repository_root
+from harness.environments.browser import FULL_CDP, engines_with
 from harness.environments.webarena.runtime import (
     SITE_PORTS,
 )
+from harness.environments.webarena.sites import site_adapter, site_declares, sites_with
 from harness.environments.webarena.topology import (
     LOCAL_RECORDED_HOSTS,
     READ_ONLY_SITE_PORTS,
+    SITE_URL_SUFFIX,
     require_recorded_gateway,
 )
 from harness.record_io import canonical_json_sha256, file_sha256, read_json
+from harness.safety import unlinked_path, write_new_file
 from harness.trajectory_replay.retrieval_acceptance import digest as retrieval_digest
 from harness.trajectory_replay.retrieval_acceptance import validate_contract
-from harness.web_fetch.safety import unlinked_path, write_new_file
 from lexbench_webfetch.paths import contained_path
 
 COHORT_RESET_SCOPE = "once_before_method_cohort"
@@ -71,9 +74,10 @@ def load_remote_sites(path: Path) -> dict[WebArenaSite, str]:
             or parsed.fragment
         ):
             raise ValueError(f"invalid remote URL for {site.value}")
-        if site == WebArenaSite.SHOPPING_ADMIN and parsed.path.rstrip("/") != "/admin":
-            raise ValueError("Shopping Admin remote URL must end in /admin")
-        if site != WebArenaSite.SHOPPING_ADMIN and parsed.path not in {"", "/"}:
+        suffix = SITE_URL_SUFFIX.get(site.value)
+        if suffix and parsed.path.rstrip("/") != suffix:
+            raise ValueError(f"{site_adapter(site).label()} remote URL must end in {suffix}")
+        if not suffix and parsed.path not in {"", "/"}:
             raise ValueError(f"remote URL for {site.value} must be an origin")
         sites[site] = url.rstrip("/")
     origins = {urlsplit(url).netloc for url in sites.values()}
@@ -107,7 +111,7 @@ def remote_benchmark(sites: dict[WebArenaSite, str]) -> WebArenaVerified:
                             ]
                         )
                     ),
-                    use_header_login=site == WebArenaSite.SHOPPING_ADMIN,
+                    use_header_login=site_declares(site, "header_login"),
                 )
                 for site, url in sites.items()
             }
@@ -128,6 +132,8 @@ def rebind_remote_calls(
     sites: dict[WebArenaSite, str],
     trusted_source_hosts: set[str],
     source_sites: dict[WebArenaSite, str] | None = None,
+    *,
+    expand_href_schemes: bool = True,
 ) -> list[dict[str, Any]]:
     """Bind frozen WebArena URLs while tolerating HTTP-to-HTTPS proxy upgrades.
 
@@ -175,6 +181,12 @@ def rebind_remote_calls(
         rebound = rebind_url(url)
         if rebound == url:
             return match.group(0)
+        if not expand_href_schemes:
+            target = urlsplit(rebound)
+            rebound = urlunsplit((urlsplit(url).scheme, target.netloc, target.path,
+                                  target.query, target.fragment))
+            quote = match.group("quote")
+            return f"{match.group('before')}{quote}{rebound}{quote}{match.group('after')}"
         parsed = urlsplit(rebound)
         other_scheme = "https" if parsed.scheme == "http" else "http"
         alternative = urlunsplit(
@@ -254,7 +266,7 @@ def validate_remote_reset_receipt(
             or row.get("env_ctrl_ready") is not True
             or row.get("public_http_status") != 200
             or (
-                site in {WebArenaSite.SHOPPING, WebArenaSite.SHOPPING_ADMIN}
+                site_declares(site, "magento")
                 and row.get("elasticsearch_status") not in {"yellow", "green"}
             )
         ):
@@ -303,12 +315,12 @@ def validate_remote_cohort_reset_receipt(
             or row.get("public_http_status") != 200
         ):
             raise ValueError(f"remote cohort reset is not proven for {site}")
-    for site in ("gitlab", "reddit"):
+    for site in sites_with(reset_baseline_check=True):
         check = sites[site].get("baseline_check")
         if not isinstance(check, dict) or check.get("row_count") != 0:
             raise ValueError(f"remote cohort baseline is not proven for {site}")
-    if admin_https_base_url is not None:
-        config = sites["shopping_admin"].get("https_admin_config")
+    for admin_site in sites_with(admin_https=True) if admin_https_base_url is not None else ():
+        config = sites[admin_site].get("https_admin_config")
         if (
             not isinstance(config, dict)
             or config.get("web_secure_base_url") != admin_https_base_url
@@ -370,7 +382,7 @@ def validate_remote_cohort_reset_receipt(
 def validate_method_identity(method_id: str, engine: str) -> None:
     if not isinstance(method_id, str) or not METHOD_ID.fullmatch(method_id):
         raise ValueError("method ID is not a safe stable identifier")
-    if engine not in {"moli", "chromium"}:
+    if engine not in engines_with(*FULL_CDP):
         raise ValueError("unsupported browser engine")
 
 
@@ -567,7 +579,7 @@ def main_freeze(argv=None) -> None:
     parser.add_argument("--site-map", type=Path, required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--method-id", required=True)
-    parser.add_argument("--engine", choices=("chromium", "moli"), required=True)
+    parser.add_argument("--engine", choices=engines_with(*FULL_CDP), required=True)
     parser.add_argument("--retrieval-catalog", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)

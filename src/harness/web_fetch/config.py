@@ -1,12 +1,7 @@
 from __future__ import annotations
 
-
-from harness.distribution import repository_root
-from harness.env_file import parse_env_file
-
 import json
-import os
-import re
+import math
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -14,6 +9,7 @@ from urllib.parse import urlsplit
 
 from lexbench_webfetch.models import EvalCase, validate_case
 
+from harness.runtime_env import expand_env
 from harness.web_fetch.reference_inputs import read_dataset_bytes
 from harness.web_fetch.retrieval_hints import (
     native_default_case,
@@ -21,7 +17,6 @@ from harness.web_fetch.retrieval_hints import (
     task_definition_sha256,
 )
 
-ROOT = repository_root()
 DEFAULT_FAILURE_RETRIES = 1
 DEFAULT_CALL_TIMEOUT_SECONDS = 30
 
@@ -34,11 +29,55 @@ def nonnegative_int(value: str) -> int:
     return number
 
 
-def add_failure_retry_argument(parser) -> None:
-    parser.add_argument(
-        '--max-failure-retries', type=nonnegative_int, choices=(0, 1), default=DEFAULT_FAILURE_RETRIES,
-        help=f'Retry a failed task once at most (default: {DEFAULT_FAILURE_RETRIES}; 0 disables retries); use the final call',
-    )
+# The one argument definition of the Web Fetch run stage. Every run entry
+# (``webstone run``, the task-group runner, certifiers, ``headless-run`` and
+# ``risk-control``) selects its options here; an entry may change a default,
+# requirement or help text, never the flag or its meaning.
+RUN_OPTIONS: dict[str, tuple[str, dict[str, Any]]] = {
+    'dataset': ('--dataset', {'type': Path, 'help': 'Dataset file'}),
+    'output': ('--output', {'type': Path, 'help': 'New run directory; measured evidence is immutable'}),
+    'env_file': ('--env-file', {'type': Path, 'help': 'Explicit dotenv file with evaluation credentials'}),
+    'provider_config': ('--provider-config', {'type': Path, 'help': 'Provider configuration'}),
+    'providers': ('--providers', {
+        'help': 'Comma-separated provider names, or configured for the configuration default cohort'}),
+    'case_ids': ('--case-ids', {'help': 'Comma-separated case IDs'}),
+    'profile': ('--profile', {'type': Path, 'help': 'Run profile'}),
+    'runs': ('--runs', {'type': int, 'default': 1, 'help': 'Logical runs per case and provider'}),
+    'timeout': ('--timeout', {'type': float, 'default': DEFAULT_CALL_TIMEOUT_SECONDS,
+                              'help': 'Positive per-call deadline in seconds, retained in execution evidence'}),
+    'max_failure_retries': ('--max-failure-retries', {
+        'type': nonnegative_int, 'choices': (0, 1), 'default': DEFAULT_FAILURE_RETRIES,
+        'help': (f'Retry a failed task once at most (default: {DEFAULT_FAILURE_RETRIES}; '
+                 '0 disables retries); use the final call')}),
+    'workers': ('--workers', {'type': int, 'default': 1,
+                              'help': 'Providers run in parallel; cases stay sequential within each provider'}),
+    'call_order': ('--call-order', {
+        'choices': ('provider', 'case-alternating'), 'default': 'provider',
+        'help': 'Run serially by task with alternating method order, or use provider batches'}),
+    'no_report': ('--no-report', {'action': 'store_true',
+                                  'help': 'Save evidence without building local HTML'}),
+}
+
+
+def add_run_arguments(parser, *names: str, **overrides: dict[str, Any]) -> None:
+    """Add the selected shared run options; ``overrides`` adjust one option's settings."""
+    for name in names:
+        flag, settings = RUN_OPTIONS[name]
+        parser.add_argument(flag, **{**settings, **overrides.get(name, {})})
+
+
+def check_run_arguments(parser, args) -> None:
+    """Reject invalid values of the shared run options an entry selected."""
+    timeout = getattr(args, 'timeout', None)
+    if timeout is not None and (not math.isfinite(timeout) or timeout <= 0):
+        parser.error('--timeout must be positive and finite')
+    for name in ('runs', 'workers'):
+        value = getattr(args, name, None)
+        if value is not None and value < 1:
+            parser.error(f'--{name} must be positive')
+    provider_config = getattr(args, 'provider_config', None)
+    if provider_config is not None and not provider_config.is_file():
+        parser.error('--provider-config must be an existing file')
 
 
 def _validate_retrieval_hints(item: dict[str, Any]) -> None:
@@ -63,58 +102,6 @@ def _validate_ground_truth_evidence(item: dict[str, Any]) -> None:
             raise ValueError(
                 f"{item.get('id', '<unknown>')} full-reference evidence must use the case URL host"
             )
-
-
-def _evaluation_credential(name: str) -> bool:
-    return bool(re.fullmatch(r"[A-Z0-9_]+_(?:API_KEY|API_TOKEN|ACCOUNT_ID)", name))
-
-
-def load_runtime_env(path: Path | None = None) -> None:
-    """Use the repository .env by default; explicit missing files are errors."""
-    selected = path if path is not None else (ROOT / ".env")
-    if path is not None and not selected.exists():
-        raise FileNotFoundError(selected)
-    # Credentials may never leak into a run from the parent shell.
-    for key in list(os.environ):
-        if _evaluation_credential(key):
-            os.environ.pop(key)
-    if path is not None or selected.exists():
-        load_env_file(selected, override_credentials=True,
-                      credentials_allowed=selected.resolve() == ((ROOT / ".env")).resolve())
-    if path is not None:
-        os.environ.setdefault("WEBSTONE_REPORT_LANGUAGE", "en")
-
-
-def repository_env() -> dict[str, str]:
-    """Read the repository .env alone, leaving the process environment untouched."""
-    selected = ROOT / ".env"
-    if not selected.exists():
-        return {}
-    return {key: value for key, value in parse_env_file(selected).items() if value}
-
-
-def load_env_file(path: Path, *, override_credentials: bool = False, credentials_allowed: bool = True) -> None:
-    """Apply dotenv assignments to the process environment."""
-    for key, value in parse_env_file(path).items():
-        if _evaluation_credential(key) and not credentials_allowed:
-            raise ValueError("Evaluation credentials must come from the repository .env")
-        if override_credentials and _evaluation_credential(key):
-            os.environ[key] = value
-        else:
-            os.environ.setdefault(key, value)
-
-
-def expand_env(value: Any) -> Any:
-    if isinstance(value, str):
-        match = re.fullmatch(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?}", value)
-        if match:
-            return os.getenv(match.group(1)) or match.group(2) or ""
-        return value
-    if isinstance(value, list):
-        return [expand_env(item) for item in value]
-    if isinstance(value, dict):
-        return {key: expand_env(item) for key, item in value.items()}
-    return value
 
 
 def load_json(path: Path) -> Any:

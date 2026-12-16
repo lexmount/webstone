@@ -106,9 +106,17 @@ def test_qualified_decoder_rejects_an_unknown_case(tmp_path):
         pipeline.captured_html(home, "unknown-case", b"<p>Unbound content</p>")
 
 
-@pytest.mark.parametrize("policy", [False, True])
-@pytest.mark.parametrize("header", [None, "text/html; charset=utf-8", "text/html; charset=unknown"])
-@pytest.mark.parametrize("gate", [False, True])
+# Each row hits one branch: parser or unknown-charset error, challenge gate, with and without
+# a recent independent observation policy.
+@pytest.mark.parametrize(
+    "policy,header,gate",
+    [
+        (False, None, False),
+        (True, "text/html; charset=unknown", False),
+        (False, "text/html; charset=utf-8", True),
+        (True, None, True),
+    ],
+)
 def test_unobservable_live_body_retains_access_evidence_and_bounded_fallback(
     tmp_path, monkeypatch, policy, header, gate
 ):
@@ -125,7 +133,7 @@ def test_unobservable_live_body_retains_access_evidence_and_bounded_fallback(
     home = tmp_path / "home"
     records.prepare(home, source)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(
             status=200, url=url,
             body=(b'<title>Just a moment...</title><form id="challenge-form"></form>'
@@ -264,7 +272,7 @@ def test_live_url_calls_never_substitute_a_hosted_copy_or_send_reference_answers
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=b"<h1>Ada</h1>", url=url),
     )
 
@@ -332,7 +340,7 @@ def test_list_query_preserves_all_requested_records_without_single_record_instru
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kwargs: SimpleNamespace(status=200, body=raw, url=url),
     )
     requests = []
@@ -356,21 +364,16 @@ def test_list_query_preserves_all_requested_records_without_single_record_instru
     assert result["scores"]["browserbase-json"]["value_micro"]["f1"] == 1
 
 
-def test_live_source_drift_stops_certification_without_replacing_saved_calls(tmp_path, monkeypatch):
+def test_live_source_drift_is_not_polled_during_method_execution(tmp_path, monkeypatch):
     home = prepared(tmp_path)
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
-    state = {"called": False}
-
     def source(url, **kwargs):
-        return SimpleNamespace(
-            status=200, url=url, body=b"<h1>Removed</h1>" if state["called"] else b"<h1>Ada</h1>"
-        )
+        pytest.fail("method execution opened the source page")
 
-    monkeypatch.setattr("harness.web_fetch.providers.http_client.request", source)
+    monkeypatch.setattr("harness.http_client.request", source)
 
     def call(url, **kwargs):
-        state["called"] = True
         return SimpleNamespace(
             status=200,
             headers={},
@@ -381,10 +384,41 @@ def test_live_source_drift_stops_certification_without_replacing_saved_calls(tmp
     plan = tmp_path / "plan.json"
     certification.create_plan(home, ["browserbase-json"], plan)
     run = tmp_path / "run"
-    with pytest.raises(ValueError, match="no longer supported"):
-        certification.run(home, plan, "browserbase-json", run)
+    certification.run(home, plan, "browserbase-json", run)
     assert list((run / "calls").glob("*.json"))
     assert not (run / "certificate.json").exists()
+    assert pipeline.read_json(run / "measurement.json")["certified"] is False
+
+
+def test_live_diagnostic_cannot_be_promoted_by_renaming_its_receipt(tmp_path, monkeypatch):
+    home = prepared(tmp_path)
+    monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
+    monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
+    monkeypatch.setattr(
+        pipeline,
+        "request",
+        lambda *args, **kwargs: SimpleNamespace(
+            status=200,
+            headers={},
+            text=lambda: json.dumps({"statusCode": 200, "content": {"name": ["Ada"]}}),
+        ),
+    )
+    plan, run = tmp_path / "plan.json", tmp_path / "run"
+    certification.create_plan(home, ["browserbase-json"], plan)
+    certification.run(home, plan, "browserbase-json", run)
+    selection = {
+        "plan": str(plan),
+        "plan_sha256": pipeline.digest(plan.read_bytes()),
+    }
+    truth = pipeline.read_json(home / "dataset/dataset/ground-truth.json")
+    measurement = run / "measurement.json"
+    certificate = run / "certificate.json"
+    certificate.write_bytes(measurement.read_bytes())
+    with pytest.raises(ValueError, match="conflicting completion"):
+        report.cohort_source(run, selection, home, truth)
+    measurement.unlink()
+    with pytest.raises(ValueError, match="conflicts with the execution contract"):
+        report.cohort_source(run, selection, home, truth)
 
 
 @pytest.mark.parametrize("status", [200, 429, 503])
@@ -392,7 +426,7 @@ def test_empty_or_unavailable_live_source_cannot_qualify(tmp_path, monkeypatch, 
     home = prepared(tmp_path)
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kwargs: SimpleNamespace(status=status, body=b"", url=url),
     )
     with pytest.raises(ValueError, match="Live (source unavailable|reference no longer supported)"):
@@ -415,10 +449,99 @@ def test_transient_source_failure_can_recover_without_retrying_provider_calls(
         ]
     )
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request", lambda *a, **k: next(responses)
+        "harness.http_client.request", lambda *a, **k: next(responses)
     )
     receipt = records.qualify_live(home, ["one"])
     assert receipt[0]["source_attempts"] == [{"http_status": 503}, {"http_status": 200}]
+
+
+def test_live_source_fetch_is_shared_by_cases_in_the_same_source_group(tmp_path, monkeypatch):
+    source = definition(tmp_path)
+    model = pipeline.read_json(source)
+    first = model["cases"][0]
+    raw = Path(first["input"]).read_bytes().replace(b"Ada", b"Ada Grace")
+    Path(first["input"]).write_bytes(raw)
+    first["input_sha256"] = pipeline.digest(raw)
+    first["qualification"]["input_sha256"] = pipeline.digest(raw)
+    second = json.loads(json.dumps(first))
+    second["id"] = "two"
+    second["values"] = {"name": ["Grace"]}
+    second["qualification"]["reference_sha256"] = pipeline.digest(
+        json.dumps(second["values"], sort_keys=True, ensure_ascii=False).encode()
+    )
+    model["cases"].append(second)
+    pipeline.save_json(source, model)
+    home = tmp_path / "home"
+    records.prepare(home, source)
+    calls = []
+
+    def current(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status=200, body=raw, url=url, headers={})
+
+    monkeypatch.setattr("harness.http_client.request", current)
+    groups = {"one": "profile-page", "two": "profile-page"}
+    rows = records.qualify_live(home, ["one", "two"], source_groups=groups)
+    assert [row["case_id"] for row in rows] == ["one", "two"]
+    assert calls == [first["url"]]
+
+    calls.clear()
+    raw = raw.replace(b" Grace", b"")
+    with pytest.raises(ValueError, match="Live reference no longer supported: two"):
+        records.qualify_live(home, ["one", "two"], source_groups=groups)
+    assert calls == [first["url"]]
+
+
+def test_live_source_group_rejects_cases_with_different_urls(tmp_path, monkeypatch):
+    source = definition(tmp_path)
+    model = pipeline.read_json(source)
+    second = json.loads(json.dumps(model["cases"][0]))
+    second.update(id="two", url="https://source.example/person/2")
+    model["cases"].append(second)
+    pipeline.save_json(source, model)
+    home = tmp_path / "home"
+    records.prepare(home, source)
+    monkeypatch.setattr(
+        "harness.http_client.request",
+        lambda *args, **kwargs: pytest.fail("Invalid source groups must fail before acquisition"),
+    )
+    with pytest.raises(ValueError, match="source group must use one URL"):
+        records.qualify_live(
+            home,
+            ["one", "two"],
+            source_groups={"one": "profile-page", "two": "profile-page"},
+        )
+
+
+def test_incomplete_source_download_can_recover(tmp_path, monkeypatch):
+    from http.client import IncompleteRead
+
+    home = prepared(tmp_path)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    responses = iter(
+        [
+            IncompleteRead(b"<h1>Ad"),
+            SimpleNamespace(
+                status=200,
+                body=b"<h1>Ada</h1>",
+                url="https://source.example/person/1",
+                headers={},
+            ),
+        ]
+    )
+
+    def source(*args, **kwargs):
+        response = next(responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr("harness.http_client.request", source)
+    receipt = records.qualify_live(home, ["one"])
+    assert receipt[0]["source_attempts"] == [
+        {"error": "IncompleteRead"},
+        {"http_status": 200},
+    ]
 
 
 @pytest.mark.parametrize("status", [202, 403, 404, 429, 503])
@@ -427,7 +550,7 @@ def test_source_access_failure_does_not_decide_task_validity(tmp_path, monkeypat
     original = (home / "dataset/dataset/ground-truth.json").read_bytes()
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kwargs: SimpleNamespace(status=status, body=b"", url=url),
     )
     with pytest.raises(records.LiveSourceAccessError) as caught:
@@ -467,7 +590,7 @@ def test_predeclared_recent_independent_observation_preserves_blocked_valid_task
     records.prepare(home, source)
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=status, body=body, url=url),
     )
     if accepted:
@@ -509,7 +632,7 @@ def test_recent_capture_uses_its_redirect_and_document_base_during_a_block(tmp_p
     records.prepare(home, source)
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=429, body=b"", url=url),
     )
     assert (
@@ -519,7 +642,7 @@ def test_recent_capture_uses_its_redirect_and_document_base_during_a_block(tmp_p
 
 
 @pytest.mark.parametrize("status", [429, None])
-def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_calls(
+def test_live_measurement_ignores_source_access_and_resumes_without_repeating_calls(
     tmp_path, monkeypatch, status
 ):
     from datetime import datetime
@@ -536,12 +659,15 @@ def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_cal
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
 
+    source_calls = []
+
     def blocked(url, **kwargs):
+        source_calls.append(url)
         if status is None:
             raise OSError("Temporary network failure")
         return SimpleNamespace(status=status, body=b"", url=url)
 
-    monkeypatch.setattr("harness.web_fetch.providers.http_client.request", blocked)
+    monkeypatch.setattr("harness.http_client.request", blocked)
     calls = []
 
     def native(url, **kwargs):
@@ -556,16 +682,11 @@ def test_interrupted_finalization_resumes_a_blocked_source_without_repeating_cal
     plan, run = tmp_path / "plan.json", tmp_path / "run"
     certification.create_plan(home, ["browserbase-json"], plan)
     certification.run(home, plan, "browserbase-json", run)
-    (run / "manifest.json").unlink()
-    (run / "certificate.json").unlink()
-    (run / "scores.json").unlink()
-    after = pipeline.read_json(run / "remote-fixture-after.json")
-    for row in after:
-        row.pop("http_status", None)
-    pipeline.save_json(run / "remote-fixture-after.json", after)
     result = certification.run(home, plan, "browserbase-json", run)
     assert result["cases"] == 1 and len(calls) == 1
-    assert pipeline.read_json(run / "remote-fixture-after.json") == after
+    assert source_calls == []
+    assert not (run / "remote-fixture-after.json").exists()
+    assert pipeline.read_json(run / "measurement.json")["certified"] is False
 
 
 @pytest.mark.parametrize(
@@ -638,7 +759,7 @@ def test_url_collection_does_not_decode_unused_captured_html(tmp_path, monkeypat
     monkeypatch.setattr(pipeline, "load_runtime_env", lambda: None)
     monkeypatch.setenv("BROWSERBASE_API_KEY", "test-bb")
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=raw, url=url),
     )
     sent = []
@@ -764,7 +885,7 @@ def test_report_combines_disjoint_certified_scopes_without_repeating_calls(
         definitions.append(data)
         sources.append(home)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=raw_by_url[url], url=url),
     )
 
@@ -828,7 +949,7 @@ def test_report_combines_disjoint_certified_scopes_without_repeating_calls(
             data = pipeline.read_json(run / file)
             data["dataset_manifest_sha256"] = "0" * 64
             pipeline.save_json(run / file, data)
-        (run / "certificate.json").unlink()
+        (run / "measurement.json").unlink()
     elif change == "scorer":
         original_score = records.score
 
@@ -884,16 +1005,16 @@ def test_report_combines_disjoint_certified_scopes_without_repeating_calls(
         scores = pipeline.read_json(run / "scores.json")
         scores["scores"]["browserbase-json"]["value_micro"]["f1"] = 0
         pipeline.save_json(run / "scores.json", scores)
-        cert = pipeline.read_json(run / "certificate.json")
+        cert = pipeline.read_json(run / "measurement.json")
         cert["scores_sha256"] = pipeline.digest((run / "scores.json").read_bytes())
-        pipeline.save_json(run / "certificate.json", cert)
+        pipeline.save_json(run / "measurement.json", cert)
         original_scores.pop(run / "scores.json")
     if change in {None, "stronger-policy", "budget"}:
         result = report.record_cohort_inputs(home, model, profile=home / "profile.json")
         assert set(result["methods"]["browserbase-json"]["results"]) == {"one", "two"}
         assert {row["case_id"] for row in result["native_rows"]} == {"one", "two"}
         assert all("field_results" not in row for row in result["native_rows"])
-        assert result["methods"]["browserbase-json"]["statistics"]["certified"]
+        assert not result["methods"]["browserbase-json"]["statistics"]["certified"]
         assert (
             result["methods"]["browserbase-json"]["statistics"]["scores"]["value_micro"]["f1"] == 1
         )
@@ -1265,7 +1386,7 @@ def test_managed_manifest_requires_byte_proof_and_external_manifest_checks_resou
         "deployment_id": "1234abcd-0000-0000-0000-000000000000",
     }
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "test-cf"},
     )
     monkeypatch.setattr(
@@ -1344,7 +1465,7 @@ def test_live_reference_check_honors_the_http_charset(tmp_path, monkeypatch):
     home = tmp_path / "home"
     records.prepare(home, source)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(
             status=200, body=raw, url=url, headers={"content-type": "text/html; charset=utf-8"}
         ),
@@ -1499,7 +1620,7 @@ def test_header_only_charset_is_preserved_for_live_and_captured_sources(
     records.prepare(home, source)
     monkeypatch.setattr("time.sleep", lambda _: None)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(
             status=status,
             body=raw if status == 200 else b"",
@@ -1580,8 +1701,19 @@ def test_current_redirect_or_base_cannot_rebase_frozen_url_answers(current_base)
 @pytest.mark.parametrize("policy", [True, False])
 @pytest.mark.parametrize("challenge", [True, False])
 @pytest.mark.parametrize("positive_reference", [True, False])
+@pytest.mark.parametrize(
+    "gate_kind", [
+        "cloudflare",
+        "anubis",
+        "anubis-rejection",
+        "request-block",
+        "slider",
+        "cerberus",
+        "wechat",
+    ]
+)
 def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
-    tmp_path, monkeypatch, policy, challenge, positive_reference
+    tmp_path, monkeypatch, policy, challenge, positive_reference, gate_kind
 ):
     from datetime import datetime
 
@@ -1605,8 +1737,79 @@ def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
         if challenge
         else b"<title>Profile</title><h1>Grace</h1><p>CAPTCHA explained</p>"
     )
+    if gate_kind == 'cerberus':
+        body = (
+            '<title>Cerberus Challenge</title><h1>Making sure you are not a bot!</h1>'
+            '<script id="challenge-script" x-challenge="synthetic" type="module" '
+            'src="/.cerberus/static/assets/main-example.js"></script>'
+            if challenge else
+            '<article><h1>Grace</h1><p>Cerberus Challenge configuration: '
+            '&lt;script id="challenge-script" x-challenge="example" '
+            'src="/.cerberus/static/assets/main-example.js"&gt; is example code.</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'wechat':
+        body = (
+            '<h1>环境异常</h1><p>当前环境异常，完成验证后即可继续访问。</p>'
+            '<a id="js_verify">去验证</a>'
+            '<script>var PAGE_MID="mmbizwap:secitptpage/verify.html";</script>'
+            if challenge else
+            '<article><h1>Grace</h1><p>环境异常 verification-page configuration: '
+            '&lt;a id="js_verify"&gt; is example code. '
+            'PAGE_MID="mmbizwap:secitptpage/verify.html".</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'anubis':
+        body = (
+            '<html><head><title>正在确认你是不是机器人！</title>'
+            '<script id="anubis_version" type="application/json">"test"</script>'
+            '<script type="module" src="/.within.website/x/cmd/anubis/static/js/main.mjs">'
+            '</script></head><body>Loading...</body></html>'
+            if challenge else
+            '<title>Profile</title><h1>Grace</h1><p>Anubis configuration explained: '
+            '&lt;script id="anubis_version"&gt; is example code.</p>'
+        ).encode('utf-8')
+    elif gate_kind == 'anubis-rejection':
+        body = (
+            '<html><head><title>Oh noes!</title>'
+            '<script id="anubis_version" type="application/json">"1.22.0"</script>'
+            '<script id="anubis_challenge" type="application/json">{}</script>'
+            '<script id="anubis_base_prefix" type="application/json">"/anubis"</script>'
+            '<script id="anubis_public_url" type="application/json">""</script>'
+            '</head><body><h1>Access Denied: error code synthetic</h1>'
+            '<footer>Protected by Anubis</footer></body></html>'
+            if challenge else
+            '<article><h1>Grace</h1><p>Oh noes! Access Denied: error code synthetic. '
+            'Protected by Anubis.</p><pre>'
+            '&lt;script id="anubis_version" type="application/json"&gt;'
+            '&lt;/script&gt;&lt;script id="anubis_challenge" type="application/json"&gt;'
+            '&lt;/script&gt;&lt;script id="anubis_base_prefix" type="application/json"&gt;'
+            '&lt;/script&gt;&lt;script id="anubis_public_url" type="application/json"&gt;'
+            '&lt;/script&gt;</pre></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'request-block':
+        body = (
+            '<body><div class="title">405：异常访问</div>'
+            '<p>您的访问被阻止了。</p><span id="requestId">synthetic-request</span>'
+            '<form><input type="hidden" name="reqid" value="synthetic-request"></form>'
+            '<script>window.EO_REQ_ID="synthetic-request";</script></body>'
+            if challenge else
+            '<article><h1>Grace</h1><p>405：异常访问 means 您的访问被阻止了。'
+            'An example diagnostic uses &lt;script&gt;window.EO_REQ_ID="example";'
+            '&lt;/script&gt;.</p></article>'
+        ).encode('utf-8')
+    elif gate_kind == 'slider':
+        body = (
+            '<body><div id="capture-container"><h1 id="tips_title">访问验证</h1>'
+            '<p id="tips_message">请按住滑块，拖动到最右边</p>'
+            '<div id="captcha-element"><div id="aliyunCaptcha-sliding-wrapper">'
+            '</div></div></div></body>'
+            if challenge else
+            '<article><h1>Grace</h1><p>访问验证: slider configuration explained. '
+            '&lt;div id="captcha-element"&gt; is example code.</p>'
+            '<form><div id="captcha-element"><div id="aliyunCaptcha-sliding-wrapper">'
+            '</div></div><input name="comment"></form></article>'
+        ).encode('utf-8')
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=body, url=url, headers={}),
     )
     if challenge and policy:
@@ -1621,6 +1824,18 @@ def test_http_200_access_gate_is_distinct_from_genuine_reference_drift(
             match="unavailable" if challenge else "no longer supported",
         ):
             records.qualify_live(home, ["one"])
+
+
+def test_anubis_runtime_signature_requires_all_rejection_markers():
+    body = b"""
+        <article>
+          <h1>Anubis access failures</h1>
+          <p>Oh noes! Access Denied: error code example. Protected by Anubis.</p>
+          <script id="anubis_version" type="application/json">"1.22.0"</script>
+          <pre>&lt;script id="anubis_challenge" type="application/json"&gt;&lt;/script&gt;</pre>
+        </article>
+    """
+    assert records.access_interstitial(body) is False
 
 
 def test_html_upload_uses_the_frozen_capture_charset(tmp_path):
@@ -1967,7 +2182,7 @@ def test_unavailable_cloudflare_confirmation_uses_bytes_but_mismatch_stops(
     bound = {**receipt, "hosting_provider": "cloudflare", "cloudflare": identity}
     monkeypatch.setattr(snapshots, "check_manifest", lambda *a: receipt)
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {
             "CLOUDFLARE_ACCOUNT_ID": "account",
             "CLOUDFLARE_API_TOKEN": "expired-or-unavailable",
@@ -2053,7 +2268,7 @@ def test_empty_reference_cannot_qualify_an_access_gate_as_captured_fallback(
     home = tmp_path / "home"
     records.prepare(home, source)
     monkeypatch.setattr(
-        "harness.web_fetch.providers.http_client.request",
+        "harness.http_client.request",
         lambda url, **kw: SimpleNamespace(status=200, body=gate, url=url, headers={}),
     )
     with pytest.raises(records.LiveSourceAccessError, match="unavailable"):

@@ -14,11 +14,11 @@ import time
 from pathlib import Path
 
 from harness.web_fetch.models import ProviderResult
-from harness.web_fetch.diagnostics import emit
-from harness.web_fetch.native_projection import native_answer_projection, project_native_answer, project_native_result_fields
+from harness.call_diagnostics import emit
+from harness.web_fetch.native_projection import json_object, native_answer_projection, project_native_answer, project_native_result_fields
 from harness.web_fetch.native_routes import NativeRoute
 from harness.web_fetch.providers.base import Provider, terminate_owned_process_tree, await_owned_process_exit
-from harness.web_fetch.providers.http_client import HttpResponse
+from harness.http_client import HttpResponse
 from harness.web_fetch.workers.claude_fetch_worker import runtime_sources
 from harness.record_io import parse_utf8_json
 
@@ -54,7 +54,17 @@ def _read_remote_ready(stream, deadline):
 
 
 class ClaudeFetchProvider(Provider):
+    capability_flags = frozenset({'malformed_envelope_is_evidence'})
     native_configuration_fields = (*Provider.native_configuration_fields, 'model', 'max_tokens', 'tool')
+
+    def normalize_native_http_body(self, body, case):
+        if 'url' in body or 'urls' in body:
+            return super().normalize_native_http_body(body, case)
+        if (body.get('messages') == [{'role': 'user', 'content': case.url}]
+                and body.get('tool_choice') == {'type': 'tool', 'name': 'web_fetch'}):
+            body['messages'][0]['content'] = '<input-url>'
+            return True
+        return False
 
     def __init__(self, name, config):
         super().__init__(name, config)
@@ -91,6 +101,46 @@ class ClaudeFetchProvider(Provider):
         if self.config.get('tool', TOOL) != TOOL:
             errors.append('Unsupported Claude Web Fetch tool contract')
         return errors
+
+    @staticmethod
+    def native_answer_selection(selection):
+        """Pre-call answer selection; part of the frozen policy identity."""
+        payload = selection.payload
+        successful_http = selection.successful_http
+        case = selection.case
+        blocks = payload.get('content', [])
+        malformed = not isinstance(blocks, list) or any(not isinstance(block, dict) for block in blocks)
+        blocks = [] if malformed else blocks
+        selected = None
+        target_url = case.get('url') if isinstance(case, dict) else case.url
+        for index, block in enumerate(blocks if isinstance(blocks, list) else []):
+            if block.get('type') != 'web_fetch_tool_result':
+                continue
+            # The final tool result is authoritative, including a failed retry.
+            selected = None
+            result = json_object(block.get('content'))
+            source = json_object(json_object(result.get('content')).get('source'))
+            if (block.get('type') == 'web_fetch_tool_result' and result.get('type') == 'web_fetch_result'
+                    and source.get('type') == 'text' and isinstance(source.get('data'), str)):
+                selected = index
+        result_id = blocks[selected].get('tool_use_id') if selected is not None else None
+        invocations = [index for index, block in enumerate(blocks)
+                       if block.get('type') == 'server_tool_use' and block.get('id') == result_id]
+        invalid = (not successful_http or selected is None
+                   or malformed
+                   or not isinstance(result_id, str) or not result_id
+                   or len(invocations) != 1 or invocations[0] >= selected
+                   or not any(b.get('type') == 'server_tool_use' for b in blocks)
+                   or any(b.get('name') != 'web_fetch' or not isinstance(b.get('input'), dict)
+                          or json_object(b.get('input')).get('url') != target_url
+                          for b in blocks if b.get('type') == 'server_tool_use'))
+        return {'schema_version': 2, 'content_format': 'empty' if invalid else 'text',
+                **({'content_pointer': ['content', selected, 'content', 'content', 'source', 'data']}
+                   if not invalid else {}), 'optional_content': True,
+                **({'result_fields': {
+                    'title': {'pointer': ['content', selected, 'content', 'content', 'title'], 'format': 'text_or_none'},
+                    'final_url': {'pointer': ['content', selected, 'content', 'url'], 'format': 'text_or_none'}}}
+                   if not invalid else {})}
 
     def native_route(self, case):
         return NativeRoute('http', 'https://api.anthropic.com/v1/messages',

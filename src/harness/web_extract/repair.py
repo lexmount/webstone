@@ -7,12 +7,14 @@ from pathlib import Path
 
 from harness.benchmark_execution import ExecutionPolicy, exclusive_policy
 from harness.reporting.publication import atomic_create
+from harness.runtime_env import load_runtime_env
+from harness.web_extract.call_records import validate_calls
 from harness.web_extract.dataset import input_mode, task_bindings
 from harness.web_extract.pipeline import (
     ACCESS_POLICY,
+    METHODS,
     RECORD_INSTRUCTION_DELIVERY,
     RECORD_INSTRUCTIONS,
-    available_methods,
     collect_calls,
     digest,
     execution_identity,
@@ -26,9 +28,9 @@ from harness.web_extract.pipeline import (
     validate_dataset,
     validate_fixture_base,
     validate_native_options,
+    validate_timeout,
     verify_retry_history,
 )
-from harness.web_fetch.config import load_runtime_env
 
 
 def require_archived(home):
@@ -44,6 +46,7 @@ def create_plan(home, content, output, options, fixture_base, selected=None):
     require_external_output(home)
     home = Path(home).resolve()
     participants = {}
+    timeouts = set()
     seen = set()
     for selection in read_json(content)["evidence_runs"]:
         source, rows, configurations = load_selection(home, selection, with_configurations=True)
@@ -71,6 +74,7 @@ def create_plan(home, content, output, options, fixture_base, selected=None):
             raise ValueError("Repair selection includes successful or duplicate cases")
         if not cases:
             continue
+        timeouts.add(contract.get("timeout_seconds", 120))
         inherited = configurations[cases[0]]
         if any(configurations[cid] != inherited for cid in cases):
             raise ValueError(
@@ -138,19 +142,23 @@ def create_plan(home, content, output, options, fixture_base, selected=None):
             "fixture_suffix": inherited["fixture_suffix"],
             "minimum_call_interval_seconds": inherited.get(
                 "minimum_call_interval_seconds",
-                available_methods()[method]["minimum_call_interval_seconds"],
+                METHODS.get(method).minimum_call_interval_seconds,
             ),
             "post_call_cooldown_seconds": inherited.get(
                 "post_call_cooldown_seconds",
-                available_methods()[method]["post_call_cooldown_seconds"],
+                METHODS.get(method).post_call_cooldown_seconds,
             ),
         }
+    if len(timeouts) > 1:
+        raise ValueError("Repair parents have different deadlines; select a uniform cohort")
+    timeout_seconds = next(iter(timeouts), 120)
+    validate_timeout(timeout_seconds)
     plan = {
         "schema": "archived-extraction-repair/1",
         "dataset_manifest_sha256": digest((home / "dataset/manifest.json").read_bytes()),
         "participants": participants,
         "fixture_base": fixture_base,
-        "timeout_seconds": 120,
+        "timeout_seconds": timeout_seconds,
         "calls_per_case": 1,
         "access_retries_after_repair": 1,
         "selection": "All original non-structured results; never replace successful originals",
@@ -201,7 +209,7 @@ def artifact(directory, entry):
     path = directory / relative
     if digest(path.read_bytes()) != entry["sha256"]:
         raise ValueError("Repair evidence changed")
-    return read_json(path)
+    return validate_calls([read_json(path)], f"{directory.name} {relative}")[0]
 
 
 def fixture_identity(rows):
@@ -287,9 +295,11 @@ def collect(home, profile, method, destination):
         raise ValueError(
             "New record repairs require the parent's current instruction delivery and text"
         )
+    validate_timeout(plan.get("timeout_seconds"))
+    if plan["timeout_seconds"] != parent.get("timeout_seconds", 120):
+        raise ValueError("Repair deadline differs from parent; create a new cohort")
     if (
-        plan["timeout_seconds"] != 120
-        or plan["calls_per_case"] != 1
+        plan["calls_per_case"] != 1
         or type(plan.get("access_retries_after_repair", 1)) is not int
         or plan.get("access_retries_after_repair", 1) != 1
     ):
@@ -305,6 +315,7 @@ def collect(home, profile, method, destination):
         else "failed-extraction-repair-run/1",
         "method": method,
         "profile_sha256": digest(profile.read_bytes()),
+        "timeout_seconds": plan["timeout_seconds"],
         "participant": participant,
         "fixture_base": plan["fixture_base"],
         **(
@@ -321,7 +332,7 @@ def collect(home, profile, method, destination):
         "access_policy": ACCESS_POLICY,
         "fixture_verification": "served-bytes/1",
         "code_sha256": code,
-        "code_snapshots": False,
+        "code_snapshots": True,
         **bindings,
     }
     if participant.get("execution_policy") is not None:
@@ -351,17 +362,22 @@ def collect(home, profile, method, destination):
     )
     if not target.exists():
         save_json(target, contract, exclusive=True)
-    snapshot = destination / "execution/benchmark_execution.py"
-    if snapshot.exists():
-        if snapshot.is_symlink() or digest(snapshot.read_bytes()) != code["benchmark_execution.py"]:
-            raise ValueError("Repair execution source changed before dispatch")
-    else:
-        atomic_create(snapshot, code_files["benchmark_execution.py"].read_bytes())
-        descriptor = os.open(snapshot.parent, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
+    # The repair keeps copies of the code it ran; verify_repair reads these copies.
+    for name, source in code_files.items():
+        snapshot = destination / "execution" / name
+        if snapshot.exists():
+            if snapshot.is_symlink() or digest(snapshot.read_bytes()) != code[name]:
+                raise ValueError("Repair execution source changed before dispatch")
+        else:
+            raw = source.read_bytes()
+            if digest(raw) != code[name]:
+                raise ValueError("Repair execution source changed before dispatch")
+            atomic_create(snapshot, raw)
+    descriptor = os.open(destination / "execution", os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
     receipt = destination / "fixture-before.json"
     if receipt.exists():
         if fixture_identity(read_json(receipt)) != fixture_identity(before):

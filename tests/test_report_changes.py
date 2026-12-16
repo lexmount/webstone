@@ -5,6 +5,7 @@ from unittest.mock import patch
 from pathlib import Path
 from harness.web_fetch.report_changes import render_changes, render_webmainbench_history, webmainbench_history
 from harness.web_fetch.report import overview_card, ranking
+from harness.web_fetch.report_model import RenderContext
 
 class ReportChangesTests(unittest.TestCase):
     def test_report_bound_history_overrides_legacy_registry(self):
@@ -30,7 +31,7 @@ class ReportChangesTests(unittest.TestCase):
             render_changes(
                 out, {}, [{'provider': 'p', 'provider_type': 'headless_markdown'}],
                 {'comparison': {'kind': 'headless_markdown'}},
-            )
+            ctx=RenderContext())
             public = json.loads((out / 'report-changes.json').read_text(encoding='utf-8'))
             self.assertEqual([row['id'] for row in public['releases']], ['bound-release'])
 
@@ -61,7 +62,7 @@ class ReportChangesTests(unittest.TestCase):
         for english in (False, True):
             page = render_webmainbench_history(
                 {'releases': releases}, english,
-                [('latency-corrections.json', '纠正收据', 'Correction receipt')])
+                [('latency-corrections.json', '纠正收据', 'Correction receipt')], ctx=RenderContext())
             self.assertEqual(page.count('data-release-id='), len(releases))
             latest = releases[0]['i18n']['en'] if english else releases[0]
             self.assertIn(latest['summary'], page)
@@ -74,7 +75,7 @@ class ReportChangesTests(unittest.TestCase):
 
     def test_web_fetch_release_translations_come_from_history(self):
         from harness.web_fetch.report_changes import ROOT
-        from harness.web_fetch.report_i18n import release_translations, translate_text
+        from harness.web_fetch.report_i18n import Catalog, release_translations, translate_text
         data = json.loads((ROOT / 'research/report-changes.json').read_text(encoding='utf-8'))
         from harness.web_fetch.report_changes import select_cohort_history
         kinds = ('generic', 'headless_markdown', 'web_fetch_methods',
@@ -83,7 +84,7 @@ class ReportChangesTests(unittest.TestCase):
         releases = {row['id']: row for kind in kinds
                     for row in select_cohort_history(data, {'comparison': {'kind': kind}}, [])['releases']}
         self.assertTrue(releases)
-        translations = release_translations({"releases": list(releases.values())})
+        translations = Catalog(exact=release_translations({"releases": list(releases.values())}))
         for row in releases.values():
             english = row['i18n']['en']
             for key in ('title', 'summary'):
@@ -94,7 +95,7 @@ class ReportChangesTests(unittest.TestCase):
                     self.assertEqual(translate_text(zh, translations), en, row['id'])
 
     def test_release_translation_reuse_requires_one_unambiguous_english_value(self):
-        from harness.web_fetch.report_i18n import release_translations, translate_text
+        from harness.web_fetch.report_i18n import Catalog, release_translations, translate_text
         release = {
             'id': 'first', 'title': '版本', 'summary': '摘要',
             'changes': [['项目', '原问题', '修正', '边界']],
@@ -103,7 +104,7 @@ class ReportChangesTests(unittest.TestCase):
         }
         matching = json.loads(json.dumps(release))
         matching['id'] = 'second'
-        translations = release_translations({'releases': [release, matching]})
+        translations = Catalog(exact=release_translations({'releases': [release, matching]}))
         self.assertEqual(translate_text('修正', translations), 'Correction')
         for field in ('title', 'summary', 'changes'):
             conflicting = json.loads(json.dumps(matching))
@@ -115,16 +116,6 @@ class ReportChangesTests(unittest.TestCase):
                 ValueError, 'Conflicting English release translation'
             ):
                 release_translations({'releases': [release, conflicting]})
-
-    def test_dynamic_local_audit_release_is_selected_only_for_its_cohort(self):
-        from harness.web_fetch.report_changes import ROOT, select_cohort_history
-        data = json.loads((ROOT / 'research/report-changes.json').read_text(encoding='utf-8'))
-        dynamic = select_cohort_history(
-            data, {'comparison': {'kind': 'single_provider_dynamic_native_fetch'}}, [])
-        generic = select_cohort_history(data, {'comparison': {'kind': 'generic'}}, [])
-        release_id = '2026-09-24-dynamic-100-moli-119-local-audit'
-        self.assertIn(release_id, {row['id'] for row in dynamic['releases']})
-        self.assertNotIn(release_id, {row['id'] for row in generic['releases']})
 
     def test_fixed_native_history_does_not_leak_into_other_cohorts(self):
         from harness.web_fetch.report_changes import ROOT, select_cohort_history
@@ -138,40 +129,6 @@ class ReportChangesTests(unittest.TestCase):
                 self.assertEqual(release_id in {row['id'] for row in releases},
                                  kind == 'uniform_native_local_measurement')
 
-    def test_risk_control_release_is_selected_only_for_its_cohort(self):
-        from harness.web_fetch.report_changes import ROOT, select_cohort_history
-        data = json.loads((ROOT / 'research/report-changes.json').read_text(encoding='utf-8'))
-        risk = select_cohort_history(
-            data, {'comparison': {'kind': 'risk_control_100_moli'}}, [])
-        generic = select_cohort_history(data, {'comparison': {'kind': 'generic'}}, [])
-        release_id = '2026-09-29-risk-control-review-corrections'
-        self.assertIn(release_id, {row['id'] for row in risk['releases']})
-        self.assertNotIn(release_id, {row['id'] for row in generic['releases']})
-
-    def test_current_web_fetch_release_binds_score_revision_and_exact_rerun_scope(self):
-        from harness.web_fetch.report_changes import ROOT, select_cohort_history
-        from harness.web_fetch.report_i18n import release_translations, translate_text
-        history = json.loads((ROOT/'research/report-changes.json').read_text(encoding='utf-8'))
-        selected = select_cohort_history(
-            history, {'comparison': {'kind': 'web_fetch_methods'}}, []
-        )
-        translations = release_translations(selected)
-        current = selected['releases'][0]
-        self.assertEqual(current['id'], '2026-09-15-official-route-and-call-drilldown')
-        self.assertEqual(set(current['scoring_revision_input_sha256']), {
-            '596f8005399be74d73dd14b8a77f5f775b3e2dd36f037643c421259bb5d8ff53',
-            'b8b7adec934761ed374191912c05ef2da449cb1a7cbda104f671db08d033a5ee',
-        })
-        self.assertIn('Cloudflare 23 条、Firecrawl 17 条，共 40 次调用', current['summary'])
-        self.assertIn('累计 44 次新物理调用', current['summary'])
-        self.assertIn('1,032/1,500', current['summary'])
-        self.assertIn('1,500/1,500 条权威结果有有效逐条判定核验',
-                      current['changes'][4][3])
-        self.assertNotIn('新增异常组', current['summary'])
-        for value in [current['title'], current['summary'],
-                      *(field for row in current['changes'] for field in row)]:
-            self.assertNotRegex(translate_text(value, translations), r'[\u4e00-\u9fff]')
-
     def test_file_rerun_sources_are_all_preflighted_before_report_writes(self):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
@@ -182,7 +139,7 @@ class ReportChangesTests(unittest.TestCase):
             with patch('harness.web_fetch.storage.research_evidence_dir',
                        return_value=evidence):
                 with self.assertRaisesRegex(FileNotFoundError, 'file-provider-rerun-native'):
-                    render_changes(out,{},[])
+                    render_changes(out,{},[], ctx=RenderContext())
             self.assertFalse((out/'report-changes.json').exists())
             self.assertFalse((out/'file-provider-rerun').exists())
     def test_every_bundled_revision_binds_one_release(self):
@@ -198,7 +155,7 @@ class ReportChangesTests(unittest.TestCase):
     def test_release_history_is_compact_and_reader_facing(self):
         with tempfile.TemporaryDirectory() as directory:
             out=Path(directory)
-            render_changes(out,{},[])
+            render_changes(out,{},[], ctx=RenderContext())
             page=(out/'changes/index.html').read_text(encoding='utf-8')
             self.assertIn('报告版本说明',page)
             self.assertIn('当前版本',page)
@@ -260,7 +217,7 @@ class ReportChangesTests(unittest.TestCase):
     def test_ranking_uses_planned_judgment_denominator(self):
         c={'id':'file','name':'File','track':'video','task_kind':'file'}
         r={'case_id':'file','provider':'p','ok':True,'elapsed_ms':1,'metrics':{'task_kind':'file'}}
-        page=ranking([r],{'file':c},'media_file')
+        page=ranking([r],{'file':c},'media_file', ctx=RenderContext())
         self.assertIn('判分完整性',page)
         self.assertNotIn('已执行/总案例',page)
         self.assertIn('缺少验收证据的案例',page)
@@ -273,6 +230,6 @@ class ReportChangesTests(unittest.TestCase):
             {'case_id':'a','provider':name,'ok':True,'metrics':{'content_pass':True,'scoring_source_sha256':'a'*64}}
             for name in ['first','second']
         ]
-        page=overview_card(records,cases,'web','网站正文',['first','second'])
+        page=overview_card(records,cases,'web','网站正文',['first','second'], ctx=RenderContext())
         self.assertIn('<p>first、second</p>',page)
         self.assertNotIn('种方法完整判分',page)

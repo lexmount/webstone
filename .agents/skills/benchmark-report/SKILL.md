@@ -9,7 +9,11 @@ Produce a report whose conclusions can be traced to frozen inputs, measured outp
 
 Reports are optional; `AGENTS.md` owns the build and publication authorization rule.
 
+For unattended evaluations, use the registered `webstone workflow` owner and an external stage profile. The CLI owns progress, deadlines and hash-verified resume; it does not need an agent to advance stages. Configure hosted-browser recovery through `catalog-run --runtime-recovery`. Select result review explicitly: a Browser Trajectory Replay profile with `independent_result_review_scope: "none"` can build and release programmatic results without review, with zero reviewed coverage. Never select this mode to bypass an already requested audit.
+
 Read the repository's `AGENTS.md` first. Project rules override this general skill. Before changing a benchmark, read [evaluation design](references/evaluation-design.md). Before reviewing scores or deciding whether to rerun, read [audit and revision](references/audit-and-revision.md). Before building or publishing a report, read [report and release](references/report-and-release.md) and [presentation quality](references/presentation-quality.md).
+
+Benchmark contributions use the public [dataset proposal workflow](../webstone/SKILL.md#update-datasets). Include independent references and accepted/rejected controls through the supported public preparation and scoring APIs.
 
 Before expensive collection, follow the shared [execution contract](../../../docs/benchmark-execution.md).
 Plan dependent stages and shared resources, measure a bounded readiness/throughput
@@ -19,6 +23,12 @@ or repeated initialization before a full run. New tracks must register an execut
 owner and behavior tests alongside their report template.
 
 Before writing report HTML, resolve the track through `scripts/report_template.py`. Inspect the maintained implementation and its pinned example. Reuse that implementation and its release checks; a different cohort or diagnostic evidence state calls for a data adapter or explicit mode. If no track fits, create the smallest reusable renderer with a synthetic runnable example and behavioral checks, then register it in `configs/report-templates.json`. Improve the owning template and this skill from demonstrated gaps, without embedding run-specific prose or copying old measurements. A report must carry the selected template identity and input hashes so its release check can detect a bypass.
+
+For CAPTCHA benchmark-selection studies, use the maintained report's external
+`study.json` chart input (see `examples/captcha/README.md`). Show independent
+sample counts separately from repeated visits and training populations; retain
+per-panel units, source attribution and matched protocol boundaries. The release
+check must verify displayed chart values and geometry against the bound study.
 
 Track-specific report rules live in the guides that `AGENTS.md` lists: Web Fetch cohort, diagnostic, local-audit and oversized-report rules in the [Web Fetch guide](../../../src/harness/web_fetch/README.md#certified-cohorts-and-report-builds), Search relevance, SERP and comparison rules in the [Web Search guide](../../../src/harness/web_search/README.md).
 
@@ -46,6 +56,8 @@ Use the shared publisher in `harness.benchmarks.publication` for HF definition u
 
 ## Working contract
 
+When the user explicitly requests scope commentary outside the report, use the saved-matrix `scope_notes: "external"` presentation option and place that commentary in the companion response. Preserve numeric populations, evidence bindings, machine-readable scope and ranking eligibility. This changes presentation only.
+
 `AGENTS.md` owns the version rule; [report languages](../../../docs/report-hosting.md#report-languages) owns language selection.
 
 1. Establish the decision being supported, the measured unit, cohort, versions, execution location, freshness policy, and intended deliverable. Inspect the actual dataset, runner, outputs, scorer, prior review evidence, and current report. Do not infer them from screenshots or prose.
@@ -67,7 +79,7 @@ For an explicitly requested full review, set `independent_result_review_scope: a
 13. When native output types are scored separately, keep their participants, input fields, primary metrics and detail views separate through the release check. A source-ranking metric, an answer-word match and generated-answer correctness answer different questions.
     Introduce the benchmark tasks, scored fields and primary metrics before the first comparison. State whether scores are independent or cumulative, and derive participant lists and populations from verified views. Field qualification statistics and mixed request settings must remain visible in the relevant capability and measurement views.
 14. Apply the track-independent presentation contract in [report and release](references/report-and-release.md) to every report, including a new track. Wire semantic checks into its release command; prose instructions alone are not a release gate.
-15. When publication is requested and authorized, publish to the Artifact Site host and site bound by the track's current profile, following that host's current `for-agents.md`. Never embed a default deployment hostname or borrow a target from another report. Build and validate before the external write, bind the returned slug, share URL, and version in the current profile, use optimistic locking for later updates, and verify the unauthenticated share page. Use the track's `make` target or publish command when available (`uv run --frozen python -m harness.<track> --help` lists its commands); do not reconstruct a target from prose or an earlier receipt. Export the whole deployed tree only when the specific report publisher requires it or when diagnosing a release failure.
+15. When publication is requested and authorized, publish to the Yours host and site bound by the track's current profile, following that host's current `for-agents.md`. Never embed a default deployment hostname or borrow a target from another report. Build and validate before the external write, bind the returned slug, share URL, and version in the current profile, use optimistic locking for later updates, and verify the unauthenticated share page. Use the track's `make` target or publish command when available (`uv run --frozen python -m harness.<track> --help` lists its commands); do not reconstruct a target from prose or an earlier receipt. Export the whole deployed tree only when the specific report publisher requires it or when diagnosing a release failure.
 16. Make summary and interpretation routes presentation-ready and run the language passes described in [presentation quality](references/presentation-quality.md#reader-facing-structure).
 
 ## Frozen report extensions
@@ -87,23 +99,9 @@ look comparable.
 Keep generated language editions aligned on comparison populations and evidence
 links; retain each original language edition as a frozen source when rebuilding
 extended views through the maintained localization owner.
+Recompute token totals, per-task distributions and directional highlights from the complete displayed method registry; never retain a source table's old winner after adding methods.
 Retain each source's review coverage and protocol with source labels, including
 paragraph-only disclosures; matching section titles do not establish shared review scope.
-
-## Frozen report extensions
-
-When adding saved methods to an existing publication, inspect both frozen task
-contracts and scorer identities before combining ranks. Different editions retain
-their own saved values and evidence. Default to unranked presentation; when the user
-explicitly requests unified descriptive ranks, select the composition owner's
-ranked presentation, retain scoring provenance on the methodology page, and derive
-ranks and directional highlights from all displayed methods. Do not label stored
-numeric comparisons as common-scorer certification. Use the existing saved-report composition owner and its
-published-extension mode described in the Web Fetch guide. Bind source audits,
-method configurations, pricing sources and the exact publication baseline outside
-Git. Verify nested evidence loading and immutable data-pack reuse before updating
-the original site. Do not replace a historical contract merely to make reports
-look comparable.
 
 ## Stop conditions
 
@@ -116,3 +114,39 @@ benchmark’s primary quality measures and denominator visible in the home compa
 do not replace them with a narrow diagnostic or hide them inside disclosure controls.
 Reorganization must account for each substantive finding, calculation and evidence
 entry before retiring a section.
+
+
+For frozen Web Extract query comparisons, use the maintained query renderer's
+`saved_query_runs` composition and preserve each source's measured values and
+review scope. Validate exact request and reference hashes across editions. The
+saved-only presentation path may retain a historical evaluator while acquisition
+continues to require the runtime evaluator. Dataset inventories must expose full
+queries, schemas and references and pass the semantic task-detail release gate.
+
+To show a complete published query edition directly on the home leaderboard,
+use `leaderboard_reports`: bind a report ZIP already declared in `assets`, its
+manifest hash, and source-method/participant/label selections. The owner verifies
+the complete archive and derives summary and latency rows from its saved matrix.
+Keep edition names visible in labels and preserve each source's denominators,
+references, scorer, review scope and full detail archive. These summary rows do
+not join the current edition's per-case comparison or get rescored against it.
+For presentation-only rebuilds of a complete frozen query matrix, a detail index
+may bind `published_report` to its source manifest (`path` and `sha256`). The
+existing detail reader verifies matching tasks, methods and saved verdicts before
+reusing the exact public bytes and original projection receipts. Keep source
+evidence immutable; do not reprocess private answers to change a public layout.
+
+Web Extract query reports with per-case detail inputs must use the maintained
+`query_details` reader and the existing report shell. Result links target the
+selected method on the case page. Verify the original answer, reference, scoring
+boundary, execution receipt and saved review scope; distinguish unavailable source
+files from empty answers. Apply the shared post-score evidence projection and
+retain original/public hashes. The release gate must reject wrong answers,
+verdicts, missing method panels, broken targets and missing error evidence even
+when distributable file hashes were refreshed. Check usable element widths during
+responsive browser tests; absence of horizontal overflow alone is insufficient.
+
+Keep a consistent reference-review location on case pages; state when no case-specific
+review is recorded instead of displaying empty JSON fields. Summarize matching
+scoring rechecks and retain their complete records behind a disclosure. Put failure
+context before long answers and keep matching-field comparisons collapsed.

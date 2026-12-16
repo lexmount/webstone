@@ -31,6 +31,7 @@ from harness.environments.webarena import har as browser_har
 from harness.environments.webarena.config import SITE_TOKENS
 from harness.environments.webarena.topology import OFFICIAL_TRACE_PORTS
 from harness.record_io import bytes_sha256, canonical_json_sha256, file_sha256, parse_jsonl
+from harness.safety import unlinked_path
 from harness.trajectory_replay.diagnostics import (
     _check_diagnostic_snapshot,
     _diagnostic_snapshot,
@@ -42,7 +43,6 @@ from harness.trajectory_replay.public_webarena.qualification import (
     task_contract_sha256,
 )
 from harness.trajectory_replay.public_webarena.suite import SUPPORTED_ACTIONS, load_suite
-from harness.web_fetch.safety import unlinked_path
 from lexbench_webfetch.paths import contained_path, safe_identifier
 
 PACKET_SCHEMA = "lex_webarena_codex_repair_packet/2"
@@ -1046,7 +1046,7 @@ def runtime_smoke_main(argv=None) -> None:
         action="store_true",
         help="authenticate with credentials_env before starting diagnostic HAR capture",
     )
-    parser.add_argument("--engine", action="append", choices=tuple(browser_runtime.ENGINE_PORTS))
+    parser.add_argument("--engine", action="append", choices=browser_runtime.container_engines())
     parser.add_argument("--cpus", type=float, default=None)
     args = parser.parse_args(argv)
     config_path = unlinked_path(args.config)
@@ -1083,7 +1083,7 @@ def runtime_smoke_main(argv=None) -> None:
         "engines": {},
     }
     images = browser_runtime.configured_browser_images()
-    for engine in tuple(dict.fromkeys(args.engine or browser_runtime.ENGINE_PORTS)):
+    for engine in tuple(dict.fromkeys(args.engine or browser_runtime.container_engines())):
         client.images.get(images[engine])
         run_id = f"runtime-smoke-{uuid.uuid4().hex[:10]}"
         network = client.networks.create(
@@ -1098,7 +1098,7 @@ def runtime_smoke_main(argv=None) -> None:
             playwright = sync_playwright().start()
             container = browser_runtime.start_browser_container(
                 client,
-                image=images[engine], cdp_port=browser_runtime.ENGINE_PORTS[engine],
+                image=images[engine], cdp_port=browser_runtime.engine_cdp_port(engine),
                 engine=engine,
                 run_id=run_id,
                 cpus=args.cpus,
@@ -1108,7 +1108,7 @@ def runtime_smoke_main(argv=None) -> None:
             containers[engine] = container
             container.reload()
             endpoint = browser_runtime.published_endpoint(
-                container, engine=engine, cdp_port=browser_runtime.ENGINE_PORTS[engine]
+                container, engine=engine, cdp_port=browser_runtime.engine_cdp_port(engine)
             )
             browser = playwright.chromium.connect_over_cdp(
                 browser_runtime.wait_cdp(endpoint, timeout_seconds=30, container=container)

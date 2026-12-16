@@ -3,7 +3,37 @@ from pathlib import Path
 
 import pytest
 
-from harness.reporting.source_policy import check_source_languages
+from harness.reporting.source_policy import check_public_workflow_references, check_source_languages
+
+
+def test_public_workflow_guidance_is_self_contained():
+    assert check_public_workflow_references(Path(__file__).resolve().parents[1]) == []
+
+
+@pytest.mark.parametrize("relative,text", [
+    ("docs/workflow.md", "See the internal benchmark production repository for annotation."),
+    (".agents/skills/example/SKILL.md", "Use the private GitHub repository to prepare inputs."),
+    ("CONTRIBUTING.md", "Continue in the `Internal Repository` after this step."),
+    ("docs/setup.md", "Use the **private**\nrepository for input preparation."),
+    ("configs/workflow.json", '{"help": "Use the staff-only runbook for setup"}'),
+])
+def test_unavailable_workflow_references_fail_without_an_address(tmp_path, relative, text):
+    path = tmp_path / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    assert len(check_public_workflow_references(tmp_path)) == 1
+
+
+def test_public_extensions_and_local_evidence_are_supported(tmp_path):
+    (tmp_path / "README.md").write_text(
+        "Use the public dataset proposal API with independently prepared inputs.\n"
+        "Keep credentials and private run data outside Git.\n"
+        "A local WebArena site may return an internal server error.\n",
+        encoding="utf-8")
+    evidence = tmp_path / "evaluation" / "source.json"
+    evidence.parent.mkdir()
+    evidence.write_text('{"original_text": "a private repository"}', encoding="utf-8")
+    assert check_public_workflow_references(tmp_path) == []
 
 
 def test_repository_implementation_language():
@@ -21,11 +51,7 @@ def test_comments_identifiers_and_docstrings_fail_but_source_text_survives(tmp_p
     assert check_source_languages(tmp_path) == []
 
 
-@pytest.mark.parametrize("relative", [
-    "harness/lexbench/template/app.js", "harness/trajectory_replay/failure_matrix.py",
-    "harness/trajectory_replay/interpretation.py",
-    "harness/web_fetch/methods.py", "harness/web_fetch/report_interfaces.py",
-])
+@pytest.mark.parametrize("relative", ["harness/lexbench/template/app.js", "harness/web_fetch/methods.py"])
 def test_catalog_renderer_rejects_inline_messages_without_banning_chinese_catalogs(tmp_path, relative):
     path = tmp_path / relative
     path.parent.mkdir(parents=True)
@@ -47,7 +73,7 @@ def test_report_instances_stay_external_but_task_definitions_remain_versioned(tm
         "evaluation/example/current-report.json: keep report instances outside Git"]
 
 
-@pytest.mark.parametrize("schema", ["web-search/1", "web-search-current/1", "web-search-publication/1", "search-legacy-evidence/1", "search-assessment-authority/1", "search-publication-plan/1", "web-search-independent-review/1"])
+@pytest.mark.parametrize("schema", ["web-search/1", "search-legacy-evidence/1", "web-search-independent-review/1"])
 def test_search_instance_detection_uses_contract_not_filename(tmp_path, schema):
     import json
     path = tmp_path / "evaluation/renamed-instance.json"

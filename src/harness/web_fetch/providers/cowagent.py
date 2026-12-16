@@ -9,12 +9,14 @@ import sys
 from pathlib import Path
 
 from harness.web_fetch.providers.subprocess_jsonl import SubprocessJsonlProvider
-from harness.web_fetch.safety import unlinked_path, write_new_file
+from harness.safety import unlinked_path, write_new_file
 from harness.data_home import data_home
 
 
 class CowAgentBuiltinProvider(SubprocessJsonlProvider):
     """Invoke CowAgent's repository-local WebFetch implementation unchanged."""
+
+    capability_flags = SubprocessJsonlProvider.capability_flags | {'local_network'}
 
     def __init__(self, name, config):
         worker = Path(__file__).parents[1] / 'workers/cowagent_worker.py'

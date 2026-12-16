@@ -12,7 +12,7 @@ window.fetch=async(input,init)=>{
   const route=compactRoute(typeof input==='string'?input:input.url);
   if(!route)return originalFetch(input,init);
   const cacheKey=route.kind+'-'+route.shard;
-  if(!compactCache.has(cacheKey))compactCache.set(cacheKey,originalFetch(new URL('data/'+route.kind+'-'+route.shard+'.json',compactBase)).then(response=>{if(!response.ok)throw Error(`HTTP ${response.status}`);return response.json()}));
+  if(!compactCache.has(cacheKey))compactCache.set(cacheKey,originalFetch(new URL('data/'+route.kind+'-'+route.shard+'.__JSON_SUFFIX__',compactBase)).then(response=>{if(!response.ok)throw Error(`HTTP ${response.status}`);return __READ_JSON__}));
   const value=(await compactCache.get(cacheKey))[route.key];
   return value===undefined?new Response('',{status:404}):new Response(JSON.stringify(value),{status:200,headers:{'content-type':'application/json'}});
 };

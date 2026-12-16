@@ -14,11 +14,16 @@
       "tests": "tests/test_headless_report.py",
       "variants": [
         "certified",
+        "webmainbench-sample",
         "wcxb",
+        "webmainbench-full",
         "local-audit",
         "diagnostic-cohorts",
         "published-snapshot-audit",
-        "saved-matrix"
+        "public-benchmark-research",
+        "saved-matrix",
+        "refresh-presentation",
+        "refresh-review"
       ],
       "diagnostic_build": "make webfetch-diagnostic-report DIAGNOSTIC_PROFILE=/absolute/instance-profile.json OUTPUT=/absolute/new-output",
       "diagnostic_check": "uv run --frozen python -m harness.web_fetch diagnostic-check /absolute/output --profile /absolute/instance-profile.json",
@@ -34,8 +39,9 @@
       "snapshot_audit_publish": "uv run --frozen python -m harness.web_fetch site-publish --create --profile /absolute/publication-target.json --source /absolute/new-report --archive /absolute/package.zip --receipt /absolute/receipt.json --operation-journal /absolute/pending.json --snapshot-audit --visibility private",
       "execution_owner": "src/harness/web_fetch/runner.py",
       "execution_tests": "tests/test_runner_concurrency.py",
-      "saved_matrix_build": "uv run --frozen python scripts/build_report.py --saved-matrix /absolute/input-spec.json --output /absolute/new-report --language zh",
-      "saved_matrix_check": "uv run --frozen python scripts/build_report.py --check-saved-matrix /absolute/report",
+      "saved_matrix_compose": "uv run --frozen webstone compose /absolute/run-a /absolute/run-b --output /absolute/input-spec.json",
+      "saved_matrix_build": "uv run --frozen python scripts/build_report.py --variant saved-matrix --input /absolute/input-spec.json --output /absolute/new-report --language zh",
+      "saved_matrix_check": "uv run --frozen python scripts/check_report.py /absolute/report --variant saved-matrix",
       "saved_matrix_tests": "uv run --frozen python -m pytest tests/test_saved_matrix_evidence.py tests/test_saved_matrix_render.py"
     },
     "trajectory-replay": {
@@ -74,9 +80,8 @@
       "check": "uv run --frozen python -m harness.web_search report --output /absolute/report --check",
       "tests": "tests/web_search/test_report.py",
       "variants": [
-        "certified-api-comparison",
-        "synthetic",
-        "combined-cohorts"
+        "standard",
+        "comparison"
       ],
       "release_check": "uv run --frozen python -m harness.web_search report --output /absolute/report --release-check /absolute/visual-receipt.json --publication-plan /absolute/release/publication-plan.json",
       "execution_owner": "src/harness/web_search/runner.py",
@@ -88,15 +93,15 @@
       "example": "examples/web_extract/README.md",
       "example_version": 1,
       "example_build": "uv run --frozen python -m harness.web_extract.example --output /tmp/extract-example",
-      "build": "uv run --frozen python -m harness.web_extract.cli report --profile /absolute/report-profile.json --content /absolute/content.json --output /absolute/report --language zh",
+      "build": "uv run --frozen python -m harness.web_extract.cli report --profile /absolute/report-profile.json --run /absolute/run --output /absolute/report --language zh",
       "check": "uv run --frozen python -m harness.web_extract.cli --home /absolute/benchmark-home check /absolute/report --profile /absolute/report-profile.json",
       "tests": "tests/web_extract/",
       "variants": [
-        "research-and-compatibility",
-        "full-cohort-progress",
-        "synthetic",
-        "field-extraction-cohort",
-        "field-extraction-suite"
+        "product",
+        "product-progress",
+        "record-cohort",
+        "query-diagnostic",
+        "suite"
       ],
       "release_check": "uv run --frozen python -m harness.web_extract.cli --home /absolute/benchmark-home check /absolute/report --release --visual-receipt /absolute/visual-receipt.json --profile /absolute/report-profile.json",
       "package": "uv run --frozen python -m harness.web_extract.cli --home /absolute/benchmark-home package /absolute/report --output /absolute/report.zip --visual-receipt /absolute/visual-receipt.json --profile /absolute/report-profile.json",
@@ -105,9 +110,23 @@
       "publish": "uv run --frozen python -m harness.web_extract.cli --home /absolute/benchmark-home publish --source /absolute/report --target /absolute/publication-target.json --work /absolute/new-publication --visual-receipt /absolute/visual-receipt.json",
       "record_example_build": "uv run --frozen python -m harness.web_extract.example --output /tmp/extract-record-example --mode field-extraction-cohort",
       "suite_example_build": "uv run --frozen python -m harness.web_extract.example --output /tmp/extract-suite-example --mode field-extraction-suite",
-
       "execution_owner": "src/harness/web_extract/pipeline.py",
       "execution_tests": "tests/web_extract/test_concurrent_collection.py"
+    },
+    "captcha": {
+      "renderer": "src/harness/captcha/report.py",
+      "entrypoint": "src/harness/captcha/cli.py",
+      "example": "examples/captcha/README.md",
+      "example_version": 1,
+      "example_build": "uv run --frozen python -m harness.captcha.example --output /tmp/captcha-example",
+      "build": "uv run --frozen webstone captcha report /absolute/run --output /absolute/report",
+      "check": "uv run --frozen webstone captcha check /absolute/report",
+      "execution_owner": "src/harness/captcha/pipeline.py",
+      "execution_tests": "tests/captcha",
+      "tests": "tests/captcha",
+      "variants": [
+        "native-services"
+      ]
     }
   }
 }

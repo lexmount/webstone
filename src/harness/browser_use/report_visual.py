@@ -13,8 +13,10 @@ from harness.reporting.visual import (
     browser_executable as _browser_executable,
 )
 from harness.reporting.visual import (
+    checker_paths,
     checker_sources,
     file_sha256,
+    keep_sources,
     layout_passes,
     local_page,
     local_report_server,
@@ -145,7 +147,7 @@ def check(report: Path, receipt: Path) -> None:
     prepare_check(report, receipt)
     from playwright.sync_api import sync_playwright
 
-    source_hashes = checker_sources(Path(__file__))
+    source_hashes = keep_sources(receipt, checker_paths(Path(__file__)))
     before = report_tree_sha256(report)
     executable = _browser_executable()
     browser_hash = file_sha256(Path(executable))
@@ -200,7 +202,7 @@ def check(report: Path, receipt: Path) -> None:
       }
     }
     const textOverflow=[];
-    for(const element of document.querySelectorAll('.hero h1,.hero .lead')){
+    for(const element of document.querySelectorAll('main>h1,.hero .lead')){
       if(element.scrollWidth > element.clientWidth + 2){
         textOverflow.push(element.tagName+'.'+element.className);
       }

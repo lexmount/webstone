@@ -1,5 +1,10 @@
 # Web Fetch
 
+For native Codex single-fetch and autonomous multiple-fetch collection, see
+[Native Codex subagent collection](NATIVE_SUBAGENT.md). It documents clean
+subagent dispatch, the retained capture boundary and offline trajectory audits;
+both methods reuse the shared scorer and saved-report pipeline.
+
 ## Main and full content
 
 The [evaluation skill](../../../.agents/skills/benchmark-report/SKILL.md#web-fetch-scope-selection) asks for Full content (default) or Main content before new collection.
@@ -12,7 +17,7 @@ also require page controls, surrounding text and comments. Media and original
 file delivery remain task requirements in either scope.
 
 Use `--content-scope main|full` with `lexbench-webfetch score`, or the Web Fetch
-`run`, `rescore` and `validate` commands. Selection happens before execution or
+`run`, `score` and `validate` commands. Selection happens before execution or
 scoring. Explicit selection fails for tasks without both annotations. Legacy
 tasks keep their existing behavior when no scope is selected. Scores bind the
 selected profile hash; reuse saved responses for score-only comparisons.
@@ -21,16 +26,20 @@ Profiles inherit the original blocked-page and navigation constraints. They requ
 an existing full-page ordered-tree acceptance contract require separate tree
 annotations and are rejected by this scope selector.
 
-Select `content-scopes-530` when exporting the paired annotations:
+For new runs, use the `default_dataset` suite selected by the
+[Web Fetch data lock](../benchmarks/data-lock.json). The selected Hugging Face
+snapshot includes the complete `dataset.json` and its hash-bound input manifest.
+Use that suite's directory as the export source:
 
 ```bash
-uv run --frozen lexbench-webfetch export --suite content-scopes-530 --source <approved-input-directory> --output <new-directory>
+uv run --frozen lexbench-webfetch export --suite <selected-suite> --source <downloaded-suite-directory> --output <new-directory>
 uv run --frozen webstone validate --dataset <new-directory>/dataset.json --content-scope main
 ```
 
-When the approved private export is unavailable, a saved source dataset can
-restore the annotation inputs only if every task matches the annotations' source
-hash. `lexbench-webfetch restore-annotations --suite content-scopes-530 --source
+Use `--suite content-scopes-530` with the matching approved inputs to reproduce
+the earlier paired annotations. If that private export is unavailable, a saved
+source dataset can restore those annotations only when every task matches the
+source hash. `lexbench-webfetch restore-annotations --suite content-scopes-530 --source
 <source-dataset.json> --output <new-directory>` restores omitted reference text
 by SHA-256, checks the complete public acceptance projection, and retains an
 `input-provenance.json` receipt. These are explicitly derived inputs; the command
@@ -62,7 +71,7 @@ the final tool result's native text is scored, while all model text remains
 diagnostic. Base64 document results are not replaced by model-generated text.
 
 Use `--score-scope main`, `--score-scope full` or `--score-scope both` with
-`webstone run`, `webstone rescore` or `lexbench-webfetch score`. A single scope
+`webstone run`, `webstone score` or `lexbench-webfetch score`. A single scope
 computes only that rule set and builds a single-view report. When omitted,
 annotated tasks default to both. An explicit `--content-scope` selects acquisition, retry and report requirements. Without it, paired-score reports default to full content.
 
@@ -126,7 +135,7 @@ Run every publishable Web Fetch provider cohort through `scripts/run_certified_b
 
 For reruns of unchanged compiled stable-contract datasets, invoke `scripts/run_certified_benchmark.py` normally. Freeze existing task definitions and acceptance rules; do not require historical qualification raw files or repeat admission review, and a missing old archive does not turn the run into a diagnostic result. Source qualification belongs to adding tasks or changing references/acceptance rules, through the matching build and revision flow; an explicit reference-answer revision still goes through the separate reference-revision entry. Preserve historical receipts without applying their evidence-file requirements to a new execution protocol. Live exact-reference cases retain pre/post reference checks. Reserve `--diagnostic` for explicitly diagnostic runs, whose outputs cannot be upgraded to certified evidence. `--retrieval-mode native` selects ordinary WebFetch completion while preserving scenario categories and every acceptance requirement; it rejects selector-guided retrieval hints instead of dropping them. Independent whole-page auditing, when requested, uses the existing browser capturer with `--observation-scope visible_page --checkpoint-dir ...`; checkpoint identities include capture inputs and observer code so observations from another protocol cannot be reused silently.
 
-Keep one Web Fetch report implementation: `src/harness/web_fetch/report_build.py` constructs a report and `src/harness/web_fetch/report.py` renders it. `scripts/build_report.py` has no default build; select a report instance with `--profile` or name another of its modes. A profile build reads `--evidence`, falling back to persistent measured evidence (`~/.webstone/evidence/current/` by default, or `WEB_FETCH_EVIDENCE_DIR`), and writes to `--output` or the profile's `report_output`. A profile whose `comparison_kind` is `wcxb_frozen_html_to_markdown` selects the independently bound WCXB build, which requires `--evidence` and writes `reports/wcxb/` by default; `--wcxb` only checks that the profile is a WCXB one. Do not create versioned report implementations, compatibility renderers or redirect builds.
+Keep one Web Fetch report implementation: each registered variant in `src/harness/web_fetch/report_variants.py` adapts its saved inputs, `src/harness/web_fetch/report_build.py` constructs a report and `src/harness/web_fetch/report.py` renders a validated `ReportModel` (`report_model.py`). `scripts/build_report.py` has no default build; the profile selects the variant (its `variant`, else its `comparison_kind`), or name one with `--variant` (`scripts/build_report.py --help` lists them). Variant inputs that are not a profile or evidence directory go through `--input`. A profile build reads `--evidence`, falling back to persistent measured evidence (`~/.webstone/evidence/current/` by default, or `WEB_FETCH_EVIDENCE_DIR`), and writes to `--output` or the profile's `report_output`. A profile whose `comparison_kind` is `wcxb_frozen_html_to_markdown` selects the independently bound WCXB variant, which requires `--evidence` and writes `reports/wcxb/` by default. Do not create versioned report implementations, compatibility renderers or redirect builds.
 
 ### Cohort-derived report content
 
@@ -141,6 +150,15 @@ the renderer, with Chinese in `messages.json`. `t` declares that English for
 the post-render English pass, so write one text node per call.
 A frozen or refresh build renders saved Chinese text without running those calls,
 so keep the matching `report-translations.json` entries and regex rules.
+Those shared catalogs hold interface text only: no measured value, date, version
+or registered method name in a sentence (`tests/test_architecture_instance_literals.py`).
+Text that belongs to an already-published report lives in
+`data/legacy-report-text.json`, keyed by report: the English pass reads it only
+when the report's bound release history names a release of that frozen history,
+and a page set that renders one such report reads its messages through
+`report_text(language, legacy=...)`. A registered method owns the English of the
+text its registry entry renders (`english_pass`), and the price catalog owns the
+English of its rendered summaries. New reports put their prose in bound content.
 Prove reuse through the public build and check entries with a different external
 task/method inventory, not only by searching for old numbers in source code.
 Exercise assembly and packaging with that external profile as well. Participant
@@ -159,7 +177,7 @@ Diagnostic failure analysis derives unmet requirements and expected/actual value
 
 Fresh diagnostic cohorts can supply a `webfetch_diagnostic_inputs/1` JSON file to the same build entry. It names complete saved run directories, independent whole-page browser observations and per-case reviews bound to dataset/results/observation hashes. The owner validates call and output identities and adapts these inputs to the existing model; no separate renderer is needed. Public copies may redact sensitive fields using the shared publication projector, with original/published hashes and an explicit local scope note; never alter the scored originals or present a redacted view as byte-identical. Review all requested passes as well as failures, retain access restrictions as observed limitations, and use actual requirements and source errors in interpretation specimens rather than storage metadata.
 
-For a diagnostic release, freeze the complete intended population in the track profile's `cohort_plan` (group IDs, case counts and SHA-256 of sorted case IDs joined by newlines with a trailing newline), independently of the report's selected inputs. Bind a uniform implementation when required. Pass that profile with `--profile` to both `scripts/build_report.py --diagnostic-cohorts` and `uv run --frozen python -m harness.web_fetch diagnostic-check` before publishing. A self-consistent subtotal is not evidence that the requested matrix is complete; reject missing groups, substituted cases and mixed implementations. Template examples without a deployment profile remain local examples, not a substitute for this release gate.
+For a diagnostic release, freeze the complete intended population in the track profile's `cohort_plan` (group IDs, case counts and SHA-256 of sorted case IDs joined by newlines with a trailing newline), independently of the report's selected inputs. Bind a uniform implementation when required. Pass that profile with `--profile` to both `scripts/build_report.py --variant diagnostic-cohorts` and `uv run --frozen python -m harness.web_fetch diagnostic-check` before publishing. A self-consistent subtotal is not evidence that the requested matrix is complete; reject missing groups, substituted cases and mixed implementations. Template examples without a deployment profile remain local examples, not a substitute for this release gate.
 
 A diagnostic instance profile can bind `diagnostic_input.path` relative to the data home and `diagnostic_input.sha256`. The ordinary build entry selects the diagnostic adapter from that profile, without a separate runner or mode flag. Keep cohort paths, prose, specimens and reviewed findings in the external manifest; refresh those inputs and compact profile bindings without editing the renderer or skill. Modify shared code only for a demonstrated defect or new measurement capability, and exercise multiple independent instances through the same public build/check entry.
 
@@ -328,7 +346,7 @@ content requirement establishes the source scope.
 Current qualified inputs come from [LexBench-WCXB on Hugging Face](https://huggingface.co/datasets/Lexmount/LexBench-WCXB), selected by the [data lock](../benchmarks/data-lock.json). Webstone owns the runner and scorer. Existing experiment profiles keep their original source manifests and input hashes.
 
 `wcxb_scoring.py` owns certified frozen-HTML scoring. The maintained command is
-`uv run --frozen python -m harness.web_fetch wcxb-score`; the required `--profile` argument selects an
+`uv run --frozen python -m harness.web_fetch score --benchmark wcxb`; the required `--profile` argument selects an
 external experiment profile. The profile's ordered
 participants must match the cohort certificate exactly. Adding or renaming a
 participant in a separately certified cohort requires data changes rather than
@@ -476,7 +494,7 @@ Provider versions and runtime settings can also be instance-local: pass
 `--provider-config <instance-provider.json>` to the certified/diagnostic execution
 entry. The shared runner retains its exact configuration hash in each execution
 batch; changing one instance does not overwrite another report's defaults.
-Use Artifact Site's official CLI for transport and recovery, supplying the
+Use the official Yours CLI for transport and recovery, supplying the
 profile-bound host, slug and expected version. An update does not create a share.
 After export, `diagnostic-check --deployed-archive <export.zip>` compares
 the complete deployed tree with the locally checked instance, byte for byte.
@@ -542,6 +560,25 @@ the run exits with an incomplete-evaluation error. This avoids overlapping
 abandoned requests while preventing a partial run from being treated as a
 finished benchmark. Native subprocess adapters cancel their processes; cleanup
 is never extra answer budget.
+
+Codex CLI and receipt-only CLI capture attach a private per-call environment
+marker. The shared process owner finds normally inherited descendants even after
+their original parent exits or they create a new session. Capture freezes the
+answer only after marked processes stop; failed inspection blocks completion.
+This assumes cooperative tools preserve inherited ownership markers and is not
+a security boundary for executables that deliberately remove them. Node capture
+contracts bind the cleanup interpreter and helper source hash. Existing frozen
+contracts and measured outputs are not rewritten by this change.
+Nested launches retain the outer ownership marker as well as their own. Private
+capture events retain the assigned owner before launch, so an external caller
+can recover it after forced termination. SIGTERM and SIGINT await bounded owner
+cleanup before the transport exits.
+Identity-safe signals use Linux pidfds or macOS audit tokens. The collector
+checks this capability before launching a CLI. A process whose ownership cannot
+be inspected makes cleanup inconclusive; it never proves successful completion.
+All cleanup inspection and signaling steps share one deadline. Native call
+arguments are read from a restricted JavaScript syntax tree without executing
+the script; whitespace, quote style and property order do not change acceptance.
 
 ### File bytes and missing measurements
 
@@ -883,6 +920,12 @@ fixture. Avoid the answer-replaying `fixture` provider as a rendering baseline.
 
 ## Stable acceptance and text quality
 
+In a `product` contract, set `text_exclusions.apply_to_records` to `true`
+when a reviewed auxiliary region must be excluded from product counts and
+duplicate checks. Use `html_selectors` for HTML regions or `text_patterns`
+for bounded text blocks. Product records outside those exclusions still
+need to satisfy the existing count and uniqueness rules.
+
 Rendering requirements and value stability are separate axes. Most of the
 dynamic examples are fixed demonstration data delivered after loading; popular
 rankings and catalogs change frequently. Annotate fields, not whole websites:
@@ -981,8 +1024,9 @@ Aggregation retains the exact contract bytes; report and release checks verify
 its hash, complete declared scope and per-result receipts. A retrospective audit
 of old logs cannot substitute for this pre-call proof.
 
-New contracts also freeze the deterministic answer-selection policy in
-`native_projection.py`, retaining its hash-bound source once per run. Adapters
+New contracts also freeze the deterministic answer-selection policy: the
+adapter's `native_answer_selection` hook together with `native_projection.py`,
+retaining their hash-bound source once per run. Adapters
 and saved-evidence validation share that policy. Fixed response-structure and
 transport-status branches are allowed; choosing another source after the call
 is rejected even when both fields contain identical bytes. Validation never
@@ -1211,7 +1255,7 @@ new scores or timings; local fixture validation is not a benchmark rerun.
 
 ## WCXB paired timing and publication
 
-WCXB builds read profile-bound files from `<evidence>/report-assets/` and preserve the same relative paths in the public package; restore missing files from the profile's pinned Artifact Site version, never from an unversioned latest report. Do not silently fall back to a repository copy.
+WCXB builds read profile-bound files from `<evidence>/report-assets/` and preserve the same relative paths in the public package; restore missing files from the profile's pinned Yours version, never from an unversioned latest report. Do not silently fall back to a repository copy.
 
 For the current WCXB report, the source-qualified manifest is the entire evaluation population for quality, delivery, and latency. Keep source-invalid cases outside the current manifest, scored evidence, public package, and future provider calls; preserve earlier physical calls only in private historical evidence. The dataset page owns frozen task inputs, source URLs and human reference scope; it must not show measured browser scores. The home page owns aggregate comparisons, the result analysis owns the filterable method-case inventory, and case result pages own full responses. Keep a direct link from each dataset row to a safe frozen-page preview and its human reference. Default result filters must show a nonempty, clearly labeled diagnostic population when one exists, and filtered tables must shrink rather than leave a large blank viewport.
 
@@ -1351,7 +1395,7 @@ For an existing frozen local report, pass its external binding explicitly:
 ```sh
 uv run --frozen python scripts/check_report.py /absolute/path/to/saved-report \
   --presentation-binding /absolute/path/to/saved-report/presentation-binding.json
-uv run --frozen python scripts/build_report.py --local-audit \
+uv run --frozen python scripts/build_report.py --variant local-audit \
   --evidence /absolute/path/to/saved-report --output /absolute/path/to/new-report \
   --presentation-binding /absolute/path/to/saved-report/presentation-binding.json \
   --language zh --include-english
@@ -1359,7 +1403,7 @@ uv run --frozen python scripts/build_report.py --local-audit \
 
 The build copies the validated binding into the new report. Check the new output
 with its matching `--presentation-binding` too. For a fresh local measurement,
-use `--local-audit` with its external evidence and an explicit output directory;
+use `--variant local-audit` with its external evidence and an explicit output directory;
 do not borrow a previous report's binding. Any scoring change must first follow
 the declared correction protocol; rendering alone does not update scores.
 Publication remains a separate explicit action with that report's own target.
@@ -1389,9 +1433,9 @@ require them. Changed installed bytes fail either mode.
 ### Evidence ownership and historical readers
 
 LexBench scores submitted answers and delivered file bytes. Native response
-selection, diagnostic log decoding and source-field verification belong to
-`native_projection.py` in this harness. Both collection and saved-answer checks
-use that owner; changing the owner does not upgrade historical calls to a
+selection belongs to each adapter's `native_answer_selection` hook; diagnostic
+log decoding and source-field verification belong to `native_projection.py` in
+this harness. Both collection and saved-answer checks use those owners; changing the owner does not upgrade historical calls to a
 pre-call policy they never recorded.
 
 All hash-bound reads use `publication_privacy.read_evidence_binding`, including
@@ -1446,15 +1490,15 @@ plain-text outputs need explicit textual exclusions where roles otherwise disapp
 The following are Python maintenance APIs, invoked explicitly from a Python
 script with `uv run --frozen python <script.py>`; they do not have dedicated CLI
 commands. Import them from `harness.web_fetch.local_revision` or
-`harness.web_fetch.publication_privacy` as named below. Their arguments are
+`harness.reporting.publication_privacy` as named below. Their arguments are
 caller-supplied evidence paths, bindings and correction configuration, not values
 inferred from the latest report. Use them only for an authorized correction or
 history reduction.
 
 `local_revision.revise_local_snapshot(source, configuration)` only rescores a separate saved snapshot.
-Changed contracts require `rule_revision: true`. The same allowed scoring fields may
-change inside annotated `main`/`full` requirements; scope evidence, versions and
-acquisition fields remain immutable. Its receipt binds the predecessor,
+Run it as `webstone revise SOURCE --config CONFIG.json`; `webstone revise --help` lists the configuration keys.
+Scoped edits preserve the original task prompts, evidence and scope versions.
+Changed contracts require `rule_revision: true`. Its receipt binds the predecessor,
 selected complete method/task scope, regression IDs, source hashes, explicit contract
 changes, actual scoring time and verdict changes. Physical output bytes, call identities,
 timestamps and latencies remain unchanged. Proven environment defects exclude a
@@ -1546,6 +1590,11 @@ causes without copying every failure's complete output and logs.
 
 ### Sharing a frozen diagnostic snapshot
 
+A verified `saved-composition.json` report can use `site-package` and `site-publish`
+to host its frozen comparison. The package gate rechecks the saved composition and
+treats it as noncertified. Ordinary saved matrices retain their existing explicit
+publication-authority requirements. Hosting adds no certification or content review.
+
 Pass the same `--presentation-binding /path/to/binding.json` to
 `uv run --frozen python -m harness.web_fetch site-package` and `site-bundle-check` when
 sharing a previously validated frozen local report. Both commands verify its
@@ -1600,7 +1649,44 @@ it does not upload attachments.
 
 ## Saved multi-suite reports
 
-Use `scripts/build_report.py --saved-matrix /absolute/input-spec.json --output /absolute/new-report --language zh` to display saved results across suites.
+Use `scripts/build_report.py --variant saved-matrix --input /absolute/input-spec.json --output /absolute/new-report --language zh` to display saved results across suites.
+
+To compare methods that were run separately on the same frozen dataset, derive the
+specification instead of writing it:
+
+```bash
+webstone run --providers method-a --output RUNS/a   # or one run with several providers
+webstone run --providers method-b --output RUNS/b
+webstone compose RUNS/a RUNS/b --output RUNS/comparison.json [--title TITLE]
+uv run --frozen python scripts/build_report.py --variant saved-matrix --input RUNS/comparison.json --output NEW_REPORT
+```
+
+`compose` reads each run's `manifest.json`, `dataset.json` and `results.jsonl`,
+requires one frozen dataset hash (`--by-suite` makes each distinct dataset its own
+suite), the same selected cases and one result per method and case, and writes
+`providers`, `suites`, `sources` and every hash with paths relative to the
+specification. Optional keys stay unset; add them by hand when needed. Ordinary runs
+carry their transport evidence in the hash-bound public call log.
+
+When composing `saved_reports`, set `retain_source_reviews: true` to keep each
+source's review page and protocol under its own method labels in the combined
+review page. This preserves prior review coverage without assigning it to newly
+added methods; the original source pages remain bound evidence.
+Set `saved_reports[].retain_public_evidence_views: true` to carry a source's
+public evidence views into its current rows and through nested compositions.
+Generated diagnostic pages belong to the current report's `diagnostics/` directory,
+so rendering never overwrites an imported snapshot's evidence or page wrappers.
+The extension carries its bound comparison note into Changes and updates the
+reproduction population summary; historical evidence counts remain unchanged.
+For already published snapshots, `frozen_sources: true` verifies the complete
+file inventories and pinned audit hashes using the published-extension boundary,
+rather than applying a newer acquisition or rendering contract to historical
+sources. This mode retains historical scores and supports audit presentation;
+it does not grant final certification.
+`retain_source_task_contracts: true` additionally retains each frozen result's
+own task rules when URL, task name and deliverable kind match across editions.
+It requires frozen-source audit mode; differing task rules are not rewritten or
+presented as a common-scoring certification.
 
 The specification may bind `result_review` with an explicit path and SHA-256.
 It must use the shared result-review schema, bind the projected dataset and
@@ -1629,7 +1715,11 @@ remain disclosed; descriptive ranks do not upgrade certification. Ranking
 tables use final-call latency; accumulated retry cost stays in the evidence.
 
 - The hash-bound specification declares datasets, providers, selected results and evidenced missing outcomes. Suite-qualified identities preserve original cases and scores. No provider calls, rescoring or certification are added.
+- Set `scope_notes: "external"` when the caller explicitly places general scope commentary in an accompanying response. The shared renderer omits status banners, general footer commentary and the limitations section while retaining the selection in its bound model. Numeric populations, scoring identities, original evidence and ranking eligibility checks stay unchanged. The default is `scope_notes: "report"`.
+- Native `provider_metadata.terminal_usage` or `subagent_usage` receipts produce one home-page token comparison. Total equals uncached input plus cached input plus output; cache is never added twice. Complete equal-size populations highlight the unique lower total. Partial telemetry shows the observed sum with an explicit subset label and receipt coverage, without winner styling. Missing receipts never become zero. The source-backed checker verifies values, coverage and highlights. All-result latency remains in the home ranking; task-passing latency lives on the analysis page.
+- `saved_reports` compositions may select `scope_notes`, `ranking` and canonical `report_families` labels while retaining source task definitions. Hash-pinned public-view or final snapshots use the existing frozen-report verifier; every file and original audit remains bound, and public evidence identities are retained through the full renderer. Explicit saved-result comparisons may show numeric extrema across recorded scorer editions. Incomplete populations keep row numbers rather than claimed ranks; missing calls remain missing.
 - This mode uses the existing Web Fetch renderer, including datasets, method pages and result/reference comparisons. Missing outcomes have a separate inventory. Keep the HTML pages and evidence directories together.
+- Saved-report selections retain caller token usage for the selected methods. An explicitly frozen published source may set `source_mode: frozen_report`; it uses the same complete file/hash verification as published extensions and preserves its historical scoring and review scope. Other sources keep full source validation.
 - Set `public_evidence_views: true` for a fixed text-output selection when native responses or diagnostic logs need inspectable public copies. The shared privacy owner creates separately hash-bound post-score views; original result records, source artifacts and scores remain immutable. A changed displayed answer must preserve task acceptance. Each evidence scope retains its view inventory and original/public identities, including declared split retries. The source-spec check reproduces these views from originals and rejects altered or missing copies. Scoring-only revisions with unchanged task contracts, call inputs and answer bytes are supported: the public predecessor is an explicitly labeled historical score summary bound to the original record hash, not a historical scorer replay. Original predecessor records remain in private evidence. Parameter candidates, adoptions, changed answer fields and superseded histories are excluded; this option does not weaken acquisition checks or add provider calls.
 - When quoted output passages or resource-URL diagnostics contain sensitive values, the same public-view mode projects only those diagnostic strings in the report copy of `record.json`. A separate `result-diagnostics-view.json` binds its original/public hashes and exact changed fields. All scores, counts, timings, verdicts and other result authority must remain identical; source-backed checks reproduce the projection and reject unrelated changes. Result pages disclose the projection and link its receipt. Original source records remain private and immutable.
 - Optional `pricing` binds an external public price catalog by path and SHA-256. It must cover every selected participant. The report copies it to `report-assets/provider-pricing.json`, renders prices and registered interfaces for the measured cohort, and checks the source bytes again during rebuild validation. Without this binding, historical saved reports retain their explicit unavailable-price state.
@@ -1641,12 +1731,22 @@ tables use final-call latency; accumulated retry cost stays in the evidence.
 - `excluded_report_families` removes complete named families from report rows, pages and statistics while retaining the full bound source population and historical parameter-selection scope. Exclusions must be unique known family IDs and cannot remove every family.
 - `excluded_report_providers` similarly removes whole methods from the report while preserving the complete original scoring receipts. Other methods retain their selected records; rankings and totals are recomputed on the reported population. Unknown, duplicate, or all-method exclusions are rejected.
 - All supersessions, including uncommitted replacement calls, require a hash-bound `execution_contract` on the scope or individual cell. The loader checks the authorized native settings and complete retry sequence before admitting a replacement. Uncommitted replacements also require observed configuration/timeout/call-count fields and a hash-bound `execution_log`; each `http_request_started` event identifies the provider, case, start time, configuration digest and timeout. Missing observations or inconsistent logs reject the replacement without inventing scores or elapsed time.
+- When the owner explicitly requests current results only, set `retain_superseded_results: false`. Source checks still verify every original record, its predeclared replacement scope and the new execution contract. The portable report retains compact replacement hashes but omits the superseded result records and answers; private originals stay outside the report. This mode also supports public evidence views of the current calls. It does not authorize deletion of original evidence.
 - `adoptions` binds a saved-matrix specification and `user_selected_complete_report_groups` authority for explicitly selected provider/family pairs. It replaces each complete visible group regardless of pass count, retains the previous calls as history, and verifies task/scorer identity. It cannot overlap parameter candidates or another adoption. Bind `execution_contract` for a shared execution policy, or disjoint `execution_contracts` entries with `suite`, `provider`, `case_ids` and `contract` covering every adopted call. Native settings and retry chronology are checked against the original acquisition records; later offline scoring does not rewrite historical retry decisions.
 - Parameter comparisons require matching scoring provenance, the authorized provider configuration, actual native request receipts, and complete failure-retry sequences. Different scorers require a separate explicit offline revision before comparison. Replacement scopes and split retries must have valid pre-call chronology. The portable checker rejects unlisted files and symlinks, including additions beneath evidence directories.
 - For displayed-category comparisons, set `parameter_reruns.selection` to `replace_family_if_pass_count_improves`. Candidate completeness and pass counts use the same `report_families` partition as the report, including families spanning execution tracks. Verified native settings must be uniform within each eligible group; ineligible groups cannot win by score. Each family is selected independently and ties retain an eligible baseline. Historical `replace_track_if_pass_count_improves` contracts retain their original track-wide population; changing that frozen selection requires an explicitly bound selection amendment.
 - Adoption also compares verified native request settings, DNS, timeout and retry allowance within each displayed family, including retained retry calls. Numeric values such as `30` and `30.0` are equivalent. Method- or case-specific `configuration_exceptions` are rejected: an authority cannot relabel different settings as equivalent. Historical differences remain in the evidence but cannot qualify a mixed group for uniform comparison. Individual cases cannot be selected by their score.
-- Check portable report files with `scripts/build_report.py --check-saved-matrix /absolute/new-report`. Audit reports support this portable check. Final selected results must share one valid saved scorer identity after any validated offline revision; mixed or missing identities remain diagnostic. Final reports require `--source-spec /absolute/input-spec.json` and original native evidence; only the source-validating builder can authorize final rendering, never caller-authored configuration summaries. Source paths are resolved beside that external specification; the report audit contains only names and hashes.
+- Check portable report files with `scripts/check_report.py /absolute/new-report --variant saved-matrix`. Audit reports support this portable check. Final selected results must share one valid saved scorer identity after any validated offline revision; mixed or missing identities remain diagnostic. Final reports require `--source-spec /absolute/input-spec.json` and original native evidence; only the source-validating builder can authorize final rendering, never caller-authored configuration summaries. Source paths are resolved beside that external specification; the report audit contains only names and hashes.
 - Keep complete suite definitions when selecting methods and bind a receipt for every skipped cell. Retain physical retries for each selected logical result. Current-only selection does not establish why earlier results were replaced; corrections still require disclosure of scope and score, denominator and latency effects. Instance specifications, captures and HTML remain outside Git.
+
+Saved publication refreshes can select `presentation_options` in the external
+extension specification: `family_order` lists every existing family once,
+`family_labels` selects display names by existing family ID without changing evidence,
+`collapse_configuration` folds the configuration section by default, and
+`ranking_prices` controls the compact price column. These choices affect display
+only. Caller token tables derive totals and per-task mean/P50/P95 from retained
+receipts, including failures, and recompute each unique minimum across all shown
+methods with complete equal-size coverage.
 
 ## Report method metadata
 
@@ -1670,8 +1770,8 @@ language must show the same comparison population and valid evidence links;
 evidence uses its frozen English edition when available, otherwise its original
 language.
 
-Use `scripts/build_report.py --saved-matrix SPEC --output NEW_REPORT` and
-`--check-saved-matrix NEW_REPORT --source-spec SPEC`. Package with
+Use `scripts/build_report.py --variant saved-matrix --input SPEC --output NEW_REPORT` and
+`scripts/check_report.py NEW_REPORT --variant saved-matrix --source-spec SPEC`. Package with
 `uv run --frozen python -m harness.web_fetch site-package NEW_REPORT ARCHIVE
 --reuse-published PINNED_PACKAGE_DIRECTORY`. The package retains immutable remote
 pack locations and checks every appended file. For an in-place update, pass
@@ -1835,8 +1935,8 @@ runs used Codex CLI 0.169.1 and 0.171.0-alpha.13 respectively. Use the
 content-scopes-530 dataset export described above.
 
 Use the same run, scoring and report commands as the other Web Fetch providers.
-Each Codex method starts a fresh conversation and uses it for subsequent URLs
-in the run. Both request complete content using Luna, medium reasoning, live
+Each Codex method starts a fresh conversation for every URL, with no earlier
+task history or usage counters. Both request complete content using Luna, medium reasoning, live
 web, high context and long tool returns. The scorer evaluates the content
 delivered by the tool. Select one method per run:
 
@@ -1855,3 +1955,133 @@ For continuation, select `--providers codex-same-page` and use its output
 directory for both commands. The run saves the original tool evidence, usage
 and scores. To recompute scores from saved evidence, run
 `webstone rescore RUN_DIR --dataset dataset.json --no-report`.
+
+
+## Receipt-only local Moli subagents
+
+Use `uv run --frozen python -m harness.web_fetch.lexmount_collection` with
+`moli-init`, `moli-reserve`, `moli-sync`, and `moli-admit` for credential-free
+local Moli. Initialize a new run under `WEBSTONE_DATA_HOME/experiments/` with
+`--profile /absolute/collection-profile.json`, `--binary` and `--binary-sha256`.
+The same profile selects inputs for `cli-init`, `api-init` and `setup-tool`;
+no historical experiment directory or cohort size is assumed.
+
+```json
+{
+  "schema": "webfetch_subagent_collection/1",
+  "dataset": "prepared/dataset.json",
+  "dataset_sha256": "<SHA-256 of the selected dataset bytes>",
+  "execution_policy": {
+    "purpose": "quality",
+    "max_in_flight": 2,
+    "resources": {"local_host": {"capacity": 2}}
+  },
+  "timeout_seconds": 300,
+  "wall_time_budget_seconds": 14400,
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium"
+}
+```
+
+Dataset paths resolve relative to the external profile. Use an already prepared
+Web Fetch dataset with full-content annotations and its verified reference inputs.
+Initialization uses the shared input resolver and reference materializer to freeze
+the selected dataset and reference trees under the run's `inputs/`, together with
+`profile.json` and hash bindings. Task count and versions come from those inputs.
+Later reservation, admission and offline scoring use only the run's frozen copy;
+changing or deleting the selection source cannot alter the run. A changed frozen
+dataset, reference or profile is rejected before another reservation or score.
+Frozen inputs resolve relative to the run, including after it moves to another
+data home; they do not require the selection source.
+
+Reserve outside-cohort URLs with `--url` for fresh-subagent preflight: one sample
+per frozen worker slot. Synchronize their terminal usage, then admit the measured
+execution plan before reserving formal cases. The profile freezes concurrency,
+resources, caller, capture deadline (at most 300 seconds) and wall-time budget.
+An exclusive resource or serial run requires its reason under the shared execution
+contract. An optional `--wall-time-budget-seconds` must agree with the frozen value.
+
+For a historical `setup-tool` contract that records only the dataset hash, use
+`bind-tool --run RUN --profile PROFILE` once with the same dataset hash. The new
+frozen selection and operational contract live under `RUN/input-binding/`;
+the original contract, preflight and execution plan remain unchanged. An already
+admitted run must retain its recorded execution policy and budget. Binding also
+preserves the capture deadline (300 seconds for the historical dispatch contract).
+Later commands
+reuse this binding without reading the original selection source, and still check
+the original contract, binary and bridge identities. No historical input path is
+guessed or silently substituted.
+The parent dispatches the returned prompts with `fork_turns="none"`; the collector
+does not create agents. Each assigned capture command executes exactly one
+`moli fetch --dump markdown --log-level debug URL`, preserving native readiness
+defaults and system DNS. This entry accepts no credential-file argument. It saves
+all stdout and stderr, including failed calls, and returns only status and path;
+an exclusive claim prevents duplicate provider execution. The parent must finish
+all declared subagents before scoring their saved answers.
+Run `moli-score --run /absolute/run --jobs 4` through the same module after
+collection. It requires complete, unique call and terminal evidence, verifies
+the frozen scorer and saved response hashes, and writes the shared report inputs
+under the run's new `scored/` directory without invoking a provider.
+
+The command prefix must match the run's frozen transport. A mismatched reserve or
+sync command is rejected before it changes the run. Sync and reservation inspect
+capture completion evidence; a persistence failure records
+`acquisition-quarantine.json` and stops further dispatches, preserving completed
+calls. Ordinary CLI failures, HTTP failures and network errors with complete
+failure evidence remain recorded task outcomes and do not trigger this quarantine.
+No acquisition is retried automatically.
+
+The generated prompt supplies one exact `functions.exec` script with a
+300,000 ms outer wait. Process observations remain inside that script and only
+the final receipt is printed; there is no model-level `functions.wait` fallback.
+The capture program writes the files, waits for the product and stops its owned
+process group before finalizing the answer hash. The caller deadline remains
+300 seconds; product defaults are unchanged. Preflight and formal-case checks
+require one frozen script, one final status/path receipt, one provider invocation,
+the frozen model and effort in every context, no other tool calls (including native
+tools), no final message, and terminal usage. A violation stops later admission.
+`cli-*` selects the official CLI under the same collector; `api-*` selects API
+capture. All CLI and API exports use the shared `score_collection` owner. Run
+`api-score` for a completed API cohort; it verifies retained responses and child
+traces and selects answers through the frozen native API projection. API errors
+remain failures, and raw error envelopes never become answer text. Scoring sources
+are frozen at initialization and scoring starts only after cohort completion.
+Exports are built in a temporary sibling directory and published atomically only
+after every score is written. A failed offline export can be retried without
+fetching again; an existing completed export is never overwritten. Offline
+scoring validates frozen inputs and retained traces without requiring the original
+product executable or the current acquisition bridge; their frozen hashes remain
+provenance, rather than live scoring dependencies.
+Retained session snapshots can be synchronized without the mutable Codex session
+directory. Previously verified captures keep their actual script and source hash;
+inherited formal rows are checked by the same protocol, and admission budgets only
+the remaining new calls. Reuse selection must depend on protocol evidence, never
+on the URL, task score or measured token count.
+
+### Firecrawl Local
+
+The `firecrawl-local` entry in `configs/providers.example.json` uses the existing
+Firecrawl adapter against a separately started official Local service. It requests
+native Markdown and links for every task kind, with full-page content, and omits
+unsupported cloud request fields. `max_age: null` omits `maxAge`; this cannot change
+Local's own cache behavior. The adapter does not synthesize missing native outputs.
+
+For a local-only service, start the official binary with:
+
+```bash
+FIRECRAWL_CLOUD=off FIRECRAWL_LOCAL_BROWSER=auto firecrawl-local serve --host 127.0.0.1 --port 3002
+```
+
+Service environment settings belong to that process; the provider JSON alone does
+not disable cloud fallback. Leave `FIRECRAWL_LOCAL_SCROLL` unset, omit `actions`
+and `waitFor`, and omit `--allow-private` for the default public-target policy.
+Local uses system DNS and automatically discovers an installed browser. Browser
+rendering is a product fetch capability; this configuration supplies no scripted
+browser interactions. Freeze timeouts, retries and concurrency in the run plan.
+
+Loopback Firecrawl endpoints participate in the shared public-target DNS preflight.
+Resolve synthetic or private DNS answers in the host environment before collection;
+keep the product's address protection enabled. The separate Local process uses
+system DNS, so its configuration cannot claim that a client `dns_mode` changes
+the service's resolver. The common runner retry budget remains explicit in the
+execution contract; enabling a product's own retry behavior does not change it.

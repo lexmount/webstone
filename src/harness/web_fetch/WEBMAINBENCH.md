@@ -35,7 +35,7 @@ For a new run, use the [corrected HF edition](https://huggingface.co/datasets/Le
 
 The `webmainbench-run` Make target keeps this historical selection by default: pass `SOURCE=/absolute/path/to/matching-parent.jsonl` to reproduce it. For a new run, set `WEBMAINBENCH_SAMPLE` to a manifest frozen against the selected corrected corpus. The runner checks that parent binding before loading credentials or calling a provider.
 
-`webmainbench-score` scores the corrected edition by default: `EVIDENCE` is the only required variable, `SOURCE` and `SCORER` are optional overrides, and `DATASET_SHA256` and `REVISION` are forwarded as `--expected-dataset-sha256` and `--revision` when set.
+The `webmainbench-score` Make target (`webstone webfetch score --benchmark webmainbench`) scores the corrected edition by default: `EVIDENCE` is the only required variable, `SOURCE` and `SCORER` are optional overrides, and `DATASET_SHA256` and `REVISION` are forwarded as `--expected-dataset-sha256` and `--revision` when set.
 
 Follow the selected edition's source terms and the repository's [third-party content boundary](../../../THIRD_PARTY.md); a dataset license does not grant rights to every captured third-party page.
 
@@ -49,7 +49,11 @@ conversion, not current website availability or live browsing success.
 The retained 200-page sample's balanced Moli latency correction uses
 `scripts/run_certified_benchmark.py webmainbench-latency` and
 `uv run --frozen python -m harness.web_fetch webmainbench-latency-correction`. Both delegate to
-`src/harness/web_fetch/webmainbench_latency_correction.py`. This frozen experiment
+`src/harness/web_fetch/webmainbench_latency_correction.py`. The campaign is declared in
+`src/harness/web_fetch/data/webmainbench-latency-corrections.json` (methods and versions,
+page and result counts, rounds, selected round and known failures); certification
+selects it with `--correction <receipt kind>`, and applying or verifying selects it
+from the certificate or receipt kind. This frozen experiment
 keeps its declared versions, two rounds, final-round selection, macOS host
 observations and full 800-call scope. It does not change the scored outputs.
 New certificates include `certifier-source.py` and its SHA-256; preserve this
@@ -94,24 +98,24 @@ come only from the repository's local `.env`. Provider runs may incur charges.
 
 The supported complete-cohort commands are:
 
-- `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch webmainbench-full-run`: freeze and recheck source,
+- `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch run --certified --benchmark webmainbench`: freeze and recheck source,
   scorer, binary and complete physical-call evidence around provider calls.
-- `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch webmainbench-full-score`: score every declared method
+- `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch score --benchmark webmainbench --certified`: score every declared method
   and bind the score files to the cohort certificate.
 - `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch webmainbench-full-assemble`: verify and package the complete
   baseline and all registry-declared variant cohorts.
-- `scripts/build_report.py --webmainbench-full`: build from persisted evidence
+- `scripts/build_report.py --variant webmainbench-full`: build from persisted evidence
   after the current profile's correction, content and review bindings pass.
 
 Run and score each independently declared cohort with its own profile. For
 an installed package, the corresponding commands are:
 
 ```bash
-python -m harness.web_fetch webmainbench-full-run \
+python -m harness.web_fetch run --certified --benchmark webmainbench \
   --source /absolute/path/WebMainBench_545.jsonl --scorer /absolute/path/pinned-scorer \
   --profile /absolute/path/frozen-profile.json --config /absolute/path/providers.json \
   --env-file /absolute/path/checkout/.env --output-root /absolute/path/new-cohort
-python -m harness.web_fetch webmainbench-full-score \
+python -m harness.web_fetch score --benchmark webmainbench --certified \
   --source /absolute/path/WebMainBench_545.jsonl --scorer /absolute/path/pinned-scorer \
   --profile /absolute/path/frozen-profile.json --cohort /absolute/path/new-cohort
 ```

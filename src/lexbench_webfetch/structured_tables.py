@@ -429,10 +429,40 @@ def parse_table_records(content, visible, contract, *, representation=None):
     aliases = {c['label'].casefold(): c['name'] for c in columns}
     aliases.update({n.casefold(): n for n in names})
     document_pattern = r'\s*(?:<!doctype\s+html[^>]*>\s*)?<(?:html|body|main|div|table|section|article|ul|ol)\b'
-    if not plain and not re.match(document_pattern, content, re.I):
+    mixed_first = (representation not in ('html', 'plain_text')
+                   and scope.get('root_selector') == 'table' and scope.get('root_index') == 0
+                   and scope.get('markdown_table_limit') == 1
+                   and not re.match(r'\s*(?:<!doctype|<html\b|<body\b)', content, re.I))
+    if not plain and (mixed_first or not re.match(document_pattern, content, re.I)):
         content = _without_example_fences(content)
         visible = _without_example_fences(visible)
     explicit_html = not plain and bool(re.match(document_pattern, content, re.I))
+    if mixed_first and '|' in content and re.search(r'<table\b', content, re.I):
+        from .reference_quality import markdown_literal_spans, visible_mixed_html_text
+        from .dynamic_lists import scoped_html
+        from .stable_tasks import _visible
+        parts, cursor = [], 0
+        for left, right in markdown_literal_spans(content):
+            parts.extend((content[cursor:left], ' '))
+            cursor = right
+        source = ''.join(parts) + content[cursor:]
+        first = scoped_html(source).select_one('table')
+        if first is not None and first.sourceline:
+            lines = source.splitlines(keepends=True)
+            index = first.sourceline - 1
+            prefix = ''.join(lines[:index]) + lines[index][:first.sourcepos]
+            before = visible_mixed_html_text(prefix)
+            projected = _visible(before, 'table_row', normalized_html=True)
+            rows = projected.splitlines()
+            start = next((i for i in range(len(rows)) if _table_header_at(rows, i)), None)
+            if start is not None:
+                end = start + 2
+                while end < len(rows) and '|' in rows[end] and not _table_header_at(rows, end):
+                    end += 1
+                visible = '\n'.join(rows[:end])
+                content, explicit_html = visible, False
+            elif first.select(scope['row_selector']) or re.search(r'</table\s*>', source[len(prefix):], re.I):
+                content, explicit_html = source, True
     root = None
     if not plain and (re.search(r'<(?:html|body|main|div|section|article|ul|ol)\b', content, re.I)
             or _contains_rendered_html_table(content)):
@@ -452,25 +482,6 @@ def parse_table_records(content, visible, contract, *, representation=None):
         if root is not None and not explicit_html and not root.select(scope['row_selector']):
             # Documentation may mention an inline <table> tag. That mention
             # has no rows and must not hide the actual Markdown table.
-            root = None
-    if (root is not None and not explicit_html and scope.get('root_selector') == 'table'
-            and scope.get('root_index') == 0 and scope.get('markdown_table_limit') == 1):
-        source_lines = content.splitlines(keepends=True)
-        markdown_index = next((i for i in range(len(source_lines) - 1)
-                               if _table_header_at(source_lines, i)), None)
-        html_line = getattr(root, 'sourceline', None)
-        if markdown_index is not None and html_line and markdown_index < html_line - 1:
-            # Select the first physical table, including an incomplete or wrong
-            # first table; never fall through to a later correct example.
-            lines = visible.splitlines()
-            start = next((i for i in range(len(lines) - 1)
-                          if _table_header_at(lines, i)), None)
-            if start is None:
-                return []
-            end = start + 2
-            while end < len(lines) and '|' in lines[end] and not _table_header_at(lines, end):
-                end += 1
-            visible = '\n'.join(lines[:end])
             root = None
     if root is not None:
         from bs4 import Comment
@@ -516,12 +527,6 @@ def parse_table_records(content, visible, contract, *, representation=None):
     if root is None:
         # Inline layout breaks do not create new Markdown rows/cells. Preserve
         # a space so split numeric tokens cannot become a different valid value.
-        if not plain:
-            from .reference_quality import markdown_heading_label
-            visible = '\n'.join(
-                match[1] + ' ' + markdown_heading_label(match[2])
-                if (match := re.match(r'^(#{1,6})\s+(.+)$', line)) else line
-                for line in visible.splitlines())
         lines = table_text_surface(visible, representation=representation).splitlines()
         for i in range(0 if plain else len(lines) - 1):
             cells = _pipe_cells(lines[i])

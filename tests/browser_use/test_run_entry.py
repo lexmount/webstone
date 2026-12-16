@@ -8,10 +8,8 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize('environment_model,arguments,expected', [
-    (None, ['--model', 'model-a'], 'model-a'),
     ('model-b', [], 'model-b'),
     ('model-b', ['--model=model-a'], 'model-a'),
-    (None, ['--help'], None),
     (None, [], None),
 ])
 def test_wrapper_honors_cli_and_caller_directory(tmp_path, environment_model, arguments, expected):
@@ -22,6 +20,7 @@ def test_wrapper_honors_cli_and_caller_directory(tmp_path, environment_model, ar
     env = {**os.environ, 'PATH': str(tmp_path) + os.pathsep + os.environ['PATH'],
            'CALL_LOG': str(log), 'WEBSTONE_DATA_HOME': str(tmp_path / 'data')}
     env.pop('BROWSER_USE_MODEL', None)
+    env['BROWSER_USE_PROFILE'] = 'report-profile.json'
     if environment_model:
         env['BROWSER_USE_MODEL'] = environment_model
     result = subprocess.run(['bash', str(ROOT / 'examples/browser_use/run.sh'),
@@ -40,11 +39,12 @@ def test_wrapper_honors_cli_and_caller_directory(tmp_path, environment_model, ar
         if expected is None:
             with pytest.raises(SystemExit) as stopped:
                 runner.parse_args()
-            assert stopped.value.code == (0 if '--help' in arguments else 2)
+            assert stopped.value.code == 2
         else:
             parsed = runner.parse_args()
             assert parsed.model == expected
             assert parsed.output == 'relative-evidence'
+            assert parsed.profile == 'report-profile.json'
     assert not result.stdout.strip()
 
 

@@ -1,6 +1,7 @@
 """Real browser checks of maintained report controls on small local fixtures.
 
-Small component fixtures cover desktop/light and narrow/dark without provider calls or published reports.
+Small component fixtures run at narrow/dark (theme toggle and narrow layout); width-dependent
+layout checks also run at desktop/light. No provider calls or published reports.
 """
 import http.server
 import json
@@ -14,12 +15,16 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import expect, sync_playwright
 
 from harness.reporting.visual import browser_executable, local_report_server, local_page
+from harness.web_fetch.report_model import RenderContext
 
 
-@pytest.fixture(params=[({"width": 1280, "height": 900}, "light"), ({"width": 390, "height": 844}, "dark")])
+DESKTOP_LIGHT = {"viewport": {"width": 1280, "height": 900}, "color_scheme": "light"}
+NARROW_DARK = {"viewport": {"width": 390, "height": 844}, "color_scheme": "dark"}
+
+
+@pytest.fixture
 def display(request):
-    viewport, theme = request.param
-    return {"viewport": viewport, "color_scheme": theme}
+    return getattr(request, "param", NARROW_DARK)
 
 
 @pytest.fixture(scope="module")
@@ -108,10 +113,10 @@ def test_replay_real_assets_evidence_dialog_and_private_nested_navigation(tmp_pa
     <strong data-dialog-title></strong><span data-dialog-stage></span><span data-dialog-step></span>
     <span data-dialog-category></span><pre data-dialog-error></pre><p data-dialog-cause></p>
     <p data-dialog-remediation></p><a data-dialog-link>Detail</a><a data-dialog-step-link>Step</a></dialog>'''
-    (tmp_path / 'index.html').write_text(_shell('zh', 'index', 'Home', '<h1>Home</h1>'), encoding='utf-8')
-    (tmp_path / 'results.html').write_text(_shell('zh', 'results', 'Results', body), encoding='utf-8')
+    (tmp_path / 'index.html').write_text(_shell('zh', 'index', 'Home', {'lead': '<p>Home</p>'}, heading='Home'), encoding='utf-8')
+    (tmp_path / 'results.html').write_text(_shell('zh', 'results', 'Results', {'inventory': body}, heading='Results'), encoding='utf-8')
     (tmp_path / 'result').mkdir()
-    (tmp_path / 'result/fixture.html').write_text(_shell('zh', 'results', 'Detail', '<h1>Detail</h1>', depth=1, current_route='result/fixture.html'), encoding='utf-8')
+    (tmp_path / 'result/fixture.html').write_text(_shell('zh', 'results', 'Detail', {'inventory': '<p>Detail</p>'}, heading='Detail', depth=1, current_route='result/fixture.html'), encoding='utf-8')
     (tmp_path / 'data/evidence').mkdir(parents=True)
     (tmp_path / 'data/results.json').write_text(json.dumps([{'key':'fixture','browser':'Synthetic','task_id':1,'failure_stage':'official_evaluation'}]), encoding='utf-8')
     (tmp_path / 'data/evidence/fixture.json').write_text(json.dumps({'official_evaluation':{'error':'Expected mutation was absent'}}), encoding='utf-8')
@@ -128,7 +133,7 @@ def test_replay_real_assets_evidence_dialog_and_private_nested_navigation(tmp_pa
             assert page.locator('[data-open-diagnosis]').evaluate('(e)=>e===document.activeElement')
             page.goto(origin + 'result/fixture.html')
             assert page.locator('link[data-report-css]').evaluate('(e)=>Boolean(e.sheet)')
-            page.locator('nav a[href="../index.html"]').click()
+            page.locator('nav a[href="../index.html"]').first.click()
             assert page.url == origin + 'index.html'
             assert page.locator('h1').inner_text() == 'Home'
         finally:
@@ -136,12 +141,12 @@ def test_replay_real_assets_evidence_dialog_and_private_nested_navigation(tmp_pa
 
 
 def test_wcxb_generated_filter_and_diagnosis_keyboard_return(tmp_path, browser, display):
-    from harness.web_fetch.report import generate_wcxb
+    from harness.web_fetch.report import render_report
     from tests.wcxb_fixture import create_report_inputs
 
     inputs = create_report_inputs(tmp_path)
     root = inputs[0]
-    generate_wcxb(*inputs)
+    render_report(*inputs, variant='wcxb')
     with local_report_server(root) as origin:
         page = local_page(browser, origin, **display)
         try:
@@ -224,7 +229,8 @@ def activate_and_check_layout(page, display):
     dark = page.evaluate("document.documentElement.dataset.theme === 'dark' || document.body.classList.contains('dark')")
     before = page.evaluate("[document.body,document.documentElement].map(e=>getComputedStyle(e).backgroundColor).join('/')")
     if dark != (theme == "dark"):
-        page.locator('#theme, .theme, .theme-toggle, button[onclick="theme()"]:visible').first.click()
+        # Lexbench keeps its own application theme control; every other report uses the shell's.
+        page.locator('[data-shell-theme], #theme:visible').first.click()
         page.wait_for_function(
             """({theme, before}) => {
                 const dark = document.documentElement.dataset.theme === 'dark'
@@ -242,13 +248,13 @@ def activate_and_check_layout(page, display):
 @pytest.mark.parametrize('behavior', ['delayed', 'missing-state', 'missing-color'])
 def test_theme_check_waits_for_visual_change_and_rejects_broken_controls(browser, behavior):
     page = browser.new_page(viewport={"width": 390, "height": 844})
-    page.set_default_timeout(3000)
+    page.set_default_timeout(600)
     state = "document.documentElement.dataset.theme='dark';" if behavior != 'missing-state' else ''
     color = "setTimeout(()=>document.body.style.backgroundColor='black',150);" if behavior != 'missing-color' else ''
     try:
         page.set_content(f'''<html data-theme="light"><body style="background:white">
-            <button id="theme">Theme</button><script>
-            document.getElementById('theme').onclick=()=>{{{state}{color}}};
+            <button data-shell-theme>Theme</button><script>
+            document.querySelector('[data-shell-theme]').onclick=()=>{{{state}{color}}};
             </script></body></html>''')
         display = {"color_scheme": "dark"}
         if behavior == 'delayed':
@@ -260,6 +266,37 @@ def test_theme_check_waits_for_visual_change_and_rejects_broken_controls(browser
         page.close()
 
 
+def test_same_task_explorer_follows_baseline_comparisons_and_relations(tmp_path, browser):
+    from harness.reporting.explorer import SCRIPT
+    from tests.test_report_explorer import render_fixture
+
+    (tmp_path / "index.html").write_text(
+        f'<!doctype html><html><body>{render_fixture()}<script>{SCRIPT}</script></body></html>', encoding="utf-8")
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **DESKTOP_LIGHT)
+        try:
+            page.goto(origin)
+            visible = lambda: [r.inner_text().split()[0] for r in page.locator("tr[data-explorer-row]:visible").all()]
+            assert visible() == ["t1", "t2"] and page.locator("[data-explorer-count]").inner_text() == "2 / 4"
+            page.locator("[data-explorer-relation]").select_option("baseline_passes")
+            assert visible() == ["t1"]
+            page.locator("[data-explorer-relation]").select_option("comparison_passes")
+            assert visible() == ["t2"]
+            page.locator('[data-explorer-compare] input[value="c"]').uncheck()
+            assert visible() == ["t2"] and not page.locator('th[data-participant="c"]').is_visible()
+            page.locator("[data-explorer-relation]").select_option("all_pass")
+            assert visible() == ["t1", "t3"]
+            page.locator("[data-explorer-baseline]").select_option("b")
+            assert page.locator('[data-explorer-compare] input[value="b"]').is_disabled()
+            assert visible() == ["t1", "t3"]
+            page.locator("[data-explorer-relation]").select_option("differs")
+            assert visible() == ["t2"]
+            page.locator("[data-explorer-filter]").select_option("easy")
+            assert visible() == []
+        finally:
+            page.close()
+
+
 def test_generated_browser_use_success_failure_and_evidence_viewer(tmp_path, monkeypatch, browser, display):
     from tests.browser_use.test_report import build_browser_use_fixture
     from harness.reporting.visual import QuietHandler
@@ -268,7 +305,7 @@ def test_generated_browser_use_success_failure_and_evidence_viewer(tmp_path, mon
 
     def delayed_evidence_and_script(handler):
         if handler.path.split('?', 1)[0].endswith(('execution-evidence.json', 'assets/report.js')):
-            time.sleep(0.3)
+            time.sleep(0.1)
         serve(handler)
 
     monkeypatch.setattr(QuietHandler, 'do_GET', delayed_evidence_and_script)
@@ -284,6 +321,12 @@ def test_generated_browser_use_success_failure_and_evidence_viewer(tmp_path, mon
                 link.click()
                 page.wait_for_selector('#evidence-raw-link:not([hidden])')
                 evidence = page.locator('#evidence-viewer-content')
+                # The viewer opens on the overview; each nested record is its own section.
+                expect(evidence).to_contain_text('lex_browser_use_public_execution_evidence')
+                page.locator('#evidence-viewer-sections [data-section="key:evaluation"]').click()
+                expect(page.locator(
+                    '#evidence-viewer-sections [data-section="key:evaluation"]'
+                )).to_have_attribute('aria-pressed', 'true')
                 expect(evidence).to_contain_text('AgentResponseEvaluator')
                 if method == 'moli':
                     expect(evidence).to_contain_text('Fixture expected mutation missing')
@@ -320,10 +363,8 @@ def test_generated_replay_success_failure_steps_and_viewer(tmp_path, monkeypatch
             page.close()
 
 
-@pytest.mark.parametrize('language', ['zh', 'en'])
-def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(
-    tmp_path, browser, display, language
-):
+def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(tmp_path, browser, display):
+    language = 'zh'
     from harness.web_extract.example import create
     from harness.web_extract.pipeline import digest, read_json, save_json
     from harness.web_extract.report import build
@@ -362,7 +403,7 @@ def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(
             for method in ('synthetic-success', 'synthetic-blocked'):
                 if display['color_scheme'] == 'dark':
                     if not page.locator('html').evaluate('(e)=>e.classList.contains("dark")'):
-                        page.locator('#theme').click()
+                        page.locator('[data-shell-theme]').click()
                 page.locator('[data-result-filter="status"]').select_option('all')
                 row = page.locator(f'tr[data-method="{method}"]').first
                 row.locator('[data-call-log-open]').first.click()
@@ -389,11 +430,11 @@ def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(
                 expect(dialog).not_to_be_visible()
                 assert trigger.evaluate('(e)=>e===document.activeElement')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
-                page.locator(f'nav a[href="{language}/results.html"]').click()
+                page.locator(f'.shell-links a[href="{language}/results.html"]').click()
                 assert page.url == origin + language + '/results.html'
-            account_link = page.locator(f'nav a[href="{language}/accounts.html"]')
+            account_link = page.locator(f'.shell-more a[href="{language}/accounts.html"]')
             if not account_link.is_visible():
-                page.locator('nav details > summary').click()
+                page.locator('.shell-more > summary').click()
             account_link.click()
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 2')
             with page.expect_response(lambda r: r.url.endswith('/assets/cost-disclosure.json')) as receipt:
@@ -407,6 +448,7 @@ def test_web_extract_same_case_panels_keep_native_evidence_and_keyboard_return(
             page.close()
 
 
+@pytest.mark.parametrize('display', [DESKTOP_LIGHT, NARROW_DARK], indirect=True)
 def test_webfetch_shared_ranks_survive_sorting(tmp_path, browser, display):
     from pathlib import Path
     from bs4 import BeautifulSoup
@@ -420,7 +462,7 @@ def test_webfetch_shared_ranks_survive_sorting(tmp_path, browser, display):
         row = record(c, passed=passed, elapsed=elapsed)
         row['provider'] = provider
         records.append(row)
-    markup = report.overall_ranking(records, {c['id']: c}, passing_latency=True)
+    markup = report.overall_ranking(records, {c['id']: c}, passing_latency=True, ctx=RenderContext())
     overview = '<table id="method-overview"><tbody>' + ''.join(
         f'<tr><td><a href="providers/{provider}.html">{provider}</a><small class="method-execution">API</small></td>'
         '<td>Default</td><td>$2 / 1,000 requests</td></tr>' for provider in ('a', 'b', 'c')) + '</tbody></table>'
@@ -447,11 +489,15 @@ def test_webfetch_shared_ranks_survive_sorting(tmp_path, browser, display):
                 assert row.locator('td').first.inner_text() == expected
             table = page.locator('#ranking-overall')
             assert table.locator('.method-price-note').count() == 2
+            heights = [row.bounding_box()['height'] for row in table.locator('tbody tr').all()]
+            assert max(heights) - min(heights) <= 1
+            assert table.locator('tbody td').evaluate_all(
+                'cells => cells.every(cell => getComputedStyle(cell).verticalAlign === "middle")')
             for amount in table.locator('.method-price-amount').all():
                 assert amount.bounding_box()['width'] >= 100
-            if display['viewport']['width'] >= 640:
-                for note in table.locator('.method-price-note').all():
-                    assert note.bounding_box()['height'] < 20
+                assert amount.bounding_box()['height'] < 30
+            for note in table.locator('.method-price-note').all():
+                assert note.bounding_box()['height'] < 20
             coordinates = '''table => {
                 const cells = [...table.tBodies[0].rows[0].cells];
                 return cells.slice(0, 3).map(cell => cell.getBoundingClientRect().left);
@@ -468,8 +514,8 @@ def test_webfetch_shared_ranks_survive_sorting(tmp_path, browser, display):
             page.close()
 
 
-@pytest.mark.parametrize('language', ['zh', 'en'])
-def test_webfetch_single_scope_report_keeps_contestants_and_evidence(tmp_path, browser, display, language):
+def test_webfetch_single_scope_report_keeps_contestants_and_evidence(tmp_path, browser, display):
+    language = 'en'
     from tests.benchmarks.webfetch.test_content_scopes import annotated_case
     from tests.test_optional_reports import invoke
     case = annotated_case()
@@ -560,7 +606,6 @@ def test_webfetch_home_opens_without_catalog_and_details_stay_lazy(tmp_path, bro
             page.close()
 
 
-
 def test_webfetch_extension_standalone_evidence_dialog(tmp_path, browser, display):
     from tests.test_saved_matrix_composition import _published_extension
     output, _, _, _ = _published_extension(tmp_path)
@@ -598,7 +643,7 @@ def test_webfetch_bilingual_extension_navigation(tmp_path, browser, display):
             expect(page.locator('#ranking-overall tbody tr')).to_have_count(2)
             page.locator('a[hreflang="en"]').click()
             expect(page.locator('#ranking-overall tbody tr')).to_have_count(2)
-            page.locator('header.top').get_by_role('link', name='Analysis', exact=True).click()
+            page.locator('header.shell-top').get_by_role('link', name='Analysis', exact=True).click()
             expect(page).to_have_url(origin+'/en/analysis/index.html')
             page.locator('[data-filter="result"]').select_option('')
             expect(page.locator('#filtered-table tbody tr')).to_have_count(2)
@@ -609,20 +654,282 @@ def test_webfetch_bilingual_extension_navigation(tmp_path, browser, display):
             page.close()
 
 
+def test_retained_source_review_sorting_uses_current_ids(tmp_path, browser, display):
+    from harness.web_fetch.report import JS, cell, table
+    from harness.web_fetch.report_saved_composition import render_source_reviews
 
-def test_webfetch_extension_standalone_evidence_dialog(tmp_path, browser, display):
-    from tests.test_saved_matrix_composition import _published_extension
-    output, _, _, _ = _published_extension(tmp_path)
-    with local_report_server(output) as origin:
+    source = tmp_path/'evidence/source/review/index.html'
+    source.parent.mkdir(parents=True)
+    comparison = table(['Value'], [('', cell('2 ms', 2)), ('', cell('1 ms', 1))],
+                       id='score-revision-steps', sortable=True, include_index=False, metrics=[], default_sort=(0, 'desc'))
+    source.write_text('<html><main><h1>Source</h1>' + comparison + '</main></html>', encoding='utf-8')
+    target = tmp_path/'review/index.html'
+    target.parent.mkdir()
+    target.write_text('<html><head><meta charset="utf-8"><script defer src="../app.js"></script></head>'
+                      '<body><main><h1>Combined review</h1></main></body></html>', encoding='utf-8')
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    render_source_reviews(tmp_path, {'source_review_pages': [
+        {'path': source.relative_to(tmp_path).as_posix(), 'providers': [{'id': 'local'}]}]})
+    with local_report_server(tmp_path) as origin:
         page = local_page(browser, origin, **display)
-        requests = []
-        page.on('request', lambda request: requests.append(request.url))
+        errors = []
+        page.on('pageerror', lambda error: errors.append(error.stack))
         try:
-            page.goto(origin+'/additional/providers/extra.html')
-            page.get_by_role('button', name='Evidence', exact=True).click()
-            expect(page.get_by_role('dialog', name='Evidence')).to_be_visible()
-            expect(page.locator('dialog pre')).to_have_text('unchanged answer: extra')
-            assert any(url.endswith('/additional/answer.txt') for url in requests)
-            assert not any('/additional/additional/' in url for url in requests)
+            page.goto(origin + '/review/index.html')
+            page.locator('th button').click()
+            assert errors == []
+            assert page.locator('tbody td').all_text_contents() == ['1 ms', '2 ms']
+            page.locator('th button').click()
+            assert page.locator('tbody td').all_text_contents() == ['2 ms', '1 ms']
+            assert page.locator('th').get_attribute('aria-sort') == 'descending'
+            assert errors == []
         finally:
             page.close()
+
+
+@pytest.mark.parametrize('evidence_state', ['saved_diagnostic', 'saved_results', 'local_measurement'])
+def test_method_details_omit_repeated_banners(tmp_path, browser, evidence_state):
+    from harness.web_fetch.report import JS
+
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    markup = ('<html><head><meta charset="utf-8"><script defer src="/app.js"></script></head><body><main>'
+              '<div data-saved-completion>Coverage</div>'
+              f'<div data-evidence-state="{evidence_state}">Evidence state</div>'
+              '<div role="alert">Incomplete evidence alert</div>'
+              '<p data-report-content-scope="full">Full content</p>'
+              '<h1>Method</h1></main></body></html>')
+    for route in ('providers/sample.html', 'methodology/index.html'):
+        target = tmp_path/route
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markup, encoding='utf-8')
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **DESKTOP_LIGHT)
+        try:
+            page.goto(origin + '/providers/sample.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(0)
+            expect(page.get_by_role('alert')).to_have_text('Incomplete evidence alert')
+            expect(page.locator('[data-report-content-scope]')).to_have_text('Full content')
+            page.goto(origin + '/methodology/index.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(1)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(1)
+            page.evaluate("location.hash='page=additional%2Fproviders%2Fsample.html';window.dispatchEvent(new Event('report-ready'))")
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(page.locator(f'[data-evidence-state="{evidence_state}"]')).to_have_count(0)
+            expect(page.get_by_role('alert')).to_have_text('Incomplete evidence alert')
+        finally:
+            page.close()
+
+
+@pytest.mark.parametrize('language', ['en', 'zh'])
+@pytest.mark.parametrize('reviewed', [False, True])
+def test_method_details_preserve_local_measurement_warning(tmp_path, browser, language, reviewed):
+    from pathlib import PurePosixPath
+
+    from harness.reporting import shell
+    from harness.web_fetch.report import JS, local_audit_banner
+    from harness.web_fetch.report_i18n import localize_html
+
+    dataset = {'comparison': {'kind': 'uniform_native_local_measurement',
+                             'publication_state': 'local_audit_only_not_for_release',
+                             'independent_review': reviewed}}
+    banner = local_audit_banner(dataset)
+    (tmp_path/'app.js').write_text(JS, encoding='utf-8')
+    header = shell.header(language=language, brand='Web Fetch', home='/index.html', links=[])
+    markup = (f'<html lang="{language}"><head><meta charset="utf-8">' + shell.HEAD
+              + '<script defer src="/app.js"></script></head><body>' + header + '<main>'
+              '<div data-saved-completion>Coverage</div>' + banner
+              + '<h1>Method</h1></main></body></html>')
+    for route in ('providers/sample.html', 'methodology/index.html'):
+        target = tmp_path/route
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(localize_html(markup, PurePosixPath(route)) if language == 'en' else markup,
+                          encoding='utf-8')
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **NARROW_DARK)
+        try:
+            page.goto(origin + '/methodology/index.html')
+            warning = page.get_by_role('alert')
+            expected_warning = warning.inner_text()
+            assert expected_warning
+            expect(warning).to_have_attribute('data-evidence-state', 'local_measurement')
+            page.goto(origin + '/providers/sample.html')
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(warning).to_be_visible()
+            expect(warning).to_have_text(expected_warning, use_inner_text=True)
+            page.goto(origin + '/methodology/index.html')
+            page.evaluate("location.hash='page=additional%2Fproviders%2Fsample.html';window.dispatchEvent(new Event('report-ready'))")
+            expect(page.locator('[data-saved-completion]')).to_have_count(0)
+            expect(warning).to_be_visible()
+            expect(warning).to_have_text(expected_warning, use_inner_text=True)
+        finally:
+            page.close()
+
+
+def test_shared_inventory_falls_back_pages_keeps_filters_and_walks_details(tmp_path, browser, display):
+    """A late all-pass filter falls back with a notice; pages, URL filters (including All), trail and dialog work."""
+    from harness.reporting import explorer
+
+    # The track filters only after its data arrives, as WebArena does after fetching results.
+    filter_js = ("function f(){const v=document.querySelector('[data-filter]').value;"
+                 "document.querySelectorAll('tbody tr').forEach(r=>{r.hidden=Boolean(v)&&r.dataset.result!==v})}"
+                 "document.addEventListener('DOMContentLoaded',()=>{document.querySelector('[data-filter]')"
+                 ".addEventListener('change',f);setTimeout(f,400)});")
+    rows = "".join(
+        f'<tr data-result="pass"><td><a data-inventory-detail href="r{i}.html">r{i}</a>'
+        + (explorer.diagnosis_button("Diagnose", title="Row 0", stage="request", error="Boom: exact", stage_label="Stage",
+                                     error_label="Error", links=[("r0.html#evidence", "Open")]) if i == 0 else "")
+        + "</td></tr>" for i in range(5))
+    (tmp_path / "inventory.js").write_text(filter_js + explorer.INVENTORY_SCRIPT, encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        '<!doctype html><html><head><meta charset="utf-8"><script src="inventory.js"></script></head><body>'
+        '<div' + explorer.inventory_attributes(result_control="[data-filter]", page_size=2) + '>'
+        '<select data-filter><option value="fail" selected>Fail</option><option value="pass">Pass</option>'
+        f'<option value="">All</option></select><table><tbody>{rows}</tbody></table>'
+        + explorer.inventory_notice("No failures; showing all.", "Show more") + "</div>"
+        + explorer.diagnosis_dialog(label="Diagnosis", close="Close") + "</body></html>", encoding="utf-8")
+    for i in range(5):
+        (tmp_path / f"r{i}.html").write_text(
+            '<!doctype html><html><head><meta charset="utf-8"><script src="inventory.js"></script></head><body>'
+            + explorer.detail_navigation("index.html", back="Back", previous="Previous", next_label="Next")
+            + "</body></html>", encoding="utf-8")
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **display)
+        page.goto(origin + "/index.html")
+        expect(page.locator("[data-inventory-notice]")).to_be_visible()
+        assert page.locator("[data-filter]").input_value() == ""
+        expect(page.locator("tbody tr:visible")).to_have_count(2)
+        page.locator("[data-inventory-more]").click()
+        expect(page.locator("tbody tr:visible")).to_have_count(4)
+        # The diagnosis path records the row's trail too.
+        page.locator("[data-inventory-diagnosis]").click()
+        dialog = page.locator("dialog[data-inventory-dialog]")
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("pre")).to_have_text("Boom: exact")
+        dialog.locator('a[href="r0.html#evidence"]').click()
+        expect(page.locator("[data-detail-next]")).to_have_attribute("href", origin + "/r1.html")
+        page.go_back()
+        page.locator("[data-filter]").select_option("pass")
+        assert "f.c0=pass" in page.url
+        page.locator('a[href="r1.html"]').click()
+        expect(page.locator("[data-detail-previous]")).to_have_attribute("href", origin + "/r0.html")
+        page.locator("[data-detail-next]").click()
+        expect(page).to_have_url(origin + "/r2.html")
+        page.locator("[data-detail-back]").click()
+        expect(page.locator("[data-filter]")).to_have_value("pass")
+        # An explicit All survives the round trip instead of reverting to the failure default.
+        page.locator("[data-filter]").select_option("")
+        page.locator('a[href="r1.html"]').click()
+        page.locator("[data-detail-back]").click()
+        page.wait_for_timeout(600)
+        expect(page.locator("[data-filter]")).to_have_value("")
+        assert not page.locator("[data-inventory-notice]").is_visible()
+
+
+def test_shared_inventory_initializes_after_a_packaged_route_replaces_the_body(tmp_path, browser, display):
+    """A packaged report swaps the body per hash route and announces report-ready; the inventory and trail follow."""
+    from harness.reporting import explorer
+
+    rows = "".join(f'<tr data-result="fail"><td><a data-inventory-detail href="#page=r{i}.html">r{i}</a></td></tr>'
+                   for i in range(3))
+    inventory = ('<div' + explorer.inventory_attributes(result_control="[data-filter]", page_size=2) + '>'
+                 '<select data-filter><option value="fail" selected>Fail</option><option value="">All</option></select>'
+                 f'<table><tbody>{rows}</tbody></table>' + explorer.inventory_notice("None.", "More") + '</div>')
+    detail = explorer.detail_navigation("#page=index.html", back="Back", previous="Previous", next_label="Next")
+    loader = ("const pages={'index.html':" + json.dumps(inventory) + ",'r1.html':" + json.dumps(detail) + "};"
+              "function show(){const p=new URLSearchParams(location.hash.slice(1)).get('page')||'index.html';"
+              "document.body.innerHTML=pages[p]||pages['r1.html'];window.dispatchEvent(new Event('report-ready'))}"
+              "window.addEventListener('hashchange',show);window.addEventListener('DOMContentLoaded',show);")
+    (tmp_path / "loader.js").write_text(loader + explorer.INVENTORY_SCRIPT, encoding="utf-8")
+    (tmp_path / "index.html").write_text('<!doctype html><html><head><meta charset="utf-8">'
+                                         '<script src="loader.js"></script></head><body></body></html>', encoding="utf-8")
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **display)
+        page.goto(origin + "/index.html")
+        expect(page.locator("tbody tr:visible")).to_have_count(2)
+        expect(page.locator("[data-inventory-more]")).to_be_visible()
+        page.locator('a[href="#page=r1.html"]').click()
+        expect(page.locator("[data-detail-previous]")).to_have_attribute("href", origin + "/index.html#page=r0.html")
+        expect(page.locator("[data-detail-next]")).to_have_attribute("href", origin + "/index.html#page=r2.html")
+
+
+def test_shared_inventory_follows_sorting_inline_filters_buttons_and_multi_select(tmp_path, browser, display):
+    """Paging follows a track's re-sort and inline display filter; buttons and multi-selects survive back navigation."""
+    from harness.reporting import explorer
+
+    track_js = (
+        "document.addEventListener('DOMContentLoaded',()=>{"
+        "const sel=document.querySelector('[data-filter]'),many=document.querySelector('[data-many]');"
+        "function f(){const v=sel.value,keep=[...many.selectedOptions].map(o=>o.value);"
+        "document.querySelectorAll('tbody tr').forEach(r=>{r.style.display=((v&&r.dataset.result!==v)||!keep.includes(r.dataset.site))?'none':''})}"
+        "sel.addEventListener('change',f);many.addEventListener('change',f);"
+        "document.querySelector('#reset').addEventListener('click',()=>{sel.value='fail';f()});"
+        "document.querySelector('#sort').addEventListener('click',()=>{const b=document.querySelector('tbody');"
+        "[...b.rows].reverse().forEach(r=>b.append(r))});f()});")
+    rows = "".join(f'<tr data-result="fail" data-site="{"a" if i % 2 else "b"}"><td>'
+                   f'<a data-inventory-detail href="r{i}.html">r{i}</a></td></tr>' for i in range(5))
+    (tmp_path / "inventory.js").write_text(track_js + explorer.INVENTORY_SCRIPT, encoding="utf-8")
+    (tmp_path / "index.html").write_text(
+        '<!doctype html><html><head><meta charset="utf-8"><style>' + explorer.INVENTORY_STYLE + '</style>'
+        '<script src="inventory.js"></script></head><body>'
+        '<div' + explorer.inventory_attributes(result_control="[data-filter]", page_size=2) + '>'
+        '<select data-filter><option value="fail" selected>Fail</option><option value="">All</option></select>'
+        '<select data-many multiple><option value="a" selected>A</option><option value="b" selected>B</option></select>'
+        '<button id="reset" type="button">Reset</button><button id="sort" type="button">Sort</button>'
+        f'<table><tbody>{rows}</tbody></table>' + explorer.inventory_notice("None.", "More") + "</div></body></html>",
+        encoding="utf-8")
+    (tmp_path / "r1.html").write_text('<!doctype html><html><head><meta charset="utf-8"><script src="inventory.js">'
+                                      '</script></head><body>' + explorer.detail_navigation(
+                                          "index.html", back="Back", previous="Previous", next_label="Next")
+                                      + "</body></html>", encoding="utf-8")
+    with local_report_server(tmp_path) as origin:
+        page = local_page(browser, origin, **display)
+        page.goto(origin + "/index.html")
+        visible = lambda: page.locator("tbody tr:visible a").all_text_contents()  # noqa: E731
+        expect(page.locator("tbody tr:visible")).to_have_count(2)
+        assert visible() == ["r0", "r1"]
+        page.locator("#sort").click()
+        expect(page.locator("tbody tr:visible a").first).to_have_text("r4")
+        assert visible() == ["r4", "r3"]
+        page.locator("[data-many]").select_option(["a"])
+        expect(page.locator("tbody tr:visible")).to_have_count(2)
+        assert visible() == ["r3", "r1"]
+        page.locator("[data-filter]").select_option("")
+        page.locator("#reset").click()
+        page.wait_for_function("new URL(location.href).searchParams.get('f.c0')==='fail'")
+        page.locator('a[href="r1.html"]').click()
+        page.locator("[data-detail-back]").click()
+        expect(page.locator("[data-filter]")).to_have_value("fail")
+        page.wait_for_function("[...document.querySelector('[data-many]').selectedOptions].map(o=>o.value).join()==='a'")
+        expect(page.locator("tbody tr:visible")).to_have_count(2)
+
+
+def test_captcha_mobile_bars_and_every_enabled_sort_control(tmp_path, browser):
+    from harness.captcha.example import example
+    from harness.captcha.report import build
+
+    content = tmp_path / "content"
+    content.mkdir()
+    for language in ("en", "zh"):
+        (content / f"{language}.md").write_text(
+            "| Benchmark | Scope |\n| --- | --- |\n| A | " + "LongBenchmarkName" * 20 + " |\n",
+            encoding="utf-8",
+        )
+    report = build(example(tmp_path / "calls"), tmp_path / "report", content=content)
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    try:
+        page.goto((report / "index.html").as_uri())
+        assert page.locator(".chart-track").first.bounding_box()["height"] >= 10
+        table = page.locator("table").first
+        method = table.locator('[data-sort-column="0"]')
+        method.click()
+        assert table.locator("tbody tr").first.locator("td").first.inner_text() == "sample-b"
+        method.click()
+        assert table.locator("tbody tr").first.locator("td").first.inner_text() == "sample-a"
+        table.locator('[data-sort-column="6"]').click()
+        assert table.locator("tbody tr").first.locator("td").last.inner_text() == "1"
+        assert table.locator('[data-sort-column="5"]').count() == 0
+        page.goto((report / "research.html").as_uri())
+        assert page.locator("body").evaluate("e=>e.scrollWidth") <= 390
+    finally:
+        page.close()

@@ -7,10 +7,188 @@ from unittest.mock import patch
 import pytest
 from bs4 import BeautifulSoup
 from tests.test_saved_matrix_evidence import fixture, build, write
+from harness.web_fetch.report_model import RenderContext
+
+
+def test_external_scope_notes_keep_ranked_results_and_source_checks(tmp_path):
+    from harness.web_fetch.report_saved_matrix import check_saved_matrix
+    spec, source, record, raw = fixture(tmp_path)
+    spec.update(ranking='saved_task_pass_rate', scope_notes='external')
+    spec['limitations'] = ['Companion response contains the scope explanation.']
+    other = deepcopy(record)
+    other.update(provider='other', attempt_id='other-run')
+    other['metrics']['content_pass'] = False
+    spec['providers'].append({'id': 'other', 'label': 'Other'})
+    results = source/'results.jsonl'
+    results.write_bytes(raw + (json.dumps(other)+'\n').encode())
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(results.read_bytes()).hexdigest()
+    report = build(tmp_path, spec).parent
+    page = BeautifulSoup((report/'index.html').read_text(encoding='utf-8'), 'html.parser')
+    assert page.select_one('main[data-scope-notes="external"]') is not None
+    assert page.select_one('#ranking-overall [data-rank="1"]') is not None
+    assert page.select_one('[data-saved-completion]') is None
+    assert page.select_one('[data-evidence-state]') is None
+    assert page.select_one('#saved-limitations') is None
+    assert '不代表同题速度排名' not in page.get_text()
+    assert spec['limitations'][0] not in page.get_text()
+    guide = BeautifulSoup((report/'guide/index.html').read_text(encoding='utf-8'), 'html.parser')
+    assert '结论仅适用于' not in guide.get_text()
+    assert '结果说明与限制' not in guide.get_text()
+    assert (source/'results.jsonl').read_bytes() == raw + (json.dumps(other)+'\n').encode()
+    assert check_saved_matrix(report, spec_path=tmp_path/'spec.json')['valid']
+    spec['scope_notes'] = 'report'
+    write(tmp_path/'spec.json', spec)
+    with pytest.raises(ValueError, match='source changed|differs|Source'):
+        check_saved_matrix(report, spec_path=tmp_path/'spec.json')
+
+
+def test_unknown_scope_note_location_is_rejected(tmp_path):
+    spec, _, _, _ = fixture(tmp_path)
+    spec['scope_notes'] = 'silent'
+    with pytest.raises(ValueError, match='scope note location'):
+        build(tmp_path, spec)
+
+
+def test_default_scope_note_policy_keeps_legacy_projection_shape(tmp_path):
+    spec, _, _, _ = fixture(tmp_path)
+    report = build(tmp_path, spec).parent
+    dataset = json.loads((report/'dataset.json').read_text(encoding='utf-8'))
+    assert 'scope_notes' not in dataset['comparison']['presentation']
+
+
+def test_native_token_comparison_uses_receipts_and_rejects_presentation_errors(tmp_path):
+    from harness.web_fetch.report_check import check_token_usage_presentation
+    spec, source, record, _ = fixture(tmp_path)
+    spec.update(ranking='saved_task_pass_rate', scope_notes='external')
+    record['provider_metadata']['terminal_usage'] = dict(
+        input_tokens=100, cached_input_tokens=80, output_tokens=10, total_tokens=110)
+    other = deepcopy(record)
+    other.update(provider='other', attempt_id='other-run')
+    other['provider_metadata']['terminal_usage'].update(
+        input_tokens=200, cached_input_tokens=190, output_tokens=20, total_tokens=220)
+    spec['providers'].append({'id': 'other', 'label': 'Other'})
+    path = source/'results.jsonl'
+    path.write_text(''.join(json.dumps(r)+'\n' for r in (record, other)), encoding="utf-8")
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+    root = build(tmp_path, spec).parent
+    content = (root/'index.html').read_text(encoding="utf-8")
+    records = [json.loads(line) for line in (root/'results.jsonl').read_text(encoding="utf-8").splitlines()]
+    check_token_usage_presentation(content, records)
+    soup = BeautifulSoup(content, 'html.parser')
+    table = soup.select_one('#token-usage')
+    rows = table.select('tbody tr')
+    assert [cell.get_text() for cell in rows[0].select('td')][1:] == ['1/1', '110', '110.0', '110.0', '110.0', '20', '80', '10']
+    assert len(table.select('.comparison-winner')) == 7
+    assert not soup.select('#overview .callout')
+    assert not soup.select('#successful-final-call-latency')
+    for mutation in ('missing', 'wrong-value', 'missing-highlight', 'wrong-highlight'):
+        altered = BeautifulSoup(content, 'html.parser')
+        target = altered.select_one('#token-usage')
+        if mutation == 'missing':
+            target.decompose()
+        elif mutation == 'wrong-value':
+            target.select('tbody td')[4].string = '190'
+        elif mutation == 'missing-highlight':
+            target.select_one('.comparison-winner').unwrap()
+        else:
+            target.select('tbody tr')[1].select('td')[2].append(BeautifulSoup(
+                '<strong class="comparison-winner good">220</strong>', 'html.parser'))
+        with pytest.raises(ValueError, match='Token usage'):
+            check_token_usage_presentation(str(altered), records)
+
+
+def test_token_usage_does_not_invent_missing_totals_or_double_count_cache():
+    from harness.web_fetch.report_usage import token_usage
+    receipt = dict(input_tokens=100, cached_input_tokens=80, output_tokens=10, total_tokens=110)
+    record = dict(provider='a', provider_metadata={'terminal_usage': receipt})
+    assert token_usage([record])[0]['uncached_input_tokens'] == 20
+    fallback = dict(provider='a', provider_metadata={'terminal_usage':None, 'subagent_usage':receipt})
+    assert token_usage([fallback]) == token_usage([record])
+    partial = token_usage([record, dict(provider='a')])[0]
+    assert (partial['observed'], partial['count'], partial['total_tokens']) == (1, 2, 110)
+    for field, value in (('total_tokens', 190), ('cached_input_tokens', 101), ('output_tokens', True)):
+        invalid = deepcopy(record)
+        invalid['provider_metadata']['terminal_usage'][field] = value
+        with pytest.raises(ValueError, match='token usage receipt'):
+            token_usage([invalid])
+
+
+def test_partial_subagent_usage_is_labeled_and_not_highlighted():
+    from harness.web_fetch.report import token_usage_comparison
+    from harness.web_fetch.report_check import check_token_usage_presentation
+    usage = dict(input_tokens=100, cached_input_tokens=80, output_tokens=10, total_tokens=110)
+    records = [dict(provider='a', provider_metadata={'subagent_usage': usage}), dict(provider='a')]
+    content = token_usage_comparison(records, ctx=RenderContext())
+    check_token_usage_presentation(content, records)
+    soup = BeautifulSoup(content, 'html.parser')
+    assert soup.select_one('[data-partial-usage]')
+    assert '1/2' in soup.get_text()
+    assert not soup.select('.comparison-winner')
+    soup.select_one('[data-partial-usage]').decompose()
+    with pytest.raises(ValueError, match='subset label'):
+        check_token_usage_presentation(str(soup), records)
+
+
+def test_external_scope_omits_unavailable_shared_timing_message():
+    from harness.web_fetch.report import overview_matched_latency
+    from harness.web_fetch.report_model import RenderContext
+    records = [dict(provider='a', case_id='one')]
+    cases = {'one': {}, 'two': {}}
+    assert overview_matched_latency(records, cases, ctx=RenderContext())
+    assert overview_matched_latency(records, cases, ctx=RenderContext(external_scope_notes=True)) == ''
+
+
+@pytest.mark.parametrize('state', ['tie', 'missing', 'unequal'])
+def test_token_usage_leaves_incomparable_or_tied_totals_neutral(state):
+    from harness.web_fetch.report import token_usage_comparison
+    from harness.web_fetch.report_check import check_token_usage_presentation
+    usage = dict(input_tokens=100, cached_input_tokens=80, output_tokens=10, total_tokens=110)
+    records = [dict(provider=provider, provider_metadata={'terminal_usage': usage})
+               for provider in ('a', 'b')]
+    if state == 'missing':
+        records[1].pop('provider_metadata')
+    elif state == 'unequal':
+        records.append(deepcopy(records[1]))
+    from harness.web_fetch.report_model import RenderContext
+    content = token_usage_comparison(records, ctx=RenderContext(descriptive_ranks=True))
+    check_token_usage_presentation(content, records)
+    soup = BeautifulSoup(content, 'html.parser')
+    assert not soup.select('.comparison-winner')
+    if state == 'missing':
+        assert [c.get_text() for c in soup.select('tbody tr')[1].select('td')][1:] == [
+            '0/1', '—', '—', '—', '—', '—', '—', '—']
+
+
+def test_saved_report_shows_complete_caller_usage_without_double_counting_cache(tmp_path):
+    spec, source, record, _ = fixture(tmp_path)
+    record['provider_metadata']['subagent_usage'] = dict(
+        input_tokens=100, cached_input_tokens=80, output_tokens=7, total_tokens=107)
+    raw = (json.dumps(record) + '\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    root = build(tmp_path, spec).parent
+    from harness.report_languages import REPORT_PAGE_MARKER
+    assert REPORT_PAGE_MARKER in (root/'index.html').read_text(encoding="utf-8")
+    home = BeautifulSoup((root/'index.html').read_text(encoding="utf-8"), 'html.parser')
+    usage = home.select_one('#token-usage tbody tr')
+    assert [cell.get_text(strip=True) for cell in usage.find_all('td')][1:] == [
+        '1/1', '107', '107.0', '107.0', '107.0', '20', '80', '7']
+    assert usage.select_one('a')['href'] == 'providers/method.html'
+
+
+def test_saved_report_rejects_inconsistent_caller_usage(tmp_path):
+    spec, source, record, _ = fixture(tmp_path)
+    record['provider_metadata']['subagent_usage'] = dict(
+        input_tokens=100, cached_input_tokens=101, output_tokens=7, total_tokens=107)
+    raw = (json.dumps(record) + '\n').encode()
+    (source/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    with pytest.raises(ValueError, match='token usage receipt'):
+        build(tmp_path, spec)
 
 
 @pytest.mark.parametrize('tie', [False, True])
-def test_saved_ranking_keeps_failed_call_latency_neutral(tmp_path, tie):
+def test_saved_ranking_retains_all_call_values_without_rewarding_failures(tmp_path, tie):
     spec, source, record, raw = fixture(tmp_path)
     spec['ranking'] = 'saved_task_pass_rate'
     spec.update(presentation='audit', combined_ranking=True)
@@ -37,8 +215,10 @@ def test_saved_ranking_keeps_failed_call_latency_neutral(tmp_path, tie):
         values = row.select('td')[-3:]
         elapsed = 12 if row.select_one('a')['href'] == 'providers/method.html' or tie else 6
         assert all(float(cell['data-sort']) == elapsed for cell in values)
-        assert not any(cell.select('.comparison-winner') for cell in values)
-    successful = page.select_one('#successful-final-call-latency')
+        assert all(not cell.select('.comparison-winner') for cell in values)
+    assert page.select_one('#successful-final-call-latency') is None
+    analysis = BeautifulSoup((root/'analysis/index.html').read_text(encoding='utf-8'), 'html.parser')
+    successful = analysis.select_one('#successful-final-call-latency')
     successful_rows = successful.select('tbody tr')
     failed = next(row for row in successful_rows if 'alphabetic-first' in row.select_one('a')['href'])
     assert not failed.select('.comparison-winner')
@@ -188,7 +368,7 @@ def test_missing_does_not_become_scored_failure(tmp_path):
     assert len(soup.select('#saved-missing tbody tr')) == 1
     assert 'Pre-call block' in soup.get_text()
     assert len((root/'results.jsonl').read_text(encoding='utf-8').splitlines()) == 1
-    assert '未入库或未调用' in soup.get_text()
+    assert '未保存或未调用' in soup.get_text()
 
 
 def test_five_suite_inventory_drives_rankings_and_filters(tmp_path):
@@ -213,7 +393,7 @@ def test_five_suite_inventory_drives_rankings_and_filters(tmp_path):
     assert {x.get('data-track') for x in provider.select('tr[data-track]')}=={key for key,_ in names}
     projection=json.loads((root/'dataset.json').read_text(encoding='utf-8'))
     assert all(c.get('track','web')=='web' for c in projection['cases'])
-    assert active_tracks({'x':{'id':'x','track':'web'}})==[('web','静态网站正文')]
+    assert active_tracks({'x':{'id':'x','track':'web'}}, ctx=RenderContext())==[('web','静态网站正文')]
 
 
 def test_precall_rejection_preserves_score_but_excludes_product_failure(tmp_path):
@@ -280,20 +460,20 @@ def test_only_precall_rejections_have_no_latency_samples():
     record = {'case_id': 'case', 'provider': 'method', 'ok': False,
               'elapsed_ms': 9000, 'metrics': {'content_pass': False},
               'report_invocation_status': 'adapter_rejected'}
-    soup = BeautifulSoup(overall_ranking([record], {'case': {'id': 'case'}}), 'html.parser')
+    soup = BeautifulSoup(overall_ranking([record], {'case': {'id': 'case'}}, ctx=RenderContext()), 'html.parser')
     assert [c.get_text() for c in soup.select('#ranking-overall tbody td')[-3:]] == ['—', '—', '—']
 
 
 def test_instance_method_labels_reach_full_renderer_and_reset(tmp_path):
     from harness.web_fetch.report import provider_label
-    original = provider_label('method')
+    original = provider_label('method', ctx=RenderContext())
     spec, _, _, _ = fixture(tmp_path)
     label = 'Moli 1.1.19 · 系统 DNS'
     spec['providers'][0]['label'] = label
     root = build(tmp_path, spec).parent
     for path in ['index.html','providers/method.html','attempts/first--run-001.html','analysis/index.html']:
         assert label in BeautifulSoup((root/path).read_text(encoding='utf-8'),'html.parser').get_text()
-    assert provider_label('method') == original
+    assert provider_label('method', ctx=RenderContext()) == original
 
 
 def test_saved_scope_banner_distinguishes_uncommitted_and_user_skip(tmp_path):
@@ -324,8 +504,8 @@ def test_saved_scope_banner_distinguishes_uncommitted_and_user_skip(tmp_path):
         banner=page.select_one('[data-saved-completion]')
         assert banner is not None
         text=banner.get_text()
-        assert '计划 3 项，已入库 1 项' in text
-        assert '已调用未入库 1 项' in text
+        assert '计划 3 项，已保存 1 项' in text
+        assert '已调用未保存 1 项' in text
         assert '未调用（含按要求跳过）1 项' in text
         assert '缺少 2 个计划调用' not in page.get_text()
 
@@ -341,7 +521,7 @@ def test_saved_matrix_timing_labels_match_final_call_values(tmp_path):
     assert values==['12 ms','12 ms','12 ms']
     assert '每个逻辑结果只取最终一次调用耗时' in page.get_text()
     assert '总耗时按每题所有物理调用累计' not in page.get_text()
-    legacy=BeautifulSoup(overall_ranking([record],{'same':{'id':'same'}}),'html.parser')
+    legacy=BeautifulSoup(overall_ranking([record],{'same':{'id':'same'}}, ctx=RenderContext()),'html.parser')
     assert [x.get_text().removesuffix(' ↕') for x in legacy.select('#ranking-overall th')][-3:]==['最终调用耗时均值','最终调用耗时 P50','最终调用耗时 P95']
     assert '总耗时按每题所有物理调用累计' not in legacy.get_text()
     assert [x.get_text() for x in legacy.select('#ranking-overall tbody tr td')][-3:]==values
@@ -383,7 +563,9 @@ def test_nested_suite_names_partition_by_identity(tmp_path):
 @pytest.mark.parametrize('diagnostic', [False, True])
 @pytest.mark.parametrize('tie', [False, True])
 def test_suite_ranking_orders_final_and_diagnostic_results(diagnostic, tie):
-    from harness.web_fetch.report import ranking, _REPORT_SUITES
+    from harness.web_fetch.report import ranking
+    from harness.web_fetch.report_model import MethodScope, model_render_context
+    from harness.web_fetch.report_model import report_model
     cases = {'a': {'id': 'a', 'report_family': 'suite'},
              'b': {'id': 'b', 'report_family': 'suite'}}
     records = [dict(provider=provider, case_id=cid, ok=True,
@@ -391,11 +573,10 @@ def test_suite_ranking_orders_final_and_diagnostic_results(diagnostic, tie):
                for provider, cid, passed in [('alphabetic-first','a',True),
                    ('alphabetic-first','b',tie), ('z-winner','a',True),
                    ('z-winner','b',True)]]
-    token = _REPORT_SUITES.set(({'id': 'suite'},))
-    try:
-        soup = BeautifulSoup(ranking(records,cases,'suite',diagnostic=diagnostic),'html.parser')
-    finally:
-        _REPORT_SUITES.reset(token)
+    model = report_model({'cases': list(cases.values())}, records,
+                         suites=[{'id': 'suite', 'label': 'Suite', 'case_ids': list(cases)}])
+    soup = BeautifulSoup(ranking(records,cases,'suite',diagnostic=diagnostic,
+                                 ctx=model_render_context(model, methods=MethodScope())),'html.parser')
     table = soup.select_one('#ranking-suite')
     rows = soup.select('tbody tr')
     assert ('alphabetic-first' if tie else 'z-winner') in rows[0].get_text()
@@ -410,30 +591,14 @@ def test_suite_ranking_orders_final_and_diagnostic_results(diagnostic, tie):
         assert all(cell['data-sort'] == cell.get_text() for cell in row.select('td')[offset:offset+5])
 
 
-def test_final_call_timing_labels_are_localized_in_ordinary_reports():
-    from pathlib import PurePosixPath
-    from harness.web_fetch.report import overall_ranking
-    from harness.web_fetch.report_i18n import localize_html
-    record = {'provider': 'method', 'case_id': 'case', 'ok': True,
-              'elapsed_ms': 10, 'metrics': {'content_pass': True}}
-    page = localize_html(overall_ranking([record], {'case': {'id': 'case'}}), PurePosixPath('index.html'))
-    assert 'Mean final-call latency' in page
-    assert 'P50 final-call latency' in page
-    assert '最终调用耗时' not in page
-    from harness.web_fetch.report_i18n import saved_matrix_text, TEXT
-    for key in ('final_call_timing_title', 'final_call_timing_help', 'final_call_timing_note'):
-        assert saved_matrix_text(key) not in page
-        assert TEXT[saved_matrix_text(key)] in page
-    assert 'P95 final-call latency' in page
-
-
 def test_ordinary_english_generation_localizes_all_final_call_timing_text(tmp_path):
-    from harness.web_fetch.report import generate
+    from harness.web_fetch.report import render_report
+    from harness.web_fetch.report_model import report_model
     from harness.web_fetch.report_i18n import saved_matrix_text, TEXT
     _, source, record, _ = fixture(tmp_path)
     dataset = json.loads((source/'dataset.json').read_text(encoding='utf-8'))
-    generate(source, dataset, [record], [], include_english=True,
-             authored_interpretation=False, frozen_scores=True)
+    render_report(source, report_model(dataset, [record], [], include_english=True,
+             authored_interpretation=False, frozen_scores=True))
     page = BeautifulSoup((source/'en/index.html').read_text(encoding='utf-8'), 'html.parser')
     overview = page.select_one('#overall-ranking').get_text(' ', strip=True)
     strings = [*saved_matrix_text('final_call_timing_headers'),
@@ -447,7 +612,7 @@ def test_ordinary_english_generation_localizes_all_final_call_timing_text(tmp_pa
     assert TEXT[saved_matrix_text('changes_scope')] in changes
 
 
-@pytest.mark.parametrize('excluded', [['base-web'], ['unknown'], ['web', 'base-web'], ['base-web', 'base-web']])
+@pytest.mark.parametrize('excluded', [['base-web'], ['unknown'], ['web', 'base-web']])
 def test_excluded_report_families_preserve_sources_and_recompute_population(tmp_path, excluded):
     spec, source, _, original = fixture(tmp_path)
     spec['suites'].append({**spec['suites'][0], 'id': 'second', 'label': 'Second'})
@@ -474,7 +639,7 @@ def test_excluded_report_families_preserve_sources_and_recompute_population(tmp_
     assert [case['id'] for case in dataset['cases']] == ['second--same']
 
 
-@pytest.mark.parametrize('excluded', [['other'], ['unknown'], ['method', 'other'], ['other', 'other'], 'other'])
+@pytest.mark.parametrize('excluded', [['other'], ['unknown'], ['method', 'other'], 'other'])
 def test_excluded_report_providers_preserve_evidence_and_retained_results(tmp_path, excluded):
     spec, source, record, raw = fixture(tmp_path)
     other = deepcopy(record)
@@ -532,7 +697,7 @@ def test_external_report_labels_are_text(tmp_path, family_override):
 
 
 def test_same_ranked_case_requires_one_definition_across_providers(tmp_path):
-    from harness.web_fetch.report import generate_saved_matrix
+    from harness.web_fetch.report_saved_matrix import generate_saved_matrix
 
     spec, source, record, raw = fixture(tmp_path)
     spec['providers'].append({'id': 'other', 'label': 'Other'})
@@ -551,3 +716,39 @@ def test_same_ranked_case_requires_one_definition_across_providers(tmp_path):
     write(root/row['case_path'], {**original, 'expected_any': ['different rule']})
     with pytest.raises(ValueError, match='Conflicting saved case definitions for first--same'):
         generate_saved_matrix(root, model)
+
+
+
+def test_token_statistics_use_all_receipts_including_failed_tasks():
+    from harness.web_fetch.report_usage import token_usage
+    from harness.web_fetch.report import token_usage_comparison
+    from harness.web_fetch.report_check import check_token_usage_presentation
+    records = [dict(provider='native', ok=i != 2,
+        provider_metadata={'terminal_usage': dict(input_tokens=value, cached_input_tokens=0,
+            output_tokens=0, total_tokens=value)}) for i, value in enumerate([10, 20, 100])]
+    actual = token_usage(records)[0]
+    assert actual['total_tokens'] == 130
+    assert actual['mean_tokens'] == pytest.approx(130/3)
+    assert actual['p50_tokens'] == 20
+    assert actual['p95_tokens'] == 100
+    html = token_usage_comparison(records, ctx=RenderContext())
+    check_token_usage_presentation(html, records)
+    page = BeautifulSoup(html, 'html.parser')
+    assert len(page.select('#token-usage thead button')) == 9
+    assert '43.3' in page.get_text() and '100.0' in page.get_text()
+
+
+def test_saved_status_follows_the_title_and_guide_orders_like_home(tmp_path):
+    spec, _, _, _ = fixture(tmp_path)
+    dataset_path=Path(spec['suites'][0]['dataset']['path'])
+    dataset=json.loads(dataset_path.read_text(encoding='utf-8'))
+    dataset['cases'] += [{**dataset['cases'][0],'id':'uncommitted'}]
+    spec['suites'][0]['dataset']=write(dataset_path,dataset)
+    receipt=write(tmp_path/'called.json', {'suite':'first','provider':'method','case_id':'uncommitted','state':'called_but_uncommitted'})
+    spec['missing']=[{'suite':'first','provider':'method','case_id':'uncommitted','status':'uncommitted',
+                      'reason':'Call completed but persistence failed','receipt':receipt}]
+    root=build(tmp_path,spec).parent
+    page=BeautifulSoup((root/'index.html').read_text(encoding='utf-8'),'html.parser')
+    banner=page.select_one('[data-saved-completion]')
+    assert banner is not None and page.select_one('main h1').find_next('div', attrs={'data-saved-completion': True}) is banner
+    assert '入库' not in page.get_text() and '旧分数' not in page.get_text()

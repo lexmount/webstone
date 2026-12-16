@@ -7,6 +7,9 @@ from urllib.parse import urlsplit
 
 from harness.reporting.presentation import esc
 from harness.reporting.privacy import WEB_SEARCH_PREVIEW
+from harness.reporting.shell import cells, numeric_cell, numeric_winners, table
+from harness.web_search.benchmarks import BENCHMARKS, GUIDE_OVERVIEW, benchmark_of
+from harness.web_search.benchmarks import ordered as search_benchmarks
 from harness.web_search.messages import report_text, zh_text
 from harness.web_search.relevance import parse_judgments
 from lexbench_websearch.evidence_quality import is_benchmark_page
@@ -151,7 +154,7 @@ def comparison_data(profile, selected_rows, zh=False, detail_link=None, relevanc
         if not check_types:
             check_types = ["availability"]
         cases.append({"id": case["id"], "query": case["query"],
-                      "benchmark": ('factual' if 'reference_answer' in case else 'scenario') if profile.get('protocol', {}).get('relevance_level') else case.get('benchmark') or case.get('cohort') or benchmark, "quality_excluded": quality_excluded, "check_types": check_types, "has_relevance": case["id"] in labels,
+                      "benchmark": benchmark_of(case).name if profile.get('protocol', {}).get('relevance_level') else case.get('benchmark') or case.get('cohort') or benchmark, "quality_excluded": quality_excluded, "check_types": check_types, "has_relevance": case["id"] in labels,
                       "criteria": {"answer": case.get("reference_answer"),
                                    "official_sources": (relevance or {}).get("source_requirements", {}).get(case["id"], {}),
                                    "urls": [_url(u) for u in case.get("reference_urls", case.get("anchors", [])) if _url(u)],
@@ -163,11 +166,9 @@ def comparison_data(profile, selected_rows, zh=False, detail_link=None, relevanc
     populations = profile.get("comparison_populations")
     if profile.get('protocol', {}).get('relevance_level'):
         populations = [
-            dict(id='scenario', label=dict(en='Scenario relevance', zh=zh_text('Scenario relevance')),
-                 case_ids=[case['id'] for case in cases if 'factual' not in case['check_types']]),
-            dict(id='factual', label=dict(en='SimpleQA Verified', zh=zh_text('SimpleQA Verified')),
-                 case_ids=[case['id'] for case in cases if 'factual' in case['check_types'] and not case['quality_excluded']]),
-        ]
+            dict(id=item.name, label=dict(en=item.label, zh=zh_text(item.label)),
+                 case_ids=[case['id'] for case in cases if case['benchmark'] == item.name and not case['quality_excluded']])
+            for item in search_benchmarks()]
     if not populations:
         populations = [
             {"id": "overall", "label": {"en": "All tasks", "zh": zh_text("All tasks")}, "case_ids": [c["id"] for c in cases]},
@@ -252,7 +253,7 @@ def render_comparison(profile, selected_rows, zh, detail_link=None, relevance=No
         label = group.get('label', group['id'])
         names[group['id']] = label.get('zh' if zh else 'en', group['id']) if isinstance(label, dict) else label
     if profile.get('protocol', {}).get('relevance_level'):
-        names.update(scenario=t('Scenario relevance'), factual=t('SimpleQA Verified'))
+        names.update({item.name: t(item.label) for item in search_benchmarks()})
     default_group = next((case['benchmark'] for case in data['cases'] if 'factual' not in case['check_types']), 'all')
     benchmark_options = [("all", t("All saved responses · {cases}", cases=len(data['cases'])))] + [
         (key, names.get(key, key) + " · " + str(sum(c["benchmark"] == key and not c["quality_excluded"] for c in data["cases"]))) for key in populations
@@ -291,7 +292,7 @@ def render_comparison(profile, selected_rows, zh, detail_link=None, relevance=No
         + ' '.join(descriptions)
         + '</p><div class="compare-controls"><label>' + t("Check", context="item") + '<select data-compare-metric>' + options([(key, label) for key, label in metric_options if key in available_metrics]) + '</select></label><label>' + t("Baseline") + '<select data-compare-baseline>' + options(methods) + '</select></label></div><fieldset><legend>' + t("Compare with") + '</legend><div class="compare-checks">'
         + ''.join('<label><input type="checkbox" data-compare-method' + (' checked' if i < 2 else '') + ' value="' + e(k) + '">' + e(v) + '</label>' for i,(k,v) in enumerate(methods))
-        + '</div></fieldset><div class="compare-counts" data-comparison-counts aria-live="polite"></div><label>' + t("Show tasks where") + '<select data-compare-relation>' + options([('all', t("All outcome relations"))] + list(labels['relations'].items())) + '</select></label><div class="compare-relations" data-relation-tasks></div><div class="compare-pager"><button data-relation-prev>' + t("Previous") + '</button><span data-relation-page aria-live="polite"></span><button data-relation-next>' + t("Next") + '</button></div>'
+        + '</div></fieldset><div class="compare-counts" data-comparison-counts aria-live="polite"></div><label>' + t("Show tasks where") + '<select data-compare-relation>' + options([('any_miss', t("At least one selected method misses")), ('all', t("All outcome relations"))] + list(labels['relations'].items())) + '</select></label><p class="inventory-notice" data-relation-fallback role="status" hidden>' + t("No selected method misses on these tasks; showing all outcome relations.") + '</p><div class="compare-relations" data-relation-tasks></div><div class="compare-pager"><button data-relation-prev>' + t("Previous") + '</button><span data-relation-page aria-live="polite"></span><button data-relation-next>' + t("Next") + '</button></div>'
         + '<h2>' + t("Actual outputs, side by side") + '</h2><p class="compare-notice">' + t("Choose methods above; this view scrolls horizontally and vertically. ") + delivered_fields + t(" Green marks identify the matched fields or useful results. Relevance grades and expandable score calculations are shown where available.") + '</p><div data-output-pages></div><div class="compare-pager"><button data-output-prev>' + t("Previous") + '</button><span data-output-page aria-live="polite"></span><button data-output-next>' + t("Next") + '</button></div>'
         + '<script type="application/json" data-comparison-data>' + json.dumps(data, ensure_ascii=False).replace('<', '\\u003c').replace('&', '\\u0026') + '</script></section><script>' + SCRIPT + '</script>')
 
@@ -303,21 +304,17 @@ def render_level_guide(views, zh=False):
     panels = first['benchmarks']
     scope = {name: len(panel['case_ids']) for name, panel in panels.items()}
     inputs = {'l1': (t('Search result lists'), t('URLs, titles and primary previews, when returned. Previews keep their original length.')), 'l2': (t('Additional source text'), t('Titles and additional original excerpts. Primary previews, full page bodies and generated answers are excluded. This is a separate score, not an improvement over L1.')), 'l3': (t('Generated answers'), t('The complete answer returned by the API. Answer quality is judged independently of the result list and excerpts.'))}
-    tasks = {'l1': [(t('Are the first five results useful, and are the best ones ranked first?'),), (t('How highly is an annotated reference page ranked in the first five results?'), t('Answer-text match is a secondary check on titles and primary previews; it is not answer correctness.'))], 'l2': [(t('Do the titles and additional excerpts satisfy the search intent, in the returned order?'),), (t('Does any of the first five additional excerpts contain the reference answer text?'), t('This text-match check excludes titles and primary previews; it does not judge a generated answer.'))], 'l3': [(t('Does the generated answer directly satisfy the request?'),), (t('Is the generated answer correct against the reference answer?'), t('The official SimpleQA rubric classifies answers as correct, incorrect or not attempted.'))]}
-    metric_labels = dict(ndcg=t('nDCG@5'), precision=t('Precision@5'), success=t('Success@5'),
-                         source_rr=t('MRR@5'), source_hit=t('Source Hit@5'),
-                         answer_match=t('Extra-text Answer Match@5'),
-                         answer_grade=t('Answer usefulness / 3'), correct=t('SimpleQA accuracy'))
     body = '<section class="level-guide" data-level-guide aria-labelledby="level-guide-heading">'
     body += '<h2 id="level-guide-heading">' + t('What each output evaluation measures') + '</h2>'
     body += '<p>' + t('One API response can contain several output types. Each is scored separately; L1, L2 and L3 scores are not added together.') + '</p>'
-    body += '<p>' + t('Scenario queries measure search usefulness; SimpleQA checks factual sources and answers. Each output type has its own primary metric.') + '</p><details class="guide-details"><summary>' + t('Benchmark tasks and scored fields') + '</summary>'
-    benchmarks = [name for name in ('scenario', 'factual') if name in panels]
+    declared = [item for item in search_benchmarks() if item.name in panels]
+    body += '<p>' + t(GUIDE_OVERVIEW) + '</p>'
+    body += '<details class="guide-details"><summary>' + t('Benchmark tasks and scored fields') + '</summary>'
+    benchmarks = [item.name for item in declared]
     column_titles = {
-        'scenario': t('Scenario benchmark · {count} queries', count=scope.get('scenario', 0))
-                    + '<p class="metric-caption">' + t('Practical searches for official sites, resources and information.') + '</p>',
-        'factual': t('SimpleQA Verified · {count} valid queries', count=scope.get('factual', 0))
-                   + '<p class="metric-caption">' + t('Factual questions with reference answers and source pages.') + '</p>',
+        item.name: t(item.text['column'], count=scope.get(item.name, 0))
+        + '<p class="metric-caption">' + t(item.text['caption']) + '</p>'
+        for item in declared
     }
     headers = [t('Output and scored fields')] + [column_titles[name] for name in benchmarks]
     body += '<div class="scroll" tabindex="0" role="region" aria-label="' + t('Output evaluation matrix') + '"><table class="level-guide-table"><thead><tr>'
@@ -329,12 +326,12 @@ def render_level_guide(views, zh=False):
         body += '<details data-level-participants="' + level + '"><summary>' + t('{count} participating methods', count=len(methods)) + '</summary><ul>'
         body += ''.join('<li data-guide-method="' + esc(method['id']) + '">' + esc(method['label']) + '</li>' for method in methods) + '</ul></details></th>'
         for name in benchmarks:
-            definition = tasks[level][0 if name == 'scenario' else 1]
-            question, *extra = definition
+            text = BENCHMARKS.get(name).text
+            question, *extra = (t(value) for value in text['guide'][level])
             panel = view['benchmarks'][name]
             metric = next(m for m in panel['metrics'] if m['key'] == panel['primary_metric'])
-            body += '<td data-level-test="' + name + '"><p>' + question + '</p><p><strong data-guide-primary="' + esc(metric['key']) + '">' + t('Primary metric: {metric}', metric=metric_labels[metric['key']]) + '</strong></p>'
-            body += '<p class="metric-caption">' + (t('Model grading') if name == 'scenario' or level == 'l3' else t('Rule-based scoring')) + '</p>'
+            body += '<td data-level-test="' + name + '"><p>' + question + '</p><p><strong data-guide-primary="' + esc(metric['key']) + '">' + t('Primary metric: {metric}', metric=t(metric['label'])) + '</strong></p>'
+            body += '<p class="metric-caption">' + (t('Model grading') if level in text['model_graded'] else t('Rule-based scoring')) + '</p>'
             body += ''.join('<p class="metric-caption">' + text + '</p>' for text in extra) + '</td>'
         body += '</tr>'
     body += '</tbody></table></div>'
@@ -345,10 +342,10 @@ def render_level_guide(views, zh=False):
             body += '<p data-shared-level-methods>' + t('Methods evaluated in all three outputs: {methods}.', methods=esc(names)) + '</p>'
     if 'l3' in views:
         body += '<p data-citation-scope>' + t('L3 citation support is a separate check: it compares each cited claim with the returned source title, primary preview and additional excerpt. It does not use full page bodies or add L1/L2 scores to the answer score.') + '</p>'
-    if 'factual' in panels:
-        calls = len(panels['factual']['timing_case_ids'])
-        if calls != scope['factual']:
-            body += '<p class="metric-caption" data-guide-population>' + t('Factual quality uses {quality} valid queries; timing retains all {calls} factual calls.', quality=scope['factual'], calls=calls) + '</p>'
+    for item in declared:
+        calls = len(panels[item.name]['timing_case_ids'])
+        if calls != scope[item.name]:
+            body += '<p class="metric-caption" data-guide-population>' + t('{benchmark} quality uses {quality} valid queries; timing retains all {calls} {calls|call|calls}.', benchmark=t(item.label), quality=scope[item.name], calls=calls) + '</p>'
     return body + '</details></section>'
 
 
@@ -371,7 +368,7 @@ def locale_context(rows, method_id, zh=False):
             continue
         groups[tuple(sorted(locale.items()))] += 1
     t = partial(report_text, zh=zh)
-    return '; '.join(t('{count} calls: {settings}', count=count,
+    return '; '.join(t('{count} {count|call|calls}: {settings}', count=count,
                         settings=', '.join(k + '=' + str(v) for k, v in settings) or t('No locale parameters'))
                      for settings, count in sorted(groups.items()))
 
@@ -387,8 +384,10 @@ def metric_definitions(panel, level, labels, zh=False):
         'source_hit': (t('matched queries / all queries'), t('Query fraction with a verified reference page in the first five. URL equivalents and verified document copies count.')),
         'answer_match': (t('matched queries / all queries'), t('Reference-answer text appears in a title or primary preview among the first five results. Explicit aliases and numeric ranges are accepted; this is not answer correctness.') if level == 'l1' else t('Reference-answer text appears in an additional excerpt among the first five. Titles and primary previews are excluded; this is not answer correctness.')),
         'answer_grade': (t('mean(grade), 0–3'), t('Generated-answer usefulness is graded 0–3, then averaged over all scenario queries.')),
-        'correct': (t('correct / all queries'), t('Official SimpleQA grading: correct answers divided by every factual query. Incorrect, missing and not-attempted answers do not count as correct.')),
     }
+    for item in search_benchmarks():
+        definitions.update({key: (t(formula), t(explanation))
+                            for key, (formula, explanation) in item.text.get('metric_notes', {}).items()})
     definitions['publisher_rr'] = (definitions['source_rr'][0], t('Original references use the shared URL normalization, without additional document-copy references. First-hit reciprocal rank is averaged over all queries.'))
     definitions['publisher_hit'] = (definitions['source_hit'][0], t('Query fraction with an original reference in the first five under the shared URL normalization, without additional document-copy references.'))
     body = '<details class="metric-guide" data-metric-definitions><summary>' + t('Metric definitions') + '</summary>'
@@ -422,9 +421,6 @@ def render_level_summary(view, zh=False, *, content=None):
         catalog_prices,
         comparable_catalog_prices,
         fmt,
-        numeric_cell,
-        numeric_winners,
-        table,
     )
     from lexbench_websearch.relevance import paired_bootstrap
 
@@ -440,10 +436,13 @@ def render_level_summary(view, zh=False, *, content=None):
                   publisher_rr=t('Publisher-only MRR@5'), publisher_hit=t('Publisher-only Hit@5'),
                   failed_calls=t('Failed requests'), empty_outputs=t('Empty outputs'),
                   answer_match=t('Answer Match@5') if level == 'l1' else t('Extra-text Answer Match@5'),
-                  answer_grade=t('Answer usefulness / 3'), correct=t('SimpleQA accuracy'),
+                  answer_grade=t('Answer usefulness / 3'),
                   citation_support=t('Citation support'), cited_urls_in_results=t('Cited URLs in results'),
                   context_characters=t('Text characters / query'), mean_ms=t('Mean ms'),
                   p50_ms=t('P50 ms'), p95_ms=t('P95 ms'))
+    # Benchmark-specific metrics take the label their benchmark declares.
+    labels.update({metric['key']: t(metric['label']) for panel in view['benchmarks'].values()
+                   for metric in panel['metrics'] if metric['key'] not in labels})
     body = '<section class="level-summary" data-level-panel="' + level + '" data-output-level="' + level + '" id="' + level + '">'
     body += '<h2>' + level.upper() + ' · ' + titles[level] + '</h2>'
     if len(methods) > 1:
@@ -571,8 +570,8 @@ def render_level_summary(view, zh=False, *, content=None):
                     cell = cell.replace('<td', '<td data-extra-column hidden', 1)
                 cells.append(cell)
             rendered.append('<tr data-summary-method="' + esc(method['id']) + '">' + ''.join(cells) + '</tr>')
-        name = t('Scenario relevance') if benchmark == 'scenario' else t('SimpleQA Verified')
-        body += '<article data-level-benchmark="' + benchmark + '"><h3>' + name + f' · {n}' + t(' queries') + '</h3>'
+        name = t(BENCHMARKS.get(benchmark).label)
+        body += '<article data-level-benchmark="' + benchmark + '"><h3>' + name + ' · ' + t('{count} {count|query|queries}', count=n) + '</h3>'
         body += '<p data-dataset-purpose>' + level_purpose(level, benchmark, zh) + '</p>'
         body += level_conclusion(view, panel, zh)
         body += '<p class="primary-guide" data-primary-guide>' + t('Primary metric: {metric}. Higher is better; the initial order is descending.', metric=labels[panel['primary_metric']]) + '</p>'
@@ -591,19 +590,11 @@ def render_level_findings(view, zh=False):
     body = '<section data-level-panel="' + level + '" id="' + level + '" data-level-findings="' + level + '"><h2>' + level.upper() + '</h2>'
     for benchmark, panel in view['benchmarks'].items():
         key = panel['primary_metric']
-        name = t('Scenario relevance') if benchmark == 'scenario' else t('SimpleQA Verified')
-        if benchmark == 'scenario':
-            description = (t('Scenario queries test how useful the generated answer is, from 0 to 3.') if level == 'l3'
-                           else t('Scenario queries test whether the delivered text satisfies the query; nDCG@5 rewards relevant results appearing earlier.'))
-        elif level == 'l1':
-            description = t('Factual queries test retrieval of the annotated supporting pages. MRR@5 rewards finding that source earlier; alternative pages are not automatically equivalent sources.')
-        elif level == 'l2':
-            description = t('Factual queries test whether the extra text contains the reference answer. Source ranking is not measured at this level.')
-        else:
-            description = t('Factual answers are graded correct, incorrect or not attempted with the official SimpleQA template. The primary metric is the fraction graded correct.')
-        metric = (t('nDCG@5') + ' × 100' if key == 'ndcg' else t('MRR@5') if key == 'source_rr' else
-                  t('Answer usefulness / 3') if key == 'answer_grade' else t('SimpleQA accuracy') if key == 'correct' else
-                  t('Extra-text Answer Match@5'))
+        declared = BENCHMARKS.get(benchmark)
+        name = t(declared.label)
+        description = t(declared.text['finding'][level])
+        primary = next(m for m in panel['metrics'] if m['key'] == key)
+        metric = t(primary['label']) + (' × 100' if key == 'ndcg' else '')
         values = []
         n = len(panel['case_ids'])
         for method in view['profile']['methods']:
@@ -611,7 +602,7 @@ def render_level_findings(view, zh=False):
             mean = sum(s[key] for s in scored) / n if n else None
             values.append((method, mean))
         ordered = sorted(values, key=lambda pair: (pair[1] is None, -(pair[1] or 0)))
-        body += '<article data-findings-benchmark="' + benchmark + '"><h3>' + name + f' · {n}' + t(' queries') + '</h3><p data-dataset-purpose>' + description + '</p>'
+        body += '<article data-findings-benchmark="' + benchmark + '"><h3>' + name + ' · ' + t('{count} {count|query|queries}', count=n) + '</h3><p data-dataset-purpose>' + description + '</p>'
         body += '<figure class="metric-bars" data-primary-chart="' + key + '"><figcaption>' + esc(metric) + '</figcaption>'
         for method, value in ordered:
             width = max(0, min(100, (value or 0) / (3 if key == 'answer_grade' else 1) * 100))
@@ -619,15 +610,12 @@ def render_level_findings(view, zh=False):
                      f'{value:.3f}' if key == 'source_rr' else f'{value:.2f}' if key == 'answer_grade' else f'{value:.1%}')
             body += '<div class="metric-bar-row" data-method="' + esc(method['id']) + '" data-value="' + esc(value) + '"><span>' + esc(method['label']) + '</span><div class="metric-bar-track"><i style="width:' + f'{width:.4f}' + '%"></i></div><strong>' + label + '</strong></div>'
         body += '</figure>' + level_conclusion(view, panel, zh) + '</article>'
-        if level == 'l1' and benchmark == 'factual':
-            body += source_matching_chart(view, zh) + factual_outcome_chart(view, zh)
+        body += ''.join(hook.render(view, panel, level, zh) for hook in declared.views() if hook.key == 'level-findings')
     return body + '</section>'
 
 
 def render_level_capabilities(views, zh=False):
     """Group participation by the adapter-derived outputs that actually qualify."""
-    from harness.web_search.report import cells, table
-
     t = partial(report_text, zh=zh)
     meanings = dict(l1=t('URL, title and primary preview'), l2=t('Title and extra original text'),
                     l3=t('Generated answer and its citations'))
@@ -656,8 +644,6 @@ def render_level_capabilities(views, zh=False):
 
 def render_level_results(views, zh=False, *, detail_link=None):
     """Use each verified view for comparisons; generated answers get absolute grades."""
-    from harness.web_search.report import table
-
     t = partial(report_text, zh=zh)
     body = render_level_tabs(views, zh)
     for level, view in views.items():
@@ -674,7 +660,7 @@ def render_level_results(views, zh=False, *, detail_link=None):
             for score in view['answer_scores']:
                 row = rows[score['case_id'], score['method']]
                 case = cases[row['case_id']]
-                benchmark = t('SimpleQA Verified') if 'reference_answer' in case else t('Scenario relevance')
+                benchmark = t(benchmark_of(case).label)
                 grade = (dict(CORRECT=t('Correct'), INCORRECT=t('Incorrect'), NOT_ATTEMPTED=t('Not attempted'))[score['factual_grade']]
                          if 'factual_grade' in score else str(score['answer_grade']) + ' / 3')
                 # HTML anchors are resolved once by the page writer; JSON links are already rooted.
@@ -704,16 +690,15 @@ def render_level_detail(views, row, zh=False):
                 grade = (dict(CORRECT=t('Correct'), INCORRECT=t('Incorrect'), NOT_ATTEMPTED=t('Not attempted'))[score['factual_grade']]
                          if 'factual_grade' in score else str(score['answer_grade']) + ' / 3')
                 body += '<p data-answer-grade>' + t('Grade') + ': ' + esc(grade) + '</p><p>' + t('Supported citations') + ': ' + str(score['supported_citations']) + ' / ' + str(score['citation_count']) + '</p>'
-                call_key = row['method'] + '/' + row['case_id'] + '/scenario'
+                case = next(c for c in view['profile']['cases'] if c['id'] == row['case_id'])
+                grading = benchmark_of(case).answers
+                call_key = row['method'] + '/' + row['case_id'] + '/' + benchmark_of(case).name
                 call = view.get('answers', {}).get('calls', {}).get(call_key)
-                if call:
-                    from lexbench_websearch.answers import scenario_grade
-
-                    judgment = scenario_grade({'answer': row.get('answer') or ''}, call['response']['choices'][0]['message']['content'])
+                if call and grading.explains:
+                    judgment = grading.parse({'answer': row.get('answer') or ''}, call['response']['choices'][0]['message']['content'])
                     body += '<details><summary>' + t('Scoring reason and quoted evidence') + '</summary><p>' + esc(_preview(judgment['reason'])) + '</p><blockquote>' + esc(_preview(judgment['evidence'])) + '</blockquote></details>'
                 from lexbench_websearch.answers import answer_packet, citation_grades
 
-                case = next(c for c in view['profile']['cases'] if c['id'] == row['case_id'])
                 packet = answer_packet(case, dict(row, results=row['results'][:view['profile']['protocol']['top_k']]))
                 citation_call = view.get('answers', {}).get('calls', {}).get(row['method'] + '/' + row['case_id'] + '/citations')
                 decisions = citation_grades(packet, citation_call['response']['choices'][0]['message']['content']) if citation_call else []
@@ -744,15 +729,7 @@ def render_level_detail(views, row, zh=False):
 
 
 def level_purpose(level, benchmark, zh=False):
-    t = partial(report_text, zh=zh)
-    if benchmark == 'scenario':
-        return (t('Search tasks test the usefulness and ranking of the first five results.')
-                if level != 'l3' else t('Search tasks test whether the generated answer satisfies the request.'))
-    if level == 'l1':
-        return t('Factual questions test whether the first five results find a verified reference page and rank it early.')
-    if level == 'l2':
-        return t('Factual questions test answer-text coverage in additional excerpts, excluding titles and primary previews.')
-    return t('Factual questions test generated-answer correctness with the official SimpleQA rubric.')
+    return report_text(BENCHMARKS.get(benchmark).text['purpose'][level], zh=zh)
 
 
 def level_conclusion(view, panel, zh=False):
@@ -767,38 +744,9 @@ def level_conclusion(view, panel, zh=False):
     names = ', '.join(name for name, value in values if value == best)
     value = (f'{best * 100:.1f}' if key == 'ndcg' else f'{best:.3f}' if key == 'source_rr' else
              f'{best:.2f} / 3' if key == 'answer_grade' else f'{best:.1%}')
-    sentence = (t('{method}: {value} across {count} queries. This level has one participant.', method=names, value=value, count=n)
+    sentence = (t('{method}: {value} across {count} {count|query|queries}. This level has one participant.', method=names, value=value, count=n)
                 if len(values) == 1 else t('Highest observed primary score: {method}, {value}.', method=names, value=value))
     return '<p class="level-conclusion" data-level-conclusion>' + esc(sentence) + '</p>'
-
-
-def source_matching_chart(view, zh=False):
-    """Recompute all-source score components; no provider-specific URL exception."""
-    t = partial(report_text, zh=zh)
-    panel = view['benchmarks']['factual']
-    if not panel['case_ids']:
-        return ''
-    ids = set(panel['case_ids'])
-    cases = {c['id']: c for c in view['profile']['cases'] if c['id'] in ids}
-    labels = [t('Original URL match'), t('Equivalent URL form'), t('Verified copy of the same page'), t('Reference page not retrieved')]
-    body = '<figure class="source-matching" data-source-matching><figcaption>' + t('Where source matches come from') + '</figcaption><p>' + t('Every bar uses the complete factual quality population. Equivalent URL forms and verified copies count in the main ranking for every method. The remaining segment means none of the first five results matches an annotated page; it does not identify a geographic restriction.') + '</p>'
-    body += '<ul class="source-legend">' + ''.join('<li class="source-part-' + str(i) + '">' + label + '</li>' for i,label in enumerate(labels)) + '</ul>'
-    for method in view['profile']['methods']:
-        counts = [0, 0, 0, 0]
-        for row in view['rows']:
-            if row['method'] != method['id'] or row['case_id'] not in ids:
-                continue
-            case = cases[row['case_id']]
-            original = {k: v for k,v in case.items() if k not in ('url_equivalence', 'equivalent_reference_urls', 'equivalent_reference_provenance')}
-            folded = dict(original, url_equivalence='document-url/2')
-            a = factual_evidence(original, row['results'])['labeled_source_hit_5']
-            b = factual_evidence(folded, row['results'])['labeled_source_hit_5']
-            c = factual_evidence(case, row['results'])['labeled_source_hit_5']
-            counts[0 if a else 1 if b else 2 if c else 3] += 1
-        body += '<div class="source-chart-row" data-source-method="' + esc(method['id']) + '"><strong>' + esc(method['label']) + '</strong><div class="source-stack">'
-        body += ''.join('<span class="source-part-' + str(i) + '" style="width:' + str(count/len(ids)*100) + '%" title="' + esc(labels[i]) + ': ' + str(count) + '">' + (str(count) if count else '') + '</span>' for i,count in enumerate(counts))
-        body += '</div><p>' + ' · '.join(label + ' ' + str(count) for label,count in zip(labels,counts,strict=True)) + '</p></div>'
-    return body + '</figure>'
 
 
 def render_level_tabs(views, zh=False):
@@ -807,37 +755,3 @@ def render_level_tabs(views, zh=False):
     return '<nav class="level-tabs" data-level-tabs role="tablist">' + ''.join(
         '<button type="button" role="tab" aria-controls="' + level + '" data-level-select="' + level + '">' + labels[level] + ' · ' + level.upper() + '</button>'
         for level in views) + '</nav>'
-
-
-def factual_outcome_chart(view, zh=False):
-    """Explain source/answer-cue differences using every factual quality query."""
-    from lexbench_websearch.scoring import canonical_url
-
-    t = partial(report_text, zh=zh)
-    panel = view['benchmarks']['factual']
-    if not panel['case_ids']:
-        return ''
-    cases = {c['id']: c for c in view['profile']['cases']}
-    labels = [t('Source and answer cue'), t('Source only'), t('Answer cue only'), t('Neither')]
-    body = '<figure data-factual-outcomes><figcaption>' + t('Finding a source and seeing answer words are different outcomes') + '</figcaption><p>' + t('Answer words may occur on another page even when the annotated source is absent. This chart counts the two checks separately; answer-word matches do not grade answer correctness.') + '</p>'
-    body += '<ul class="source-legend">' + ''.join('<li class="source-part-' + str(i) + '">' + label + '</li>' for i,label in enumerate(labels)) + '</ul>'
-    for method in view['profile']['methods']:
-        mid = method['id']
-        scored = [s for s in panel['scores'] if s['method'] == mid]
-        counts = [0, 0, 0, 0]
-        for score in scored:
-            counts[0 if score['source_hit'] and score['answer_match'] else 1 if score['source_hit'] else 2 if score['answer_match'] else 3] += 1
-        body += '<div class="source-chart-row" data-factual-outcome-method="' + esc(mid) + '"><strong>' + esc(method['label']) + '</strong><div class="source-stack">'
-        body += ''.join('<span class="source-part-' + str(i) + '" data-count="' + str(count) + '" style="width:' + str(count/len(scored)*100) + '%" title="' + esc(labels[i]) + ': ' + str(count) + '">' + (str(count) if count else '') + '</span>' for i,count in enumerate(counts))
-        body += '</div><p>' + ' · '.join(label + ' ' + str(count) for label,count in zip(labels,counts,strict=True)) + '</p>'
-        for row in sorted((r for r in view['rows'] if r['method'] == mid and r['case_id'] in panel['case_ids']), key=lambda r:r['case_id']):
-            case = cases[row['case_id']]
-            references = {canonical_url(u, policy='document-url/2'): u for u in case.get('reference_urls', [])
-                          if urlsplit(u).hostname == 'en.wikipedia.org'}
-            matched = next((item for item in row['results'][:5] if not item.get('invalid_slot') and canonical_url(item['url'], policy='document-url/2') in references), None)
-            if matched:
-                target = references[canonical_url(matched['url'], policy='document-url/2')]
-                body += '<details data-english-wikipedia-example><summary>' + t('Measured example: an English Wikipedia source was returned') + '</summary><p>' + esc(case['query']) + '</p><p>' + t('Returned URL') + ': <a href="' + esc(matched['url']) + '">' + esc(matched['url']) + '</a></p><p>' + t('Reference URL') + ': <a href="' + esc(target) + '">' + esc(target) + '</a></p></details>'
-                break
-        body += '</div>'
-    return body + '</figure>'

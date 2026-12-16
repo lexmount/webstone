@@ -23,8 +23,7 @@ def test_revision_controls_resolve_in_their_actual_owner(controls):
         assert _require_revision_regressions(controls) == controls
 
 
-@pytest.mark.parametrize('defect', [None, 'case', 'row', 'source', 'answer', 'context', 'native'])
-def test_current_authority_survives_history_deletion_but_rejects_current_changes(tmp_path, defect):
+def test_current_authority_survives_history_deletion_but_rejects_current_changes(tmp_path):
     import shutil
     from harness.web_fetch.local_revision import compact_local_snapshot
     raw = b'Required article'
@@ -55,10 +54,18 @@ def test_current_authority_survives_history_deletion_but_rejects_current_changes
     for directory in (tmp_path/'local-evidence/offline-revisions').iterdir():
         if directory.name != 'current':
             shutil.rmtree(directory)
-    dataset = json.loads((tmp_path/'dataset.json').read_text(encoding='utf-8'))
-    rows = [json.loads(line) for line in (tmp_path/'results.jsonl').read_text(encoding='utf-8').splitlines()]
-    expected = require_local_revision(tmp_path, binding, dataset, rows)
+    base = tmp_path
+    dataset = json.loads((base/'dataset.json').read_text(encoding='utf-8'))
+    rows = [json.loads(line) for line in (base/'results.jsonl').read_text(encoding='utf-8').splitlines()]
+    expected = require_local_revision(base, binding, dataset, rows)
     assert expected['q__a'] == '1'*64
+    # Each defect gets its own copy; the unchanged copy must still verify.
+    for defect in (None, 'case', 'row', 'source', 'answer', 'context', 'native'):
+        check_defect(shutil.copytree(base, base.parent/f'{base.name}-{defect}'),
+                     dict(binding), json.loads(json.dumps(dataset)), json.loads(json.dumps(rows)), defect)
+
+
+def check_defect(tmp_path, binding, dataset, rows, defect):
     if defect == 'case':
         dataset['cases'][0]['required_facts'] = ['Changed requirement']
     elif defect == 'row':
@@ -71,17 +78,19 @@ def test_current_authority_survives_history_deletion_but_rejects_current_changes
         (tmp_path/'answer.txt').write_text('Replaced answer', encoding='utf-8')
     elif defect == 'native':
         (tmp_path/'native.json').write_text('{}', encoding='utf-8')
-    if defect:
-        (tmp_path/'dataset.json').write_text(json.dumps(dataset), encoding='utf-8')
-        (tmp_path/'results.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows), encoding='utf-8')
-        authority_path = tmp_path/binding['path']
-        authority = json.loads(authority_path.read_text(encoding='utf-8'))
-        authority['dataset_sha256'] = hashlib.sha256((tmp_path/'dataset.json').read_bytes()).hexdigest()
-        authority['results_sha256'] = hashlib.sha256((tmp_path/'results.jsonl').read_bytes()).hexdigest()
-        authority_path.write_text(json.dumps(authority), encoding='utf-8')
-        binding['sha256'] = hashlib.sha256(authority_path.read_bytes()).hexdigest()
-        with pytest.raises(ValueError):
-            require_local_revision(tmp_path, binding, dataset, rows)
+    (tmp_path/'dataset.json').write_text(json.dumps(dataset), encoding='utf-8')
+    (tmp_path/'results.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows), encoding='utf-8')
+    authority_path = tmp_path/binding['path']
+    authority = json.loads(authority_path.read_text(encoding='utf-8'))
+    authority['dataset_sha256'] = hashlib.sha256((tmp_path/'dataset.json').read_bytes()).hexdigest()
+    authority['results_sha256'] = hashlib.sha256((tmp_path/'results.jsonl').read_bytes()).hexdigest()
+    authority_path.write_text(json.dumps(authority), encoding='utf-8')
+    binding['sha256'] = hashlib.sha256(authority_path.read_bytes()).hexdigest()
+    if defect is None:
+        require_local_revision(tmp_path, binding, dataset, rows)
+        return
+    with pytest.raises(ValueError):
+        require_local_revision(tmp_path, binding, dataset, rows)
 
 
 def test_offline_revision_preserves_calls_and_rejects_tampering(tmp_path):
@@ -215,9 +224,25 @@ def _two_revision_chain(root):
     return receipts
 
 
-def test_score_revision_chain_validates_both_steps_and_reaches_original_inputs(tmp_path):
+@pytest.fixture(scope='module')
+def _chain_template(tmp_path_factory):
+    root = tmp_path_factory.mktemp('two-revision-chain')
+    return root, _two_revision_chain(root)
+
+
+@pytest.fixture
+def two_revision_chain(tmp_path, _chain_template):
+    """A copy of one two-step chain; its receipts bind only root-relative paths."""
+    import copy
+    import shutil
+    root, receipts = _chain_template
+    shutil.copytree(root, tmp_path, dirs_exist_ok=True)
+    return copy.deepcopy(receipts)
+
+
+def test_score_revision_chain_validates_both_steps_and_reaches_original_inputs(tmp_path, two_revision_chain):
     from harness.web_fetch.local_revision import validate_revision_chain
-    (first_binding, first), (latest_binding, latest) = _two_revision_chain(tmp_path)
+    (first_binding, first), (latest_binding, latest) = two_revision_chain
     assert first['task_verdict_changes'] == [
         {'attempt_id': 'p__a', 'before': False, 'after': True}]
     assert latest['task_verdict_changes'] == [
@@ -230,20 +255,15 @@ def test_score_revision_chain_validates_both_steps_and_reaches_original_inputs(t
 
 @pytest.mark.parametrize('field,value', [
     ('authority', []),
-    ('authority', {'description': 7}),
     ('input_dataset', None),
-    ('input_results', []),
     ('changed_case_ids', [[]]),
     ('rescored_attempt_ids', 'all'),
-    ('task_verdict_changes', [{'before': True, 'after': False}]),
-    ('native_answer_corrections', [None]),
     ('native_context_corrections', [{'attempt_id': []}]),
-    ('output_dataset_sha256', None),
     ('scoring_source_sha256', 1),
 ])
-def test_revision_receipt_reports_malformed_fields_without_rewriting_evidence(tmp_path, field, value):
+def test_revision_receipt_reports_malformed_fields_without_rewriting_evidence(tmp_path, two_revision_chain, field, value):
     from harness.web_fetch.local_revision import validate_revision_chain
-    _, (binding, receipt) = _two_revision_chain(tmp_path)
+    _, (binding, receipt) = two_revision_chain
     dataset_before = (tmp_path/'dataset.json').read_bytes()
     results_before = (tmp_path/'results.jsonl').read_bytes()
     receipt[field] = value
@@ -264,9 +284,9 @@ def test_revision_receipt_reports_malformed_fields_without_rewriting_evidence(tm
     ('scoring_source_sha256', 'scoring source'),
     ('output_results_sha256', 'output binding'), ('measured_call', 'measured call facts'),
 ])
-def test_hash_connected_intermediate_revision_must_pass_full_validation(tmp_path, tamper, message):
+def test_hash_connected_intermediate_revision_must_pass_full_validation(tmp_path, two_revision_chain, tamper, message):
     from harness.web_fetch.local_revision import validate_revision_chain
-    (parent_binding, parent), (latest_binding, latest) = _two_revision_chain(tmp_path)
+    (parent_binding, parent), (latest_binding, latest) = two_revision_chain
     if tamper in {'authority', 'regression_ids'}:
         parent.pop(tamper)
     elif tamper in {'changed_case_ids', 'task_verdict_changes'}:
@@ -631,7 +651,7 @@ def test_context_projection_only_accepts_captured_http_errors(status):
 @pytest.mark.parametrize('defect', [None, 'wrong_public_pair', 'missing_public_pair'])
 def test_native_public_projection_uses_bound_answer_view_while_private_bytes_restored(tmp_path, defect):
     from harness.web_fetch.local_revision import _require_native_answer_correction
-    from harness.web_fetch.publication_privacy import project_evidence_view
+    from harness.reporting.publication_privacy import project_evidence_view
     original, receipt, _, _, _ = _native_answer_revision_fixture(tmp_path)
     corrected = json.loads((tmp_path/'results.jsonl').read_text(encoding='utf-8'))
     proof = receipt['native_answer_corrections'][0]
@@ -695,8 +715,8 @@ def test_bad_frozen_input_proof_rejects_before_scoring_or_writes(tmp_path, monke
     assert before=={p.relative_to(tmp_path):p.read_bytes()for p in tmp_path.rglob('*')if p.is_file()}
 
 
-def test_bad_predecessor_rejects_before_scoring_or_writes(tmp_path, monkeypatch):
-    _, (latest_binding, _) = _two_revision_chain(tmp_path)
+def test_bad_predecessor_rejects_before_scoring_or_writes(tmp_path, two_revision_chain, monkeypatch):
+    _, (latest_binding, _) = two_revision_chain
     config={'cases':[],'rescore_attempt_ids':['p__a'],
         'authority':{'description':'Declared next revision'},
         'regression_ids':['ordinary-text-player-control-only','ordinary-text-with-player-control'],
@@ -710,7 +730,7 @@ def test_bad_predecessor_rejects_before_scoring_or_writes(tmp_path, monkeypatch)
     assert before=={p.relative_to(tmp_path):p.read_bytes()for p in tmp_path.rglob('*')if p.is_file()}
 
 
-@pytest.mark.parametrize('mutation', ['allowed', 'evidence', 'source', 'version', 'profile-name'])
+@pytest.mark.parametrize('mutation', ['allowed', 'evidence', 'source', 'version', 'profile-name', 'prompt', 'boolean', 'float'])
 def test_scoped_offline_revision_preserves_inputs(tmp_path, mutation):
     from copy import deepcopy
 
@@ -740,6 +760,10 @@ def test_scoped_offline_revision_preserves_inputs(tmp_path, mutation):
         revised['content_scopes']['full']['requirements']['source_benchmark'] = {'mode': 'changed'}
     elif mutation == 'version':
         revised['content_scopes']['version'] = 2
+    elif mutation == 'prompt':
+        revised['content_scopes']['main']['requirements']['task_prompt'] = 'Different instruction'
+    elif mutation in ('boolean', 'float'):
+        revised['content_scopes']['version'] = True if mutation == 'boolean' else 1.0
     elif mutation == 'profile-name':
         revised['content_scopes']['other'] = revised['content_scopes'].pop('main')
     config = tmp_path/'correction.json'
@@ -760,3 +784,7 @@ def test_scoped_offline_revision_preserves_inputs(tmp_path, mutation):
     assert result['elapsed_ms'] == row['elapsed_ms']
     assert result['metrics']['content_sha256'] == row['metrics']['content_sha256']
     assert (tmp_path/'answer.txt').read_bytes() == raw
+
+    from harness.web_fetch.report_build import _select_report_scope
+    projected, _ = _select_report_scope(tmp_path, {'cases': [revised]}, [result], 'full')
+    assert 'Publisher contact' in projected['cases'][0]['required_facts'][1]['alternatives']

@@ -21,12 +21,14 @@ import psutil
 from webarena_verified.types.task import WebArenaSite
 
 from harness.distribution import repository_root, source_path
+from harness.environments.browser import BROWSERS, FULL_CDP, engines_with
 from harness.environments.webarena.har import CdpHarRecorder
 from harness.environments.webarena.runtime import (
     browser_tool_config,
     login_context,
     prepare_browser_viewport,
 )
+from harness.environments.webarena.sites import site_declares, sites_with
 from harness.environments.webarena.topology import (
     LOCAL_RECORDED_HOSTS,
     TRUSTED_RECORDED_HOSTS,
@@ -37,6 +39,9 @@ from harness.trajectory_replay.catalog_contracts import (
     apply_action_overrides,
     catalog_action_overrides,
 )
+from harness.trajectory_replay.catalog_evaluators import catalog_task
+from harness.trajectory_replay.core.evaluators import EvaluatorRegistry, TaskEvidence
+from harness.trajectory_replay.core.runner import replay_attempts
 from harness.trajectory_replay.core.suite import BrowserTask
 from harness.trajectory_replay.public_webarena.executor import execute_steps
 from harness.trajectory_replay.public_webarena.response_builder import build_agent_response
@@ -51,11 +56,11 @@ from harness.trajectory_replay.remote_runtime import (
     validate_remote_cohort_reset_receipt,
     validate_remote_reset_receipt,
 )
-from harness.trajectory_replay.retrieval_acceptance import build_actual_response, validate_contract
+from harness.trajectory_replay.retrieval_acceptance import validate_contract
+from harness.trajectory_replay.runtime_deadline import deadline_path, publish_deadline
 from harness.trajectory_replay.webarena_corrections import (
     apply_correction,
     check_replay_assertions,
-    evaluate_corrected_contract,
     load_corrections,
 )
 from harness.trajectory_replay.webarena_plan import (
@@ -109,7 +114,7 @@ def _sanitize_remote_payload(value: object, endpoint: str, headers: dict[str, st
     return value
 
 
-def finalize_timed_out_task(
+def finalize_interrupted_task(
     task_dir: Path,
     row: dict,
     *,
@@ -118,21 +123,45 @@ def finalize_timed_out_task(
     runtime_metadata: dict[str, str] | None = None,
     remote_endpoint: str | None = None,
     remote_headers: dict[str, str] | None = None,
+    timeout_state: dict | None = None,
+    interruption_error: str | None = None,
 ) -> dict:
-    """Commit a browser runtime failure after an external process watchdog fires."""
+    """Commit a measured interruption without repeating actions already dispatched."""
 
     partial_path = task_dir / ".trace.partial.json"
     trace_path = task_dir / "trace.json"
     records_path = partial_path if partial_path.is_file() else trace_path
-    records = (
-        json.loads(records_path.read_text(encoding="utf-8"))
-        if records_path.is_file()
-        else []
-    )
-    if records and records[-1].get("status") == "running":
+    try:
+        records = (json.loads(records_path.read_text(encoding="utf-8"))
+                   if records_path.is_file() else [])
+    except json.JSONDecodeError:
+        records_path.replace(task_dir / ".trace.unparsed.json")
+        records = []
+    if interruption_error is not None:
+        message = f"WorkerExecutionError: {interruption_error}"
+        if records and records[-1].get("status") == "running":
+            records[-1].update(status="fail", error=message, duration_ms=None)
+        else:
+            records.append({"index": None, "action": "worker_failure", "arguments": {},
+                            "status": "fail", "duration_ms": duration_ms,
+                            "output": "", "error": message})
+    elif timeout_state is not None and timeout_state["phase"] != "task_timeout":
+        phase = timeout_state["phase"]
+        message = (f"ExternalPhaseTimeout: {phase} exceeded its "
+                   f"{timeout_state['timeout_ms']} ms budget")
+        if records and records[-1].get("status") == "running" and phase.startswith("action "):
+            active = records[-1]
+            active.update(status="fail", error=message, duration_ms=round(
+                (time.monotonic() - timeout_state["started"]) * 1000, 3))
+        else:
+            records.append({"index": None, "action": phase, "arguments": {},
+                            "status": "fail", "duration_ms": round(
+                                (time.monotonic() - timeout_state["started"]) * 1000, 3),
+                            "output": "", "error": message})
+    elif records and records[-1].get("status") == "running":
         active = records[-1]
         active["status"] = "fail"
-        active["duration_ms"] = duration_ms
+        active["duration_ms"] = None
         active["error"] = (
             f"ExternalTaskTimeout: browser stopped responding during action "
             f"{active.get('index')} ({active.get('action')}) and exceeded the "
@@ -179,8 +208,12 @@ def finalize_timed_out_task(
         ),
         "duration_ms": duration_ms,
         "error": message,
-        "failure_stage": "browser_tool_execution",
+        "failure_stage": ("runner_execution" if interruption_error is not None
+                          else timeout_state["phase"] if timeout_state
+                          and not timeout_state["phase"].startswith("action ")
+                          else "browser_tool_execution"),
         "runtime_poisoned": True,
+        **({"infrastructure_error": True} if interruption_error is not None else {}),
         **(
             {"runtime_metadata": runtime_metadata}
             if runtime_metadata is not None
@@ -348,61 +381,12 @@ def start_local_browser(
 
 
 def _browser_command(args: argparse.Namespace, port: int, profile: str) -> list[str]:
-    if args.engine == "chromium":
-        command = [
-            str(args.binary),
-            "--headless=new",
-            "--no-first-run",
-            "--no-default-browser-check",
-            # Respect the explicitly configured HTTP fixture origins. An
-            # automatic scheme upgrade changes exact evaluator URL identity.
-            "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstModeIncognito",
-            f"--user-data-dir={profile}",
-            f"--remote-debugging-port={port}",
-            "--remote-debugging-address=127.0.0.1",
-            "about:blank",
-        ]
-        host_resolver_rules = getattr(args, "host_resolver_rules", None)
-        if host_resolver_rules:
-            if not isinstance(host_resolver_rules, str) or "\n" in host_resolver_rules:
-                raise ValueError("Chromium host resolver rules must be one line")
-            command.insert(-1, f"--host-resolver-rules={host_resolver_rules}")
-        return command
-    if args.engine == "moli":
-        return [
-            str(args.binary),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--layout",
-            "--font",
-            "--profile-dir",
-            profile,
-        ]
-    if args.engine == "lightpanda":
-        return [
-            str(args.binary),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-        ]
-    if args.engine == "obscura":
-        return [
-            str(args.binary),
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            str(port),
-            "--storage-dir",
-            profile,
-            "--allow-private-network",
-        ]
-    raise ValueError(f"unknown local replay engine: {args.engine}")
+    adapter = BROWSERS.get(args.engine) if args.engine in BROWSERS else None
+    if adapter is None or adapter.local_command is None:
+        raise ValueError(f"unknown local replay engine: {args.engine}")
+    return adapter.local_command(
+        str(args.binary), port, profile, getattr(args, "host_resolver_rules", None)
+    )
 
 
 def _task_type(task: object) -> str:
@@ -502,19 +486,26 @@ def run_replay_task(
     catalog: object,
     candidate_override_path: Path | None = None,
     portable_task: BrowserTask | None = None,
-    portable_action_timeout_ms: int = 30_000,
+    portable_action_timeout_ms: int = 45_000,
+    navigation_wait_until: str | None = None,
     backend: str = "browsertool",
-    engine: str = "chromium",
+    engine: str | None = None,
     cdp_headers: dict[str, str] | None = None,
     expected_runtime_metadata: dict[str, str] | None = None,
     request_bridge_origins: set[str] | None = None,
     request_bridge_host_overrides: list[dict[str, str]] | None = None,
+    request_bridge_native_fallback: bool = False,
     task_timeout_ms: int = 300_000,
 ) -> dict:
     if task_timeout_ms < 1:
         raise ValueError("task_timeout_ms must be positive")
+    if navigation_wait_until is not None and backend != "playwright":
+        raise ValueError("navigation wait policy requires the Playwright backend")
+    task_dir = output / f"task-{task_id}"
+    deadline_path(task_dir).unlink(missing_ok=True)
     official = benchmark.get_task(task_id)
     correction = apply_correction(official, catalog) if task_id in catalog.records else None
+    evaluators = EvaluatorRegistry(benchmark=benchmark)
     if backend == "browsertool":
         if cdp_headers:
             raise ValueError("BrowserTool replay does not support remote CDP headers")
@@ -524,12 +515,18 @@ def run_replay_task(
     elif backend == "playwright":
         from harness.trajectory_replay.playwright_tool import PlaywrightReplayTool
 
+        if engine is None:
+            raise ValueError("Playwright replay requires a browser engine")
+
         tool = PlaywrightReplayTool(
             endpoint,
             engine=engine,
             headers=cdp_headers,
             request_bridge_origins=request_bridge_origins,
             request_bridge_host_overrides=request_bridge_host_overrides,
+            **({"request_bridge_native_fallback": True} if request_bridge_native_fallback else {}),
+            **({"navigation_wait_until": navigation_wait_until}
+               if navigation_wait_until is not None else {}),
         )
     else:
         raise ValueError(f"unknown replay backend: {backend}")
@@ -565,10 +562,20 @@ def run_replay_task(
             raise TimeoutError(f"task exceeded its {task_timeout_ms} ms execution budget")
         return remaining_ms
 
+    def clear_action_deadline() -> None:
+        deadline_path(task_dir).unlink(missing_ok=True)
+
     def bounded_call(call: dict) -> dict:
         remaining_ms = remaining_task_ms()
         declared = int(call.get("timeout_ms", portable_action_timeout_ms))
         return {**call, "timeout_ms": min(declared, remaining_ms)}
+
+    def write_partial_trace() -> None:
+        temporary = partial_trace_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+                             encoding="utf-8")
+        temporary.chmod(0o600)
+        temporary.replace(partial_trace_path)
 
     status = "fail"
     score = None
@@ -590,13 +597,14 @@ def run_replay_task(
         failure_stage = "browser_tool_execution"
         if portable_task is not None:
             def persist_partial_trace(current_records: list[dict]) -> None:
-                temporary = partial_trace_path.with_suffix(".tmp")
-                temporary.write_text(
-                    json.dumps(current_records, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                temporary.chmod(0o600)
-                temporary.replace(partial_trace_path)
+                active = current_records[-1]
+                if active["status"] == "running":
+                    publish_deadline(task_dir,
+                                     f"action {active['index']} ({active['action']})",
+                                     active["timeout_ms"])
+                else:
+                    clear_action_deadline()
+                write_partial_trace()
 
             service._submit(
                 lambda: execute_steps(
@@ -606,6 +614,7 @@ def run_replay_task(
                     outputs=portable_outputs,
                     task_timeout_ms=remaining_task_ms(),
                     default_action_timeout_ms=portable_action_timeout_ms,
+                    default_navigation_wait_until=(navigation_wait_until or "domcontentloaded"),
                     layout_observer=getattr(service, "layout_observer", None),
                     navigation_response_observer=recorder.record_navigation_response,
                     document_observer=getattr(service, "document_observer", None),
@@ -640,40 +649,47 @@ def run_replay_task(
                         detail = ready_observation_error or ready_result
                         raise RuntimeError(f"readiness before step {index} failed: {detail}")
             call_started = time.perf_counter()
+            records.append({"index": index, "action": action['action'], "arguments": action,
+                            "status": "running", "duration_ms": None, "output": ""})
+            write_partial_trace()
+            publish_deadline(task_dir, f"action {index} ({action['action']})",
+                             bounded_call(action)["timeout_ms"])
             diagnostics = {}
-            result_status, result = _execute_replay_call(
-                tool, bounded_call(action), diagnostics=diagnostics
-            )
+            try:
+                result_status, result = _execute_replay_call(
+                    tool, bounded_call(action), diagnostics=diagnostics
+                )
+            finally:
+                clear_action_deadline()
             dispatched = _click_was_dispatched_before_navigation_timeout(
                 action, result_status, result
             )
             effective_status, observation_error = _replay_step_status(
                 action, result_status, result, dispatched=dispatched
             )
-            records.append(
-                {
-                    "index": index,
-                    "arguments": action,
-                    "status": effective_status,
-                    "tool_status": result_status,
-                    "duration_ms": round((time.perf_counter() - call_started) * 1000, 3),
-                    "result": result,
-                    **({"action_diagnostics": diagnostics} if diagnostics else {}),
-                    **(
-                        {
-                            "observation_status": "error",
-                            "observation_error": observation_error,
-                        }
-                        if observation_error is not None
-                        else {}
-                    ),
-                    **(
-                        {"recovery": "click_dispatched_navigation_wait_timeout"}
-                        if dispatched
-                        else {}
-                    ),
-                }
-            )
+            records[-1] = {
+                "index": index,
+                "arguments": action,
+                "status": effective_status,
+                "tool_status": result_status,
+                "duration_ms": round((time.perf_counter() - call_started) * 1000, 3),
+                "result": result,
+                **({"action_diagnostics": diagnostics} if diagnostics else {}),
+                **(
+                    {
+                        "observation_status": "error",
+                        "observation_error": observation_error,
+                    }
+                    if observation_error is not None
+                    else {}
+                ),
+                **(
+                    {"recovery": "click_dispatched_navigation_wait_timeout"}
+                    if dispatched
+                    else {}
+                ),
+            }
+            write_partial_trace()
             if effective_status != "success":
                 if getattr(service, "failure_capture_available", True):
                     try:
@@ -695,6 +711,7 @@ def run_replay_task(
             + [int(action.get("network_settle_ms", 0)) for action in row["actions"]]
         )
         failure_stage = "evidence_finalization"
+        clear_action_deadline()
         _finalize_network_recorder(service, recorder, har_path, settle_ms=settle_ms)
         recorder_started = False
         hashes["network_har"] = file_sha256(har_path)
@@ -708,14 +725,21 @@ def run_replay_task(
                 dict(record, arguments=candidate["tool_calls"][i])
                 for i, record in enumerate(records)
             ]
-            acceptance = build_actual_response(
-                contract=candidate["retrieval_contract"],
-                task_id=task_id,
-                calls=candidate["tool_calls"],
-                records=source_records,
-                run_id=run_id,
-                attempt_id=uuid.uuid4().hex,
-            )
+            acceptance = evaluators.evaluate(
+                catalog_task(
+                    task_id,
+                    "retrieval_acceptance",
+                    tool_calls=candidate["tool_calls"],
+                    contract=candidate["retrieval_contract"],
+                ),
+                TaskEvidence(
+                    outputs={},
+                    process_passed=True,
+                    trace=tuple(source_records),
+                    run_id=run_id,
+                    attempt_id=uuid.uuid4().hex,
+                ),
+            ).record
             hashes["acceptance"] = _write(task_dir / "acceptance.json", acceptance)
             actual = acceptance["actual_response"]
         else:
@@ -730,30 +754,23 @@ def run_replay_task(
             status = "unsupported"
         else:
             failure_stage = "official_evaluator_execution"
-            evaluation_result = (
-                evaluate_corrected_contract(
-                    benchmark, correction, agent_response=actual, network_trace=har_path
-                )
-                if correction is not None
-                else benchmark.evaluate_task(
-                    task_id=task_id, agent_response=actual, network_trace=har_path
-                )
+            clear_action_deadline()
+            evaluation = evaluators.evaluate(
+                catalog_task(task_id, "catalog_acceptance", correction=correction),
+                TaskEvidence(
+                    outputs={},
+                    process_passed=True,
+                    agent_response=actual,
+                    network_har_path=har_path,
+                    page_checks=tuple(assertions),
+                ),
             )
-            evaluation = evaluation_result.model_dump(mode="json")
-            evaluation["replay_assertions"] = assertions
-            if correction is not None:
-                evaluation["contract_correction_id"] = correction.correction_id
-                evaluation["corrected_task_sha256"] = correction.corrected_task_sha256
-            hashes["evaluation"] = _write(task_dir / "evaluation.json", evaluation)
-            score = evaluation.get("score")
-            status = (
-                "pass"
-                if float(score or 0) == 1
-                and all(item.get("status") == "pass" for item in assertions)
-                else "fail"
-            )
+            hashes["evaluation"] = _write(task_dir / "evaluation.json", evaluation.record)
+            score = evaluation.record.get("score")
+            status = evaluation.status
     except Exception:
         error = traceback.format_exc()
+        clear_action_deadline()
         failure_capture_available = bool(
             service is not None and getattr(service, "failure_capture_available", True)
         )
@@ -772,11 +789,12 @@ def run_replay_task(
             except Exception:
                 pass
     finally:
+        clear_action_deadline()
         try:
             tool.close()
         except Exception as exc:
             error += f"\n{backend} close failed: {exc}"
-    if cdp_headers:
+    if cdp_headers is not None:
         error = sanitize_remote_text(error, endpoint, cdp_headers)
         records = _sanitize_remote_payload(records, endpoint, cdp_headers)  # type: ignore[assignment]
         readiness_records = _sanitize_remote_payload(  # type: ignore[assignment]
@@ -946,6 +964,11 @@ def cohort_reference_hashes(args: argparse.Namespace) -> dict[str, str]:
         "retrieval_acceptance": Path(__file__).with_name("retrieval_acceptance.py"),
         "correction_logic": Path(__file__).with_name("webarena_corrections.py"),
         "remote_runtime": Path(__file__).with_name("remote_runtime.py"),
+        # The cohort loop and its scoring run through these shared modules, so a
+        # change to them during a run must also block certification.
+        "replay_loop": Path(__file__).with_name("core") / "runner.py",
+        "evaluator_registry": Path(__file__).with_name("core") / "evaluators.py",
+        "catalog_evaluators": Path(__file__).with_name("catalog_evaluators.py"),
     }
     catalog = load_corrections()
     for task_id, record in catalog.records.items():
@@ -1019,7 +1042,8 @@ def reset_cohort(args: argparse.Namespace, manifest: dict, sites: dict) -> str:
         check=True,
         timeout=1800,
     )
-    admin = urlsplit(sites[WebArenaSite.SHOPPING_ADMIN])
+    (admin_site,) = sites_with(admin_https=True)
+    admin = urlsplit(sites[WebArenaSite(admin_site)])
     validated = validate_remote_cohort_reset_receipt(
         receipt_path,
         site_map_sha256=manifest["site_map_sha256"],
@@ -1058,7 +1082,7 @@ def verify_browser_session(tool: object, sites: dict | None = None) -> list[dict
                     raise ValueError(f"{site.value}: browser changed configured site origin")
                 if response is None or response.status != 200:
                     raise ValueError(f"{site.value}: browser readiness did not return HTTP 200")
-                if site == WebArenaSite.SHOPPING_ADMIN:
+                if site_declares(site, "admin_https"):
                     scripts = page.locator("script[src]").evaluate_all(
                         "nodes => nodes.map(n => n.src)"
                     )
@@ -1066,10 +1090,10 @@ def verify_browser_session(tool: object, sites: dict | None = None) -> list[dict
                         urlsplit(src).scheme != expected.scheme for src in scripts
                     ):
                         raise ValueError(
-                            "shopping_admin: script protocol differs from configured origin"
+                            f"{site.value}: script protocol differs from configured origin"
                         )
                     if page.evaluate("typeof require") != "function":
-                        raise ValueError("shopping_admin: Magento JavaScript loader is unavailable")
+                        raise ValueError(f"{site.value}: Magento JavaScript loader is unavailable")
                 rows.append(
                     {
                         "site": site.value,
@@ -1091,7 +1115,7 @@ def main_cohort(argv: list[str] | None = None) -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--dataset", type=Path, required=True)
     parser.add_argument("--method-id", required=True)
-    parser.add_argument("--engine", choices=("moli", "chromium"), required=True)
+    parser.add_argument("--engine", choices=engines_with(*FULL_CDP), required=True)
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--site-map", type=Path, required=True)
     parser.add_argument("--cowagent", type=Path, required=True)
@@ -1170,8 +1194,9 @@ def _execute_cohort(args: argparse.Namespace) -> int:
                 BrowserTool(config=browser_tool_config(endpoint)), sites
             )
             _write(args.output / "browser-readiness.json", readiness)
-            for task_id in execution_manifest["task_ids"]:
-                result = run_replay_task(
+
+            def run_task(_engine: str, task_id: int, _attempt: int) -> dict:
+                return run_replay_task(
                     task_id=task_id,
                     row=tasks[task_id],
                     benchmark=benchmark,
@@ -1183,6 +1208,8 @@ def _execute_cohort(args: argparse.Namespace) -> int:
                     catalog=catalog,
                     candidate_override_path=candidate_paths.get(task_id),
                 )
+
+            def record(result: dict) -> None:
                 results.append(result)
                 _write(args.output / "progress.json", results)
                 print(
@@ -1196,6 +1223,15 @@ def _execute_cohort(args: argparse.Namespace) -> int:
                     ),
                     flush=True,
                 )
+
+            # One run per task and no retry: the cohort certificate requires both.
+            replay_attempts(
+                execution_manifest["task_ids"],
+                (args.engine,),
+                run_task,
+                max_retries=0,
+                record=record,
+            )
         finally:
             stop_browser(process)
     after = cohort_reference_hashes(args)

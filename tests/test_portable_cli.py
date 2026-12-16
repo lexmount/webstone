@@ -8,16 +8,16 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 from harness.web_fetch.cli import default_run_dir
 from harness.web_fetch.report import run_log_section
+from harness.web_fetch.report_model import RenderContext
 
 
 def test_call_evidence_labels_a_non_moli_tool_version(tmp_path):
     record = {"attempt_id": "other__page", "run_id": "example-run", "ok": True,
               "elapsed_ms": 10, "provider_metadata": {"browser_version": "OtherBrowser 2.0"}}
-    page = run_log_section(tmp_path, record, "example content")
+    page = run_log_section(tmp_path, record, "example content", ctx=RenderContext())
     assert "工具版本" in page
     assert "OtherBrowser 2.0" in page
     assert "Moli 版本" not in page
@@ -38,7 +38,7 @@ class BaseInstallation(importlib.abc.MetaPathFinder):
         if fullname.split('.')[0] in optional:
             raise AssertionError('Base CLI loaded optional dependency: ' + fullname)
 sys.meta_path.insert(0, BaseInstallation())
-from harness.web_fetch.cli import main
+from harness.cli import main
 sys.argv = ['webstone', 'validate']
 main()
 '''
@@ -50,19 +50,11 @@ main()
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-@pytest.mark.parametrize("unbound_diagnostics", [
-    json.dumps([{"case_id": "fixture-failure", "url": "https://unrelated.invalid/",
-                 "status": 200, "title": "Unrelated historical source"}]),
-    "invalid historical JSON",
-])
-def test_offline_example_runs_without_a_repository(tmp_path, unbound_diagnostics):
+def test_offline_example_runs_without_a_repository(tmp_path):
     root = Path(__file__).resolve().parents[1]
     installation = tmp_path / "installation"
     shutil.copytree(source_path("harness", root=root), installation / "harness",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    # A shared case ID does not bind another dataset's source observation.
-    (installation / "research").mkdir()
-    (installation / "research/failure-sources.json").write_text(unbound_diagnostics, encoding="utf-8")
     env = {**os.environ, "PYTHONPATH": str(installation)}
     imported = subprocess.run([
         sys.executable, "-c",

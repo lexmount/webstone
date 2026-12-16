@@ -2,10 +2,11 @@
 
 import json
 from copy import deepcopy
+from decimal import Decimal
 
 import pytest
 
-from harness.record_io import canonical_json_sha256
+from harness.record_io import canonical_json_sha256, json_dumps, precise_float
 from harness.web_extract import publication
 from harness.web_extract.pipeline import digest, execution_identity, read_json, save_json
 
@@ -33,34 +34,42 @@ def dataset_pin(home, case_ids=("page",)):
     }
 
 
-@pytest.mark.parametrize("mode", ["full-cohort-progress", "field-extraction-cohort"])
+_NATIVE_MODES = ["full-cohort-progress", "field-extraction-cohort"]
+_NATIVE_DAMAGES = [
+    "precise-native",
+    "rounded-native",
+    "public-envelope",
+    "original-envelope",
+    "http-status",
+    "compatibility",
+    "missing-delivery",
+    "request-parameters",
+    "retry-removed",
+    "retry-usage",
+    "retry-time",
+    "single-attempt",
+    "injected-usage",
+    "injected-time",
+    "coerced-type",
+    "reordered-keys",
+    "retry-coerced-type",
+    "missing-home",
+    "relocated-home",
+    "wrong-home",
+]
+
+
+# Both modes build a clean release; each damage reaches the same mode-independent binding check,
+# so damages alternate between modes instead of multiplying.
 @pytest.mark.parametrize(
-    "damage",
-    [
-        None,
-        "public-envelope",
-        "original-envelope",
-        "http-status",
-        "compatibility",
-        "missing-delivery",
-        "request-parameters",
-        "retry-removed",
-        "retry-usage",
-        "retry-time",
-        "single-attempt",
-        "injected-usage",
-        "injected-time",
-        "coerced-type",
-        "reordered-keys",
-        "retry-coerced-type",
-        "missing-home",
-        "relocated-home",
-        "wrong-home",
-    ],
+    ("mode", "damage"),
+    [(mode, None) for mode in _NATIVE_MODES]
+    + [(_NATIVE_MODES[i % 2], damage) for i, damage in enumerate(_NATIVE_DAMAGES)],
 )
 def test_release_binds_native_execution_and_accepts_privacy_projection(
     tmp_path, damage, mode, segments=False
 ):
+    from harness.reporting.publication_privacy import project_evidence_view
     from harness.web_extract.cli import main
     from harness.web_extract.pipeline import normalize
     from harness.web_extract.report import (
@@ -68,7 +77,6 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
         redact_account_endpoint,
         verify_completion_audit,
     )
-    from harness.web_fetch.publication_privacy import project_evidence_view
 
     home = tmp_path / "inputs"
     run = home / "runs/run"
@@ -93,6 +101,8 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
             "parameters": {"waitUntil": "domcontentloaded", "timeout": 30000},
         },
     }
+    if damage in {"precise-native", "rounded-native"}:
+        row["response"]["precise"] = Decimal("1.0000000000000000001")
     if damage == "missing-delivery":
         row.pop("http_status")
         row.pop("compatibility")
@@ -128,7 +138,7 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
             *inventory["calls"],
         ]
         (run / "calls.journal.jsonl").write_text(
-            "".join(json.dumps(v) + "\n" for v in inventory["physical_calls"]), encoding="utf-8"
+            "".join(json_dumps(v) + "\n" for v in inventory["physical_calls"]), encoding="utf-8"
         )
     save_json(run / "manifest.json", inventory)
     pin = dataset_pin(home, ("page", "other") if segments else ("page",))
@@ -160,7 +170,7 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
                 original["method"] + ":" + original["case_id"]: {
                     "execution_sha256": execution_identity(original),
                     "native_response_sha256": digest(
-                        json.dumps(
+                        json_dumps(
                             original["response"], sort_keys=True, ensure_ascii=False
                         ).encode()
                     ),
@@ -194,12 +204,12 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
     public_row = {**row, "physical_attempts": [previous, row]} if retry else row
     public, _ = project_evidence_view(
         "public-evidence/native-row.json",
-        json.dumps(redact_account_endpoint(public_row)).encode(),
+        json_dumps(redact_account_endpoint(public_row)).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
     )
-    projected = json.loads(public)
+    projected = json.loads(public, parse_float=precise_float)
     assert projected["response"] != row["response"]  # A real local-path redaction.
     assert "/accounts/[REDACTED]/" in projected["request"]["endpoint"]
     assert "/accounts/private-account-id/" in row["request"]["endpoint"]
@@ -213,10 +223,10 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
     if segments:
         second_view, _ = project_evidence_view(
             "public-evidence/native-row.json",
-            json.dumps(redact_account_endpoint(originals[1]), ensure_ascii=False).encode(),
+            json_dumps(redact_account_endpoint(originals[1]), ensure_ascii=False).encode(),
             role="native_response", content_format="json", host_names=publication_host_names(),
         )
-        views["other"] = json.loads(second_view)
+        views["other"] = json.loads(second_view, parse_float=precise_float)
     save_json(path, views)
     public_audit, _ = project_evidence_view(
         "public-evidence/audit.json",
@@ -278,10 +288,13 @@ def test_release_binds_native_execution_and_accepts_privacy_projection(
         save_json(path, {"page": projected})
         verify_completion_audit(report, profile, home=home)
         return
-    if damage is None:
+    if damage in {None, "precise-native"}:
         return
     before = normalize(row["method"], projected["response"], schema={})
-    if damage == "public-envelope":
+    if damage == "rounded-native":
+        projected["response"]["precise"] = 1.0
+        save_json(path, {"page": projected})
+    elif damage == "public-envelope":
         projected["response"]["message"] = "substituted metadata"
         save_json(path, {"page": projected})
     elif damage == "coerced-type":
@@ -424,7 +437,7 @@ def test_preview_audit_cannot_adopt_inputs_changed_during_network_check(
         stages.append("package")
         return {"archive_sha256": "archive", "report_manifest_sha256": "manifest"}
 
-    def update(staged, **kwargs):
+    def update(staged, _mode, **kwargs):
         stages.append("upload")
         staged.guard()
         staged.bind("ver_after")
@@ -432,7 +445,7 @@ def test_preview_audit_cannot_adopt_inputs_changed_during_network_check(
 
     monkeypatch.setattr(report, "record_preview", preview)
     monkeypatch.setattr(publication, "package", package)
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     if damage:
         with pytest.raises(ValueError, match="publication inputs changed"):
             publication.publish(source, target, work, visual, home=tmp_path)
@@ -465,7 +478,7 @@ def test_existing_target_is_preserved_and_rebound_only_after_success(tmp_path, m
             "report_manifest_sha256": digest((report / "report-manifest.json").read_bytes()),
         }
 
-    def update(staged, *, transport):
+    def update(staged, _mode, *, transport):
         assert staged.slug == "existing"
         assert staged.expected_version == "ver_before"
         assert read_json(target)["expected_version"] == "ver_before"
@@ -475,7 +488,7 @@ def test_existing_target_is_preserved_and_rebound_only_after_success(tmp_path, m
         return "ver_after"
 
     monkeypatch.setattr(publication, "package", package)
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     result = publication.publish(source, target, work, visual, home=tmp_path)
     bound = read_json(target)
     assert result["versionId"] == "ver_after"
@@ -496,15 +509,20 @@ def test_incomplete_target_never_packages_or_dispatches(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "damage",
-    [None, "coordinated-public-audit", "missing-authority", "original", "content", "profile"],
+    ("damage", "local_example"),
+    [(None, False), (None, True)]
+    + [
+        (damage, index % 2 == 0)
+        for index, damage in enumerate(
+            ["coordinated-public-audit", "missing-authority", "original", "content", "profile"]
+        )
+    ],
 )
-@pytest.mark.parametrize("local_example", [False, True])
 def test_publication_uses_frozen_audit_even_when_public_receipts_are_rewritten(
     tmp_path, monkeypatch, damage, local_example
 ):
+    from harness.reporting.publication_privacy import project_evidence_view
     from harness.web_extract.report import publication_host_names
-    from harness.web_fetch.publication_privacy import project_evidence_view
 
     source, target, work, visual = setup_report(tmp_path)
     frozen = tmp_path / "frozen"
@@ -571,13 +589,13 @@ def test_publication_uses_frozen_audit_even_when_public_receipts_are_rewritten(
 
     monkeypatch.setattr(publication, "package", checked_package)
 
-    def update(staged, **kwargs):
+    def update(staged, _mode, **kwargs):
         calls.append("network")
         staged.guard()
         staged.bind("ver_after")
         return "ver_after"
 
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     if damage:
         from harness.web_extract.cli import main
 
@@ -635,11 +653,11 @@ def test_different_report_profile_needs_explicit_successor(tmp_path, monkeypatch
         ),
     )
 
-    def update(staged, **kwargs):
+    def update(staged, _mode, **kwargs):
         staged.bind("ver_after")
         return "ver_after"
 
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     if approved:
         assert (
             publication.publish(source, target, work, visual, home=tmp_path)["versionId"]
@@ -669,7 +687,7 @@ def test_tampered_resume_package_never_dispatches(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(publication, "check", lambda *a, **k: None)
     monkeypatch.setattr(
-        publication, "publish_staged_update", lambda *a, **k: pytest.fail("dispatched")
+        publication, "publish_release", lambda *a, **k: pytest.fail("dispatched")
     )
     with pytest.raises(ValueError, match="Retained publication package differs"):
         publication.publish(source, target, work, visual, home=tmp_path)
@@ -710,7 +728,7 @@ def test_self_consistent_zip_hash_cannot_replace_checked_contents(tmp_path, monk
     )
     monkeypatch.setattr(publication, "check", lambda *a, **k: None)
     monkeypatch.setattr(
-        publication, "publish_staged_update", lambda *a, **k: pytest.fail("dispatched")
+        publication, "publish_release", lambda *a, **k: pytest.fail("dispatched")
     )
     with pytest.raises(ValueError, match="ZIP inventory"):
         publication.publish(source, target, work, visual, home=tmp_path)
@@ -739,7 +757,7 @@ def test_approved_profile_cannot_change_during_publication(tmp_path, monkeypatch
             change()
         return {"archive_sha256": "archive", "report_manifest_sha256": "manifest"}
 
-    def update(staged, **kwargs):
+    def update(staged, _mode, **kwargs):
         assert selected in staged.inputs
         change()
         if when == "bind":
@@ -749,7 +767,7 @@ def test_approved_profile_cannot_change_during_publication(tmp_path, monkeypatch
         pytest.fail("changed profile accepted")
 
     monkeypatch.setattr(publication, "package", package)
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     with pytest.raises(ValueError, match="successor profile changed"):
         publication.publish(source, target, work, visual, home=tmp_path)
     assert read_json(target)["expected_version"] == "ver_before"
@@ -782,7 +800,7 @@ def test_bound_target_profile_reaches_the_real_packager(tmp_path, monkeypatch):
         lambda report, **kwargs: verify(report, kwargs["profile"], home=kwargs["home"]),
     )
 
-    def update(staged, *, transport):
+    def update(staged, _mode, *, transport):
         assert set(publication.archive_inventory(staged.archive)) == {
             "report-manifest.json",
             "webstone-version.json",
@@ -791,7 +809,7 @@ def test_bound_target_profile_reaches_the_real_packager(tmp_path, monkeypatch):
         staged.bind("ver_packaged")
         return "ver_packaged"
 
-    monkeypatch.setattr(publication, "publish_staged_update", update)
+    monkeypatch.setattr(publication, "publish_release", update)
     result = publication.publish(source, target, work, visual, home=tmp_path)
     assert result["versionId"] == "ver_packaged"
     assert len(audit_calls) == 2  # Package and upload have independent frozen snapshots.
@@ -888,8 +906,14 @@ def external_preflight(tmp_path, stubbed_serial_collection):
     return home, plan, assessment, preflight
 
 
-@pytest.mark.parametrize("plan_binding", ["cohort", "selection", "segment"])
-@pytest.mark.parametrize("changed", [None, "assessment", "receipt", "manifest", "contract", "call"])
+@pytest.mark.parametrize(
+    ("plan_binding", "changed"),
+    [(binding, None) for binding in ("cohort", "selection", "segment")]
+    + [
+        (("cohort", "selection", "segment")[index % 3], changed)
+        for index, changed in enumerate(["assessment", "receipt", "manifest", "contract", "call"])
+    ],
+)
 def test_upload_guards_external_preflight_after_first_verification(
     external_preflight, tmp_path, monkeypatch, plan_binding, changed
 ):
@@ -936,7 +960,7 @@ def test_upload_guards_external_preflight_after_first_verification(
             "report_manifest_sha256": digest((report / "report-manifest.json").read_bytes()),
         }
 
-    def upload(staged, **kwargs):
+    def upload(staged, _mode, **kwargs):
         snapshot = PublicationSnapshot.for_inputs(staged.inputs)
         staged.guard()
         assert verified == [True]
@@ -957,7 +981,7 @@ def test_upload_guards_external_preflight_after_first_verification(
 
     monkeypatch.setattr(publication, "verify_completion_audit", verify)
     monkeypatch.setattr(publication, "package", package)
-    monkeypatch.setattr(publication, "publish_staged_update", upload)
+    monkeypatch.setattr(publication, "publish_release", upload)
     if changed:
         with pytest.raises(ValueError, match="inputs changed"):
             publication.publish(source, target, work, visual, home=home)

@@ -266,14 +266,18 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
         marker += '-'
     body_view = schema in {None, 'body_text', 'page_identity'}
     spans = _markdown_code_payloads(text, preserve_delimiters=not body_view)
-    for start, end, payload in reversed(spans):
+    parts, current = [], 0
+    for start, end, payload in spans:
         token = marker + str(len(literals)) + '\ue027'
         # Code line endings are literal, never Markdown soft breaks. Keep
         # them opaque to the later prose-only newline folding.
         if body_view and anchor_layout:
             payload = payload.replace('\n', '\n\n')
         literals[token] = payload
-        text = text[:start] + token + text[end:]
+        parts.extend((text[current:start], token))
+        current = end
+    if parts:
+        text = ''.join(parts) + text[current:]
     if body_view and anchor_layout:
         # Preserve explicit hard breaks before escape decoding and visible
         # projection erase their trailing-space/backslash syntax.
@@ -337,7 +341,7 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
     # Preserve newlines: flattening them would let one card borrow another's fields.
     if literals:
         pattern = re.escape(marker) + r'\d+\ue027'
-        text = re.sub(pattern, lambda match: literals[match[0]], text)
+        text = re.sub(pattern, lambda match: literals.get(match[0], match[0]), text)
     return text.replace("\r\n", "\n")
 
 
@@ -720,10 +724,10 @@ def _operations(lines):
                 # A repeated operation identity is a UI control, not summary
                 # prose. Remove only a trailing exact self-echo after real text;
                 # another path/method and a missing summary remain untouched.
-                echo = (r"(?i:authorization button (?:unlocked|locked)\s+)?"
+                echo = (r"(?i:authorization button (?:unlocked|locked)\s+)"
                         + r"(?i:" + re.escape(fields["method"]) + r")\s+"
                         + re.escape(fields["path"]))
-                while len(summary) > 1 and re.fullmatch(echo, summary[-1].strip()):
+                while summary and re.fullmatch(echo, summary[-1].strip()):
                     summary.pop()
                 fields["summary"] = " ".join(_field(s, "summary") for s in summary)
         records.append(_record(fields, "api_operation"))
@@ -740,7 +744,7 @@ def _descriptions(text, *, literal=False):
         prefix, *marked = text.split(_CARD_BOUNDARY)
         # A leading sort control before explicitly owned cards is page UI.
         # Preserve other plain/marked prefix records, including incomplete ones.
-        prefix = re.sub(r'(?m)(?:\A|\n[ \t]*\n)[ \t]*Sort by:[^\n]*\n(?:[^\n]+\n)*?(?:[ \t]*\n|\Z)',
+        prefix = re.sub(r'(?m)(?:\A|\n[ \t]*\n)[ \t]*Sort by:[ \t]*\n(?:[ \t]*[^\W\d_]+[ \t]*\n)*(?:[ \t]*\n|\Z)',
                         '', prefix, count=1, flags=re.I)
         records.extend(_descriptions(prefix, literal=literal))
         for block in marked:
@@ -1481,9 +1485,15 @@ def validate_acceptance_contract(contract: dict) -> None:
         raise ValueError('Invalid stable content scope')
     exclusions = contract.get('text_exclusions', {})
     if (not isinstance(exclusions, dict)
-            or set(exclusions) - {'html_selectors', 'text_patterns'}):
+            or set(exclusions) - {'html_selectors', 'text_patterns', 'apply_to_records'}
+            or type(exclusions.get('apply_to_records', False)) is not bool):
         raise ValueError('Invalid stable text exclusions')
-    for key, values in exclusions.items():
+    if exclusions.get('apply_to_records') and (
+            contract['schema'] != 'product'
+            or not (exclusions.get('html_selectors') or exclusions.get('text_patterns'))):
+        raise ValueError('Product record exclusions require a selector or text pattern')
+    for key in ('html_selectors', 'text_patterns'):
+        values = exclusions.get(key, [])
         if (not isinstance(values, list)
                 or any(not isinstance(value, str) or not value.strip() for value in values)):
             raise ValueError('Invalid stable text exclusions')
@@ -1825,6 +1835,9 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
     count_policy = contract.get("record_count_policy")
     minimum, maximum = contract["minimum_records"], contract.get("maximum_records")
     patterns = contract.get("page_patterns", [])
+    if schema == 'table_row' and representation not in ('html', 'plain_text'):
+        from .reference_quality import markdown_heading_text
+        content = markdown_heading_text(content, preserve_markers=True)
     visible = _visible(content, schema, representation=representation)
     if schema in {'body_text', 'page_identity'} and not native_html and anchor_text is not None:
         from .reference_quality import markdown_literal_spans
@@ -1962,8 +1975,13 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
     else:
         excluded_entries = []
         source_mismatches = []
-        records = _structured_record_view(content, contract, representation=representation,
-            allow_closed_title_cards=allow_closed_title_cards, visible=visible)
+        filter_records = exclusions.get('apply_to_records', False)
+        records = _structured_record_view(
+            non_record_content if filter_records else content, contract, representation=representation,
+            allow_closed_title_cards=allow_closed_title_cards,
+            visible=None if filter_records else visible,
+            text_patterns=exclusions.get('text_patterns', []) if filter_records else (),
+        )
     # Flat structured rows prove field ownership, but cannot establish a
     # reviewed DOM selector, table region or excluded section boundary.
     if returned_records and SCHEMA_FIELDS[schema] and schema not in {'named_link', 'linked_product'} and not exclusions and not any(
@@ -2011,7 +2029,8 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
                 consumed.add(match)
                 records[match] = record
     anchor_records = records
-    if exclusions and (SCHEMA_FIELDS[schema] or schema == 'table_row') and schema not in {'named_link', 'linked_product'}:
+    if (exclusions and not exclusions.get('apply_to_records')
+            and (SCHEMA_FIELDS[schema] or schema == 'table_row') and schema not in {'named_link', 'linked_product'}):
         anchor_records = _structured_record_view(non_record_content, contract, representation=representation,
             allow_closed_title_cards=allow_closed_title_cards,
             text_patterns=exclusions.get('text_patterns', []))

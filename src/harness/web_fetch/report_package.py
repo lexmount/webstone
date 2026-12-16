@@ -23,6 +23,7 @@ from bs4 import BeautifulSoup
 from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import file_sha256, load_jsonl
+from harness.reporting import shell
 from harness.reporting.links import validate_virtual_links
 from harness.reporting.packs import (
     ByteBlockStore,
@@ -33,12 +34,14 @@ from harness.reporting.packs import (
     write_packs,
 )
 from harness.reporting.publication import archive_inventory
-from harness.web_fetch.publication_privacy import (
+from harness.reporting.publication_privacy import (
     project_file,
     project_redundant_result_streams,
     publication_file_risk,
 )
 from harness.reporting.publication_target import validate_service_base
+from harness.reporting.release_check import ReleaseRules
+from harness.reporting.release_check import validate_release as gate
 from harness.web_fetch.published_snapshot import check_snapshot_audit
 from harness.web_fetch.reference_lifecycle import require_certifiable_evidence
 from harness.web_fetch.report_build import validate_local_presentation
@@ -46,7 +49,24 @@ from harness.web_fetch.report_explainer import current_browser_article_model
 from harness.web_fetch.report_version import check_release
 from harness.web_fetch.report_saved_composition import _namespace_extension_evidence, _restore_extension_evidence
 from harness.web_fetch.result_review import require_result_review
-from harness.web_fetch.safety import evidence_tree_identity, unlinked_path
+from harness.safety import evidence_tree_identity, unlinked_path
+from harness.web_fetch.report_model import RenderContext
+
+
+
+def _extension_controls() -> bytes:
+    """The extension's page script: the shared shell (theme, table cues) and the report controls.
+
+    An extension keeps its baseline's stylesheet and older pages, so the script also brings the
+    shell styles and the ``theme()`` handler that pages from before the shared header call.
+    """
+    styles = ("(function(){if(document.querySelector('style[data-shell-css]'))return;"
+              "const style=document.createElement('style');style.dataset.shellCss='';"
+              f"style.textContent={json.dumps(shell.CSS)};document.head.prepend(style)}})();\n")
+    legacy = ("function theme(){const root=document.documentElement,next=root.dataset.theme==='dark'?'light':'dark';"
+              "root.dataset.theme=next;try{localStorage.setItem('report-theme',next)}catch(e){}}\n")
+    report = (Path(__file__).parent / 'assets/report.js').read_text(encoding='utf-8')
+    return (styles + shell.SCRIPT + legacy + report).encode('utf-8')
 
 
 def _require(condition, detail):
@@ -55,6 +75,28 @@ def _require(condition, detail):
 
 
 def validate_release(source: Path, *, presentation_binding: Path | None = None, snapshot_audit=False) -> bool:
+    """Run the shared release gate with the Web Fetch rules; True for a sampled matrix.
+
+    Report links are checked over the projected public inventory
+    (``validate_virtual_links``), so the gate's source-tree link stage is absent.
+    """
+    kind = {}
+
+    def identity(root: Path) -> None:
+        kind['certified'] = _release_identity(root, presentation_binding, snapshot_audit)
+
+    def evidence(root: Path) -> bool:
+        return _certified_evidence(root) if kind['certified'] else False
+
+    return gate(source, ReleaseRules(identity=identity, evidence=evidence, links=None))['evidence']
+
+
+def _release_identity(source: Path, presentation_binding, snapshot_audit) -> bool:
+    """Name which release this report is; only a certified one binds measured evidence."""
+    if (source / 'saved-composition.json').is_file():
+        from harness.web_fetch.report_saved_matrix import check_saved_matrix
+        check_saved_matrix(source)
+        return False
     if (source / 'saved-extension.json').is_file():
         from harness.web_fetch.report_saved_composition import check_published_extension
         check_published_extension(source)
@@ -75,8 +117,7 @@ def validate_release(source: Path, *, presentation_binding: Path | None = None, 
     dataset = json.loads(dataset_path.read_text(encoding="utf-8")) if dataset_path.exists() else {}
     records = load_jsonl(source / "results.jsonl")
     check_release(source, dataset, records)
-    manifest_path=source/'report-manifest.json'
-    audit_state=manifest_path.is_file() and json.loads(manifest_path.read_text(encoding="utf-8")).get('evidence_state')=='published_snapshot_score_audit'
+    audit_state=manifest.get('evidence_state')=='published_snapshot_score_audit'
     if snapshot_audit:
         if not audit_state or presentation_binding is not None:
             raise ValueError('Snapshot packaging requires its explicit diagnostic report')
@@ -94,12 +135,19 @@ def validate_release(source: Path, *, presentation_binding: Path | None = None, 
             value = json.loads(path.read_text(encoding="utf-8"))
             manifests.extend(value.get('batches', [value]))
     require_certifiable_evidence(dataset, manifests)
+    return True
+
+
+def _certified_evidence(source: Path) -> bool:
+    dataset_path = source / "dataset.json"
+    dataset = json.loads(dataset_path.read_text(encoding="utf-8")) if dataset_path.exists() else {}
+    records = load_jsonl(source / "results.jsonl")
     content_binding = dataset.get('comparison', {}).get('report_interpretation')
     if content_binding:
         current_browser_article_model(source, {case['id']:case for case in dataset['cases']},
-                                      records, content_binding)
-    sampled = dataset.get("comparison", {}).get("kind") == "webmainbench_frozen_html_to_markdown"
-    if not sampled:
+                                      records, content_binding, ctx=RenderContext())
+    from harness.web_fetch.report_variants import variant_for_kind
+    if variant_for_kind(dataset.get("comparison", {}).get("kind")).reliability_record:
         reliability = json.loads((source / "reliability.json").read_text(encoding="utf-8"))
         if reliability.get("complete") is not True:
             raise ValueError("Refusing to package an incomplete or unjudged benchmark report")
@@ -453,20 +501,11 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
                 "window.addEventListener('DOMContentLoaded',",
                 "window.addEventListener('report-ready',",
             )
-    if 'function readTheme(' not in js:
-        js = js.replace("localStorage.getItem('webfetch-theme')", "readTheme()").replace(
-            "localStorage.setItem('webfetch-theme',t)", "saveTheme(t)"
-        )
-        js = (
-            "function readTheme(){try{return localStorage.getItem('webfetch-theme')}"
-            "catch{return 'light'}}\n"
-            "function saveTheme(t){try{localStorage.setItem('webfetch-theme',t)}catch{}}\n" + js
-        )
     (destination / "report.js").write_text(js, encoding="utf-8")
     (destination / "loader.js").write_bytes(
         (Path(__file__).parent / "assets/report-loader.js").read_bytes()
     )
-    # Artifact Site serves each committed version under an immutable signed base URL.
+    # Yours serves each committed version under an immutable signed base URL.
     # Its signed preview route resolves exact file names but rejects cache-busting
     # query strings on subresources, so the shell must reference the three physical
     # assets without ``?v=...``. The versioned base already provides cache isolation.
@@ -514,7 +553,7 @@ def _build_content(source, destination, archive, *, webmainbench, raw_blocks, de
             }
         )
     )
-    # Artifact Site publishes large bundles through staged per-file uploads.
+    # Yours publishes large bundles through staged per-file uploads.
     # Its documented total limit is 300 MB, not the former local 50 MB budget.
     if total > 300*1024*1024:
         compact = destination.parent/'compact'
@@ -1072,7 +1111,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
         shutil.copyfile(baseline/name, target)
     for name in ('index.html', 'style.css'):
         shutil.copyfile(baseline/name, destination/name)
-    (destination/'report.js').write_bytes((Path(__file__).parent/'assets/report.js').read_bytes())
+    (destination/'report.js').write_bytes(_extension_controls())
     (destination/'loader.js').write_bytes((Path(__file__).parent/'assets/report-loader.js').read_bytes())
     if sys.byteorder != 'little':
         sizes.byteswap()
@@ -1214,7 +1253,7 @@ def check_extension_archive(archive, source, *, baseline, replace_site=None,
         _require(set(physical) == expected, 'Extension archive has undeclared physical files')
         _require((content/'loader.js').read_bytes() == (Path(__file__).parent/'assets/report-loader.js').read_bytes(),
                  'Extension archive loader differs')
-        _require((content/'report.js').read_bytes() == (Path(__file__).parent/'assets/report.js').read_bytes(),
+        _require((content/'report.js').read_bytes() == _extension_controls(),
                  'Extension archive controls differ')
         expected_catalog = home_catalog(manifest, lambda name:(source/name).read_bytes())
         _require(catalog == expected_catalog, 'Extension home snapshot differs from report')

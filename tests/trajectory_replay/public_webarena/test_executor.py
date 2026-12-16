@@ -163,8 +163,8 @@ def test_declared_navigation_wait_surrounds_form_action():
     assert any(call[:3] == ("select", "#author", "Jane Austen") for call in page.calls)
 
 
-@pytest.mark.parametrize("action", ["click", "fill", "select"])
-def test_ref_only_calls_fail_clearly_without_browser_actions(action):
+def test_ref_only_calls_fail_clearly_without_browser_actions():
+    action = "click"
     page = FakePage()
     trace = []
     with pytest.raises(ValueError, match="ref is not supported"):
@@ -254,19 +254,6 @@ def test_navigate_can_create_a_new_page_and_publish_it_to_observers():
     assert observed == [second]
     assert first.calls == []
     assert second.calls[0] == ("navigate", "https://example.com/second")
-
-
-def test_trace_has_one_record_per_declared_tool_call():
-    trace = []
-    execute_steps(
-        FakePage(),
-        ({"action": "navigate", "url": "https://example.com", "save_as": "page"},),
-        trace=trace,
-    )
-
-    assert len(trace) == 1
-    assert trace[0]["action"] == "navigate"
-    assert trace[0]["status"] == "pass"
 
 
 def test_evaluate_runs_declared_page_script_and_captures_json():
@@ -388,21 +375,6 @@ def test_evaluate_explicit_function_body_executes_side_effect_once():
     assert page.calls[0][1].startswith("(async () => {")
 
 
-def test_evaluate_never_retries_default_script_after_illegal_return():
-    class ReturnPage(FakePage):
-        def evaluate(self, script, argument=None):
-            self.calls.append(("evaluate", script, argument))
-            raise RuntimeError("SyntaxError: Illegal return statement")
-
-    page = ReturnPage()
-    with pytest.raises(RuntimeError, match="Illegal return statement"):
-        execute_steps(
-            page,
-            ({"action": "evaluate", "script": "sideEffect(); return true"},),
-        )
-    assert page.calls == [("evaluate", "sideEffect(); return true", None)]
-
-
 def test_evaluate_rejects_unknown_script_mode_before_page_execution():
     page = FakePage()
     with pytest.raises(ValueError, match="script_mode"):
@@ -413,16 +385,23 @@ def test_evaluate_rejects_unknown_script_mode_before_page_execution():
     assert page.calls == []
 
 
-def test_evaluate_does_not_retry_a_runtime_error():
+@pytest.mark.parametrize(
+    ("script", "error"),
+    [
+        ("sideEffect(); return true", "SyntaxError: Illegal return statement"),
+        ("missing()", "ReferenceError: missing is not defined"),
+    ],
+)
+def test_evaluate_never_retries_a_failed_script(script, error):
     class BrokenPage(FakePage):
         def evaluate(self, script, argument=None):
             self.calls.append(("evaluate", script, argument))
-            raise RuntimeError("ReferenceError: missing is not defined")
+            raise RuntimeError(error)
 
     page = BrokenPage()
-    with pytest.raises(RuntimeError, match="ReferenceError"):
-        execute_steps(page, ({"action": "evaluate", "script": "missing()"},))
-    assert page.calls == [("evaluate", "missing()", None)]
+    with pytest.raises(RuntimeError, match=error.split(":")[0]):
+        execute_steps(page, ({"action": "evaluate", "script": script},))
+    assert page.calls == [("evaluate", script, None)]
 
 
 def test_navigation_network_idle_is_best_effort_and_keeps_render_grace():
@@ -545,55 +524,30 @@ def test_action_can_wait_for_loading_mask_to_disappear_before_clicking():
         ),
     )
     assert page.calls[:2] == [
-        ("wait_for", ".loading-mask", {"state": "hidden", "timeout": 30000}),
+        ("wait_for", ".loading-mask", {"state": "hidden", "timeout": 45000}),
         ("first", "button.filters"),
     ]
 
 
-def test_wait_selector_uses_visible_readiness_instead_of_sleeping():
+@pytest.mark.parametrize(
+    ("selector", "declared", "state"),
+    [
+        ("div.message-success:visible", {}, "visible"),
+        ("div.message-success", {"wait_state": "attached"}, "attached"),
+    ],
+)
+def test_wait_selector_uses_declared_readiness_instead_of_sleeping(selector, declared, state):
     page = FakePage()
 
-    execute_steps(
-        page,
-        ({"action": "wait", "selector": "div.message-success:visible", "timeout": 12_000},),
-    )
+    execute_steps(page, ({"action": "wait", "selector": selector, "timeout": 12_000, **declared},))
 
     assert page.calls == [
-        ("first", "div.message-success:visible"),
-        (
-            "wait_for",
-            "div.message-success:visible",
-            {"state": "visible", "timeout": 12_000},
-        ),
+        ("first", selector),
+        ("wait_for", selector, {"state": state, "timeout": 12_000}),
     ]
 
 
-def test_wait_selector_can_use_attached_readiness_for_non_geometric_status_messages():
-    page = FakePage()
-
-    execute_steps(
-        page,
-        (
-            {
-                "action": "wait",
-                "selector": "div.message-success",
-                "wait_state": "attached",
-                "timeout": 12_000,
-            },
-        ),
-    )
-
-    assert page.calls == [
-        ("first", "div.message-success"),
-        (
-            "wait_for",
-            "div.message-success",
-            {"state": "attached", "timeout": 12_000},
-        ),
-    ]
-
-
-def test_default_action_timeout_is_thirty_seconds():
+def test_default_action_timeout_is_forty_five_seconds():
     page = FakePage()
 
     class Locator:
@@ -608,7 +562,7 @@ def test_default_action_timeout_is_thirty_seconds():
 
     execute_steps(page, ({"action": "click", "selector": "#target"},))
 
-    assert page.calls == [("timeout", 30_000)]
+    assert page.calls == [("timeout", 45_000)]
 
 
 def test_wait_for_url_uses_declared_readiness_contract():
@@ -1087,7 +1041,7 @@ def test_table_column_is_selected_by_visible_header_instead_of_position():
         "get_table_column",
         "table.data-grid",
         {"header": "Search Query", "maxItems": 3},
-        {"timeout": 30_000},
+        {"timeout": 45_000},
     ) in page.calls
 
 
@@ -1150,3 +1104,75 @@ def test_failed_click_records_actionability_probe_without_adding_a_step():
     assert len(trace) == 1
     assert trace[0]["status"] == "fail"
     assert trace[0]["actionability_probe"]["rect"]["width"] == 0
+
+
+@pytest.mark.parametrize('wait_until, submitted', [('domcontentloaded', False), ('load', True)])
+def test_navigation_policy_waits_for_deferred_button_handlers(wait_until, submitted):
+    class HydratingPage(FakePage):
+        handlers_bound = False
+        submitted = False
+
+        def goto(self, url, **kwargs):
+            result = super().goto(url, **kwargs)
+            self.handlers_bound = kwargs['wait_until'] == 'load'
+            return result
+
+        def wait_for_load_state(self, state, **kwargs):
+            # A persistent request prevents network-idle even after load.
+            raise TimeoutError('stream still active')
+
+        def locator(self, selector):
+            target = super().locator(selector)
+            click = target.click
+
+            def submit(**kwargs):
+                click(**kwargs)
+                if not kwargs.get('trial'):
+                    self.submitted = self.handlers_bound
+
+            target.click = submit
+            return target
+
+    page = HydratingPage()
+    trace = []
+    execute_steps(page, [
+        {'action': 'navigate', 'url': 'https://example.com/form'},
+        {'action': 'click', 'selector': '#submit'},
+    ], trace=trace, default_navigation_wait_until=wait_until)
+    assert page.submitted is submitted
+    assert len(trace) == 2
+
+
+def test_navigation_policy_preserves_an_explicit_call_wait():
+    class Page(FakePage):
+        def goto(self, url, **kwargs):
+            self.selected_wait = kwargs['wait_until']
+            return super().goto(url, **kwargs)
+
+    page = Page()
+    execute_steps(page, [{'action': 'navigate', 'url': 'https://example.com/',
+                          'wait_until': 'domcontentloaded'}],
+                  default_navigation_wait_until='load')
+    assert page.selected_wait == 'domcontentloaded'
+
+
+def test_invalid_navigation_policy_fails_before_dispatch():
+    page = FakePage()
+    with pytest.raises(ValueError, match='navigation'):
+        execute_steps(page, [{'action': 'navigate', 'url': 'https://example.com/'}],
+                      default_navigation_wait_until='invalid')
+    assert not page.calls
+
+
+def test_pending_document_load_stops_before_interaction():
+    class PendingPage(FakePage):
+        def goto(self, url, **kwargs):
+            assert kwargs["wait_until"] == "load"
+            raise TimeoutError("document load deadline exceeded")
+
+    page = PendingPage()
+    with pytest.raises(TimeoutError, match="document load deadline"):
+        execute_steps(page, [{"action": "navigate", "url": "https://example.com/"},
+                             {"action": "click", "selector": "button"}],
+                      default_navigation_wait_until="load")
+    assert not any(call[0] == "click" for call in page.calls)

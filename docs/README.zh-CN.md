@@ -1,20 +1,24 @@
 <div align="center">
 
-<img src="assets/overview.png" alt="Webstone：检验 Agent Web 工具的试金石。" width="640">
+<img src="assets/overview.png" alt="Webstone 标志" width="640">
 
 [English](../README.md) · **简体中文**
 
 [![CI](https://github.com/lexmount/webstone/actions/workflows/ci.yml/badge.svg)](https://github.com/lexmount/webstone/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/code-Apache--2.0-51735b)](../LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-356a91)](../pyproject.toml)
+[![Leaderboard](https://img.shields.io/badge/Leaderboard-webstone.lexmount.io-51735b)](https://webstone.lexmount.io)
+[![Datasets](https://img.shields.io/badge/%F0%9F%A4%97-Datasets-ffd21e)](https://huggingface.co/Lexmount)
 
 [快速开始](#快速开始) · [评测流程](#评测流程) · [设计原则](#设计原则) · [报告](#报告) · [提交结果](#提交评测结果) · [数据集与代码](#数据集与代码) · [版本](#版本) · [参与贡献](../CONTRIBUTING.md)
 
 </div>
 
-**检验 Agent Web 工具的试金石。**
+**Agent 网页浏览的试金石。**
 
-Webstone 用同一组任务评测 AI Agent 使用的浏览器和 Web 工具，对比正确性、耗时、资源占用和已记录的成本。报告可以逐条查看结果和证据。
+Webstone 用可重复的任务评测 Web Tools、浏览器和自主操作网页的 Agent，对比正确性、耗时、资源占用和已记录的成本。报告可以逐条查看结果和证据。
+
+查看已有的评测结果和对比报告，请访问 [Webstone Leaderboard](https://webstone.lexmount.io)。
 
 ## 面向 Agent 的入口
 
@@ -23,6 +27,8 @@ Webstone 用同一组任务评测 AI Agent 使用的浏览器和 Web 工具，�
 ```text
 请安装并使用 https://github.com/lexmount/webstone/blob/main/.agents/skills/webstone/SKILL.md 里的 Webstone 评测 Skill，帮我评测［想比较的工具或模型］。
 ```
+
+手动安装见[软件和 Skill 安装说明](agent-workflows.md#install-software-and-skill)。
 
 ## 快速开始
 
@@ -40,13 +46,15 @@ webstone run --delay 0
 
 接下来可以[用 HTTP、Moli 或 Chromium 读取本地文章](../examples/web_fetch/README.md)。各 Track 指南列出了适配器、凭据和在线评测命令。
 
-把评测 Skill 安装到 Codex。其他 Agent 可指定自己的 Skill 目录。
+### 命令
 
-```sh
-webstone skills install --directory "$HOME/.codex/skills"
+各 Track 使用统一的阶段名称，具体支持哪些阶段和准备命令，以 `webstone <track> --help` 为准：
+
+```text
+webstone <track> run | score | report | check | package | publish | export
 ```
 
-当前包没有 `skills` 命令时，见[源码安装说明](agent-workflows.md#install-software-and-skill)。
+Track 包括 `webfetch`、`web-search`、`web-extract`、`trajectory-replay` 和 `browser-use`（`webstone tracks` 以 JSON 列出）。Web Fetch 是默认 Track，它的阶段也可以直接在顶层运行（`webstone run` 等同于 `webstone webfetch run`）。对已保存证据重新评分用 `score`；`webstone webfetch compose` 根据多个运行目录写出已保存矩阵的说明文件。`make <stage> TRACK=<track> ARGS="..."` 运行同样的命令。阶段及其产物的定义见[仓库规范](spec.md#command-surface)。
 
 ## 评测流程
 
@@ -56,10 +64,16 @@ webstone skills install --directory "$HOME/.codex/skills"
 | --- | --- | --- |
 | Web Fetch | [LexBench-Web-Fetch](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch)、[LexBench-WebMainBench](https://huggingface.co/datasets/Lexmount/LexBench-WebMainBench)、[LexBench-WCXB](https://huggingface.co/datasets/Lexmount/LexBench-WCXB) | [本地示例](../examples/web_fetch/README.md) · [完整指南](../src/harness/web_fetch/README.md) |
 | Web Search | [LexBench-Web-Search](https://huggingface.co/datasets/Lexmount/LexBench-Web-Search)：场景问题，以及 [LexBench-SimpleQA-Verified](https://huggingface.co/datasets/Lexmount/LexBench-SimpleQA-Verified) 检索任务 | [本地示例](../examples/web_search/README.md) · [完整指南](../src/harness/web_search/README.md) |
-| Web Extract | [Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction)：140 个商品页；[SWDE](../examples/web_extract/README.md#swde-multi-domain-extraction)：80 个站点、800 页；[Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE)、[NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) 和 [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE)：分别管理版本，支持公网快照或原站实时字段提取 | [网页结构化字段提取](../examples/web_extract/README.md) |
+| Web Extract | [LexBench-Web-Extract](https://huggingface.co/datasets/Lexmount/LexBench-Web-Extract)：按页面编写提取问题；[Zyte Product Extraction](https://huggingface.co/datasets/Lexmount/LexBench-Zyte-Product-Extraction)：140 个商品页；[SWDE](../examples/web_extract/README.md#swde-multi-domain-extraction)：80 个站点、800 页；[Expanded SWDE](https://huggingface.co/datasets/Lexmount/LexBench-Expanded-SWDE)、[NewsXLM](https://huggingface.co/datasets/Lexmount/LexBench-NewsXLM) 和 [LiveWeb-IE](https://huggingface.co/datasets/Lexmount/LexBench-LiveWeb-IE)：分别管理版本，支持公网快照或原站实时字段提取 | [网页结构化字段提取](../examples/web_extract/README.md) |
 | Browser Trajectory Replay | [LexBench-Headless-Browser](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser) 固定场景、[自建固定动作任务](https://huggingface.co/datasets/Lexmount/LexBench-Trajectory-Replay)使用显式断言；[WebArena Replay](https://huggingface.co/datasets/Lexmount/LexBench-WebArena-Replay)使用官方评测器 | [Headless 输入与上游运行器](https://huggingface.co/datasets/Lexmount/LexBench-Headless-Browser#execute-with-the-original-runner) · [自建任务集](../examples/trajectory_replay/README.md) · [WebArena Replay](../examples/trajectory_replay/public_webarena/README.md) |
 
 可使用这些评测集，也可[接入自己的任务](benchmarks.md)。新的浏览器和工具通过已有[适配接口](provider-contract.md)接入。
+
+Web Extract 也支持[网页专属 query 目录](../examples/web_extract/README.md#page-specific-query-catalogs)：
+每页保存 URL、主要内容区域、来源特点及多个独立问题，输入始终为 `url + query + schema`。
+使用 `prepare --benchmark queries --unit query|page` 选择逐问题请求或同页组合请求；
+`--draft` 只导出草案，不能进入正式采集。验收使用明确的 JSON 答案及程序规则，分别统计问题和网页表现。
+文章问题围绕正文，动态问题需要目标记录的原始页面与渲染证据；完整格式和当前支持范围见上述指南。
 
 实验性的 [Browser Use](../examples/browser_use/README.md) 则把任务交给 Agent，由它自行决定浏览器动作，再由任务评测器检查执行结果。它包含模型和规划带来的波动，因此单独评测。
 
@@ -154,32 +168,32 @@ flowchart LR
 
     有明确答案和验收条件的任务，尽可能用程序判断结果，减少模型判断带来的波动。但这不是完全排除 LLM as a judge：Web Search 的相关性分级就适合使用模型，前提是明确评分标准，并保留评分依据与结果。
 
-2. **不引入 LLM 和 Agent 去执行评测过程**
+2. **直接调用被测工具，回放预先确定的动作**
 
     Web Fetch、Web Search 直接调用被测工具；Browser Trajectory Replay 执行预先确定的动作，可用于检查浏览器兼容性或验证网站任务是否完成。让各个参与方按同样的任务约定执行，去掉额外的 LLM 决策和 Agent 规划这两个波动来源，并保留任务输入、代码版本和执行配置。
 
 3. **方便审查，可校验**
 
-    用 LLM as a verifier 对程序判定及其依据多做一层校验，按需触发，默认不运行。生成本地 HTML 报告，支持从汇总指标下钻到每一个结果，查看原始响应、操作轨迹、日志和评分依据。100% 人工审查成本高，因此也要方便人工抽样审查。只有明确要求发布并授权后，才上传到 Artifact Site。
+    用 LLM as a verifier 对程序判定及其依据多做一层校验，按需触发，默认不运行。生成本地 HTML 报告，支持从汇总指标下钻到每一个结果，查看原始响应、操作轨迹、日志和评分依据。100% 人工审查成本高，因此也要方便人工抽样审查。
 
 评分与复核的详细要求见[评测设计](benchmarks.md#evaluation-design)。
 
 ## 报告
 
-结果和证据默认保存在本地 `~/.webstone/runs/`，也可用 `--output ./fixture-run` 指定新目录。HTML 报告包含结果对比、逐题结果、完整响应和失败证据。本地评测、评分和查看 HTML 无需 Artifact Site 账号或发布授权。
+结果和证据默认保存在本地 `~/.webstone/runs/`，也可用 `--output ./fixture-run` 指定新目录。HTML 报告包含结果对比、逐题结果、完整响应和失败证据。本地评测、评分和查看 HTML 无需 Yours 账号或发布授权。
 
-`run` 默认生成本地报告。加 `--no-report` 可只保存结果；`rescore --no-report` 只重算评分，不重建 HTML。用新目录保存结果，之后可以从已有证据生成或重建报告，无需重复调用：
+快速开始里的 Web Fetch 流程默认在 `run` 后生成本地报告。加 `--no-report` 可只保存结果；`score --no-report` 只重算评分，不重建 HTML。用新目录保存结果，之后可以从已有证据生成或重建报告，无需重复调用：
 
 ```sh
 webstone run --delay 0 --no-report --output ./fixture-run
 webstone report ./fixture-run
 ```
 
-默认生成英文；运行或重建时加 `--language zh` 可选中文。重建时不传该选项，会沿用已保存的语言。
+上面的示例默认生成英文，加 `--language zh` 可选中文。重建时不指定语言，会沿用已保存的语言。其他报告格式见[报告语言说明](report-hosting.md#report-languages)。
 
 ### 按需分享
 
-明确要求分享并授权发布后，打开 Artifact Site（[全球站 .com](https://yours.lexmount.com/artifact-site) · [中国站 .cn](https://yours.lexmount.cn/artifact-site)），安装网站提供的 skill，按引导发布本地报告并设置访问权限。上传是独立操作，生成本地报告不会自动发布。
+明确要求分享并授权发布后，打开 Yours（[全球站 .com](https://yours.lexmount.com/artifact-site) · [中国站 .cn](https://yours.lexmount.cn/artifact-site)），安装网站提供的 skill，按引导发布本地报告并设置访问权限。上传是独立操作，生成本地报告不会自动发布。
 
 评分代码随 Webstone 安装；数据集提交和文件哈希由[数据锁文件](../src/harness/benchmarks/data-lock.json)指定。报告记录 Webstone 构建版本和选定的评测版本。结果比较规则见[版本说明](benchmarks.md#benchmark-editions)，历史数据见[参考输入](reference-inputs.md)，本地构建与正式发布要求见[报告指南](report-hosting.md)。
 
@@ -190,7 +204,7 @@ webstone report ./fixture-run
 flowchart LR
     A["保存的结果<br/>与原始证据"]:::evidence -->|按需构建或重建| B["本地 HTML 报告"]:::run
     B --> C["下钻到每一个结果<br/>查看响应、动作和日志"]:::evidence
-    B -. 明确请求并授权 .-> D["通过 Artifact Site<br/>分享报告"]:::evidence
+    B -. 明确请求并授权 .-> D["通过 Yours<br/>分享报告"]:::evidence
     A -. 仅按需触发 .-> V["LLM verifier"]:::score
     V -. 复核发现 .-> B
     classDef input fill:#eff6ff,stroke:#60a5fa,color:#1e3a8a
@@ -199,7 +213,7 @@ flowchart LR
     classDef score fill:#fffbeb,stroke:#fbbf24,color:#78350f
 ```
 
-从仍然适用的已存证据重建报告，无需重新调用参与方。复核补充审查发现，不自动改写分数。
+复核补充审查发现，不自动改写分数。
 
 </details>
 
@@ -278,7 +292,7 @@ make setup-test
 make ci
 ```
 
-[代码结构](architecture.md) · [安全](../SECURITY.md) · [第三方内容](../THIRD_PARTY.md) · [Apache 2.0](../LICENSE)
+[仓库规范](spec.md) · [代码结构](architecture.md) · [安全](../SECURITY.md) · [第三方内容](../THIRD_PARTY.md) · [Apache 2.0](../LICENSE)
 
 
 ## 引用 Webstone

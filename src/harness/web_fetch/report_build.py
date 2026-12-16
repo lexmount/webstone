@@ -16,9 +16,10 @@ from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
 from lexbench_webfetch.stable_tasks import validate_acceptance_contract
 
 from harness.record_io import file_sha256, load_jsonl, optional_file_sha256
+from harness.record_schema import read_records, validate_records
 from harness.report_languages import generated_languages, includes_english, select_report_language
 from harness.reporting.assets import copy_bound_assets, load_bound_content
-from harness.reporting.templates import resolve_template
+from harness.web_fetch.template import report_template
 from harness.reporting.versions import bind_build_version, record_build_version
 from harness.web_fetch.adjudication_evidence import (
     require_adjudication_evidence,
@@ -26,7 +27,6 @@ from harness.web_fetch.adjudication_evidence import (
 )
 from harness.web_fetch.artifacts import (
     copy_cohort_evidence,
-    diagnostic_log_binding,
     materialize_reference_checks,
     materialize_task_references,
     record_public_call_log_bindings,
@@ -37,13 +37,14 @@ from harness.web_fetch.artifacts import (
 from harness.web_fetch.cohort_exclusions import require_cohort_exclusions
 from harness.web_fetch.failure_diagnosis import diagnose
 from harness.web_fetch.local_audit import require_local_audit
+from harness.web_fetch.models import FROZEN_SCORED_RESULT, SCORED_RESULT
 from harness.web_fetch.local_revision import (
     require_current_task_replacement,
     require_local_task_replacement,
     validate_revision_chain,
 )
 from harness.web_fetch.native_routes import verify_native_execution_manifests
-from harness.web_fetch.publication_privacy import (
+from harness.reporting.publication_privacy import (
     read_evidence_binding,
     require_host_metadata_projection,
     require_public_evidence_view_inventory,
@@ -54,20 +55,18 @@ from harness.web_fetch.reference_lifecycle import (
     require_verified_reference_checks,
 )
 from harness.web_fetch.reliability import assess_reliability
+from harness.web_fetch.report_model import report_model
 from harness.web_fetch.report import (
     TRACKS,
+    diagnostic_view_path,
     failure_category,
-    generate,
-    generate_cohort_diagnostic,
-    generate_public_benchmark_research,
-    generate_wcxb,
-    generate_webmainbench,
-    generate_webmainbench_full,
+    render_report,
     measured,
     succeeded,
-    webmainbench_full_machine_issue,
 )
 from harness.web_fetch.report_changes import webmainbench_history
+from harness.web_fetch.report_variants import comparison_kind, dataset_kind
+from harness.web_fetch.webmainbench_report import webmainbench_full_machine_issue
 from harness.web_fetch.report_diagnostic import (
     check_diagnostic_report,
     load_diagnostic,
@@ -76,8 +75,7 @@ from harness.web_fetch.report_diagnostic import (
 from harness.web_fetch.report_version import check_release
 from harness.web_fetch.resource_cohort import validate_cohort
 from harness.web_fetch.result_review import require_result_review
-from harness.web_fetch.risk_control import validate_risk_control_certification
-from harness.web_fetch.safety import (
+from harness.safety import (
     copy_evidence_file,
     evidence_tree_identity,
     reject_evidence_symlinks,
@@ -88,7 +86,7 @@ from harness.data_home import data_home
 from harness.web_fetch.storage import require_selection_history
 from harness.web_fetch.wcxb_dataset import validate_manifest
 from harness.web_fetch.wcxb_latency import load_full_paired_latency
-from harness.web_fetch.wcxb_scoring import paired_latency_methods
+from harness.web_fetch.wcxb_scoring import SCORED_RESULT as WCXB_SCORED_RESULT, paired_latency_methods
 from harness.web_fetch.webmainbench_correction import validate as validate_case_correction
 from harness.web_fetch.webmainbench_diagnostics import (
     validate_reference_revision,
@@ -101,7 +99,8 @@ from harness.web_fetch.webmainbench_latency_correction import prior_results_path
 from harness.web_fetch.webmainbench_latency_diagnostic import (
     load_diagnostic as load_latency_diagnostic,
 )
-from harness.web_fetch.webmainbench_runner import load_wcxb_source
+from harness.web_fetch.wcxb_dataset import load_wcxb_source
+from harness.web_fetch.report_model import RenderContext
 
 REPOSITORY = repository_root()
 
@@ -166,7 +165,7 @@ def build_diagnostic_cohorts(source: Path | None, output: Path, profile: Path | 
     input_sha256 = optional_file_sha256(source)
     if source == output or source.is_relative_to(output) or output.is_relative_to(source) or output.exists():
         raise ValueError("Diagnostic build requires a new output outside its evidence")
-    template = resolve_template("webfetch")
+    template = report_template("diagnostic-cohorts")
     output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".diagnostic-report-", dir=output.parent))
     try:
@@ -180,7 +179,7 @@ def build_diagnostic_cohorts(source: Path | None, output: Path, profile: Path | 
             target.write_bytes(raw)
         model_bytes = (source / "report.json").read_bytes()
         (staging / "report.json").write_bytes(model_bytes)
-        generate_cohort_diagnostic(staging, model)
+        render_report(staging, model, variant='diagnostic-cohorts')
         manifest = {"schema_version": 1, "template": template,
                     "evidence_state": "diagnostic", "certified": False,
                     "languages": ["zh"], "provider_calls_added": 0,
@@ -202,23 +201,11 @@ def build_diagnostic_cohorts(source: Path | None, output: Path, profile: Path | 
     return output / "index.html"
 
 
-def require_risk_control_certification(source: Path, dataset: dict, records: list[dict]) -> None:
-    """Validate the complete profile-bound risk-control cohort before reporting."""
-
-    comparison = dataset.get("comparison", {})
-    if comparison.get("kind") != "risk_control_100_moli":
-        return
-    path = contained_path(source, "certification.json")
-    if not path.is_file() or path.is_symlink():
-        raise ValueError("Risk-control report requires a certification receipt")
-    profile_path = repository_root() / "evaluation/risk-control/run-profile.json"
-    receipt = json.loads(path.read_text(encoding="utf-8"))
-    validate_risk_control_certification(source, dataset, records, receipt, profile_path)
-    for record in records:
-        metadata = record.get("provider_metadata", {})
-        if (diagnostic_log_binding(metadata) is None
-                or metadata.get("diagnostic_log_truncated") is not False):
-            raise ValueError("Risk-control certification requires complete diagnostic logs")
+def require_declared_certification(source: Path, dataset: dict, records: list[dict]) -> None:
+    """Validate the certification receipt the dataset's comparison kind declares, if any."""
+    owner = dataset_kind(dataset).certification_owner()
+    if owner is not None:
+        owner.require_report_certification(source, dataset, records)
 
 
 def scoring_scope(records, cases):
@@ -264,7 +251,7 @@ def build_public_benchmark_research(source: Path, output: Path, *, include_engli
     output.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix='.research-report-build-', dir=output.parent))
     try:
-        generate_public_benchmark_research(staging, research, include_english=include_english)
+        render_report(staging, research, include_english=include_english, variant='public-benchmark-research')
         record_build_version(staging)
         if sample is not None:
             shutil.copy2(sample_path, staging / 'sample-manifest.json')
@@ -345,9 +332,9 @@ def _build_frozen_presentation(source, output, presentation_binding, *,
         release_binding = bind_release(source, staging, dataset, records, profile=profile_path)
         if release_binding:
             manifest['benchmark_release'] = release_binding
-        generate(staging, dataset, records, batches, include_english=include_english,
+        render_report(staging, report_model(dataset, records, batches, include_english=include_english,
                  authored_interpretation=authored_interpretation,
-                 show_local_status_banners=show_local_status_banners, frozen_scores=True)
+                 show_local_status_banners=show_local_status_banners, frozen_scores=True))
         # Scores remain frozen, but cached inventory/summary files must describe
         # those exact current scores after an explicitly bound offline revision.
         write_frozen_result_summary(staging, dataset, records)
@@ -378,7 +365,7 @@ def write_frozen_presentation_manifest(output, manifest, *, show_local_status_ba
                 if authority.get('task_replacement_current_scope') is not None:
                     current['task_replacement_current_scope'] = authority['task_replacement_current_scope']
     languages = list(generated_languages(output))
-    current.update(template=resolve_template('webfetch'), languages=languages, generated_languages=languages,
+    current.update(template=report_template('local-audit'), languages=languages, generated_languages=languages,
                    presentation={"show_local_status_banners": show_local_status_banners,
                                  "frozen_scores": True, "authored_interpretation": authored_interpretation})
     current['webstone'] = bind_build_version(output)
@@ -395,9 +382,9 @@ def write_frozen_result_summary(output, dataset, records):
                     and cases[row['case_id']].get('track', 'web') == track]
             if not rows:
                 continue
-            eligible = [row for row in rows if measured(row, cases[row['case_id']])]
+            eligible = [row for row in rows if measured(row, cases[row['case_id']], ctx=RenderContext())]
             text = [row for row in eligible if row['metrics'].get('content_check_coverage') is not None]
-            item = {'attempts': len(rows), 'task_pass': sum(succeeded(row, cases[row['case_id']]) for row in rows),
+            item = {'attempts': len(rows), 'task_pass': sum(succeeded(row, cases[row['case_id']], ctx=RenderContext()) for row in rows),
                     'task_evaluated_attempts': len(eligible), 'task_unmeasured_attempts': len(rows) - len(eligible),
                     'task_excluded_attempts': sum(bool(row['metrics'].get('evaluation_excluded')) for row in rows),
                     'scoring_scope': scoring_scope(eligible, cases), 'text_checked_attempts': len(text),
@@ -406,7 +393,7 @@ def write_frozen_result_summary(output, dataset, records):
                 body = [row for row in eligible if cases[row['case_id']].get('task_kind', 'body') == 'body'
                         and cases[row['case_id']].get('ground_truth_main_content')]
                 item.update(body_evaluated_attempts=len(body),
-                            body_task_pass=sum(succeeded(row, cases[row['case_id']]) for row in body) if body else None)
+                            body_task_pass=sum(succeeded(row, cases[row['case_id']], ctx=RenderContext()) for row in body) if body else None)
             providers[provider] = item
         summary[track] = providers
     for name, value in [('summary.json', summary), ('reliability.json', assess_reliability(dataset, records))]:
@@ -415,7 +402,7 @@ def write_frozen_result_summary(output, dataset, records):
 
 def _report_summary(dataset, records):
     cases = {case["id"]: case for case in dataset["cases"]}
-    summary = {t:{p:{'attempts':len(rs), 'task_pass':sum(succeeded(r,cases[r['case_id']]) for r in rs)}
+    summary = {t:{p:{'attempts':len(rs), 'task_pass':sum(succeeded(r,cases[r['case_id']], ctx=RenderContext()) for r in rs)}
                   for p in sorted({r['provider'] for r in records})
                   if (rs := [r for r in records if r['provider']==p and cases[r['case_id']].get('track','web')==t])}
                for t in TRACKS}
@@ -425,12 +412,12 @@ def _report_summary(dataset, records):
         body = [r for r in subset if cases[r['case_id']].get('task_kind', 'body') == 'body'
                 and cases[r['case_id']].get('ground_truth_main_content')]
         row['body_evaluated_attempts'] = len(body)
-        row['body_task_pass'] = sum(succeeded(r, cases[r['case_id']]) for r in body) if body else None
+        row['body_task_pass'] = sum(succeeded(r, cases[r['case_id']], ctx=RenderContext()) for r in body) if body else None
     for track, providers in summary.items():
         for provider, row in providers.items():
             subset = [r for r in records if r['provider'] == provider and cases[r['case_id']].get('track','web') == track]
             row['scoring_scope'] = scoring_scope(subset, cases)
-            row['task_evaluated_attempts'] = sum(measured(r, cases[r['case_id']]) for r in subset)
+            row['task_evaluated_attempts'] = sum(measured(r, cases[r['case_id']], ctx=RenderContext()) for r in subset)
             row['task_unmeasured_attempts'] = len(subset) - row['task_evaluated_attempts']
             text=[r for r in subset if r['metrics'].get('content_check_coverage') is not None]
             row['text_checked_attempts']=len(text)
@@ -463,11 +450,11 @@ def _select_report_scope(output, dataset, records, scope=None):
             raise ValueError('Requested report scores are unavailable; rescore saved outputs first')
         if metrics.get('content_scope_requirements_sha256') != digest:
             raise ValueError('Saved report scores do not match the selected requirements')
-    if all(not row['metrics'].get('evaluation_content_scope') or row['metrics']['evaluation_content_scope'] == scope for row in records):
-        return dataset, records
     selected = deepcopy(dataset)
     selected['cases'] = [select_content_scope(case, scope)[0] if case.get('content_scopes') else deepcopy(case)
                          for case in dataset['cases']]
+    if all(not row['metrics'].get('evaluation_content_scope') or row['metrics']['evaluation_content_scope'] == scope for row in records):
+        return selected, records
     selected['content_scope'] = scope
     rows = deepcopy(records)
     cases = {case['id']: case for case in selected['cases']}
@@ -487,7 +474,7 @@ def _select_report_scope(output, dataset, records, scope=None):
             case = cases[row['case_id']]
             text = contained_path(output, row['artifact_path']).read_text(encoding='utf-8', errors='replace')
             row['diagnosis'] = diagnose(row, case, text)
-            row['failure_category'] = failure_category(row, case)
+            row['failure_category'] = failure_category(row, case, ctx=RenderContext())
             from harness.web_fetch.title_quality import add_title_quality
             add_title_quality(row, case, output)
     if changed:
@@ -529,12 +516,14 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
             show_local_status_banners=show_local_status_banners, profile_path=profile_path)
     dataset_probe = json.loads(contained_path(source, 'dataset.json').read_text(encoding='utf-8'))
     diagnostic_preview = (diagnostic_preview and
-        dataset_probe.get('comparison', {}).get('kind') == 'web_fetch_diagnostic')
+        dataset_kind(dataset_probe).diagnostic)
     if not local_audit and not diagnostic_preview:
         require_certifiable_evidence(dataset_probe)
-    if dataset_probe.get('comparison', {}).get('kind') == 'webmainbench_frozen_html_to_markdown':
-        return build_webmainbench_report(source, output, include_english=include_english,
-                                         language=language, profile_path=profile_path)
+    from harness.web_fetch.report_variants import variant_for_kind
+    selected = variant_for_kind(dataset_probe.get('comparison', {}).get('kind'))
+    if selected.render_evidence is not None:
+        return selected.render_evidence(source, output, include_english=include_english,
+                                        language=language, profile_path=profile_path)
     if not local_audit:
         require_selection_history(source)
     dataset = json.loads(contained_path(source,'dataset.json').read_text(encoding='utf-8'))
@@ -551,9 +540,10 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
             content_scope = saved_scope
     if authored_interpretation is None:
         authored_interpretation = bool(dataset.get('comparison', {}).get('report_interpretation'))
-    records = load_jsonl(contained_path(source,'results.jsonl'))
+    records = validate_records(load_jsonl(contained_path(source,'results.jsonl')), SCORED_RESULT,
+                               source='results.jsonl')
     validate_report_ids(dataset,records)
-    require_risk_control_certification(source, dataset, records)
+    require_declared_certification(source, dataset, records)
     cases = {c['id']:c for c in dataset['cases']}
     if local_audit:
         result_review = require_local_audit(source, dataset, records)
@@ -727,7 +717,7 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
                 r['diagnosis'] = saved_diagnosis
             else:
                 r['diagnosis']=diagnose(r,cases[r['case_id']],text)
-            r['failure_category'] = failure_category(r, cases[r['case_id']])
+            r['failure_category'] = failure_category(r, cases[r['case_id']], ctx=RenderContext())
         for folder in ['reference-checks']:
             tree=contained_path(source,folder,reject_symlinks=True)
             if tree.exists():
@@ -750,11 +740,9 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
             (staging/name).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n', encoding='utf-8')
         if (source / 'certification.json').is_file():
             shutil.copy2(source / 'certification.json', staging / 'certification.json')
-            if dataset.get('comparison', {}).get('kind') == 'risk_control_100_moli':
-                from harness.web_fetch.risk_control import risk_control_verification_binding
-                receipt = json.loads((source / 'certification.json').read_text(encoding='utf-8'))
-                verification_name, _ = risk_control_verification_binding(receipt)
-                for name in ('dataset.json', 'manifest.json', 'execution.json', verification_name):
+            owner = dataset_kind(dataset).certification_owner()
+            if owner is not None:
+                for name in owner.certification_files(source):
                     shutil.copy2(contained_path(source, name), staging / name)
         reliability=assess_reliability(dataset,records)
         (staging/'reliability.json').write_text(json.dumps(reliability,ensure_ascii=False,indent=2)+'\n', encoding='utf-8')
@@ -858,10 +846,10 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
         if (source/'file-rerun-selection.json').is_file():
             shutil.copy2(source/'file-rerun-selection.json', staging/'file-rerun-selection.json')
             shutil.copytree(source/'history/file-baseline', staging/'history/file-baseline')
-        if dataset.get("comparison", {}).get("kind") == "uniform_native_local_measurement":
+        if dataset_kind(dataset).local_measurement:
             shutil.copy2(source / "local-run-contract.json", staging / "local-run-contract.json")
             if (source/"providers.json").is_file():
-                from harness.web_fetch.publication_privacy import require_public_method_options
+                from harness.reporting.publication_privacy import require_public_method_options
                 from harness.web_fetch.report import NATIVE_OPTION_LABELS
                 config_bytes = contained_path(source, 'providers.json', reject_symlinks=True).read_bytes()
                 config_hash = hashlib.sha256(config_bytes).hexdigest()
@@ -892,7 +880,7 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
                 (staging / 'frozen-method-options.json').write_text(
                     json.dumps(options, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
             (staging / "report-manifest.json").write_text(json.dumps({
-                "schema_version": 1, "template": resolve_template("webfetch"),
+                "schema_version": 1, "template": report_template("local-audit"),
                 "evidence_state": "local_measurement", "certified": False,
                 "languages": ["zh", "en"] if include_english else ["zh"], "provider_calls_added": 0,
                 "dataset_sha256": file_sha256(source / "dataset.json"),
@@ -905,13 +893,13 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
         original_scope = dataset.get('content_scope')
         dataset, records = _select_report_scope(staging, dataset, records, content_scope)
         release_binding = bind_release(source, staging, dataset, records, profile=profile_path)
-        generate(staging, dataset, records, manifests, include_english=include_english,
+        render_report(staging, report_model(dataset, records, manifests, include_english=include_english,
                  authored_interpretation=authored_interpretation if dataset.get('content_scope') == original_scope else False,
-                 show_local_status_banners=show_local_status_banners)
+                 show_local_status_banners=show_local_status_banners))
         if language is not None:
             select_report_language(staging, language)
         from harness.report_languages import generated_languages
-        template_manifest = {'schema_version': 1, 'template': None if diagnostic_preview else resolve_template('webfetch'),
+        template_manifest = {'schema_version': 1, 'template': None if diagnostic_preview else report_template('local-audit' if local_audit else selected.template_variant),
             'dataset_sha256': file_sha256(staging/'dataset.json'),
             'results_sha256': file_sha256(staging/'results.jsonl'),
             'generated_languages': generated_languages(staging)}
@@ -922,7 +910,7 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
             template_manifest['retry_acceptance_scopes'] = scope_state['retry_scopes']
         if release_binding:
             template_manifest['benchmark_release'] = release_binding
-        if dataset.get('comparison', {}).get('kind') == 'uniform_native_local_measurement':
+        if dataset_kind(dataset).local_measurement:
             template_manifest.update(evidence_state='local_measurement', certified=False,
                 languages=template_manifest['generated_languages'], provider_calls_added=0)
         from harness.reporting.versions import bind_build_version
@@ -1025,7 +1013,7 @@ def build_webmainbench_report(source: Path, output: Path, *, include_english: bo
     report_content = load_bound_content(
         content_source, content_binding, evidence_root=source, authority_root=authority)
     dataset = json.loads(contained_path(source, 'dataset.json').read_text(encoding='utf-8'))
-    records = load_jsonl(contained_path(source, 'results.jsonl'), skip_blank=True)
+    records = read_records(contained_path(source, 'results.jsonl'), FROZEN_SCORED_RESULT)
     teds_revision = validate_teds_revision_if_present(source, records)
     summaries = json.loads(contained_path(source, 'score-summaries.json').read_text(encoding='utf-8'))
     manifests = json.loads(contained_path(source, 'execution.json').read_text(encoding='utf-8'))['batches']
@@ -1113,7 +1101,7 @@ def build_webmainbench_report(source: Path, output: Path, *, include_english: bo
         copy_bound_assets(content_source, staging, {
             content_binding['relative_path']: content_binding['sha256']})
         shutil.copy2(content_binding_path, staging / 'report-content-binding.json')
-        generate_webmainbench(staging, dataset, records, summaries, manifests, review, research, corrections, adoption, fixture_correction, teds_revision, anomaly_review, latency_diagnostic, include_english=include_english, report_content=report_content)
+        render_report(staging, dataset, records, summaries, manifests, review, research, corrections, adoption, fixture_correction, teds_revision, anomaly_review, latency_diagnostic, include_english=include_english, report_content=report_content, variant='webmainbench-sample')
         record_build_version(staging)
         if language is not None:
             select_report_language(staging, language)
@@ -1170,7 +1158,7 @@ def build_webmainbench_full_report(source: Path, output: Path, *, authority_root
             or scoring_certificate.get('source_binding') != certificate['postflight']):
         raise ValueError('Complete scoring certificate mismatch')
     dataset = json.loads((source / 'dataset.json').read_text(encoding='utf-8'))
-    records = read_jsonl(source / 'results.jsonl')
+    records = read_records(source / 'results.jsonl', FROZEN_SCORED_RESULT)
     repo = authority_root
     registry_path = repo / 'evaluation/webmainbench-full/moli-variants.json'
     registry = json.loads(registry_path.read_text(encoding='utf-8'))
@@ -1338,8 +1326,8 @@ def build_webmainbench_full_report(source: Path, output: Path, *, authority_root
                 if file_sha256(asset_source) != asset['sha256']:
                     raise ValueError('Report illustration changed: ' + asset['name'])
                 shutil.copy2(asset_source, staging / 'assets' / asset['name'])
-        generate_webmainbench_full(staging, dataset, records,
-                                   summaries, display_profile)
+        render_report(staging, dataset, records,
+                                   summaries, display_profile, variant='webmainbench-full')
         record_build_version(staging)
         from harness.web_fetch.webmainbench_report_check import (
             check as check_webmainbench_full,
@@ -1409,7 +1397,7 @@ def build_wcxb_report(source: Path, corpus: Path, sample_path: Path, profile: di
     if [x['provider'] for x in certificate['providers']] != providers:
         raise ValueError('WCXB participant registry differs from the certificate')
     paired_methods = paired_latency_methods(profile, certificate) if profile.get('latency_correction_receipt_sha256') else {}
-    rows = load_jsonl(source / 'wcxb-scores.jsonl', skip_blank=True)
+    rows = read_records(source / 'wcxb-scores.jsonl', WCXB_SCORED_RESULT)
     case_ids = {r['track_id'] for r in records}
     if profile.get('latency_correction_receipt_sha256'):
         correction_root = source / 'latency-correction'
@@ -1530,8 +1518,8 @@ def build_wcxb_report(source: Path, corpus: Path, sample_path: Path, profile: di
                 'page_type': record['meta']['page_type'],
                 'with': gt.get('with') or [], 'without': gt.get('without') or [],
             }
-        generate_wcxb(staging, rows, summary, ground_truth, identities, profile, report_content,
-                      include_english=include_english)
+        render_report(staging, rows, summary, ground_truth, identities, profile, report_content,
+                      include_english=include_english, variant='wcxb')
         evidence_root = staging / 'evidence'
         evidence_root.mkdir()
         evidence_hashes = {}
@@ -1612,7 +1600,7 @@ def validate_local_presentation(output: Path, binding_path: Path):
     binding = json.loads(binding_path.read_text(encoding='utf-8'))
     manifest_path = contained_path(output, 'report-manifest.json')
     manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
-    if (binding.get('comparison_kind') != 'uniform_native_local_measurement'
+    if (not comparison_kind(binding.get('comparison_kind')).local_measurement
             or manifest.get('evidence_state') != 'local_measurement'
             or manifest.get('certified') is not False
             or manifest.get('languages') != list(generated_languages(output))
@@ -1631,7 +1619,8 @@ def validate_local_presentation(output: Path, binding_path: Path):
     if binding.get('publication_projection'):
         require_host_metadata_projection(output, binding['publication_projection'])
     dataset = json.loads((output / 'dataset.json').read_text(encoding='utf-8'))
-    records = load_jsonl(contained_path(output, 'results.jsonl'))
+    records = validate_records(load_jsonl(contained_path(output, 'results.jsonl')), SCORED_RESULT,
+                               source='results.jsonl')
     check_release(output, dataset, records)
     if binding.get('publication_evidence_views'):
         require_public_evidence_view_inventory(output, binding['publication_evidence_views'], records)
@@ -1797,10 +1786,17 @@ def refresh_local_presentation(output: Path, binding_path: Path, *, review_only:
                 routes += ['datasets/' + identifier + '.html', 'references/' + identifier + '.txt']
                 if next(case for case in dataset['cases'] if case['id'] == identifier).get('acceptance_contract'):
                     routes += ['contracts/' + identifier + '.json']
-    diagnostic_view_paths = sorted(path.relative_to(output).as_posix()
+    diagnostic_view_paths = sorted({path.relative_to(output).as_posix()
         for path in (output/'logs').rglob('*.html')
-        if path.with_suffix('.txt').is_file()) if review_only else []
+        if path.with_suffix('.txt').is_file()} | {
+        path.relative_to(output).as_posix() for path in (output/'diagnostics').glob('*.html')
+    }) if review_only else []
     routes += diagnostic_view_paths
+    if review_only:
+        routes += sorted({diagnostic_view_path(relative)
+            for record in records if record['attempt_id'] in detail_attempt_ids
+            for key in ('public_debug_log_path', 'public_response_path')
+            if (relative := record.get('provider_metadata', {}).get(key))} - set(routes))
     include_english = 'en' in manifest['languages']
     if include_english:
         routes += ['en/' + relative for relative in routes if relative.endswith('.html')]
@@ -1808,12 +1804,12 @@ def refresh_local_presentation(output: Path, binding_path: Path, *, review_only:
         staging = Path(scratch) / 'report'
         shutil.copytree(output, staging, copy_function=copy_evidence_file)
         batches = json.loads((output / 'execution.json').read_text(encoding='utf-8'))['batches']
-        generate(staging, dataset, records, batches, include_english=include_english, presentation_only=True,
+        render_report(staging, report_model(dataset, records, batches, include_english=include_english, presentation_only=True,
                  frozen_scores=True, authored_interpretation=authored_interpretation,
                  detail_attempt_ids=detail_attempt_ids,
                  diagnostic_view_paths=diagnostic_view_paths,
                  dataset_case_ids=dataset_case_ids,
-                 english_routes=[r for r in routes if r.endswith('.html') and not r.startswith('en/')])
+                 english_routes=[r for r in routes if r.endswith('.html') and not r.startswith('en/')]))
         if revised_attempt_ids or dataset_case_ids:
             write_frozen_result_summary(staging, dataset, records)
         changed = []
@@ -1839,6 +1835,7 @@ def refresh_local_presentation(output: Path, binding_path: Path, *, review_only:
         selected = Path(scratch) / 'selected'
         shutil.copytree(output, selected, copy_function=copy_evidence_file)
         for relative in changed:
+            (selected / relative).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(staging / relative, selected / relative)
         if review_only:
             shutil.copy2(binding_path, selected / 'presentation-binding.json')

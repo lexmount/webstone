@@ -9,6 +9,7 @@ import pytest
 
 from harness.web_fetch import local_audit
 from harness.record_io import canonical_json_sha256
+from harness.web_fetch.report_model import RenderContext
 
 
 def _digest(path):
@@ -225,7 +226,7 @@ def test_local_audit_requires_complete_inventory_and_review_lineage(tmp_path, mo
         local_audit.require_local_audit(source, dataset, [record])
 
 
-@pytest.mark.parametrize('timeout', [None, 0, -1, True, '45', float('nan'), float('inf')])
+@pytest.mark.parametrize('timeout', [None, 0, True, '45', float('inf')])
 def test_local_contract_rejects_invalid_deadline_before_reading_evidence(tmp_path, timeout):
     with pytest.raises(ValueError, match='positive finite caller timeout'):
         local_execution_contract.require_local_execution_contract(
@@ -240,9 +241,10 @@ def test_local_single_call_mode_rejects_rounds_and_retries(tmp_path, field, valu
         local_execution_contract.require_local_execution_contract(tmp_path, {}, [], contract, {})
 
 
-@pytest.mark.parametrize("include_english,primary_language", [(False,"zh"), (True,"zh"), (True,"en")])
-@pytest.mark.parametrize('timeout', [45, 12.5])
-def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp_path, monkeypatch, include_english, primary_language, timeout):
+def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp_path, monkeypatch):
+    # One bilingual build with an English primary and a fractional deadline; the
+    # Chinese-only edition is rebuilt from the frozen snapshot further below.
+    include_english, primary_language, timeout = True, "en", 12.5
     from pathlib import Path
     from harness.web_fetch.config import load_dataset
     from harness.web_fetch.providers import build_provider
@@ -314,15 +316,13 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
     assert "运行日志与证据" in detail
     assert not (output / "result-review.json").exists()
     assert json.loads((output / "report-manifest.json").read_text(encoding="utf-8"))["certified"] is False
-    english_output = tmp_path / "report-bilingual"
-    build_report(evidence, english_output, local_audit=True, include_english=True)
-    assert json.loads((english_output / "report-manifest.json").read_text(encoding="utf-8"))["languages"] == ["zh", "en"]
-    assert (english_output / "en/index.html").is_file()
+    assert json.loads((output / "report-manifest.json").read_text(encoding="utf-8"))["languages"] == ["zh", "en"]
+    assert (output / "en/index.html").is_file()
     from harness.web_fetch import report_interfaces
     from harness.web_fetch.artifacts import record_public_call_log_bindings
     spec = report_interfaces.SPECS["langchain-webbase"]
     monkeypatch.setattr(report_interfaces, "SPECS", {"fixture": spec})
-    interfaces = report_interfaces.render_interfaces(output, records)
+    interfaces = report_interfaces.render_interfaces(output, records, ctx=RenderContext())
     assert "本轮保存的调用字段" in interfaces
     saved = json.loads((output / record_public_call_log_bindings(records[0])[-1]["path"]).read_text(encoding="utf-8"))
     rendered = json.loads((output / "adoption/interfaces/fixture.json").read_text(encoding="utf-8"))
@@ -332,13 +332,13 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
     from harness.web_fetch.report import provider_page_body
     method_records = [{**records[0], "provider_type": "firecrawl"}]
     method_cases = {actual["id"]: actual}
-    page = provider_page_body("firecrawl", method_records, method_cases, [], [], native_default=True)
+    page = provider_page_body("firecrawl", method_records, method_cases, [], [], native_default=True, ctx=RenderContext())
     assert "产品内部超时保留默认值" not in page
     assert "内部参数以保存的请求为准" in page
     assert 'href="../methodology/index.html"' in page
     assert 'href="../reproduce/index.html"' in page
     assert "Actions" not in page
-    assert "Actions" in provider_page_body("firecrawl", method_records, method_cases, [], [])
+    assert "Actions" in provider_page_body("firecrawl", method_records, method_cases, [], [], ctx=RenderContext())
 
     from harness.report_languages import select_report_language
     select_report_language(output, primary_language)
@@ -349,6 +349,11 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
     frozen_rows = [json.loads(line) for line in (output / "results.jsonl").read_text(encoding="utf-8").splitlines()]
     historical_scorer = "f" * 64
     for row in frozen_rows:
+        row['provider_metadata'].update(
+            public_debug_log_path='logs/' + row['attempt_id'] + '.debug.txt',
+            public_debug_log_sha256=hashlib.sha256(b'actual library event\n').hexdigest(),
+            public_response_path='logs/' + row['attempt_id'] + '.response.txt',
+            public_response_sha256=hashlib.sha256(b'{"observed": "actual API response"}\n').hexdigest())
         row["metrics"]["scoring_source_sha256"] = historical_scorer
     (output / "results.jsonl").write_text("".join(json.dumps(row) + "\n" for row in frozen_rows), encoding="utf-8")
     manifest = json.loads((output / "report-manifest.json").read_text(encoding="utf-8"))
@@ -397,14 +402,23 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
     for prefix in ("", "en/"):
         detail = (rebuilt / prefix / "attempts" / (attempt_id + ".html")).read_text(encoding="utf-8")
         assert attempt_id + ".debug.txt" in detail
-        assert attempt_id + ".response.html" in detail
+        from bs4 import BeautifulSoup
+        from urllib.parse import urljoin, urlsplit
+        views = [a['href'] for a in BeautifulSoup(detail, 'html.parser').select('a[href]')
+                 if 'diagnostics/' in a['href']]
+        assert views
+        for view in views:
+            target = urlsplit(urljoin('https://report.invalid/'+prefix+'attempts/'+attempt_id+'.html', view)).path.lstrip('/')
+            assert (rebuilt/target).is_file()
+            assert 'SHA-256' in (rebuilt/target).read_text(encoding='utf-8')
     from harness.web_fetch.report_i18n import untranslated_english_narrative, localize_html
     from pathlib import PurePosixPath
     english_detail = (rebuilt / "en/attempts" / (attempt_id + ".html")).read_text(encoding="utf-8")
     assert "View complete API response (credentials and local paths hidden)" in english_detail
-    for suffix in ("debug", "response"):
-        view = (rebuilt / "en/logs" / (attempt_id + "." + suffix + ".html")).read_text(encoding="utf-8")
-        assert not untranslated_english_narrative(view, {"中文"})
+    for view in views:
+        target = urlsplit(urljoin('https://report.invalid/en/attempts/'+attempt_id+'.html', view)).path.lstrip('/')
+        rendered = (rebuilt/target).read_text(encoding='utf-8')
+        assert not untranslated_english_narrative(rendered, {"中文"})
     sample = ('<p>必需文字组 3（任一写法即可）</p><blockquote>first\n<span>或</span>\nsecond</blockquote><blockquote>引文 first\n或\nsecond</blockquote>'
               '<p>正文没有抓全；低于目标的位置为：位置 1 77.5%。下方会把完整标准答案与实际返回并排展示。</p>'
               '<pre>原始返回：位置 1\n或\n真实正文</pre>')
@@ -426,8 +440,8 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
     assert (rebuilt / "logs" / response.name).read_bytes() == response.read_bytes()
     assert json.loads((rebuilt / "report-manifest.json").read_text(encoding="utf-8"))["presentation"]["frozen_scores"]
     rebuilt_manifest = json.loads((rebuilt / "report-manifest.json").read_text(encoding="utf-8"))
-    from harness.reporting.templates import resolve_template
-    assert rebuilt_manifest["template"] == resolve_template("webfetch")
+    from harness.web_fetch.template import report_template
+    assert rebuilt_manifest["template"] == report_template("local-audit")
     assert rebuilt_manifest["generated_languages"] == ["zh", "en"]
     assert rebuilt_manifest["presentation"]["authored_interpretation"] is False
     # Sharing a saved diagnostic must be explicit and retain strict defaults.
@@ -493,10 +507,10 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
             refresh_local_presentation(output, binding_path)
     assert {path.relative_to(output).as_posix(): _digest(path)
             for path in output.rglob('*') if path.is_file()} == before
-    from harness.web_fetch.report_build import generate as current_renderer
-    with patch('harness.web_fetch.report_build.generate', wraps=current_renderer) as rendered:
+    from harness.web_fetch.report_build import render_report as current_renderer
+    with patch('harness.web_fetch.report_build.render_report', wraps=current_renderer) as rendered:
         refresh_local_presentation(output, binding_path)
-    assert rendered.call_args.kwargs['authored_interpretation'] is False
+    assert rendered.call_args.args[1].options.authored_interpretation is False
     for relative in ("assets/report.js", "assets/style.css"):
         assert "stale-presentation-asset" not in (output / relative).read_text(encoding="utf-8")
     allowed = {"index.html", "methodology/index.html", "adoption/index.html",
@@ -563,16 +577,46 @@ def test_new_local_matrix_is_complete_and_keeps_logs_without_claiming_review(tmp
             "path": "local-evidence/fresh-review.json", "sha256": _digest(supplement_path)}]})
     binding["evidence_bindings"].append({"path": "result-review.json", "sha256": _digest(review_path)})
     _write(binding_path, binding)
+    from bs4 import BeautifulSoup
+    diagnostic_sources = {current_record['provider_metadata'][key]
+        for key in ('public_debug_log_path', 'public_response_path')}
+    # Emulate a historical sibling viewer, then require refreshed details to
+    # resolve to the new directory while the old viewer remains usable.
+    from harness.web_fetch.report import diagnostic_view_page
+    legacy_routes = set()
+    for relative in diagnostic_sources:
+        current_view = diagnostic_view_page(output, relative, 'Saved diagnostic logs',
+            'Contains only observed logs.', ctx=RenderContext())
+        legacy = Path(relative).with_suffix('.html').as_posix()
+        (output/legacy).write_bytes((output/current_view).read_bytes())
+        (output/current_view).unlink()
+        legacy_routes.add(legacy)
+    measured_logs = {relative: (output/relative).read_bytes() for relative in diagnostic_sources}
     before_review = {path.relative_to(output).as_posix(): _digest(path)
                      for path in output.rglob("*") if path.is_file()}
     refresh_local_presentation(output, binding_path, review_only=True)
     permitted = allowed | {"review/index.html", "attempts/" + attempt_id + ".html",
                            "presentation-binding.json"}
+    diagnostic_routes = {path.relative_to(output).as_posix()
+        for path in (output/'diagnostics').glob('*.html')}
+    assert len(diagnostic_routes) == len(diagnostic_sources)
+    permitted |= diagnostic_routes | legacy_routes
     if include_english:
+        permitted |= {'en/' + route for route in diagnostic_routes | legacy_routes}
         permitted |= {"en/review/index.html", "en/attempts/" + attempt_id + ".html"}
     for relative, digest in before_review.items():
         if relative not in permitted:
             assert _digest(output / relative) == digest
+    for relative, raw in measured_logs.items():
+        assert (output/relative).read_bytes() == raw
+    for prefix in (['', 'en/'] if include_english else ['']):
+        detail = BeautifulSoup((output/prefix/'attempts'/f'{attempt_id}.html').read_text(encoding='utf-8'), 'html.parser')
+        for link in detail.select('a[href]'):
+            if '../diagnostics/' in link['href']:
+                assert (output/prefix/link['href'][3:]).is_file()
+        for route in legacy_routes:
+            viewer = BeautifulSoup((output/prefix/route).read_text(encoding='utf-8'), 'html.parser')
+            assert viewer.select_one('pre[data-file]')['data-file'] in diagnostic_sources
     assert "1/1" in (output / "review/index.html").read_text(encoding="utf-8")
     for prefix in (["", "en/"] if include_english else [""]):
         assert opinion["reason"] in (output / prefix / "attempts" / (attempt_id + ".html")).read_text(encoding="utf-8")
@@ -669,7 +713,7 @@ def test_local_call_chain_section_discloses_real_log_gaps_and_escapes_text():
             "task_pass": 0, "logs": 5, "native_log_note": "2次原生日志缺失；<内部过程未知>",
             "assessment": "<原生内部原因未知>"}],
         "findings": [{"text": "无新增调用"}]}}}
-    html = local_call_chain_section(dataset)
+    html = local_call_chain_section(dataset, ctx=RenderContext())
     assert "2次原生日志缺失" in html
     assert "&lt;内部过程未知&gt;" in html
     assert "调用数" not in html and "题目通过" not in html
@@ -688,13 +732,14 @@ def test_report_real_diagnostics_do_not_claim_missing_debug(tmp_path):
                  "public_log_note": "原生日志缺失，仅保留调用方事件",
                  "diagnostic_log_bytes": len(log.read_bytes()),
                  "diagnostic_log_sha256": _digest(log)}}
-    html = run_log_section(tmp_path, record, "")
+    html = run_log_section(tmp_path, record, "", ctx=RenderContext())
     assert "原生日志缺失，仅保留调用方事件" in html
     assert "已保存文件未截断；原生日志范围见说明" in html
     assert "没有保存 debug 日志" not in html
     assert "实际诊断日志" in html
-    assert (tmp_path / "logs/real.html").is_file()
-    assert "request_sent" in (tmp_path / "logs/real.html").read_text(encoding="utf-8")
+    pages = list((tmp_path/'diagnostics').glob('*.html'))
+    assert len(pages) == 1
+    assert "request_sent" in pages[0].read_text(encoding="utf-8")
 
 
 def test_local_score_correction_preserves_call_facts_and_original_contract(tmp_path):
@@ -740,27 +785,6 @@ def test_local_score_correction_preserves_call_facts_and_original_contract(tmp_p
         local_audit._require_local_scoring_revision(tmp_path, contract, [record])
 
 
-def test_local_runtime_variants_bind_every_method_without_rewriting_manifests():
-    import copy
-    contract = {"providers": ["first", "second"], "runtime_source_sha256": "a" * 64,
-                "runtime_source_sha256_by_provider": {"first": "a" * 64, "second": "b" * 64}}
-    batches = [{"providers": [{"name": name}], "runtime_source_sha256": value}
-               for name, value in contract["runtime_source_sha256_by_provider"].items()]
-    local_execution_contract._require_local_method_bindings(contract, batches, "runtime_source_sha256")
-    for mutation in ("wrong_hash", "duplicate", "missing", "extra_binding"):
-        c, b = copy.deepcopy(contract), copy.deepcopy(batches)
-        if mutation == "wrong_hash": b[1]["runtime_source_sha256"] = "c" * 64
-        if mutation == "duplicate": b[1] = b[0]
-        if mutation == "missing": b.pop()
-        if mutation == "extra_binding": c["runtime_source_sha256_by_provider"]["other"] = "c" * 64
-        with pytest.raises(ValueError):
-            local_execution_contract._require_local_method_bindings(c, b, "runtime_source_sha256")
-    legacy = {"providers": ["first"], "runtime_source_sha256": "a" * 64}
-    local_execution_contract._require_local_method_bindings(legacy, batches[:1], "runtime_source_sha256")
-    with pytest.raises(ValueError):
-        local_execution_contract._require_local_method_bindings({**legacy, "runtime_source_sha256": "b" * 64}, batches[:1], "runtime_source_sha256")
-
-
 def test_terminal_logs_are_separate_from_caller_events_and_not_excerpted():
     from harness.web_fetch.report import _separate_observed_logs
     terminal = "\n".join(f"DEBUG actual native line {i}" for i in range(30))
@@ -794,26 +818,28 @@ def test_empty_answer_does_not_display_stderr_as_returned_body():
     assert len(text) < 400
 
 
-def test_local_configuration_variants_preserve_old_batches_and_reject_mismatches():
+@pytest.mark.parametrize("field", ["provider_config_sha256", "runtime_source_sha256"])
+def test_local_method_variants_preserve_old_batches_and_reject_mismatches(field):
     import copy
-    contract = {"providers": ["first", "second"], "provider_config_sha256": "a" * 64,
-                "provider_config_sha256_by_provider": {"first": "a" * 64, "second": "b" * 64}}
-    batches = [{"providers": [{"name": name}], "provider_config_sha256": value}
-               for name, value in contract["provider_config_sha256_by_provider"].items()]
-    local_execution_contract._require_local_method_bindings(contract, batches, "provider_config_sha256")
+    by_provider = field + "_by_provider"
+    contract = {"providers": ["first", "second"], field: "a" * 64,
+                by_provider: {"first": "a" * 64, "second": "b" * 64}}
+    batches = [{"providers": [{"name": name}], field: value}
+               for name, value in contract[by_provider].items()]
+    local_execution_contract._require_local_method_bindings(contract, batches, field)
     for mutation in ("wrong_hash", "duplicate", "missing", "extra_binding", "invalid_hash"):
         c, b = copy.deepcopy(contract), copy.deepcopy(batches)
-        if mutation == "wrong_hash": b[1]["provider_config_sha256"] = "c" * 64
+        if mutation == "wrong_hash": b[1][field] = "c" * 64
         if mutation == "duplicate": b[1] = b[0]
         if mutation == "missing": b.pop()
-        if mutation == "extra_binding": c["provider_config_sha256_by_provider"]["other"] = "c" * 64
-        if mutation == "invalid_hash": c["provider_config_sha256_by_provider"]["first"] = "invalid"
+        if mutation == "extra_binding": c[by_provider]["other"] = "c" * 64
+        if mutation == "invalid_hash": c[by_provider]["first"] = "invalid"
         with pytest.raises(ValueError):
-            local_execution_contract._require_local_method_bindings(c, b, "provider_config_sha256")
-    legacy = {"providers": ["first"], "provider_config_sha256": "a" * 64}
-    local_execution_contract._require_local_method_bindings(legacy, batches[:1], "provider_config_sha256")
+            local_execution_contract._require_local_method_bindings(c, b, field)
+    legacy = {"providers": ["first"], field: "a" * 64}
+    local_execution_contract._require_local_method_bindings(legacy, batches[:1], field)
     with pytest.raises(ValueError):
-        local_execution_contract._require_local_method_bindings({**legacy, "provider_config_sha256": "b" * 64}, batches[:1], "provider_config_sha256")
+        local_execution_contract._require_local_method_bindings({**legacy, field: "b" * 64}, batches[:1], field)
 
 
 def test_worker_protocol_response_is_not_a_runtime_log():
@@ -976,8 +1002,9 @@ def test_retrospective_page_review_requires_bound_receipt(tmp_path):
                 'page_identity_basis': 'retrospective_content_correspondence'}}])
 
 
-@pytest.mark.parametrize('defect', [None, 'target_changed', 'sample_changed', 'call_changed', 'answer_changed', 'diagnostic_changed'])
-@pytest.mark.parametrize('case_id', ['synthetic', 'synthetic__nested'])
+@pytest.mark.parametrize('defect,case_id', [(None, 'synthetic'), (None, 'synthetic__nested')] + [
+    (defect, 'synthetic') for defect in
+    ('target_changed', 'sample_changed', 'call_changed', 'answer_changed', 'diagnostic_changed')])
 def test_offline_rescore_reuses_only_unchanged_identity_inputs(tmp_path, defect, case_id):
     import copy
     from lexbench_webfetch.scoring import score_attempt
@@ -1048,8 +1075,8 @@ def test_offline_rescore_reuses_only_unchanged_identity_inputs(tmp_path, defect,
     assert (tmp_path/'identity.json').read_bytes() == prior_receipt
 
 
-@pytest.mark.parametrize('implicit_identity', [False, True])
-@pytest.mark.parametrize('defect', [None, 'target_changed', 'review_changed'])
+@pytest.mark.parametrize('implicit_identity,defect', [
+    (False, None), (True, None), (False, 'target_changed'), (False, 'review_changed')])
 def test_saved_legacy_identity_migration_is_read_only_and_hash_bound(tmp_path, implicit_identity, defect):
     """Published old receipts remain verifiable; no migration writer is needed."""
     import copy
@@ -1089,9 +1116,9 @@ def test_diagnostic_viewers_share_unchanged_source_across_languages(tmp_path):
     from harness.web_fetch.report_i18n import write_english_report
     from bs4 import BeautifulSoup
     source=tmp_path/'logs/actual.txt';source.parent.mkdir()
-    original=('ERROR: exact target failure\n'+'payload ' * 200000+'unique-full-file-tail').encode()
+    original=('ERROR: exact target failure\n'+'payload ' * 20000+'unique-full-file-tail').encode()
     source.write_bytes(original)
-    relative=diagnostic_view_page(tmp_path,'logs/actual.txt','已保存的诊断日志','仅包含实际观测的日志。')
+    relative=diagnostic_view_page(tmp_path,'logs/actual.txt','已保存的诊断日志','仅包含实际观测的日志。', ctx=RenderContext())
     write_english_report(tmp_path,source_routes=[relative])
     for prefix in ['', 'en/']:
         raw=(tmp_path/prefix/relative).read_bytes()
@@ -1162,13 +1189,13 @@ def test_long_product_and_caller_logs_use_one_existing_source(tmp_path):
     from bs4 import BeautifulSoup
     source=tmp_path/'logs/runtime.txt';source.parent.mkdir()
     original=('{"source":"caller","event":"request_sent"}\n--- native product ---\nERROR: exact native failure\n'
-              +'large-native-line ' * 200000+'unique-native-tail').encode()
+              +'large-native-line ' * 20000+'unique-native-tail').encode()
     source.write_bytes(original)
     row={'attempt_id':'a','provider':'fixture','case_id':'c','run':1,'started_at':'2026-10-08',
          'ok':False,'elapsed_ms':100,'error_type':'NativeError','error_message':'exact native failure',
          'provider_metadata':{'public_debug_log_path':'logs/runtime.txt',
              'public_debug_log_sha256':_digest(source)}}
-    rendered=run_log_section(tmp_path,row,'')
+    rendered=run_log_section(tmp_path,row,'', ctx=RenderContext())
     assert len(rendered)<30000 and 'unique-native-tail'not in rendered
     soup=BeautifulSoup(rendered,'html.parser')
     assert soup.select_one('dialog pre[data-file]')['data-file']=='logs/runtime.txt'

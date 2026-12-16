@@ -151,7 +151,7 @@ loads only the selected self-hosted site roots, and writes redacted HAR plus a
 trajectory qualification or measured browser evidence:
 
 ```text
-uv run --frozen python -m scripts.smoke_webarena_runtime --config <runtime-config> --output <evidence>/diagnostics/runtime-smoke --site shopping_admin --site shopping --site reddit
+uv run --frozen python -m harness.trajectory_replay qualification runtime-smoke --config <runtime-config> --output <evidence>/diagnostics/runtime-smoke --site shopping_admin --site shopping --site reddit
 ```
 
 Add `--verify-login` to exercise the same pre-measurement form-login path. Authentication completes
@@ -269,6 +269,12 @@ revisions. Its catalog, action overrides, environment inputs and evidence valida
 use the same contracts as complete catalog runs. A diagnostic subset does not establish
 a formal complete-cohort score.
 
+Playwright catalog runs can select `--navigation-wait-until load` when pages need
+load-dependent handlers before interaction. The default remains `domcontentloaded`;
+an action's explicit `wait_until` takes priority. The selected policy is bound in
+`inputs.json`, and changing it on resume is rejected. Load waits share the existing
+action deadline. BrowserTool runs retain their native navigation contract.
+
 The historical 36-task input protocol remains available through
 `uv run --frozen python -m harness.trajectory_replay cohort-freeze-original-failures`. `--reference-root` resolves its relative
 candidate paths without depending on the working directory. Overrides are hash-bound;
@@ -292,7 +298,7 @@ branch. The output requires full-scope requalification before measurement. Use a
 new `--output` path; `--replace-generated` is limited to a generated revision of
 the same base dataset and never authorizes replacing measured evidence.
 
-`scripts/build_webarena_native_scope.py` selects a task population before
+`uv run --frozen python -m harness.trajectory_replay qualification native-scope` selects a task population before
 qualification or measurement from the declared site image architectures and
 evidence-backed evaluator exclusions. Use explicit `--suite`, `--image-lock`
 and `--evaluator-exclusions` inputs for a new experiment. The qualification
@@ -306,7 +312,10 @@ predecessor actions, candidate hashes and stable source files, then writes a new
 manifest without modifying prior evidence. A revision that changes action count
 requires an explicit readiness migration when readiness rules are present.
 
-The public WebArena queue, revalidation, finalization and application commands share
+The public WebArena qualification, repair and audit stages are subcommands of
+`uv run --frozen python -m harness.trajectory_replay qualification`; `--help` lists them. The queue (`repair-queue`),
+revalidation (`repair-validation-suite`, `evidence-revalidation-suite`, `subset`,
+`requalification-suite`), finalization (`finalize`) and application (`apply`) subcommands share
 `src/harness/trajectory_replay/public_webarena/qualification.py`. Every declared task and decision must occur exactly
 once. A resumable shard must retain its raw `attempt.json` as well as its summary and HAR.
 A JSONL attempt projection must match that raw record, including scalar types; a passing summary
@@ -333,7 +342,11 @@ WebArena track and does not modify canonical tasks, measured outcomes or qualifi
 `diagnostics.py` builds the authoring input and runs bounded read-only Codex jobs;
 `qualification.py` derives and validates the pending probe or batch.
 
-The six `scripts/propose_webarena_*.py` commands use that same qualification module.
+`uv run --frozen python -m harness.trajectory_replay qualification propose KIND` uses that same qualification module; each
+registered repair kind (`action-repair`, `observed-repair`, `capture-target`, `replace-target`,
+`autowait-repairs`, `evaluator-fill-repair`) declares its own arguments. The `observation-suite`
+and `authoring-suite` subcommands derive the non-canonical observation probe and warm-site
+authoring suites that observed repairs and authoring runs consume.
 Use action repairs for exact guarded splices, target replacement for a stale locator,
 and capture or observed repairs for answers collected from declared DOM observations.
 Evaluator-fill proposals use exact official payload values; auto-wait proposals require
@@ -348,7 +361,7 @@ Outputs bind input hashes, the original trajectory and the executable task contr
 applying a proposal after that trajectory or evaluator contract changes fails. Keep
 these generated proposals outside Git alongside private qualification evidence.
 
-Build a packet with `scripts/build_webarena_repair_packet.py --suite <suite>
+Build a packet with `uv run --frozen python -m harness.trajectory_replay qualification repair-packet --suite <suite>
 --attempt <attempt.json> --output <packet.json>`. Packet version 2 separates raw attempt
 provenance from the three author-readable evidence references: screenshot, final page
 and sanitized HAR. The job receives a packet without the raw attempt path. The program
@@ -357,15 +370,14 @@ must be regenerated from their original inputs; they are retained as historical 
 and are not accepted for new jobs. Read-only execution and these authoring instructions
 do not provide operating-system isolation from every readable file on the host.
 
-`scripts/run_webarena_codex_repairs.py --suite <suite> --packet <packet.json>
+`uv run --frozen python -m harness.trajectory_replay qualification codex-repairs --suite <suite> --packet <packet.json>
 --output-root <new-directory>` accepts repeated `--packet` arguments, `--max-workers`,
 `--timeout-seconds`, `--codex-binary`, `--model` and `--reasoning-effort`. Its receipts bind
 the selected configuration and input hashes. Failed jobs and inputs that change during
 execution leave an incomplete batch rather than a qualification claim.
 
-Use `scripts/build_webarena_repair_probe.py` for one proposal,
-`scripts/build_webarena_repair_batch.py` for a general batch, or
-`scripts/build_webarena_codex_repair_suite.py` for the existing Codex two-pass validation
+Use the `repair-probe` subcommand for one proposal, `repair-batch` for a general batch, or
+`codex-repair-suite` for the existing Codex two-pass validation
 protocol. Each takes `--suite`, `--proposal` and `--output`; batch commands accept repeated
 proposals. They validate the resulting suite before exposing a new immutable output.
 Two independent qualification passes remain required by the validation protocol.
@@ -388,7 +400,7 @@ response, HAR and declared evidence must match their hashes and remain unchanged
 during evaluation. Its new output is diagnostic evidence and does not replace
 the saved verdict or certify a new experiment.
 
-For a declared corrective rerun, `scripts/supersede_webarena_task_browser_results.py`
+For a declared corrective rerun, `uv run --frozen python -m harness.trajectory_replay qualification supersede`
 requires the complete `--replace TASK_ID/ENGINE` scope and an evidenced `--reason`.
 It checks the shared protocol, browser identity, task contract, attempt sequence,
 raw records and bound page evidence. The new run retains every source call and
@@ -413,8 +425,8 @@ Offline input and evidence audits use the maintained diagnostic modules:
   an explicit browser binary and blocked page requests. It requires Playwright;
   its results are assertion diagnostics rather than task scores.
 - The isolated public WebArena track uses
-  `scripts/audit_webarena_recorded_outcomes.py` and
-  `scripts/verify_webarena_evaluator_exclusions.py` for hash-bound recording audits.
+  `uv run --frozen python -m harness.trajectory_replay qualification audit-recorded-outcomes` and
+  `uv run --frozen python -m harness.trajectory_replay qualification verify-evaluator-exclusions` for hash-bound recording audits.
   Recording audits inject the official expected answer to isolate network
   evaluation; they do not represent current-environment browser execution.
 
@@ -474,11 +486,17 @@ uv run --frozen python examples/trajectory_replay/public_webarena/rebuild_report
 
 Reports keep the dataset separate from measured verdicts. Every task needs a contract-and-qualified-trajectory page; every result needs a same-task all-browser comparison, a reader-facing failure locator, the exact failed-action or evaluator error, reviewed cause, complete expandable tool responses, and on-demand public evidence. The result inventory stays compact, fixed-height, filterable and linked to a diagnosis dialog. The same-task explorer uses a registry-driven baseline, multi-select comparison browsers and explicit outcome relations; group pass/fail links instead of adding one result column per future browser. Keep Chinese and English task/result routes aligned.
 
+After a scoped correction, an inherited review cohort may declare `scope` as a
+list of participant and task identities. Its source hash still binds the complete
+original cohort; every selected result must exactly match the current result.
+Changed results require fresh review, while unchanged results retain their
+existing judgments.
+
 A BrowserTool call that returns success does not prove its intended site mutation occurred. When the official evaluator rejects a completed trajectory for an absent required network event, locate the last plausible trigger action and publish the exact missing-event assertion, but do not mark that action as failed or change the official verdict. Repair asynchronous or position-dependent trajectory inputs only through new qualification evidence and a frozen full-scope comparison rerun.
 
 Component tests exercise Sites-style tokenized preview navigation from a nested result back to the report root; plain relative-link validation alone does not prove that behavior.
 
-The replay build binds content only when `--content` or `--content-bindings` is given: it copies the assets named by the bindings file (`--content-bindings`, default: the repository's `research/trajectory-replay-content.json`) from the `--content` directory (default: the data home's `report-assets/trajectory-replay/`). With neither flag it builds without bound content. Restore missing content from the pinned Artifact Site version, not an unversioned latest report. Do not silently fall back to a repository copy.
+The replay build binds content only when `--content` or `--content-bindings` is given: it copies the assets named by the bindings file (`--content-bindings`, default: the repository's `research/trajectory-replay-content.json`) from the `--content` directory (default: the data home's `report-assets/trajectory-replay/`). With neither flag it builds without bound content. Restore missing content from the pinned Yours version, not an unversioned latest report. Do not silently fall back to a repository copy.
 
 ## Operator sequence
 
@@ -541,7 +559,7 @@ are rejected. Derived qualification suites are validated
 before writing, and an existing different output is never replaced.
 
 ```text
-uv run --frozen python -m scripts.run_webarena_qualification --suite "$HUMAN_CANDIDATES" --native-scope evaluation/browser-use-public/webarena-amd64-scope.json --webarena-config <runtime-config> --env-file .env --browser-docker-host unix:///var/run/docker.sock --max-site-workers 3 --evidence-root <evidence>/qualification
+uv run --frozen python -m harness.trajectory_replay qualification run --suite "$HUMAN_CANDIDATES" --native-scope evaluation/browser-use-public/webarena-amd64-scope.json --webarena-config <runtime-config> --env-file .env --browser-docker-host unix:///var/run/docker.sock --max-site-workers 3 --evidence-root <evidence>/qualification
 ```
 
 Merge the batch attempt files into one correction queue. A repaired or observation-annotated task
@@ -554,9 +572,54 @@ adjudication; do not validate a hand-edited suite whose normalized provenance di
 canonical result.
 
 ```text
-uv run --frozen python -m scripts.build_webarena_repair_queue --suite "$HUMAN_CANDIDATES" --attempts <batch-1>/attempts.jsonl <batch-2>/attempts.jsonl --output <evidence>/qualification/queue.json
-uv run --frozen python -m scripts.build_webarena_repair_validation_suite --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/proposed.json --output <evidence>/qualification/repair-suite.json
+uv run --frozen python -m harness.trajectory_replay qualification repair-queue --suite "$HUMAN_CANDIDATES" --attempts <batch-1>/attempts.jsonl <batch-2>/attempts.jsonl --output <evidence>/qualification/queue.json
+uv run --frozen python -m harness.trajectory_replay qualification repair-validation-suite --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/proposed.json --output <evidence>/qualification/repair-suite.json
 uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite <evidence>/qualification/repair-suite.json --webarena-config <runtime-config> --qualification-run --qualification-pass-index 1 --qualification-required-passes 2 --engines chromium --failure-retries 0 --output <evidence>/qualification/repairs/pass-1
 uv run --frozen python -m harness.trajectory_replay.public_webarena.cli --suite <evidence>/qualification/repair-suite.json --webarena-config <runtime-config> --qualification-run --qualification-pass-index 2 --qualification-required-passes 2 --engines chromium --failure-retries 0 --output <evidence>/qualification/repairs/pass-2
-uv run --frozen python -m scripts.apply_webarena_qualification --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/adjudicated.json --output <evidence>/qualification/qualified-suite.json
+uv run --frozen python -m harness.trajectory_replay qualification apply --suite "$HUMAN_CANDIDATES" --qualification <evidence>/qualification/adjudicated.json --output <evidence>/qualification/qualified-suite.json
 ```
+## Unattended catalog execution
+
+Use `catalog-comparison-inputs --resume` when a workflow builds comparison inputs. It verifies any retained dataset and result bytes against the selected evidence, then writes only missing files. Without this option, existing outputs remain an error. Changed retained bytes are rejected before another output is written.
+
+`webstone trajectory-replay catalog-run` accepts `--runtime-recovery /path/to/recovery.json` for a hosted CDP browser. Keep the profile outside Git:
+
+```json
+{
+  "schema": "webstone_runtime_recovery/1",
+  "restart": ["/absolute/path/to/authorized-restart", "browser-service"],
+  "health_url": "https://browser.example.test/health",
+  "timeout_seconds": 600,
+  "readiness_interval_seconds": 5,
+  "max_recoveries": 20
+}
+```
+
+The default action budget is 45 seconds; explicit per-action budgets take priority. The external watchdog enforces the selected action budget even when protocol calls stop responding. A committed task result is hash-verified and recovered after a worker delivery failure. A worker crash before committing a result is recorded as an infrastructure failure, with partial evidence retained, and recovery precedes the next task. Actions already dispatched are not replayed automatically.
+
+The restart program must be non-interactive, bounded and restricted to the measured browser service. It must preserve the image, host, quotas and website state. Its nonzero exit stops collection. The runner waits for HTTP readiness within the same deadline, then verifies the bound CDP runtime identity. Authorization failures stop immediately. The durable recovery counter survives process restarts; changing the recovery profile requires a new run.
+
+For an existing run without an automatic recovery profile, restart the hosted browser,
+then resume with `--runtime-recovered-after-task TASK_ID`. The ID must match the last
+interrupted task. The runner verifies the pinned runtime identity, saves the operator's
+confirmation alongside the unchanged progress, and continues with the next task.
+A successful automatic startup recovery also satisfies this gate; it consumes no
+second restart for the same interruption.
+
+The catalog runner enforces action deadlines outside the browser protocol loop, including JavaScript evaluation. An action uses its declared timeout or the default action budget, capped by the remaining task budget. Session setup, network finalization, failure capture and browser cleanup share the remaining whole-task budget, without separate phase limits. The same policy applies to local and hosted browsers and is saved in the run inputs. A hung hosted worker is terminated; a hung local browser process is stopped. The result records the expired phase and actual elapsed time. The whole-task budget remains a final ceiling.
+
+A recovery profile may declare `restart_retry_exit_codes` and `restart_max_attempts`. Only codes that guarantee no restart request was submitted may be retried. All attempts and readiness checks share the original recovery deadline. An unlisted failure or unknown write result stops recovery without replaying the mutation.
+
+A native task timeout remains a failed measured attempt. Recovery continues with the next task. A connection failure before evidence exists may repeat setup once after recovery; ordinary failed outcomes are never retried for a better score. Unexecuted setup errors prevent successful completion. Use `--status-receipt /path/to/status.json` for machine-readable running, failed, interrupted or complete status and counts. A zero exit requires every selected task to have an executed outcome.
+
+Use the shared [workflow command](agent-workflows.md#unattended-workflows) to chain `execution-preflight`, environment preparation, collection, acceptance validation and report stages. `environment` exposes the existing Docker environment owner; `environment-pool` exposes the existing Rainbond slice owner. Select their configuration explicitly. For an unattended report without an evidence audit, explicitly set `independent_result_review_scope: "none"` in its report profile and omit `--review`. The report retains scores and programmatic errors, states that review was not requested, and publishes zero reviewed failures. A profile requiring review still needs its complete, hash-bound audit before release. Recovery does not change that policy.
+
+Environment and admission entry points:
+
+```sh
+uv run --frozen python -m harness.trajectory_replay execution-preflight --plan /path/to/execution-plan.json
+uv run --frozen python -m harness.trajectory_replay environment verify --config /path/to/runtime.json --receipt /path/to/verification.json
+uv run --frozen python -m harness.trajectory_replay environment-pool --config /path/to/pool.json reset --slice-dir /path/to/slice
+```
+
+For a predeclared action-budget correction, `catalog-audit-acceptance --supersede-execution-task TASK_ID` permits a replacement after a passing attempt only when the recorded action budget changes. Supply the new run through `--repair`; both physical outcomes remain in the ledger, including a lower replacement score. The requested task scope must be complete. Unchanged-budget repetitions remain invalid.

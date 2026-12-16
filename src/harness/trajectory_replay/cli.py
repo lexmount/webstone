@@ -3,22 +3,27 @@
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
-import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from harness.adapters import STAGES as FIXED_STAGES
+from harness.adapters import Registry, TrackStages, owner_stage, stage_main
+from harness.results.export import export_stage
 from harness.trajectory_replay.participants import DEFAULT_DIAGNOSIS_MODEL
 
 PROG = "python -m harness.trajectory_replay"
 _PACKAGE = "harness.trajectory_replay"
 _CLI = f"{_PACKAGE}.cli"
 COMMANDS = {
-    "evaluate": (_CLI, "evaluate", "Run the isolated curated suite and save its evidence"),
-    "replay": (_CLI, "replay", "Run the frozen model-free WebArena trajectory suite"),
+    "environment": ("harness.environments.webarena.cli", "main",
+                    "Prepare, verify or reset the selected WebArena containers"),
+    "environment-pool": ("harness.environments.webarena.rainbond", "pool_main",
+                         "Manage declared Rainbond WebArena slices"),
+    "execution-preflight": ("harness.benchmark_execution", "main",
+                            "Validate the frozen execution admission plan"),
+    "run": (_CLI, "run", "Replay one registered benchmark and save its evidence"),
     "seeds": (_CLI, "seeds", "Build private replay candidates from Browser Use evidence"),
-    "expert-seeds": (_CLI, "expert_seeds", "Merge reviewed expert repairs into a seed manifest"),
     "promote": (_CLI, "promote", "Promote replay-proven trajectories into the dataset"),
     "merge-results": (f"{_PACKAGE}.webarena_results", "main_merge",
                       "Overlay formal correction shards onto the current matrix"),
@@ -31,9 +36,9 @@ COMMANDS = {
     "visual": (f"{_PACKAGE}.webarena_report_visual", "main",
                "Run the visual gate and write its receipt"),
     "package": (f"{_PACKAGE}.webarena_report_package", "main",
-                "Package a checked report for its Artifact Site"),
+                "Package a checked report for its Yours site"),
     "publish": (f"{_PACKAGE}.webarena_report_publish", "cli",
-                "Publish a packaged report to its bound Artifact Site"),
+                "Publish a packaged report to its bound Yours site"),
     "catalog-run": (f"{_PACKAGE}.catalog_runner", "main", "Replay a frozen WebArena catalog"),
     "catalog-report": (_CLI, "catalog_report", "Build the catalog report from accepted evidence"),
     "catalog-release-check": (f"{_PACKAGE}.catalog_release", "main",
@@ -70,40 +75,56 @@ COMMANDS = {
                                "Compare correction catalogs on saved replay evidence"),
     "rescore-saved-retrieval": (f"{_PACKAGE}.diagnostics", "main_saved_retrieval_rescore",
                                 "Rescore saved retrieval evidence without browser calls"),
+    "qualification": (f"{_PACKAGE}.public_webarena.qualification", "main",
+                      "Qualify, repair and audit public WebArena trajectories"),
 }
 
 
-def build_parser() -> argparse.ArgumentParser:
-    prog = sys.argv[0] if sys.argv[0].startswith("webstone ") else PROG
-    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
-    sub = parser.add_subparsers(dest="command", required=True, metavar="command")
-    for name, (_, _, summary) in COMMANDS.items():
-        # The owning module parses the remaining arguments, including its own --help.
-        sub.add_parser(name, help=summary, add_help=False)
-    return parser
+STAGES = TrackStages(
+    export=export_stage("harness.trajectory_replay.export"),
+    **{name: owner_stage(*owner) for name, owner in COMMANDS.items() if name in FIXED_STAGES},
+    extra={name: owner_stage(*owner) for name, owner in COMMANDS.items()
+           if name not in FIXED_STAGES},
+)
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = build_parser()
-    args, remaining = parser.parse_known_args(argv)
-    module, function, _ = COMMANDS[args.command]
-    # Import on selection so each command and top-level help load only what they use.
-    handler = getattr(importlib.import_module(module), function)
-    invoked = sys.argv
+def main(argv: Sequence[str] | None = None, *, prog: str = PROG) -> None:
     # Owners read sys.argv: visual receipts hash webarena_report_visual.py, so main cannot change.
-    sys.argv = [f"{parser.prog} {args.command}", *remaining]
-    try:
-        handler()
-    finally:
-        sys.argv = invoked
+    stage_main(STAGES, prog, __doc__, argv)
 
 
-def evaluate() -> None:
-    from harness.trajectory_replay.runner import run_evaluation
+# One run verb; each benchmark parses its own options after ``--benchmark``.
+BENCHMARK_RUNS: Registry[Callable[[list[str]], None]] = Registry("replay benchmark")
 
-    parser = argparse.ArgumentParser()
+
+def run() -> None:
+    parser = argparse.ArgumentParser(
+        description="Replay one registered benchmark; its options follow --benchmark.",
+        add_help=False,
+    )
+    parser.add_argument("--benchmark", choices=BENCHMARK_RUNS.names())
+    args, rest = parser.parse_known_args()
+    if args.benchmark is None:
+        parser.print_help()
+        raise SystemExit(0 if {"-h", "--help"} & set(rest) else 2)
+    BENCHMARK_RUNS.get(args.benchmark)(rest)
+
+
+@BENCHMARK_RUNS.register("curated")
+def run_curated(argv: list[str]) -> None:
+    from harness.environments.browser import container_engines
+    from harness.trajectory_replay.core.runner import ReplayOptions, run_engines, run_replay
+    from harness.trajectory_replay.runner import CuratedReplay
+
+    parser = argparse.ArgumentParser(prog=f"{PROG} run --benchmark curated")
     parser.add_argument(
         "--suite", help="Explicit suite path; defaults to the locked HF curated edition"
+    )
+    parser.add_argument(
+        "--profile", help="Run profile whose methods name the measured engines, in order"
+    )
+    parser.add_argument(
+        "--engines", help="Comma-separated engines; narrows the profile or the registry"
     )
     parser.add_argument("--output", required=True, help="New immutable evidence directory")
     parser.add_argument("--reports", help="Defaults to the selected run's report directory")
@@ -127,30 +148,41 @@ def evaluate() -> None:
     parser.add_argument("--llm-diagnostics", action="store_true")
     parser.add_argument("--diagnosis-model", default=DEFAULT_DIAGNOSIS_MODEL)
     parser.add_argument("--diagnosis-reasoning-effort", default="low")
-    args = parser.parse_args()
-    run_evaluation(
-        suite_path=args.suite,
-        output_dir=args.output,
-        reports_dir=Path(args.reports) if args.reports else Path(args.output) / "report",
-        generate_report=not args.no_report,
-        ground_truth_evidence_path=args.ground_truth_evidence,
-        agent_smoke_path=args.agent_smoke,
-        max_retries=args.failure_retries,
-        sample_interval_ms=args.sample_interval_ms,
-        settle_ms=args.settle_ms,
-        cpus=args.cpus,
-        memory=args.memory,
-        llm_diagnostics=args.llm_diagnostics,
-        diagnosis_model=args.diagnosis_model,
-        diagnosis_reasoning_effort=args.diagnosis_reasoning_effort,
+    args = parser.parse_args(argv)
+    run_replay(
+        CuratedReplay(suite_path=args.suite),
+        ReplayOptions(
+            output_dir=Path(args.output),
+            reports_dir=Path(args.reports) if args.reports else Path(args.output) / "report",
+            engines=run_engines(args.profile, args.engines, container_engines()),
+            generate_report=not args.no_report,
+            ground_truth_evidence_path=args.ground_truth_evidence,
+            agent_smoke_path=args.agent_smoke,
+            max_retries=args.failure_retries,
+            sample_interval_ms=args.sample_interval_ms,
+            settle_ms=args.settle_ms,
+            cpus=args.cpus,
+            memory=args.memory,
+            llm_diagnostics=args.llm_diagnostics,
+            diagnosis_model=args.diagnosis_model,
+            diagnosis_reasoning_effort=args.diagnosis_reasoning_effort,
+        ),
     )
 
 
-def replay() -> None:
+@BENCHMARK_RUNS.register("public-webarena")
+def run_public_webarena(argv: list[str]) -> None:
+    from harness.trajectory_replay.public_webarena.cli import main as public_main
+
+    public_main(argv)
+
+
+@BENCHMARK_RUNS.register("webarena-verified")
+def run_webarena_verified(argv: list[str]) -> None:
     # webarena_replay.py is hash-bound into cohort certificates, so its parser lives here.
     from harness.trajectory_replay.webarena_replay import run_replay_suite
 
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(prog=f"{PROG} run --benchmark webarena-verified")
     parser.add_argument("--profile", required=True)
     parser.add_argument("--seeds", required=True)
     parser.add_argument("--output", required=True)
@@ -192,7 +224,7 @@ def replay() -> None:
         "--qualified-dataset",
         help="complete qualified trajectory dataset required by a formal comparison",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     run_replay_suite(
         profile_path=args.profile,
         seed_manifest_path=args.seeds,
@@ -221,42 +253,6 @@ def seeds() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"output": str(output), **manifest["counts"]}, ensure_ascii=False))
-
-
-def expert_seeds() -> None:
-    from harness.trajectory_replay.expert_seeds import build_expert_seed_manifest
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--base",
-        "--base-seeds",
-        dest="base",
-        required=True,
-        help="Existing Browser Use replay seed manifest",
-    )
-    parser.add_argument(
-        "--repairs",
-        "--repair-spec",
-        dest="repairs",
-        required=True,
-        help="Explicit expert repair specification",
-    )
-    parser.add_argument("--output", required=True, help="Destination merged seed manifest")
-    args = parser.parse_args()
-    manifest = build_expert_seed_manifest(args.base, args.repairs)
-    output = Path(args.output).expanduser().resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(
-        json.dumps(
-            {
-                "output": str(output),
-                "expert_repair_candidates": manifest["counts"]["expert_repair_candidates"],
-                "replay_ready_tasks": manifest["counts"]["replay_ready_tasks"],
-            },
-            ensure_ascii=False,
-        )
-    )
 
 
 def promote() -> None:

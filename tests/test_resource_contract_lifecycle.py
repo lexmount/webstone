@@ -211,6 +211,8 @@ class ResourceContractLifecycleTests(unittest.TestCase):
                 "content_sha256": hashlib.sha256(b"output").hexdigest(),
             },
             "ok": True,
+            "started_at": "2026-01-01T00:00:00+00:00",
+            "elapsed_ms": 1.0,
         }
         wrong = digest({
             "expected_resources": case["expected_resources"],
@@ -228,7 +230,7 @@ class ResourceContractLifecycleTests(unittest.TestCase):
                     current["metrics"]["resource_acceptance_contract_sha256"] = actual
                 (source / "dataset.json").write_text(json.dumps({"cases": [case]}), encoding="utf-8")
                 (source / "results.jsonl").write_text(json.dumps(current) + "\n", encoding="utf-8")
-                with patch("harness.web_fetch.report_build.generate") as generated:
+                with patch("harness.web_fetch.report_build.render_report") as generated:
                     with self.assertRaisesRegex(
                         ValueError, "Resource acceptance contract hash missing or mismatched",
                     ):

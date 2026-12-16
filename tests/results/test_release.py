@@ -1,7 +1,9 @@
 """Release controls use isolated synthetic repositories, never real software tags."""
 
+import os
 import runpy
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -66,7 +68,7 @@ def test_release_requires_matching_metadata_and_exact_tag(tmp_path, monkeypatch)
         check()
 
 
-def test_tag_publishing_keeps_exact_main_ci_and_protected_oidc_boundary():
+def test_tag_publishing_keeps_exact_tag_ci_and_protected_oidc_boundary():
     import yaml
 
     workflow = yaml.load((ROOT / '.github/workflows/publish-pypi.yml').read_text(encoding="utf-8"),
@@ -78,7 +80,9 @@ def test_tag_publishing_keeps_exact_main_ci_and_protected_oidc_boundary():
     checkout = next(step for step in steps if step.get('uses', '').startswith('actions/checkout@'))
     assert checkout['with']['ref'] == '${{ github.ref_name }}'
     gate = next(step for step in steps if step.get('name', '').startswith('Require successful'))
-    assert 'ci.yml/runs?event=push&branch=main&head_sha=$sha&status=completed' in gate['run']
+    assert '"branch=$GITHUB_REF_NAME"' in gate['run'] and '"head_sha=$sha"' in gate['run']
+    assert 'gh run watch' in gate['run'] and '--exit-status' in gate['run']
+    assert 0 < int(gate['timeout-minutes']) < int(build['timeout-minutes'])
     assert any(step.get('env', {}).get('RELEASE_TAG') == '${{ github.ref_name }}'
                and 'check_pypi_release.py' in step.get('run', '') for step in steps)
     publish = workflow['jobs']['publish']
@@ -86,3 +90,42 @@ def test_tag_publishing_keeps_exact_main_ci_and_protected_oidc_boundary():
     assert publish['environment']['name'] == 'pypi'
     assert publish['permissions'] == {'id-token': 'write'}
     assert publish['steps'][-1]['with']['attestations'] == 'true'
+
+
+@pytest.mark.parametrize('outcome', ['success', 'failed-ci', 'missing-package'])
+def test_publication_waits_for_its_tag_ci_and_stops_on_failure(tmp_path, outcome):
+    import yaml
+    workflow = yaml.load((ROOT / '.github/workflows/publish-pypi.yml').read_text(encoding='utf-8'),
+                         Loader=yaml.BaseLoader)
+    gate = next(s for s in workflow['jobs']['build']['steps']
+                if s.get('name', '').startswith('Require successful'))
+    log = tmp_path / 'calls'
+    gh = tmp_path / 'gh'
+    gh.write_text(f'#!{sys.executable}\n' + '''import json, os, pathlib, sys
+args = sys.argv[1:]
+log = pathlib.Path(os.environ['CALL_LOG'])
+previous = log.read_text() if log.exists() else ''
+with log.open('a') as f: f.write(json.dumps(args)+'\\n')
+if 'watch' in args:
+    assert args[:3] == ['run', 'watch', '42'] and '--exit-status' in args
+    sys.exit(1 if os.environ['OUTCOME'] == 'failed-ci' else 0)
+elif any('ci.yml/runs' in a for a in args):
+    assert 'branch=v0.7.0' in args and 'head_sha='+'a'*40 in args
+    assert 'event=push' in args
+    print('42' if previous else '')
+else:
+    assert any('/42/jobs?filter=latest' in a for a in args)
+    print('skipped' if os.environ['OUTCOME'] == 'missing-package' else 'success')
+''', encoding='utf-8')
+    gh.chmod(0o755)
+    for name, body in [('git', 'echo ' + 'a'*40), ('sleep', 'exit 0')]:
+        p = tmp_path / name
+        p.write_text('#!/bin/sh\n' + body + '\n', encoding='utf-8')
+        p.chmod(0o755)
+    result = subprocess.run(['bash', '-e', '-c', gate['run']], text=True, capture_output=True,
+        env={**os.environ, 'PATH':str(tmp_path)+os.pathsep+os.environ['PATH'],
+             'CALL_LOG':str(log), 'OUTCOME':outcome, 'GITHUB_REPOSITORY':'o/r',
+             'GITHUB_REF_NAME':'v0.7.0'})
+    assert (result.returncode == 0) is (outcome == 'success'), result.stderr
+    calls = log.read_text(encoding='utf-8').splitlines()
+    assert len([x for x in calls if 'ci.yml/runs' in x]) == 2

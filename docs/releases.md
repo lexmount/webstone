@@ -36,7 +36,7 @@ To retain a pre-migration state, use an existing release tag or record the full 
 | --- | --- | --- |
 | Webstone software, e.g. `v0.3.0` | This repository | Execution, adapters, evidence handling or reporting software is released |
 | Web Fetch benchmark edition | The Webstone version: its data lock selects the dataset commit and its code holds the scoring rules | The pinned dataset or a scoring rule changes |
-| Published report build | Artifact Site or selected report host | A new report build is published |
+| Published report build | Yours or selected report host | A new report build is published |
 
 Pinning a dataset with added or removed cases is a breaking benchmark change even when the software interface stays compatible. The [benchmark contract](benchmarks.md#benchmark-editions) defines `direct`, `rescore` and `separate` comparisons. Pin upstream code commits and external input hashes alongside readable versions. Rebuilding presentation preserves saved calls and the selected benchmark edition.
 
@@ -75,6 +75,9 @@ this table is the index.
 | [0.6.0](https://github.com/lexmount/webstone/releases/tag/v0.6.0) | Rename the project to Webstone: the `webstone` command, `WEBSTONE_*` variables and the `~/.webstone` data home replace the Browser Eval names; scoring is unchanged | Web Fetch dataset v2.2.0 (`c12559d2`); Web Search dataset `76d9c2b6` |
 | [0.7.0](https://github.com/lexmount/webstone/releases/tag/v0.7.0) | Web Fetch edition v3.0.0 (530 tasks, breaking: compare separately from v2.x); main and full content scopes scored from the same saved calls | Web Fetch dataset v3.0.0 (`def0249d`); Web Search dataset `76d9c2b6` |
 | [0.8.0](https://github.com/lexmount/webstone/releases/tag/v0.8.0) | Yuanbao and Bocha Search adapters; L1/L2/L3 output comparisons; source-backed SimpleQA repairs; reviewed result submissions and PyPI publishing | Web Fetch dataset v3.0.0; Web Search dataset v2.0.0 (`3f7b9f2f`); SimpleQA Verified v2.0.0 (`270cb2a4`). Factual queries and references change; compare the complete revised edition separately from v1.x. |
+| [0.9.0](https://github.com/lexmount/webstone/releases/tag/v0.9.0) | Installable evaluation skill, track and dataset discovery commands, and native Kimi, Z.AI and remote Claude Web Fetch adapters | Web Fetch dataset `e4e03681`; Web Search dataset v2.0.0 (`3f7b9f2f`); SimpleQA Verified v2.0.0 (`270cb2a4`) |
+| [0.10.0](https://github.com/lexmount/webstone/releases/tag/v0.10.0) | Converge every track on one pipeline (`webstone <track> <stage>`, adapters and registries, shared report template, release gate and publisher); breaking command changes; Web Fetch and Web Search scorers unchanged, so results compare directly with 0.9.0 | Unchanged from 0.9.0: Web Fetch dataset `e4e03681`; Web Search dataset v2.0.0 (`3f7b9f2f`); SimpleQA Verified v2.0.0 (`270cb2a4`) |
+| [0.11.0](https://github.com/lexmount/webstone/releases/tag/v0.11.0) | Add page-specific Web Extract queries and source qualification. Revise Web Fetch acceptance and source bindings. Compare the revised Web Fetch population separately from 0.10.x. | Web Fetch dataset v4.0.1, Web Extract queries v1.0.0, and unchanged Search dataset selections |
 
 Historical 0.1.0 and 0.2.0 tags retain their original commits. A software release
 can support several separately selected benchmarks. Its version never changes
@@ -91,6 +94,8 @@ the benchmark edition that new runs use (see
 | [Search 1.0.0](https://github.com/lexmount/lexbench-websearch/releases/tag/bench-v1.0.0) | First frozen Search catalog: scenario and factual task suites |
 | [Search 1.1.0](https://github.com/lexmount/lexbench-websearch/releases/tag/bench-v1.1.0) | Correct numeric scoring and bind the catalog to its actual scorer; rescore saved cohorts before comparing |
 | [WebArena Replay 1.0.1](https://huggingface.co/datasets/Lexmount/LexBench-WebArena-Replay/tree/ede6b17c21cef8a496b61e81c365934db5443919) | Correct private recording hosts in the Webstone sources and their hash bindings. Exported task questions, actions, evaluator inputs and scoring rules are unchanged, so results from the exported tasks compare directly when execution settings match. Stored attempts for tasks 280 and 282 need re-evaluation, and runs from the Git source candidates for tasks 243, 404, 464, 590, 658 and 714 reached different hosts; see the [input correction](benchmarks.md#webarena-replay-input-correction) |
+| [Web Fetch dataset 4.0.1](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch/tree/v4.0.1) | Revised 530-task cohort with four replacement URLs and corrected source contracts. Compare separately from the earlier population. |
+| [Web Extract queries 1.0.0](https://huggingface.co/datasets/Lexmount/LexBench-Web-Extract/tree/v1.0.0) | First set of page-specific extraction queries for the 530 source slots, with live and frozen catalogs. |
 
 The WebArena Replay Hub tags `v1.0.0` and `v1.0.1` resolve to the previous and current editions pinned in the data lock. The lock records the full commit of each edition. The manifest of 1.0.1 records a `source_revision` that was a local build commit and was never published. That manifest is immutable, so the lock notes this beside the entry; use `revision` to identify the edition.
 

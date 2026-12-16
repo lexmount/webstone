@@ -168,6 +168,7 @@
     ]
   },
   "simpleqa-verified": {
+    "definitions_check": "harness.web_search.revisions:validate_release_definitions",
     "pretty_name": "LexBench-SimpleQA-Verified",
     "license": [
       "apache-2.0",
@@ -313,6 +314,7 @@
     }
   },
   "headless-browser": {
+    "upstream_source": "harness.benchmarks.headless_source:definitions",
     "pretty_name": "LexBench-Headless-Browser",
     "repo_id": "Lexmount/LexBench-Headless-Browser",
     "previous_repo_ids": [],
@@ -406,6 +408,20 @@
       ".rst"
     ],
     "language_fields": []
+  },
+  "web-extract-queries": {
+    "pretty_name": "LexBench-Web-Extract",
+    "definitions_check": "harness.web_extract.queries:validate_distribution",
+    "repo_id": "Lexmount/LexBench-Web-Extract",
+    "license": "apache-2.0",
+    "tags": ["benchmark", "evaluation", "webstone", "web-extract", "structured-data-extraction"],
+    "task_categories": ["other"],
+    "source_datasets": ["extended|Lexmount/LexBench-Web-Fetch"],
+    "language_fields": [],
+    "default_language": "mul",
+    "input_fields": ["url"],
+    "family": "page-specific-query-extraction",
+    "subsets": {}
   },
   "expanded-swde": {
     "repo_id": "Lexmount/LexBench-Expanded-SWDE",

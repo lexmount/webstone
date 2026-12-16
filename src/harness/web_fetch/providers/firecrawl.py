@@ -3,20 +3,76 @@ from __future__ import annotations
 import base64
 import binascii
 import hashlib
+import ipaddress
 import math
 from urllib.parse import urlsplit
 
 from lexbench_webfetch.models import EvalCase
 
 from harness.web_fetch.models import ProviderResult
-from harness.web_fetch.native_projection import native_answer_projection
+from harness.web_fetch.native_projection import json_object, native_answer_projection
 from harness.web_fetch.native_routes import NativeRoute
 from harness.web_fetch.providers.base import Provider
-from harness.web_fetch.providers.http_client import request
+from harness.http_client import request
 from harness.web_fetch.retrieval_hints import native_default_case, plan_for_case
 
 
 class FirecrawlProvider(Provider):
+    @classmethod
+    def launches_local_browser(cls, config):
+        host = urlsplit(str(config.get('base_url', 'https://api.firecrawl.dev'))).hostname
+        if host == 'localhost':
+            return True
+        try:
+            return ipaddress.ip_address(host or '').is_loopback
+        except ValueError:
+            return False
+
+    native_configuration_fields = Provider.native_configuration_fields + (
+        'formats_by_task_kind', 'native_request_fields',
+    )
+
+    capability_flags = frozenset({'http_402_is_account_capacity', 'ignores_minimum_text_fragments'})
+
+    @staticmethod
+    def native_answer_selection(selection):
+        """Pre-call answer selection; part of the frozen policy identity."""
+        payload = selection.payload
+        track = selection.track
+        task_kind = selection.task_kind
+        successful_http = selection.successful_http
+        data = json_object(payload.get('data'))
+        metadata = json_object(data.get('metadata'))
+        file_route = task_kind == 'file'
+        video_route = task_kind == 'resource' and track == 'video'
+        api_ok = successful_http and payload.get('success') is True
+        file_bytes = b''
+        if file_route and api_ok and isinstance(data.get('rawBase64'), str):
+            try:
+                file_bytes = base64.b64decode(data['rawBase64'], validate=True)
+            except ValueError:
+                pass
+        content = data.get('markdown') if isinstance(data.get('markdown'), str) else ''
+        videos = [item for item in data.get('videos', []) if isinstance(item, (str, dict))] if isinstance(data.get('videos'), list) else []
+        if isinstance(data.get('video'), str) and data['video']:
+            videos.append(data['video'])
+        ok = api_ok and (bool(file_bytes) if file_route else bool(content) or bool(videos and video_route))
+        final_url = metadata.get('url')
+        if not ok and not (isinstance(final_url, str) and final_url):
+            return None
+        fields = {} if file_route or not ok else {
+            'links': {'pointer': ['data', 'links'], 'format': 'identity', 'default': []},
+            'images': {'pointer': ['data', 'images'], 'format': 'identity', 'default': []}}
+        if fields and video_route:
+            fields['videos'] = {'pointer': ['data', 'videos'], 'format': 'video_values', 'default': [],
+                                'legacy': {'pointer': ['data', 'video'], 'default': ''}}
+        return {'schema_version': 2, 'content_pointer': ['data', 'markdown'],
+                'content_format': 'empty' if file_route or not ok else 'text', 'optional_content': True,
+                'result_fields': {'final_url': {'pointer': ['data', 'metadata', 'url'], 'format': 'text_or_none', 'nonempty': True},
+                    **({'title': {'pointer': ['data', 'metadata', 'title'], 'format': 'text_or_none'}} if ok else {})},
+                'answer_fields': fields,
+                **({'files': {'pointer': ['data', 'rawBase64'], 'format': 'base64_file'}} if file_bytes else {})}
+
     def native_route(self, case) -> NativeRoute:
         fields = (['data.rawBase64'] if case.task_kind == 'file' else
                   ['data.markdown', 'data.links', 'data.images', 'data.videos', 'data.video'])
@@ -29,12 +85,19 @@ class FirecrawlProvider(Provider):
         formats = ['rawBase64'] if case.task_kind == 'file' else list(self.config.get('formats', ['markdown']))
         if case.track == 'video' and case.task_kind == 'resource' and 'video' not in formats:
             formats.append('video')
-        body = {'url': case.url, 'formats': formats, 'maxAge': int(self.config.get('max_age', 0)),
+        formats = list(self.config.get('formats_by_task_kind', {}).get(case.task_kind, formats))
+        body = {'url': case.url, 'formats': formats,
                 'proxy': str(self.config.get('proxy', 'auto'))}
+        max_age = self.config.get('max_age', 0)
+        if max_age is not None:
+            body['maxAge'] = int(max_age)
         if 'only_main_content' in self.config:
             body['onlyMainContent'] = self.config['only_main_content']
         if case.task_kind == 'file':
             body['parsers'] = []
+        request_fields = self.config.get('native_request_fields')
+        if request_fields is not None:
+            body = {key: value for key, value in body.items() if key in request_fields}
         headers = {'Authorization': 'Bearer '+str(self.config['api_key'])} if self.config.get('api_key') else {}
         return (str(self.config.get('base_url', 'https://api.firecrawl.dev')).rstrip('/') + '/v2/scrape',
                 self.native_http_options(body, headers, timeout))
@@ -46,8 +109,24 @@ class FirecrawlProvider(Provider):
 
     def validate(self) -> list[str]:
         errors = super().validate()
+        if self.launches_local_browser(self.config) and self.config.get('dns_mode', 'system') != 'system':
+            errors.append('A loopback Firecrawl service uses its own system DNS; client DNS cannot configure it')
         if "only_main_content" in self.config and not isinstance(self.config["only_main_content"], bool):
             errors.append("only_main_content must be boolean")
+        formats_by_kind = self.config.get("formats_by_task_kind", {})
+        if (not isinstance(formats_by_kind, dict) or any(
+            not isinstance(kind, str) or not kind or not isinstance(formats, list)
+            or not formats or any(not isinstance(value, str) or not value for value in formats)
+            for kind, formats in formats_by_kind.items()
+        )):
+            errors.append("formats_by_task_kind must map task kinds to nonempty format lists")
+        fields = self.config.get("native_request_fields")
+        if fields is not None and (
+            not isinstance(fields, list) or any(not isinstance(value, str) for value in fields)
+            or not {"url", "formats"}.issubset(fields)
+            or not set(fields).issubset({"url", "formats", "maxAge", "proxy", "onlyMainContent", "parsers"})
+        ):
+            errors.append("native_request_fields must include url and formats and contain supported request fields")
         # Hosted Scrape requires Bearer auth. A separately configured local or
         # self-hosted endpoint may intentionally run without an API key.
         host = urlsplit(str(self.config.get("base_url", "https://api.firecrawl.dev"))).hostname
@@ -394,9 +473,9 @@ class FirecrawlProvider(Provider):
                 "route": route,
                 "wait": wait_metadata,
                 "requested_formats": request_body["formats"],
-                "requested_proxy": request_body["proxy"],
+                "requested_proxy": request_body.get("proxy"),
                 "requested_dynamic_wait_strategy": dynamic_wait_strategy,
-                "requested_cache_max_age_ms": request_body["maxAge"],
+                "requested_cache_max_age_ms": request_body.get("maxAge"),
                 "requested_parsers": request_body.get("parsers"),
                 "service_timeout_ms": request_body.get("timeout"),
                 "client_http_timeout_ms": int(http_timeout * 1000),
@@ -408,6 +487,18 @@ class FirecrawlProvider(Provider):
                     metadata.get("statusCode")
                     if isinstance(metadata.get("statusCode"), int) else None
                 ),
+                "execution_source": (
+                    data.get("source") if data.get("source") in ("local", "firecrawl-cloud") else None
+                ),
+                "engine": (
+                    metadata.get("engine") if metadata.get("engine") in (
+                        "local-fetch", "local-browser", "local-pdf", "local-document",
+                    ) else None
+                ),
+                "blocked": (
+                    data.get("blocked") if isinstance(data.get("blocked"), bool) else None
+                ),
+                "native_warning_present": bool(data.get("warning")) if isinstance(data.get("warning"), str) else False,
                 "cache_state": (
                     metadata.get("cacheState")
                     if isinstance(metadata.get("cacheState"), str) and api_ok else None

@@ -2,6 +2,8 @@ UV ?= uv
 PY := $(UV) run --frozen python
 TEST_PY := $(UV) run --frozen --all-extras python
 PYTEST_ARGS ?=
+# Parallel by default; PYTEST_WORKERS=0 runs serially.
+PYTEST_WORKERS ?= auto
 TEST_PATHS ?= tests
 BROWSER_TESTS ?= include
 export BROWSER_TESTS
@@ -35,6 +37,7 @@ require_profile = @test -n "$($(or $(1),PROFILE))" || (echo '$(or $(1),PROFILE)=
   test-ui \
   fixture-smoke \
   test \
+  ci-static \
   ci-tests \
   ci \
   shell-check \
@@ -42,20 +45,21 @@ require_profile = @test -n "$($(or $(1),PROFILE))" || (echo '$(or $(1),PROFILE)=
   package-check \
   report \
   report-check \
+  run \
+  score \
+  check \
+  package \
+  publish \
+  export \
   popular-sites-report \
   popular-sites-report-check \
   wcxb-release-check \
   browser-use-report \
   browser-use-review \
-  browser-use-visual-check \
   browser-use-report-check \
   browser-use-release-check \
   trajectory-replay-report \
-  trajectory-replay-report-check \
-  trajectory-replay-visual-check \
   trajectory-replay-release-check \
-  trajectory-replay-package \
-  trajectory-replay-publish \
   webarena-catalog-report \
   webarena-catalog-release-check \
   public-webarena-report \
@@ -125,8 +129,8 @@ lint-check: runtime-check ## Run Ruff
 	$(TEST_PY) -m ruff check --config 'include=["*.py"]' --select F,TID252,B023,B905 .
 	$(TEST_PY) -m ruff check
 
-test-python: runtime-check ## Run Python tests: TEST_PATHS, PYTEST_ARGS
-	$(TEST_PY) -m pytest $(TEST_PATHS) -q $(PYTEST_ARGS) $(if $(filter exclude,$(BROWSER_TESTS)),$(addprefix --ignore=,$(BROWSER_TEST_PATHS)))
+test-python: runtime-check ## Run Python tests in parallel: TEST_PATHS, PYTEST_ARGS, PYTEST_WORKERS
+	$(TEST_PY) -m pytest $(TEST_PATHS) -q -n $(PYTEST_WORKERS) --dist worksteal $(PYTEST_ARGS) $(if $(filter exclude,$(BROWSER_TESTS)),$(addprefix --ignore=,$(BROWSER_TEST_PATHS)))
 
 test-reference-inputs: runtime-check ## Run strict historical-input tests
 	$(TEST_PY) -m pytest tests -q --require-reference-inputs
@@ -135,6 +139,7 @@ test-ui: ## Run Node report UI tests
 	node tests/test_report_ui.mjs
 	node tests/test_report_loader.mjs
 	node tests/browser_use/test_report_ui.mjs
+	node tests/trajectory_replay/test_report_ui.mjs
 	node tests/web_extract/test_report_ui.mjs
 
 fixture-smoke: runtime-check ## Run the offline fixture CLI
@@ -143,8 +148,10 @@ fixture-smoke: runtime-check ## Run the offline fixture CLI
 
 test: test-python test-ui test-native-adapters ## Run Python, UI and native adapter tests
 
-ci-tests: track-naming-check lint-check shell-check fixture-smoke ## Run static checks and independent test suites
-	$(MAKE) -j2 test test-extraction-sdk
+ci-static: track-naming-check lint-check shell-check fixture-smoke ## Run static checks and the Node and extraction SDK suites
+	$(MAKE) -j2 test-ui test-native-adapters test-extraction-sdk
+
+ci-tests: ci-static test-python ## Run static checks and every test suite except the browser checks
 
 ci: ci-tests package-check browser-check ## Run every CI job: tests, packaging and browser checks
 
@@ -159,6 +166,31 @@ browser-check: runtime-check ## Run the CI rendered reference and report checks
 
 package-check: runtime-check ## Verify sdist and wheel installation
 	$(PY) scripts/check_package.py --uv "$(UV)"
+
+# Track stage verbs: `make <stage> TRACK=<track> ARGS="..."` runs `webstone <track> <stage>`.
+# `make report` keeps building the profile-bound Web Fetch report.
+define track_stage
+	@test -n "$(TRACK)" || (echo 'TRACK=<webfetch|web-search|web-extract|trajectory-replay|browser-use> is required' >&2; exit 2)
+	$(PY) -m harness.cli "$(TRACK)" $@ $(ARGS)
+endef
+
+run: runtime-check ## Run a track's collection stage: TRACK, ARGS
+	$(track_stage)
+
+score: runtime-check ## Score a track's saved evidence: TRACK, ARGS
+	$(track_stage)
+
+check: runtime-check ## Check a track's built report: TRACK, ARGS
+	$(track_stage)
+
+package: runtime-check ## Package a track's checked report: TRACK, ARGS
+	$(track_stage)
+
+publish: runtime-check ## Publish a track's packaged report: TRACK, ARGS
+	$(track_stage)
+
+export: runtime-check ## Export a track's results: TRACK, ARGS
+	$(track_stage)
 
 report: runtime-check ## Build the Web Fetch report: PROFILE, EVIDENCE
 	$(call require_profile)
@@ -196,37 +228,21 @@ browser-use-review: runtime-check ## Review Browser Use results: EVIDENCE
 	@test -n "$(EVIDENCE)" || (echo 'EVIDENCE=/absolute/path is required' >&2; exit 2)
 	$(PY) -m harness.browser_use review --evidence "$(EVIDENCE)"
 
-browser-use-visual-check: runtime-check ## Run the Browser Use visual gate
-	$(PY) -m harness.browser_use visual "$(or $(OUTPUT),reports/browser-use)" $(if $(VISUAL_RECEIPT),--receipt "$(VISUAL_RECEIPT)",)
-
 browser-use-report-check: runtime-check ## Check the Browser Use report: EVIDENCE
 	@test -n "$(EVIDENCE)" || (echo 'EVIDENCE="/absolute/path [/absolute/path...]" is required' >&2; exit 2)
 	$(PY) -m harness.browser_use check "$(or $(OUTPUT),reports/browser-use)" $(if $(PROFILE),--profile "$(PROFILE)",) $(foreach path,$(EVIDENCE),--evidence "$(path)") --require-complete
 	$(PY) scripts/check_report_links.py "$(or $(OUTPUT),reports/browser-use)"
 
 browser-use-release-check: browser-use-report-check ## Run the Browser Use release gate: EVIDENCE
-	$(MAKE) browser-use-visual-check
+	$(PY) -m harness.browser_use visual "$(or $(OUTPUT),reports/browser-use)" $(if $(VISUAL_RECEIPT),--receipt "$(VISUAL_RECEIPT)",)
 
 trajectory-replay-report: runtime-check ## Build the Trajectory Replay report: EVIDENCE
 	@test -n "$(EVIDENCE)" || (echo 'EVIDENCE=/absolute/path is required' >&2; exit 2)
 	$(PY) -m harness.trajectory_replay report --results "$(EVIDENCE)" --output "$(or $(OUTPUT),reports/trajectory-replay)" $(if $(PROFILE),--profile "$(PROFILE)",) $(if $(REVIEW),--review "$(REVIEW)",) $(if $(REPORT_LANGUAGE),--language "$(REPORT_LANGUAGE)",) $(if $(filter 1,$(ENGLISH)),--include-english,)
 
-trajectory-replay-report-check: runtime-check ## Check the Trajectory Replay report
+trajectory-replay-release-check: runtime-check ## Run the Trajectory Replay release gate
 	$(PY) -m harness.trajectory_replay check "$(or $(OUTPUT),reports/trajectory-replay)" $(if $(PROFILE),--profile "$(PROFILE)",)
-
-trajectory-replay-visual-check: runtime-check ## Run the Trajectory Replay visual gate
 	$(PY) -m harness.trajectory_replay visual "$(or $(OUTPUT),reports/trajectory-replay)" $(if $(VISUAL_RECEIPT),--receipt "$(VISUAL_RECEIPT)",)
-
-trajectory-replay-release-check: trajectory-replay-report-check ## Run the Trajectory Replay release gate
-	$(MAKE) trajectory-replay-visual-check
-
-trajectory-replay-package: runtime-check ## Package the Trajectory Replay report: EVIDENCE
-	@test -n "$(EVIDENCE)" || (echo 'EVIDENCE=/absolute/path/effective-results.json is required' >&2; exit 2)
-	$(PY) -m harness.trajectory_replay package --evidence "$(EVIDENCE)" --report "$(or $(OUTPUT),reports/trajectory-replay)" $(if $(PROFILE),--profile "$(PROFILE)",) $(if $(REVIEW),--review "$(REVIEW)",) $(if $(ARCHIVE),--output "$(ARCHIVE)",) $(if $(ATTESTATION),--attestation "$(ATTESTATION)",) $(if $(VISUAL_RECEIPT),--visual-receipt "$(VISUAL_RECEIPT)",)
-
-trajectory-replay-publish: runtime-check ## Publish the Trajectory Replay report: PROFILE
-	$(call require_profile)
-	$(PY) -m harness.trajectory_replay publish --profile "$(PROFILE)"
 
 webarena-catalog-report: runtime-check ## Build the WebArena catalog report
 	@test -n "$(EVIDENCE_ROOT)" -a -n "$(LEDGER)" -a -n "$(SCOPE)" -a -n "$(CATALOG)" -a -n "$(SUITE)" -a -n "$(SITE_MAP)" -a -n "$(OUTPUT)" -a -n "$(ARCHIVE)" || (echo 'EVIDENCE_ROOT, LEDGER, SCOPE, CATALOG, SUITE, SITE_MAP, OUTPUT and ARCHIVE are required' >&2; exit 2)
@@ -275,11 +291,11 @@ webmainbench-apply-case-correction: runtime-check ## Apply a case correction: RU
 webmainbench-run: runtime-check ## Run one WebMainBench provider shard: PROVIDER, OUTPUT
 	@test -n "$(PROVIDER)" || (echo 'PROVIDER is required' >&2; exit 2)
 	@test -n "$(OUTPUT)" || (echo 'OUTPUT=/absolute/path/to/provider-shard is required' >&2; exit 2)
-	$(UV) run --frozen --extra headless-eval python scripts/run_webmainbench_benchmark.py --provider "$(PROVIDER)" --case-ids-file "$(WEBMAINBENCH_SAMPLE)" --output "$(OUTPUT)" $(if $(SOURCE),--dataset "$(SOURCE)",)
+	$(UV) run --frozen --extra headless-eval python -m harness.web_fetch run --benchmark webmainbench --providers "$(PROVIDER)" --case-ids-file "$(WEBMAINBENCH_SAMPLE)" --output "$(OUTPUT)" $(if $(SOURCE),--dataset "$(SOURCE)",)
 
 webmainbench-score: runtime-check ## Score one WebMainBench shard: EVIDENCE
 	@test -n "$(EVIDENCE)" || (echo 'EVIDENCE=/absolute/path/to/provider-shard is required' >&2; exit 2)
-	$(UV) run --frozen --extra webmainbench-eval python -m harness.web_fetch webmainbench-score --evidence "$(EVIDENCE)" $(if $(SOURCE),--dataset "$(SOURCE)",) $(if $(SCORER),--scorer-repo "$(SCORER)",) $(if $(DATASET_SHA256),--expected-dataset-sha256 "$(DATASET_SHA256)",) $(if $(REVISION),--revision "$(REVISION)",)
+	$(UV) run --frozen --extra webmainbench-eval python -m harness.web_fetch score --benchmark webmainbench --evidence "$(EVIDENCE)" $(if $(SOURCE),--dataset "$(SOURCE)",) $(if $(SCORER),--scorer-repo "$(SCORER)",) $(if $(DATASET_SHA256),--expected-dataset-sha256 "$(DATASET_SHA256)",) $(if $(REVISION),--revision "$(REVISION)",)
 
 webmainbench-review: runtime-check ## Review WebMainBench results: RUN_ROOT, SOURCE, REVIEW
 	$(call require_profile,WEBMAINBENCH_PROFILE)

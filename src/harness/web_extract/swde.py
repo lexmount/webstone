@@ -19,20 +19,20 @@ SEED = "swde-native-api-first-round-20261104"
 
 def generic_methods():
     """Use the shared registry as the capability authority for schema-based tasks."""
-    from harness.web_extract.pipeline import available_methods
+    from harness.web_extract.pipeline import METHODS
 
-    return tuple(name for name, spec in available_methods().items() if spec.get("custom_schema"))
+    return tuple(name for name, spec in METHODS.items() if spec.custom_schema)
 
 
 def prepare(home: Path, source: Path):
     """Compile the predeclared site-balanced scope from an immutable source archive."""
+    from harness.safety import reject_evidence_symlinks
     from harness.web_extract.pipeline import (
         digest,
         read_json,
         require_external_output,
         validate_dataset,
     )
-    from harness.web_fetch.safety import reject_evidence_symlinks
 
     require_external_output(home)
     require_external_output(home / "dataset")
@@ -50,7 +50,7 @@ def prepare(home: Path, source: Path):
     if scorer.exists():
         scorer_bytes = scorer.read_bytes()
     else:
-        from harness.web_fetch.providers.http_client import request
+        from harness.http_client import request
 
         response = request(card["source"]["scorer_download_url"], timeout=60, max_bytes=5_000_000)
         if response.status != 200:

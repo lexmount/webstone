@@ -1,11 +1,12 @@
 """Profile-bound WCXB selections and metric results stay authoritative at admission."""
 import json
+import shutil
 from pathlib import Path
 
 import pytest
 
 from harness.benchmarks import data
-from harness.web_fetch import report_build, wcxb_scoring, webmainbench_runner as runner, webmainbench_scoring as wmb
+from harness.web_fetch import report_build, wcxb_dataset, wcxb_scoring, webmainbench_scoring as wmb
 from tests.test_wcxb_selected_edition import corpus
 from tests.wcxb_fixture import create_cohort
 
@@ -14,10 +15,25 @@ class AdmissionPassed(RuntimeError):
     pass
 
 
-@pytest.mark.parametrize('mismatch', ['summary', 'certificate', 'missing-new-summary'])
-def test_report_builder_rejects_metric_binding_before_creating_output(tmp_path, monkeypatch, mismatch):
-    options = create_cohort(tmp_path / 'cohort')
+@pytest.fixture(scope='module')
+def scored_template(tmp_path_factory):
+    options = create_cohort(tmp_path_factory.mktemp('wcxb-admission'))
     wcxb_scoring.score(**options)
+    return options
+
+
+@pytest.fixture
+def scored(tmp_path, scored_template):
+    """A private copy of scored evidence over the shared read-only source."""
+    options = dict(scored_template)
+    options['evidence_root'] = tmp_path / 'evidence'
+    shutil.copytree(scored_template['evidence_root'], options['evidence_root'], symlinks=True)
+    return options
+
+
+@pytest.mark.parametrize('mismatch', ['summary', 'certificate', 'missing-new-summary'])
+def test_report_builder_rejects_metric_binding_before_creating_output(tmp_path, scored, monkeypatch, mismatch):
+    options = scored
     profile = json.loads(options['profile_path'].read_bytes())
     name = 'certification.json' if mismatch == 'certificate' else 'wcxb-score-summary.json'
     path = options['evidence_root'] / name
@@ -36,16 +52,15 @@ def test_report_builder_rejects_metric_binding_before_creating_output(tmp_path, 
     assert not output.exists()
 
 
-def test_report_builder_keeps_known_legacy_metric_admission(tmp_path, monkeypatch):
-    options = create_cohort(tmp_path / 'cohort')
-    wcxb_scoring.score(**options)
+def test_report_builder_keeps_known_legacy_metric_admission(tmp_path, scored, monkeypatch):
+    options = scored
     profile = json.loads(options['profile_path'].read_bytes())
     summary = options['evidence_root'] / 'wcxb-score-summary.json'
     value = json.loads(summary.read_bytes())
     value.pop('metric_implementation_sha256')
     summary.write_text(json.dumps(value), encoding='utf-8')
     monkeypatch.setattr(report_build, 'load_bound_content', lambda *args, **kwargs: {})
-    monkeypatch.setattr(report_build, 'load_jsonl', lambda *args, **kwargs: (_ for _ in ()).throw(AdmissionPassed()))
+    monkeypatch.setattr(report_build, 'read_records', lambda *args, **kwargs: (_ for _ in ()).throw(AdmissionPassed()))
     with pytest.raises(AdmissionPassed):
         report_build.build_wcxb_report(options['evidence_root'], options['source'], options['sample_manifest'],
                                        profile, tmp_path / 'report', content_binding={}, authority_root=tmp_path)
@@ -65,20 +80,27 @@ def profile_selection(tmp_path, monkeypatch, *, legacy=False):
 
 def test_profile_subset_overrides_default_manifest_even_without_source(tmp_path, monkeypatch):
     source, selected, profile = profile_selection(tmp_path, monkeypatch)
-    assert runner.selected_wcxb_input(profile=profile) == (source, selected)
+    assert wcxb_dataset.selected_wcxb_input(profile=profile) == (source, selected)
 
 
 def test_other_profile_source_edition_requires_explicit_source(tmp_path, monkeypatch):
     _, selected, profile = profile_selection(tmp_path, monkeypatch, legacy=True)
     with pytest.raises(ValueError, match='source'):
-        runner.selected_wcxb_input(profile=profile)
+        wcxb_dataset.selected_wcxb_input(profile=profile)
     explicit = tmp_path / 'historical/source'
-    assert runner.selected_wcxb_input(explicit, profile=profile) == (explicit, selected)
+    assert wcxb_dataset.selected_wcxb_input(explicit, profile=profile) == (explicit, selected)
+
+
+@pytest.fixture(scope='module')
+def historical_corpus(tmp_path_factory):
+    return corpus(tmp_path_factory.mktemp('wcxb-511'), 511, historical=True)
 
 
 @pytest.mark.parametrize('defect', [None, 'missing', 'extra', 'reference', 'hash'])
-def test_qualified_v2_selection_from_full_511_source_is_source_verified(tmp_path, defect):
-    source, path, manifest = corpus(tmp_path, 511, historical=True)
+def test_qualified_v2_selection_from_full_511_source_is_source_verified(tmp_path, historical_corpus, defect):
+    source, _, manifest = historical_corpus
+    manifest = json.loads(json.dumps(manifest))
+    path = tmp_path / 'selected.json'
     manifest['schema_version'] = 2
     manifest['cases'] = [{**case, 'url': f"https://example.test/{case['file_id']}",
                           'reference': f"Independent reference {case['file_id']}", 'with': [], 'without': []}
@@ -95,9 +117,9 @@ def test_qualified_v2_selection_from_full_511_source_is_source_verified(tmp_path
     path.write_text(json.dumps(manifest), encoding='utf-8')
     if defect:
         with pytest.raises(ValueError):
-            runner.load_wcxb_source(source, manifest=path)
+            wcxb_dataset.load_wcxb_source(source, manifest=path)
     else:
-        records, digest = runner.load_wcxb_source(source, manifest=path)
+        records, digest = wcxb_dataset.load_wcxb_source(source, manifest=path)
         assert len(records) == 511 and digest == manifest['source_sha256']
 
 
@@ -121,7 +143,7 @@ def test_invalid_managed_scorer_cache_gives_precise_recovery_without_deleting(tm
 def test_all_entrypoints_honor_profile_selection_with_default_source(tmp_path, monkeypatch, entrypoint):
     import runpy
     import sys
-    from harness.web_fetch import certification, wcxb_latency
+    from harness.web_fetch import certification, wcxb_certification, wcxb_latency
 
     source, selected, profile_path = profile_selection(tmp_path, monkeypatch)
     profile = json.loads(profile_path.read_bytes())
@@ -129,10 +151,13 @@ def test_all_entrypoints_honor_profile_selection_with_default_source(tmp_path, m
     profile_path.write_text(json.dumps(profile), encoding='utf-8')
     captured = {}
     if entrypoint == 'runner':
-        monkeypatch.setattr(runner, 'run', lambda args: captured.update(source=args.dataset, manifest=args.case_ids_file))
-        monkeypatch.setattr(sys, 'argv', ['run.py', '--benchmark', 'wcxb', '--provider', runner.WCXB_PROVIDERS[0],
-                                        '--profile', str(profile_path), '--output', str(tmp_path / 'output')])
-        runner.main()
+        from harness.web_fetch import cli
+        monkeypatch.setattr(cli, 'run_frozen_cohort', lambda benchmark, args: captured.update(
+            source=args.dataset, manifest=args.case_ids_file))
+        with pytest.raises(SystemExit) as result:
+            cli.main(['run', '--benchmark', 'wcxb', '--providers', 'moli',
+                      '--profile', str(profile_path), '--output', str(tmp_path / 'output')])
+        assert result.value.code == 0
     elif entrypoint == 'scoring':
         monkeypatch.setattr(wcxb_scoring, 'score', lambda **args: captured.update(source=args['source'], manifest=args['sample_manifest']))
         monkeypatch.setattr(sys, 'argv', ['score.py', '--profile', str(profile_path), '--evidence-root', str(tmp_path / 'evidence')])
@@ -142,9 +167,10 @@ def test_all_entrypoints_honor_profile_selection_with_default_source(tmp_path, m
             captured.update(source=dataset, manifest=args['manifest'])
             raise AdmissionPassed()
         if entrypoint == 'certification':
-            monkeypatch.setattr(certification, 'load_wcxb_source', stop)
+            monkeypatch.setattr(wcxb_certification, 'load_wcxb_source', stop)
             with pytest.raises(AdmissionPassed):
-                certification.run_wcxb(['--profile', str(profile_path), '--output-root', str(tmp_path / 'out')])
+                certification.main(['--benchmark', 'wcxb', '--profile', str(profile_path),
+                                    '--output-root', str(tmp_path / 'out')])
         else:
             (source / 'test').mkdir(parents=True)
             evidence = tmp_path / 'evidence'
@@ -152,7 +178,7 @@ def test_all_entrypoints_honor_profile_selection_with_default_source(tmp_path, m
             for name in ('receipt.json', 'calls.jsonl'):
                 (evidence / name).write_text('{}', encoding='utf-8')
             monkeypatch.setattr(wcxb_scoring, 'participant_names', lambda value: [])
-            monkeypatch.setattr(runner, 'load_wcxb_source', stop)
+            monkeypatch.setattr(wcxb_dataset, 'load_wcxb_source', stop)
             with pytest.raises(AdmissionPassed):
                 wcxb_latency.certify(['--profile', str(profile_path), '--evidence-root', str(evidence)])
     elif entrypoint == 'latency':
@@ -165,9 +191,7 @@ def test_all_entrypoints_honor_profile_selection_with_default_source(tmp_path, m
         monkeypatch.setattr(report_build, 'build_wcxb_report', lambda evidence, corpus, sample, *args, **kwargs:
                             captured.update(source=corpus, manifest=sample) or tmp_path / 'index.html')
         script = Path(__file__).resolve().parents[1] / 'scripts/build_report.py'
-        monkeypatch.setattr(sys, 'argv', [str(script), '--profile', str(profile_path), '--wcxb',
+        monkeypatch.setattr(sys, 'argv', [str(script), '--profile', str(profile_path), '--variant', 'wcxb',
                                         '--evidence', str(tmp_path / 'evidence'), '--output', str(tmp_path / 'out')])
-        with pytest.raises(SystemExit) as result:
-            runpy.run_path(str(script), run_name='__main__')
-        assert result.value.code == 0
+        runpy.run_path(str(script), run_name='__main__')
     assert captured == {'source': source, 'manifest': selected}

@@ -7,6 +7,8 @@ import json
 from typing import Any
 from urllib.parse import urlsplit
 
+from harness.environments.browser import BROWSERS, REQUEST_BRIDGE, engines_with
+
 REMOTE_RUNTIME_FIELDS = (
     "protocolVersion",
     "product",
@@ -19,16 +21,21 @@ REMOTE_RUNTIME_FIELDS = (
 def request_bridge_identity(binding: dict[str, Any]) -> dict[str, object] | None:
     bridge = binding.get("request_bridge")
     engine = binding.get("engine")
+    bridged = isinstance(engine, str) and engine in engines_with(REQUEST_BRIDGE)
     if bridge is None:
-        if engine == "kitesurf":
-            raise ValueError("Kitesurf run is missing its request bridge identity")
+        if bridged:
+            label = BROWSERS.get(engine).label
+            raise ValueError(f"{label} run is missing its request bridge identity")
         return None
-    if engine is not None and engine != "kitesurf":
-        raise ValueError("request bridge is only valid for Kitesurf runs")
+    if engine is not None and not bridged:
+        labels = " or ".join(BROWSERS.get(name).label for name in engines_with(REQUEST_BRIDGE))
+        raise ValueError(f"request bridge is only valid for {labels} runs")
     origins = bridge.get("origins") if isinstance(bridge, dict) else None
     if (
         not isinstance(bridge, dict)
         or bridge.get("kind") != "local_http_fulfill/1"
+        or ("native_network_fallback" in bridge
+            and not isinstance(bridge["native_network_fallback"], bool))
         or not isinstance(origins, list)
         or not origins
         or origins != sorted(set(origins))
@@ -66,17 +73,20 @@ def runtime_identity(binding: dict[str, Any]) -> tuple[str, dict[str, object]]:
         "browser",
         "protocol",
         "endpoint_contract",
-        "account_id_sha256",
         "runtime_metadata",
     }
     if not isinstance(remote, dict) or required - set(remote):
         raise ValueError("run browser runtime identity is missing")
-    for key in required - {"runtime_metadata"}:
+    scopes = set(remote) & {"account_id_sha256", "deployment_id_sha256"}
+    if len(scopes) != 1:
+        raise ValueError("run remote browser requires exactly one identity scope")
+    scope = next(iter(scopes))
+    for key in (required | scopes) - {"runtime_metadata"}:
         if not isinstance(remote.get(key), str) or not remote[key]:
             raise ValueError(f"run remote browser identity has invalid {key}")
-    account_digest = remote["account_id_sha256"]
-    if len(account_digest) != 64 or any(char not in "0123456789abcdef" for char in account_digest):
-        raise ValueError("run remote browser account identity is invalid")
+    scope_digest = remote[scope]
+    if len(scope_digest) != 64 or any(char not in "0123456789abcdef" for char in scope_digest):
+        raise ValueError("run remote browser scope identity is invalid")
     metadata = remote["runtime_metadata"]
     if (
         not isinstance(metadata, dict)

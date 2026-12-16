@@ -1,18 +1,19 @@
-"""Freeze and verify the next release before updating its existing Artifact Site."""
+"""Freeze and verify the next release before updating its existing Yours site."""
 
 import argparse
 import json
 import shutil
 import subprocess
-import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
 from harness.data_home import data_home
+from harness.distribution import repository_root
 from harness.record_io import bytes_sha256
-from harness.reporting.publication import PublicationClient
-from harness.reporting.publish import ReceiptRelease, publish_receipt_release
-from harness.web_fetch.config import ROOT
+from harness.reporting.publication import PublicationClient, package_archive
+from harness.reporting.publication_target import PublicationTarget, read_target
+from harness.reporting.publish import ReceiptRelease
+from harness.reporting.publish import publish as publish_release
 from harness.web_search import delivery as report_delivery
 from harness.web_search import profiles
 from harness.web_search import report as search_report
@@ -25,6 +26,8 @@ from harness.web_search.profiles import (
     publication_metadata,
 )
 from lexbench_webfetch.paths import contained_path
+
+ROOT = repository_root()
 
 
 def prepare(report, visual, content, sources, work, *, profile):
@@ -82,12 +85,11 @@ def prepare(report, visual, content, sources, work, *, profile):
     report_delivery.export(report, work / "delivery")
     bind("delivery_index", work / "delivery/delivery-index.json", "delivery-index.json")
     archive = work / "report.zip"
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
-        for file in sorted((work / "delivery").rglob("*")):
-            if file.is_symlink():
-                raise ValueError("Publication archive contains a symlink")
-            if file.is_file():
-                output.write(file, file.relative_to(work / "delivery"))
+    # The report and its inputs were checked above; the plan binds the archive hash below.
+    package_archive(work / "delivery", archive, work / "package-attestation.json", inputs=(),
+                    validate=lambda: None,
+                    attest=lambda staged: {"schema": "search-package-attestation/1",
+                                           "archive_sha256": bytes_sha256(staged.read_bytes())})
     review = json.loads((inputs / "independent-review.json").read_bytes()) if manifest.get("independent_review_sha256") else None
     relevance = json.loads((inputs / "relevance.json").read_bytes()) if manifest.get("relevance_sha256") else None
     profile = manifest["profile"]
@@ -138,7 +140,8 @@ def verify_plan(report, work):
 
 
 CLIENT = PublicationClient("Web-Search-Report-Publisher/1.0", put_timeout=90)
-# A pending operation replays its original bytes under its idempotency key, so this name stays.
+# Existing Search targets were first uploaded under this name. A pending operation replays its
+# original bytes under its idempotency key, so the name is fixed data and must not follow the track.
 UPLOAD_NAME = "webfetch"
 
 
@@ -162,13 +165,13 @@ def publish(report, work, *, transport=None):
     if completed.get("archive_sha256") == plan["archive_sha256"] and completed.get("publication_pending") is False and completed.get("versionId") != target["versionId"]:
         result = completed
     else:
-        result = publish_receipt_release(
+        result = publish_release(
             ReceiptRelease(authority, work / "report.zip", work / "delivery", receipt_file,
                            work / "operation-pending.json", namespace="search", upload_name=UPLOAD_NAME, client=CLIENT,
                            package_check=package_check, title=plan.get("title", "Search API evaluation"),
-                           mode="update", visibility=target["visibility"],
+                           target=PublicationTarget(visibility=read_target(target).visibility),
                            inputs=(work / "publication-plan.json", work / "inputs")),
-            transport=transport,
+            "update", transport=transport,
         )
     updated = dict(target, previous_version=target["versionId"], versionId=result["versionId"], published_at=datetime.now(UTC).isoformat(), code_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip())
     # Keep the exact planned files immutable after activation, then bind their new paths.

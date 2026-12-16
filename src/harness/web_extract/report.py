@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import re
@@ -9,19 +10,27 @@ import statistics
 import struct
 import zipfile
 from collections import Counter
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from html import escape as esc
 from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from bs4 import BeautifulSoup, Comment
 
+from harness.adapters import Registry
 from harness.distribution import repository_root
 from harness.env_file import local_setting
-from harness.record_io import canonical_json_sha256
+from harness.record_io import canonical_json_sha256, json_dumps, parse_utf8_json, precise_float
 from harness.report_languages import resolve_report_language
+from harness.reporting import charts, explorer, shell
 from harness.reporting.links import LinkIndex
+from harness.reporting.presentation import unit_number
+from harness.reporting.publication_privacy import project_evidence_view as shared_evidence_view
+from harness.reporting.publication_privacy import publication_risk
 from harness.reporting.release_check import check_report_identity, checked_page, open_report
-from harness.reporting.templates import template_identity
+from harness.reporting.templates import check_page, compose, recorded_variant, template_identity
 from harness.reporting.versions import bind_build_version
 from harness.web_extract.analysis import (
     check_product_audit,
@@ -31,10 +40,8 @@ from harness.web_extract.analysis import (
 )
 from harness.web_extract.messages import message, messages_sha256, validate_catalog
 from harness.web_extract.pipeline import (
-    FIELDS,
-    PRODUCT_FIELDS,
+    METHODS,
     PROFILE,
-    available_methods,
     digest,
     execution_identity,
     load_run,
@@ -50,8 +57,21 @@ from harness.web_extract.pipeline import (
     verify_execution_snapshot,
     verify_retry_history,
 )
+from harness.web_extract.product_fields import (
+    DECLARED,
+    REPORTED,
+    REPORTED_DERIVED,
+    SCORED,
+    label_key,
+)
 from harness.web_extract.report_ui import JS
-from harness.web_fetch.publication_privacy import project_evidence_view, publication_risk
+from harness.web_extract.template import (
+    BODY_SLOTS,
+    TEMPLATE,
+    intro_follows_comparison,
+    intro_slot,
+    variant_for_mode,
+)
 
 VERSION = "web-extract-research/1"
 STAGES = {
@@ -83,18 +103,47 @@ OUTCOMES = {
     "missing": (message("outcomes_missing", "zh"), message("outcomes_missing", "en")),
     "unexpected": (message("outcomes_unexpected", "zh"), message("outcomes_unexpected", "en")),
     "wrong": (message("outcomes_wrong", "zh"), message("outcomes_wrong", "en")),
+    "not_returned": (message("outcomes_not_returned", "zh"), message("outcomes_not_returned", "en")),
 }
+
+
+def project_evidence_view(name, data, **options):
+    """Pass collector-owned public text receipts to the shared privacy owner."""
+    receipts = []
+
+    def execution(row):
+        if not isinstance(row, dict):
+            return
+        if "publication_redactions" in row:
+            receipts.append(row["publication_redactions"])
+        for attempt in row.get("physical_attempts", []):
+            execution(attempt)
+        execution(row.get("superseded_result"))
+
+    try:
+        document = json.loads(data, parse_float=precise_float)
+    except (ValueError, UnicodeDecodeError):
+        document = None
+    if isinstance(document, dict):
+        candidates = [document] if {"method", "case_id"} <= document.keys() else document.values()
+        for row in candidates:
+            if isinstance(row, dict) and {"method", "case_id"} <= row.keys():
+                execution(row)
+    return shared_evidence_view(name, data, text_redactions=receipts, **options)
+
+
+def shown_outcome(row, status):
+    """A call that returned no structured output has nothing to match, whatever the reference."""
+    return status if row.get("compatibility") == "structured_output" else "not_returned"
+
+
+def case_label(truth_case, case_id):
+    """Readers identify a case by its page address, not by its content hash."""
+    url = urlsplit(truth_case.get("url", ""))
+    return (url.netloc + url.path.rstrip("/")) or case_id[:12]
 FIELD_LABELS = {
-    "price": (message("field_labels_price", "zh"), message("field_labels_price", "en")),
-    "sku": (message("field_labels_sku", "zh"), message("field_labels_sku", "en")),
-    "availability": (
-        message("field_labels_availability", "zh"),
-        message("field_labels_availability", "en"),
-    ),
-    "OutOfStock": (
-        message("field_labels_OutOfStock", "zh"),
-        message("field_labels_OutOfStock", "en"),
-    ),
+    field: (message(label_key("field_labels", field), "zh"), message(label_key("field_labels", field), "en"))
+    for field in REPORTED
 }
 
 
@@ -156,8 +205,19 @@ EXTRA_LABELS = {
         "en": message("extra_labels_interpretation", "en"),
     },
 }
+
+
+def page_label(route, language):
+    """The reader-facing name of one report page."""
+    if route in EXTRA_LABELS:
+        return EXTRA_LABELS[route][language]
+    return LABELS[language][PAGES.index(route)]
+
+
+# An authored page intro fills exactly one template slot of its page.
+INTRO_SELECTOR = "main > [data-slot] > [data-page-intro]"
 ASSETS = Path(__file__).with_name("assets")
-CSS = (ASSETS / "report.css").read_text(encoding="utf-8")
+CSS = shell.CSS + (ASSETS / "report.css").read_text(encoding="utf-8") + explorer.INVENTORY_STYLE
 
 
 def table(headers, rows, *, inventory=False, attrs="", sort_values=None, pin_method=False):
@@ -199,31 +259,28 @@ def page(
     navigation=None,
     notice=None,
     site_prefix="",
+    sidebar="",
 
     intro="",
 ):
-    if intro:
-        fragment = BeautifulSoup(body, "html.parser")
-        introduction = BeautifulSoup(
-            "<section data-page-intro>" + intro + "</section>", "html.parser"
-        ).section
-        if route == "index" and state in ("full-cohort-progress", "field-extraction-cohort"):
-            anchor = home_comparison_end(fragment)
-            if anchor is None:
-                raise ValueError("Report home intro requires its core comparison")
-            anchor.insert_after(introduction)
-        else:
-            fragment.insert(0, introduction)
-        body = str(fragment)
+    variant = variant_for_mode(state)
+    role = "results"
+    if not detail:
+        role = variant.page(route).role
+        fills = {BODY_SLOTS[role]: body}
+        if intro:
+            introduction = "<section data-page-intro>" + intro + "</section>"
+            slot = intro_slot(route, state)
+            if not intro_follows_comparison(route, state):
+                fills[slot] = introduction
+            else:
+                core, rest = split_after_comparison(body)
+                fills = {"core-comparison": core, slot: introduction, "findings": rest}
+        body = compose(role, fills)
     labels = LABELS[language]
-    if state != "compatibility":
+    if variant.options.get("notice"):
         labels = list(labels)
-        labels[7] = message(
-            "records_notice"
-            if state == "field-extraction-cohort"
-            else "frozen_product_page_extraction_machine_scoring_failed_calls_retai",
-            language,
-        )
+        labels[7] = message(variant.options["notice"], language)
         labels[2] = message("results_and_failures", language)
     if notice is not None:
         labels = list(labels)
@@ -243,7 +300,7 @@ def page(
         ]
     )
     if (
-        (state != "field-extraction-suite" and (
+        (not variant.options.get("external_navigation") and (
             len(entries) != len(PAGES)
             or {entry.get("route") for entry in entries} != set(PAGES)
         ))
@@ -256,43 +313,27 @@ def page(
     ):
         raise ValueError("Navigation must name every report page exactly once")
 
-    def nav_link(entry):
-        p = entry["route"]
-        return (
-            f'<a href="{p}.html"'
-            + (' aria-current="page"' if route == p else "")
-            + ">"
-            + esc(entry["label"])
-            + "</a>"
-        )
-
-    nav = "".join(nav_link(entry) for entry in entries if entry.get("primary", True))
-    secondary = [entry for entry in entries if not entry.get("primary", True)]
-    if secondary:
-        nav += (
-            '<details class="nav-more"'
-            + (" open" if route in {e["route"] for e in secondary} else "")
-            + "><summary>"
-            + message("more_resources", language)
-            + "</summary><div>"
-            + "".join(nav_link(entry) for entry in secondary)
-            + "</div></details>"
-        )
     other_route = route if not detail else "results"
     if other not in languages:
         other_route = "index"
-    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css"></head><body><header><div class="eyebrow">WEB EXTRACT / STRUCTURED EXTRACTION</div><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p><div class="report-toolbar"><nav>{part5}</nav><div class="report-tools"><a href="../{part6}/{part7}.html">{part8}</a><button id="theme">{part9}</button></div></div></header><main>{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
+    switch = (f"../{other}/{other_route}.html", other)
+    html = '<!doctype html><html lang="{part0}"><head><base href="../"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{part1} · Web Extract</title><link rel="stylesheet" href="../style.css">{shell_script}</head><body>{sidebar}{header}<div class="page-head"><p class="eyebrow">{eyebrow}</p><h1>{part2}</h1><p class="notice" data-evidence-state="{part3}">{part4}</p></div><main data-page-role="{role}">{part10}</main><footer>Web Extract · {part11} · <a href="../report-manifest.json">{part12}</a></footer><script src="../app.js"></script></body></html>'.format(
         part0=language,
+        eyebrow=message("report_eyebrow", language),
         part1=esc(title),
         part2=esc(title),
         part3=state,
         part4=labels[7],
-        part5=nav,
-        part6=other,
-        part7=other_route,
-        part8=message("english", other),
-        part9=labels[8],
+        shell_script=shell.HEAD_SCRIPT,
+        sidebar=sidebar,
+        header=shell.header(
+            language=language, brand="Web Extract", home="index.html",
+            links=[(f'{entry["route"]}.html', esc(entry["label"]), entry.get("primary", True))
+                   for entry in entries],
+            current=f"{route}.html", switch=switch,
+        ),
         part10=body,
+        role=role,
         part11=("评测方法与数据版本" if language == "zh" else "Methodology and dataset versions"),
         part12=message("input_and_file_bindings", language),
     )
@@ -309,7 +350,7 @@ def page(
             value = element.get(attr)
             if value is not None and not urlsplit(value).scheme and not urlsplit(value).netloc:
                 base = (
-                    "/" if state == "field-extraction-suite" and urlsplit(value).path
+                    "/" if variant.options.get("external_navigation") and urlsplit(value).path
                     else f"/{language}/{route}.html"
                 )
                 element[attr] = urljoin(base, value).lstrip("/")
@@ -363,8 +404,19 @@ def home_comparison_end(document):
 
 
 
+def split_after_comparison(body):
+    """Split a home body after its core comparison, where a variant places the authored intro."""
+    fragment = BeautifulSoup(body, "html.parser")
+    anchor = home_comparison_end(fragment)
+    if anchor is None or anchor.parent is not fragment:
+        raise ValueError("Report home intro requires its core comparison")
+    nodes = list(fragment.contents)
+    end = next(index for index, node in enumerate(nodes) if node is anchor) + 1
+    return "".join(map(str, nodes[:end])), "".join(map(str, nodes[end:]))
+
+
 def page_intro_hash(rendered):
-    node = BeautifulSoup(rendered, "html.parser").select_one("main > [data-page-intro]")
+    node = BeautifulSoup(rendered, "html.parser").select_one(INTRO_SELECTOR)
     if node is None:
         raise ValueError("Report page intro was not rendered")
     return digest(str(node).encode())
@@ -399,7 +451,7 @@ def model_comparison_tables(output, binding, language):
                 raw = bundle.read(cohort["scores"]["path"])
             if digest(raw) != cohort["scores"]["sha256"]:
                 raise ValueError("Model comparison scored evidence changed")
-            scores = json.loads(raw)
+            scores = json.loads(raw, parse_float=precise_float)
             if scores["stage"] != name:
                 raise ValueError("Model comparison stage differs from its evidence")
             identities = [(row["model_id"], row["case_id"]) for row in scores["details"]]
@@ -465,10 +517,18 @@ def bind_model_tables(output, binding, language, body):
 
 
 def intro_is_correctly_placed(document, node, route, mode):
-    if Path(route).stem == "index" and mode in ("full-cohort-progress", "field-extraction-cohort"):
-        anchor = home_comparison_end(document)
-        return anchor is not None and node.find_previous_sibling() is anchor
-    return document.main.find(True, recursive=False) is node
+    """The intro alone fills the variant's intro slot; after the comparison or leading the page."""
+    slot = node.parent
+    expected = intro_slot(Path(route).stem, mode)
+    if (slot is None or slot.parent is not document.main or slot.get("data-slot") != expected
+            or slot.find_all(True, recursive=False) != [node]):
+        return False
+    if not intro_follows_comparison(Path(route).stem, mode):
+        return document.main.find(True, recursive=False) is slot
+    core = slot.find_previous_sibling()
+    children = core.find_all(True, recursive=False) if core is not None else []
+    return (core is not None and core.get("data-slot") == "core-comparison" and bool(children)
+            and children[-1] is home_comparison_end(core))
 
 
 def report_editions(manifest):
@@ -505,7 +565,7 @@ def verify_page_intros(source, model, manifest):
             document = BeautifulSoup((source / relative).read_text(encoding="utf-8"), "html.parser")
             nodes = document.select("[data-page-intro]")
             if nodes:
-                if len(nodes) != 1 or nodes[0].parent is not document.main:
+                if len(nodes) != 1 or nodes[0].parent.parent is not document.main:
                     raise ValueError("Frozen page intro inventory differs")
                 if not intro_is_correctly_placed(
                     document, nodes[0], route, model.get("mode", "compatibility")
@@ -517,7 +577,7 @@ def verify_page_intros(source, model, manifest):
 
 
 def cohort_source(source, selection, home, truth):
-    """Validate a complete certified run or an immutable journal checkpoint."""
+    """Validate a complete frozen run or an immutable journal checkpoint."""
     from harness.web_extract.dataset import benchmark_config
 
     adapter = benchmark_config(home)["adapter"]
@@ -529,9 +589,12 @@ def cohort_source(source, selection, home, truth):
     contract = read_json(source / "contract.json")
     plan_path = Path(selection["plan"])
     plan = read_json(plan_path)
-    from harness.web_extract.certification import verify_execution_assessment
+    from harness.web_extract.certification import (
+        verify_execution_assessment,
+        verify_preflight_matches,
+    )
 
-    verify_execution_assessment(plan, contract["methods"][0], execution_sources=contract)
+    sample = verify_execution_assessment(plan, contract["methods"][0], execution_sources=contract)
     precall = read_json(source / "certification-precall.json")
     if (
         digest(plan_path.read_bytes()) != selection["plan_sha256"]
@@ -540,7 +603,9 @@ def cohort_source(source, selection, home, truth):
         or contract["dataset_manifest_sha256"]
         != digest((home / "dataset/manifest.json").read_bytes())
         or set(contract["case_ids"]) != set(truth)
-        or contract["kind"] != "full_archived_extraction"
+        or contract["kind"] not in {
+            "full_archived_extraction", "full_live_extraction_diagnostic"
+        }
         or plan["case_count"] != len(truth)
         or plan["case_ids_sha256"] != digest(("\n".join(sorted(truth)) + "\n").encode())
         or contract["methods"] != [precall["method"]]
@@ -553,23 +618,46 @@ def cohort_source(source, selection, home, truth):
         raise ValueError("Full cohort plan, population or execution binding differs")
     verify_execution_snapshot(source, contract)
     certificate = source / "certificate.json"
-    if certificate.exists():
+    measurement = source / "measurement.json"
+    if certificate.exists() and measurement.exists():
+        raise ValueError("Run has conflicting completion receipts")
+    live_diagnostic = contract["kind"] == "full_live_extraction_diagnostic"
+    completion = (
+        measurement
+        if measurement.exists()
+        else certificate
+        if certificate.exists()
+        else None
+    )
+    if completion is not None:
+        if live_diagnostic != (completion == measurement):
+            raise ValueError("Completion receipt conflicts with the execution contract")
         contract, rows = load_run(source)
-        cert = read_json(certificate)
+        receipt = read_json(completion)
+        verify_preflight_matches(receipt, sample, rows)
+        certified = not live_diagnostic
+        if certified != receipt.get("certified", certified):
+            raise ValueError("Completion receipt certification status differs")
+        if not certified and (
+            receipt.get("schema") != "web-extract-live-measurement/1"
+            or receipt.get("reference_validation") != "frozen_dataset_only"
+            or contract.get("kind") != "full_live_extraction_diagnostic"
+        ):
+            raise ValueError("Live diagnostic measurement contract differs")
         for name, key in [
             ("manifest.json", "manifest_sha256"),
             ("scores.json", "scores_sha256"),
             ("certification-precall.json", "precall_sha256"),
         ]:
-            if digest((source / name).read_bytes()) != cert[key]:
-                raise ValueError("Certified evidence changed")
+            if digest((source / name).read_bytes()) != receipt[key]:
+                raise ValueError("Completed evidence changed")
         if (
-            cert["profile_sha256"] != selection["plan_sha256"]
-            or cert["case_count"] != len(truth)
-            or cert.get("method") != precall["method"]
-            or cert.get("dataset_manifest_sha256") != contract["dataset_manifest_sha256"]
+            receipt["profile_sha256"] != selection["plan_sha256"]
+            or receipt["case_count"] != len(truth)
+            or receipt.get("method") != precall["method"]
+            or receipt.get("dataset_manifest_sha256") != contract["dataset_manifest_sha256"]
         ):
-            raise ValueError("Certificate population, profile, method or dataset differs")
+            raise ValueError("Completion population, profile, method or dataset differs")
         saved = read_json(source / "scores.json")
         # Recompute through the original scoring boundary, without provider calls.
         import tempfile
@@ -630,10 +718,15 @@ def cohort_source(source, selection, home, truth):
             contract,
             rows,
             {
-                "certified": True,
+                "certified": certified,
                 "scores": saved["scores"],
-                "certificate_sha256": digest(certificate.read_bytes()),
+                ("certificate_sha256" if certified else "measurement_sha256"):
+                    digest(completion.read_bytes()),
                 "repair": repair_binding,
+                **({"resource_admission": read_json(source / "manifest.json")["resource_admission"]}
+                   if read_json(source / "manifest.json").get("resource_admission") else {}),
+                **({"admission_correction": read_json(source / "manifest.json")["admission_correction"]}
+                   if read_json(source / "manifest.json").get("admission_correction") else {}),
                 "assessment": {"artifact_id": assessment_path.name, "sha256": assessment["sha256"]}
                 if assessment
                 else None,
@@ -645,7 +738,7 @@ def cohort_source(source, selection, home, truth):
         raise ValueError("Checkpoint contains an unfinished journal entry; retry after the write")
     latest, physical, physical_entries, selected_entries = {}, [], [], {}
     for line in raw.splitlines():
-        entry = json.loads(line)
+        entry = json.loads(line, parse_float=precise_float)
         relative = Path(entry["path"])
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("Unsafe checkpoint evidence path")
@@ -691,31 +784,23 @@ def cohort_source(source, selection, home, truth):
 
 
 def reference_populations(truth):
+    """Reference coverage per reported field; a derived field splits its source field's population."""
     total = len(truth)
-    stock = sum("OutOfStock" in r for r in truth.values())
-    return {
-        **{
-            f: {
-                "total": total,
-                "present": sum(bool(r.get(f)) for r in truth.values()),
-                "missing": sum(not r.get(f) for r in truth.values()),
-                "label": "population_values",
-            }
-            for f in ("price", "sku")
-        },
-        "availability": {
-            "total": total,
-            "present": total - stock,
-            "missing": stock,
-            "label": "population_stock",
-        },
-        "OutOfStock": {
-            "total": total,
-            "present": stock,
-            "missing": total - stock,
-            "label": "population_out",
-        },
-    }
+    sources = {source: derived for derived, source in REPORTED_DERIVED.items()}
+    populations = {}
+    for f in REPORTED:
+        if f in REPORTED_DERIVED:
+            present = sum(f in r for r in truth.values())
+            populations[f] = {"total": total, "present": present, "missing": total - present,
+                              "label": "population_out"}
+        elif f in sources:
+            derived = sum(sources[f] in r for r in truth.values())
+            populations[f] = {"total": total, "present": total - derived, "missing": derived,
+                              "label": "population_stock"}
+        else:
+            populations[f] = {"total": total, "present": sum(bool(r.get(f)) for r in truth.values()),
+                              "missing": sum(not r.get(f) for r in truth.values()), "label": "population_values"}
+    return populations
 
 
 def cost_unavailability(value, lang):
@@ -904,7 +989,7 @@ def verify_cohort_authorities(source, home, model, manifest, *, profile):
         raw = Path(plan["path"]).read_bytes()
         if digest(raw) != plan["sha256"]:
             raise ValueError("Completion audit cohort plan changed")
-        method_order = list(json.loads(raw)["participants"])
+        method_order = list(json.loads(raw, parse_float=precise_float)["participants"])
         published = manifest["source_runs"]
     expected_methods = set(method_order)
     if not expected_methods or canonical_json_sha256(
@@ -958,12 +1043,14 @@ def verify_cohort_authorities(source, home, model, manifest, *, profile):
         raise ValueError("Completion audit certified population differs from frozen inputs")
     view, _ = project_evidence_view(
         "public-evidence/sources.json" if records else "public-evidence/metadata.json",
-        json.dumps(expected, ensure_ascii=False).encode(),
+        json_dumps(expected, ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
     )
-    if canonical_json_sha256(json.loads(view)) != canonical_json_sha256(published):
+    if canonical_json_sha256(json.loads(view, parse_float=precise_float)) != (
+        canonical_json_sha256(published)
+    ):
         raise ValueError("Completion audit certification binding changed")
     return originals
 
@@ -1009,7 +1096,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             references.append(("original-reference.json", truth))
         for relative, reference in references:
             raw = (
-                json.dumps(reference, ensure_ascii=False).encode()
+                json_dumps(reference, ensure_ascii=False).encode()
                 if relative == "reference.json"
                 else (home / "dataset/dataset/ground-truth.json").read_bytes()
             )
@@ -1022,7 +1109,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             )
             if canonical_json_sha256(
                 read_json(source / "public-evidence" / relative)
-            ) != canonical_json_sha256(json.loads(view)):
+            ) != canonical_json_sha256(json.loads(view, parse_float=precise_float)):
                 raise ValueError("Completion audit public reference differs from frozen inputs")
     public_rows, seen, native_paths = {}, set(), set()
     for index, selection in enumerate(model.get("evidence_runs", [])):
@@ -1049,7 +1136,7 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
             method, cid = row["method"], row["case_id"]
             key = method + ":" + cid
             native_hash = digest(
-                json.dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
             )
             if key in seen or (
                 reviewed
@@ -1099,12 +1186,12 @@ def verify_public_executions(source, home, model, cohort_rows, audit, *, profile
                     expected_row = {**expected_row, "review": reviewed[key]}
             view, _ = project_evidence_view(
                 "public-evidence/native-row.json",
-                json.dumps(redact_account_endpoint(expected_row), ensure_ascii=False).encode(),
+                json_dumps(redact_account_endpoint(expected_row), ensure_ascii=False).encode(),
                 role="native_response",
                 content_format="json",
                 host_names=publication_host_names(),
             )
-            expected = json.loads(view)
+            expected = json.loads(view, parse_float=precise_float)
             published = public_rows[method].get(cid, {})
             verify_execution_projection(expected, published)
             if (cohort_rows is not None or compatibility) and canonical_json_sha256(
@@ -1134,6 +1221,10 @@ def verify_completion_audit(source, profile, *, home=None):
     if profile.is_symlink() or digest(profile.read_bytes()) != manifest["profile_sha256"]:
         raise ValueError("Completion audit frozen profile changed")
     instance = read_json(profile)
+    if manifest.get("mode") == "query-diagnostic":
+        from harness.web_extract.query_report import verify_authority
+
+        return verify_authority(source, profile, home)
     if manifest.get("mode") == "field-extraction-suite":
         from harness.web_extract.report_suite import suite_inputs
 
@@ -1215,7 +1306,7 @@ def verify_completion_audit(source, profile, *, home=None):
         or (source / authority["path"]).read_bytes() != projected
     ):
         raise ValueError("Completion audit differs from its frozen original")
-    audit_data = json.loads(raw)
+    audit_data = json.loads(raw, parse_float=precise_float)
     if cohort_rows is not None and manifest.get("completion_reference_exclusions", {}) != (
         {} if records else audit_data.get("excluded_fields", {})
     ):
@@ -1244,7 +1335,7 @@ def completion_bundle(methods, rows, *, records, complete_methods, excluded_fiel
             fields = row["field_results"]
             if not records:
                 fields = row.get("review", {}).get("audited_fields", fields)
-                fields = {f: fields[f] for f in PRODUCT_FIELDS}
+                fields = {f: fields[f] for f in DECLARED}
             judgments[row["case_id"]] = {
                 f: {**v, "status": "unavailable"}
                 if f in excluded_fields.get(row["case_id"], [])
@@ -1264,7 +1355,7 @@ def completion_bundle(methods, rows, *, records, complete_methods, excluded_fiel
         "complete_methods": list(complete_methods),
         "excluded_fields": excluded_fields,
         "source_sha256": digest(
-            json.dumps(
+            json_dumps(
                 sorted(rows, key=lambda r: (r["method"], r["case_id"])),
                 sort_keys=True,
                 ensure_ascii=False,
@@ -1395,7 +1486,7 @@ def check_completion_metrics(output, manifest, rows):
         receipt = next(
             (v for v in manifest["public_evidence_views"] if v["path"] == authority["path"]), {}
         )
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         if (
             digest(raw) != authority["sha256"]
             or receipt.get("original_sha256") != authority["source_sha256"]
@@ -1451,12 +1542,13 @@ def check_completion_metrics(output, manifest, rows):
             actual_rows = table_view.select("tbody tr")
             if len(actual_rows) != len(methods):
                 raise ValueError("Completion comparison population differs")
-            for method, actual, wanted in zip(
-                methods, actual_rows, expected.select("tbody tr"), strict=True
-            ):
-                if actual.get("data-method") != method or actual.select(
-                    "td[data-completion-metric]"
-                ) != wanted.select("td"):
+            # Rows may follow a ranked order; each still carries its own method's values.
+            wanted_rows = dict(zip(methods, expected.select("tbody tr"), strict=True))
+            if sorted(row.get("data-method") or "" for row in actual_rows) != sorted(methods):
+                raise ValueError("Completion metric comparison is missing or inconsistent")
+            for actual in actual_rows:
+                wanted = wanted_rows[actual["data-method"]]
+                if actual.select("td[data-completion-metric]") != wanted.select("td"):
                     raise ValueError("Completion metric comparison is missing or inconsistent")
 
 
@@ -1468,7 +1560,7 @@ def cohort_metrics(methods, rows, bindings, count, lang, labels=None, *, truth=N
         methods,
     )
     scores = {m: b["scores"][m] for b in bindings if b.get("certified") for m in b["scores"]}
-    fields = ("price", "sku", "availability", "OutOfStock")
+    fields = REPORTED
     blocked = {b["contract"]["methods"][0] for b in bindings if b.get("access_blocked")}
     records = []
     for method in methods:
@@ -1523,7 +1615,7 @@ def cohort_metrics(methods, rows, bindings, count, lang, labels=None, *, truth=N
             cell.attrs.update(
                 {"data-metric": field, "data-metric-direction": "max", "data-sort": str(value)}
             )
-            if value == max(values):
+            if len(values) > 1 and value == max(values):
                 cell.string = ""
                 span = result.new_tag("span", attrs={"class": "comparison-winner"})
                 span.string = f"{value:.3f}"
@@ -1608,6 +1700,8 @@ def cohort_metrics(methods, rows, bindings, count, lang, labels=None, *, truth=N
             if comparable:
                 groups.setdefault(name, []).append((value, cell))
     for values in groups.values():
+        if len(values) < 2:
+            continue
         lowest = min(v for v, _ in values)
         for value, cell in values:
             if value != lowest:
@@ -1626,6 +1720,11 @@ def price_table(methods, prices, lang, labels=None):
     labels = labels or {}
     records = []
     for method in methods:
+        if not prices:
+            # Generated default: the report binds no authored price contracts at all.
+            records.append([esc(labels.get(method, method)), "—",
+                            esc(message("price_not_declared", lang)), "—", "—"])
+            continue
         value = prices.get(method, {})
         sources = value.get("sources", [])
         if (
@@ -1681,7 +1780,9 @@ def self_hosted_usage(response):
         return {}
     calls = native.get("model_calls")
     if isinstance(calls, list):
-        usages = [call.get("usage", {}) for call in calls if isinstance(call, dict)]
+        usages = [call.get("response", call).get("usage", {})
+                  for call in calls if isinstance(call, dict)
+                  and isinstance(call.get("response", call), dict)]
     elif isinstance(native.get("usage"), dict):
         usages = [native["usage"]]
     else:
@@ -1723,8 +1824,8 @@ def usage_table(methods, rows, lang, labels=None):
     labels = labels or {}
     self_hosted = {
         method
-        for method, config in available_methods().items()
-        if config.get("deployment") == "self-hosted-open-source"
+        for method, config in METHODS.items()
+        if config.self_hosted
     }
     records = []
     for method in methods:
@@ -1753,8 +1854,9 @@ def usage_table(methods, rows, lang, labels=None):
             tokens = response.get("usage", {})
             tokens = tokens if isinstance(tokens, dict) else {}
             for unit, native in (
-                ("input_tokens", custom.get("inputTokens", tokens.get("promptTokens"))),
-                ("output_tokens", custom.get("outputTokens", tokens.get("completionTokens"))),
+                ("input_tokens", custom.get("inputTokens", tokens.get("promptTokens", headers.get("input_tokens")))),
+                ("output_tokens", custom.get("outputTokens", tokens.get("completionTokens", headers.get("output_tokens")))),
+                ("cached_input_tokens", headers.get("cached_input_tokens")),
             ):
                 if native is not None:
                     receipts[unit] = native
@@ -1775,7 +1877,7 @@ def usage_table(methods, rows, lang, labels=None):
                 if not math.isfinite(total):
                     raise ValueError("Nonfinite usage")
             except (TypeError, ValueError):
-                usages.append(unit + ": " + esc(json.dumps(values, ensure_ascii=False)))
+                usages.append(unit + ": " + esc(json_dumps(values, ensure_ascii=False)))
             else:
                 label = (
                     message("usage_unit_" + unit, lang)
@@ -1954,8 +2056,9 @@ def operating_metrics(methods, rows, prices, lang, labels, *, compared=None, exe
                 str(len(values)),
                 str(len(selected) - len(values)),
                 *[f"{v:.3f}" if v is not None else "—" for v in stats],
-                esc(price_quote(prices[method], lang)),
-                esc(price_remarks(prices[method], lang, summary=True))
+                esc(price_quote(prices[method], lang)) if prices else "—",
+                (esc(price_remarks(prices[method], lang, summary=True)) if prices
+                 else esc(message("price_not_declared", lang)))
                 + '<br><a href="accounts.html">'
                 + message("terms_and_sources", lang)
                 + "</a>",
@@ -1999,7 +2102,7 @@ def operating_metrics(methods, rows, prices, lang, labels, *, compared=None, exe
                 )
                 if method in compared:
                     observed.append((value, cell))
-        if observed:
+        if len(observed) > 1:
             low = min(v for v, _ in observed)
             for value, cell in observed:
                 if value != low:
@@ -2034,7 +2137,7 @@ def displayed_values(value, language, *, reference=False):
         '<ul class="field-values">'
         + "".join(
             "<li>"
-            + esc(item if isinstance(item, str) else json.dumps(item, ensure_ascii=False))
+            + esc(item if isinstance(item, str) else json_dumps(item, ensure_ascii=False))
             + "</li>"
             for item in values
         )
@@ -2043,26 +2146,25 @@ def displayed_values(value, language, *, reference=False):
 
 
 def field_table(row, lang):
-    labels = {
-        "price": message("diagnostic_labels_price", "zh"),
-        "sku": message("diagnostic_labels_sku", "zh"),
-        "availability": message("diagnostic_labels_availability", "zh"),
-        "OutOfStock": message("diagnostic_labels_OutOfStock", "zh"),
-    }
+    labels = {field: message(label_key("diagnostic_labels", field), "zh") for field in REPORTED}
     outcomes = {
         "correct": message("diagnostic_outcomes_correct", "zh"),
         "missing": message("diagnostic_outcomes_missing", "zh"),
         "unexpected": message("diagnostic_outcomes_unexpected", "zh"),
         "wrong": message("diagnostic_outcomes_wrong", "zh"),
+        "not_returned": message("outcomes_not_returned", "zh"),
     }
     records = []
     for field, value in row["field_results"].items():
+        outcome = shown_outcome(row, value["status"])
         records.append(
             [
                 labels[field] if lang == "zh" else field,
                 displayed_values(value["expected"], lang, reference=True),
                 displayed_values(value["actual"], lang),
-                outcomes[value["status"]] if lang == "zh" else value["status"],
+                outcomes[outcome] if lang == "zh"
+                else message("outcomes_not_returned", lang) if outcome == "not_returned"
+                else outcome,
                 str(value["tp"]),
                 str(value["fp"]),
                 str(value["fn"]),
@@ -2172,10 +2274,7 @@ def result_controls(methods, rows, names, lang):
             message("field", lang),
             [
                 ("", message("any_field", lang)),
-                ("price", message("field_labels_price", lang)),
-                ("sku", "SKU"),
-                ("availability", message("field_labels_availability", lang)),
-                ("outofstock", message("field_labels_OutOfStock", lang)),
+                *((field.lower(), message(label_key("field_labels", field), lang)) for field in REPORTED),
             ],
         )
         + select(
@@ -2213,7 +2312,7 @@ def check_audited_quality(soup, methods, scores, total, lang):
         cells = row.select("td")[1:]
         if len(cells) != 4:
             raise ValueError("Audited field inventory differs")
-        for field, cell in zip(("price", "sku", "availability", "OutOfStock"), cells, strict=True):
+        for field, cell in zip(REPORTED, cells, strict=True):
             metrics = scores[method][field]
             scored = metrics["cases"]
             if not isinstance(scored, int) or not 0 <= scored <= total:
@@ -2262,7 +2361,7 @@ def audit_explanation(audit, rows, methods, labels, lang, *, reference_view, cor
         )
         + "</p></section>"
     )
-    fields = ("price", "sku", "availability", "OutOfStock")
+    fields = REPORTED
     comparison = BeautifulSoup(
         table(
             [
@@ -2300,7 +2399,7 @@ def audit_explanation(audit, rows, methods, labels, lang, *, reference_view, cor
             )
             if value is not None:
                 cell["data-sort"] = str(value)
-            if value is not None and value == max(values):
+            if value is not None and len(values) > 1 and value == max(values):
                 span = comparison.new_tag("span", attrs={"class": "comparison-winner"})
                 span.string = cell.get_text()
                 cell.clear()
@@ -2345,8 +2444,8 @@ def audit_explanation(audit, rows, methods, labels, lang, *, reference_view, cor
             [
                 f'<a href="source-{r["case_id"]}.html"><code>{r["case_id"][:12]}</code></a>',
                 FIELD_LABELS[r["field"]][0 if zh else 1],
-                esc(json.dumps(r["original"], ensure_ascii=False)),
-                esc(json.dumps(r["accepted"], ensure_ascii=False)),
+                esc(json_dumps(r["original"], ensure_ascii=False)),
+                esc(json_dumps(r["accepted"], ensure_ascii=False)),
                 esc(r["reason"]),
             ]
             for r in audit["reference_changes"]
@@ -2429,7 +2528,7 @@ def audit_explanation(audit, rows, methods, labels, lang, *, reference_view, cor
     for method in methods:
         selected = [r for r in rows if r["method"] == method]
         counts = []
-        for field in ("price", "sku", "availability"):
+        for field in DECLARED:
             missing = sum(r["field_results"][field]["status"] == "missing" for r in selected)
             wrong = sum(
                 r["field_results"][field]["status"] in ("wrong", "unexpected") for r in selected
@@ -2567,7 +2666,7 @@ def copy_report_assets(output, content, model):
 def copy_input_profile(output, profile, *, preserve_bytes=False):
     """Retain the privacy-projected input authority for release exceptions."""
     source = profile.read_bytes()
-    original = json.loads(source)
+    original = json.loads(source, parse_float=precise_float)
     if type(original.get("local_example", False)) is not bool:
         raise ValueError("Input profile local_example must be a boolean")
     raw, receipt = project_evidence_view(
@@ -2583,7 +2682,7 @@ def copy_input_profile(output, profile, *, preserve_bytes=False):
         raw = source
         receipt["published_sha256"] = digest(raw)
         receipt["published_bytes"] = len(raw)
-    projected = json.loads(raw)
+    projected = json.loads(raw, parse_float=precise_float)
     if projected.get("local_example", False) != original.get(
         "local_example", False
     ) or projected.get("dataset") != original.get("dataset"):
@@ -2716,7 +2815,7 @@ def method_examples(output, binding, language="zh"):
     raw = (output / path).read_bytes()
     if digest(raw) != binding["sha256"]:
         raise ValueError("Method example source changed")
-    groups = json.loads(raw)["benchmarks"]
+    groups = json.loads(raw, parse_float=precise_float)["benchmarks"]
     if not groups or len({g["id"] for g in groups}) != len(groups):
         raise ValueError("Method examples require distinct benchmarks")
     parts = [
@@ -2777,7 +2876,7 @@ def method_examples(output, binding, language="zh"):
                             else message("example_empty", language)
                         )
                     if isinstance(value, dict):
-                        return json.dumps(value, ensure_ascii=False)
+                        return json_dumps(value, ensure_ascii=False)
                     return str(value)
 
                 requested_fields = entry.get("requested_fields", list(values))
@@ -2797,7 +2896,7 @@ def method_examples(output, binding, language="zh"):
                 }
                 elapsed = example.get("elapsed_seconds")
                 timing = (
-                    message("examples_timing", language, seconds=f"{elapsed:.3f}")
+                    message("examples_timing", language, seconds=unit_number(elapsed, "s"))
                     if isinstance(elapsed, (int, float))
                     else ""
                 )
@@ -2830,7 +2929,7 @@ def method_examples(output, binding, language="zh"):
                     + "</p></div></div><details><summary>"
                     + message("examples_record", language)
                     + "</summary><pre>"
-                    + esc(json.dumps(record, ensure_ascii=False, indent=2))
+                    + esc(json_dumps(record, ensure_ascii=False, indent=2))
                     + "</pre></details></details>"
                 )
                 link = (
@@ -2885,23 +2984,247 @@ def check_method_examples(output, manifest):
             raise ValueError("Method examples differ from their native input/output evidence")
 
 
-def build(output: Path, content: Path, *, home: Path, run=None, language=None, profile=PROFILE):
+@dataclass(frozen=True)
+class ReportShape:
+    """How one task shape renders and checks a report directory.
+
+    ``build(output, content, *, home, run, language, profile)`` writes the
+    directory and ``check(output, *, release, visual_receipt)`` validates it.
+    The content's ``mode`` selects the shape; the single-schema product shape
+    renders every content that declares no other registered mode.
+    """
+
+    build: Callable
+    check: Callable
+
+
+REPORT_SHAPES: Registry[ReportShape] = Registry("Web Extract report shape")
+
+
+def report_shape(mode):
+    return REPORT_SHAPES.get(mode if mode in REPORT_SHAPES else "compatibility")
+
+
+@dataclass
+class ExtractEvidence:
+    """One Web Extract report's verified evidence, assembled once by its report body.
+
+    Both the product and the record-cohort bodies fill the same fields; ``details``
+    carries what only one body's pages read, and ``manifest`` the fields only that
+    body publishes. The shared renderer writes every page and the manifest from it.
+    """
+
+    output: Path
+    mode: str
+    model: dict
+    content: Path | None
+    profile: Path
+    home: Path
+    language: str
+    languages: tuple[str, ...]
+    methods: list[str]
+    labels: dict[str, str]
+    truth: dict
+    rows: list[dict]
+    prices: dict
+    audit: dict | None
+    completion: dict | None
+    input_profile: dict
+    public_receipts: list
+    observations: int
+    planned_methods: list[str] | None
+    title: str | None = None
+    site_prefix: str = ""
+    page_options: dict = dataclasses.field(default_factory=dict)
+    details: dict = dataclasses.field(default_factory=dict)
+    manifest: dict = dataclasses.field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ReportBody:
+    """The hooks one task shape supplies to the shared Web Extract renderer.
+
+    ``assemble(output, content, *, home, run, language, profile)`` verifies the inputs,
+    publishes the public evidence views and returns an ``ExtractEvidence``;
+    ``pages(evidence, language, write)`` composes one language edition through
+    ``write(language, route, heading, body, *, detail_file=None)``; ``entry(evidence)``
+    returns the root redirect page. ``manifest_keys`` declares the shape's published
+    manifest fields in their published order; optional fields may be absent.
+    """
+
+    assemble: Callable
+    pages: Callable
+    entry: Callable
+    manifest_keys: tuple[str, ...]
+
+
+def render(body: ReportBody, output, content, *, home, run, language, profile):
+    """Assemble one evidence model, then write every page, the entry and the manifest."""
+    evidence = body.assemble(
+        output, content, home=home, run=run, language=language, profile=profile
+    )
+    model = evidence.model
+    page_intros = {}
+
+    def write(lang, route, heading, html, *, detail_file=None):
+        detail = detail_file is not None or route not in PAGES
+        intro = "" if detail else authored_intro(model, route, lang)
+        if not detail and route == "interpretation":
+            html = bind_model_tables(output, model.get("model_comparison"), lang, html)
+        rendered = page(
+            lang, route, heading, html, detail=detail, languages=evidence.languages,
+            state=evidence.mode, intro=intro, site_prefix=evidence.site_prefix,
+            **evidence.page_options,
+        )
+        directory = output / lang
+        directory.mkdir(exist_ok=True)
+        (directory / ((detail_file or route) + ".html")).write_text(rendered, encoding="utf-8")
+        if intro:
+            page_intros[lang + "/" + route + ".html"] = page_intro_hash(rendered)
+
+    for lang in evidence.languages:
+        body.pages(evidence, lang, write)
+    if "en" not in evidence.languages:
+        (output / "en").mkdir(exist_ok=True)
+        (output / "en/index.html").write_text(
+            scope_record_html(message("english_not_generated_notice", "en"), evidence.site_prefix),
+            encoding="utf-8",
+        )
+    (output / "index.html").write_text(body.entry(evidence), encoding="utf-8")
+    version = bind_build_version(output)
+    files = rendered_files(output)
+    profile_model = read_json(evidence.profile)
+    fields = {
+        "mode": evidence.mode,
+        "template": template_record(evidence.mode),
+        "template_version": VERSION,
+        "webstone": version,
+        **report_dependencies(),
+        "renderer_sha256": digest(Path(__file__).read_bytes()),
+        "page_intros": page_intros,
+        "model_comparison": model.get("model_comparison"),
+        "dataset_kind": "local-example"
+        if profile_model.get("local_example", False)
+        else "published-upstream",
+        "input_profile": evidence.input_profile,
+        "profile_sha256": digest(evidence.profile.read_bytes()),
+        "content_sha256": digest(evidence.content.read_bytes())
+        if evidence.content is not None
+        else None,
+        "dataset_manifest_sha256": digest((evidence.home / "dataset/manifest.json").read_bytes()),
+        "primary_language": evidence.language,
+        "languages": list(evidence.languages),
+        "planned_methods": evidence.planned_methods,
+        "method_labels": evidence.labels,
+        "method_examples": model.get("method_examples"),
+        "prices": evidence.prices,
+        "case_count": len(evidence.truth),
+        "observations": evidence.observations,
+        "public_evidence_views": evidence.public_receipts,
+        "required_review_scope": profile_model.get("independent_result_review_scope"),
+        **evidence.manifest,
+        "files": files,
+    }
+    if set(fields) - set(body.manifest_keys):
+        raise ValueError("Report manifest has a field its shape does not declare")
+    save_json(
+        output / "report-manifest.json",
+        {key: fields[key] for key in body.manifest_keys if key in fields},
+        exclusive=True,
+    )
+    _check_rendered_report(output)
+
+
+def _product_entry(evidence):
+    language = evidence.language
+    return (
+        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={language}/index.html"><title>Web Extract</title></head><body><a href="{language}/index.html">Web Extract</a></body></html>'
+    )
+
+
+def _record_entry(evidence):
+    site_prefix = evidence.site_prefix
+    entry = (site_prefix + "/" if site_prefix else "") + "zh/index.html"
+    entry_base = '<base href="../">' if site_prefix else ""
+    return (
+        "<!doctype html><html><head>"
+        + entry_base
+        + '<meta http-equiv="refresh" content="0;url='
+        + entry
+        + '"></head><body><a href="'
+        + entry
+        + '">'
+        + esc(evidence.title)
+        + "</a></body></html>"
+    )
+
+
+PRODUCT_BODY = ReportBody(
+    assemble=lambda *args, **kwargs: _assemble_product(*args, **kwargs),
+    pages=lambda *args: _product_pages(*args),
+    entry=_product_entry,
+    manifest_keys=(
+        "template", "page_intros", "model_comparison", "template_version", "methods", "webstone",
+        "asset_sha256", "messages_sha256", "interaction_sha256", "analysis_sha256",
+        "dataset_kind", "mode", "planned_methods", "method_labels", "prices", "method_examples",
+        "renderer_sha256", "review", "required_review_scope", "audited_scores",
+        "completion_reference_exclusions", "completion_audit", "content_sha256",
+        "profile_sha256", "input_profile", "dataset_manifest_sha256", "dataset_distribution",
+        "primary_language", "languages", "reference_populations", "case_count", "observations",
+        "source_runs", "source_metadata_view", "public_evidence_views", "files",
+    ),
+)
+RECORD_BODY = ReportBody(
+    assemble=lambda *args, **kwargs: _assemble_record(*args, **kwargs),
+    pages=lambda *args: _record_pages(*args),
+    entry=_record_entry,
+    manifest_keys=(
+        "mode", "site_prefix", "page_intros", "model_comparison", "asset_sha256",
+        "messages_sha256", "interaction_sha256", "analysis_sha256", "local_example",
+        "dataset_kind", "input_profile", "template", "template_version", "webstone",
+        "renderer_sha256", "profile_sha256", "content_sha256", "dataset_manifest_sha256",
+        "dataset_benchmark", "dataset_input_mode", "primary_language", "languages",
+        "planned_methods", "comparison_methods", "skipped_methods", "method_labels",
+        "navigation", "method_examples", "preview_snapshot", "prices", "case_count",
+        "observations", "complete_methods", "metrics_sha256", "public_evidence_views", "audit",
+        "reference_policy", "required_review_scope", "files",
+    ),
+)
+
+
+def build(output: Path, content: Path | None = None, *, home: Path, run=None, language=None, profile=PROFILE):
+    """Render any Web Extract report; the content's mode selects the task-shape hook.
+
+    Without authored content the single-schema shape renders every page from the
+    run evidence and the profile, leaving authored slots at their generated defaults.
+    """
+    require_external_output(output)
+    mode = read_json(content).get("mode") if content is not None and content.is_file() else None
+    return report_shape(mode).build(
+        output, content, home=home, run=run, language=language, profile=profile
+    )
+
+
+def rendered_files(output):
+    """Hash inventory of every rendered file, bound by the report manifest."""
+    return {
+        p.relative_to(output).as_posix(): digest(p.read_bytes())
+        for p in sorted(output.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _assemble_product(output, content, *, home, run, language, profile):
+    """Verify the product run evidence and publish its public views."""
     from harness.web_extract.dataset import require_product_reference
 
-    require_external_output(output)
-    if content.is_file() and read_json(content).get("mode") == "field-extraction-suite":
-        from harness.web_extract.report_suite import build as build_suite
-
-        return build_suite(output, content, profile=profile, language=language)
-    if content.is_file() and read_json(content).get("mode") == "field-extraction-cohort":
-        return build_record_cohort(output, content, home=home, language=language, profile=profile)
     require_product_reference(home)
     validate_catalog()
     language = resolve_report_language(output, language)
     if language not in LABELS:
         raise ValueError("Unsupported language")
     languages = ("zh",) if language == "zh" else ("en", "zh")
-    model = read_json(content)
+    model = read_json(content) if content is not None else {"pages": {}}
     names = model.get("method_labels", {})
     if language == "en" and any(
         page.get(part, {}).get("zh") and not page.get(part, {}).get("en")
@@ -2928,7 +3251,7 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
             home, read_json(profile)["dataset"], model["dataset_distribution"]
         )
     binding = read_json(profile).get("research_report", {}).get("content", {}).get("sha256")
-    if binding and digest(content.read_bytes()) != binding:
+    if binding and (content is None or digest(content.read_bytes()) != binding):
         raise ValueError("Report prose differs from the profile-bound source")
     truth = read_json(home / "dataset/dataset/ground-truth.json")
     history = read_json(home / "historical-reproduction.json")
@@ -2989,9 +3312,9 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
         ):
             raise ValueError("Certified report observations must cover every case")
         for record in records:
-            r = json.loads(json.dumps(record))
+            r = deepcopy(record)
             r["source_logical_sha256"] = digest(
-                json.dumps(record, sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(record, sort_keys=True, ensure_ascii=False).encode()
             )
             r["review_execution_sha256"] = execution_identity(record)
             r["run_id"] = source.name
@@ -3054,12 +3377,12 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
             if row["review"].get("execution_sha256") != row["review_execution_sha256"]:
                 raise ValueError("Review belongs to a different current execution")
             if row["review"]["native_response_sha256"] != digest(
-                json.dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
+                json_dumps(row.get("response"), sort_keys=True, ensure_ascii=False).encode()
             ):
                 raise ValueError("Review belongs to a different native response")
     output.mkdir(parents=True, exist_ok=True)
     (output / "style.css").write_text(CSS, encoding="utf-8")
-    (output / "app.js").write_text(JS, encoding="utf-8")
+    (output / "app.js").write_text(JS + explorer.INVENTORY_SCRIPT, encoding="utf-8")
     copy_report_assets(output, content, model)
     input_profile = copy_input_profile(output, profile)
     buckets = (
@@ -3073,7 +3396,7 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
     public_receipts, public_rows = [input_profile], []
     for key, bucket in buckets.items():
         name = f"public-evidence/{key}.json"
-        raw = json.dumps(bucket, ensure_ascii=False, indent=2, allow_nan=False).encode()
+        raw = json_dumps(bucket, ensure_ascii=False, indent=2, allow_nan=False).encode()
         public, receipt = project_evidence_view(
             name,
             raw,
@@ -3081,7 +3404,7 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
             content_format="json",
             host_names=publication_host_names(),
         )
-        projected = json.loads(public)
+        projected = parse_utf8_json(public, preserve_decimal=True)
         before = list(bucket.values()) if cohort else [bucket]
         after = list(projected.values()) if cohort else [projected]
         for original, view in zip(before, after, strict=True):
@@ -3123,566 +3446,45 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
             excluded_fields=audit.get("excluded_fields", {}) if audit else None,
         )
         save_json(output / "data/completion-metrics.json", completion)
-    page_intros = {}
-    for lang in languages:
-        lab = LABELS[lang]
-        directory = output / lang
-        directory.mkdir()
-        bodies = {p: model["pages"].get(p, {}).get("body", {}).get(lang, "") for p in PAGES}
-        bodies["protocol"] += method_examples(output, model.get("method_examples"), lang)
-        configurations = selected_execution_contracts(bindings)
-        titles = {
-            p: model["pages"]
-            .get(p, {})
-            .get("title", {})
-            .get(lang, EXTRA_LABELS[p][lang] if p in EXTRA_LABELS else lab[i])
-            for i, p in enumerate(PAGES)
-        }
-        # Scope and observed current interfaces lead; historical scores remain separate.
-        methods = (
-            list(cohort_plan["participants"]) if cohort else sorted({r["method"] for r in rows})
-        )
-        bodies["protocol"] += execution_settings(configurations, methods, names, lang)
-        summary = []
-        for method in methods:
-            subset = [r for r in rows if r["method"] == method]
-            called = sum(r["state"] in ("response_received", "call_error") for r in subset)
-            structured = sum(r.get("compatibility") == "structured_output" for r in subset)
-            summary.append(
-                [
-                    esc(method),
-                    str(len(subset)),
-                    str(called),
-                    str(structured),
-                    '<a href="results.html">' + lab[2] + "</a>",
-                ]
-            )
-        bodies["index"] = (
-            table(
-                [
-                    lab[15],
-                    message("planned_cases", lang),
-                    message("api_calls", lang),
-                    lab[12],
-                    lab[9],
-                ],
-                summary,
-                attrs='data-core-metrics="compatibility"',
-                pin_method=True,
-            )
-            + bodies["index"]
-        )
-        if not cohort:
-            bodies["index"] += operating_metrics(
-                methods, rows, model.get("prices", {}), lang, names, execution=configurations
-            )
-            bodies["accounts"] += price_table(methods, model.get("prices", {}), lang, names)
-        if cohort:
-            core, timings = cohort_metrics(
-                methods, rows, bindings, len(truth), lang, names, truth=truth
-            )
-            core = with_completion_columns(core, completion, methods, lang)
-            bodies["index"] = (
-                core
-                + report_metric_guide(lang, records=False)
-                + operating_metrics(methods, rows, model.get("prices", {}), lang, names,
-                                    execution=configurations)
-                + model["pages"].get("index", {}).get("body", {}).get(lang, "")
-            )
-            bodies["protocol"] += "<h2>" + (message("call_latency", lang)) + "</h2>" + timings
-            bodies["accounts"] += (
-                "<h2>"
-                + (message("prices_by_method", lang))
-                + "</h2>"
-                + price_table(methods, model.get("prices", {}), lang, names)
-            )
-        if audit:
-            review_body, interpretation_body = audit_explanation(
-                audit, rows, methods, names, lang, reference_view=completion["reference_view"] if completion else None, core_html=core if cohort else None,
-                authored_html=bodies["interpretation"],
-            )
-            bodies["review"] = review_body
-            bodies["interpretation"] = interpretation_body
-            bodies["index"] += (
-                '<p><a href="interpretation.html">'
-                + (message("read_the_interpretation", lang))
-                + '</a> · <a href="review.html">'
-                + (message("inspect_complete_audit_and_reference_changes", lang))
-                + "</a></p>"
-            )
-        resources = worker_resources(methods, rows, names, lang)
-        for route in ("index", "interpretation"):
-            bodies[route] += resources
-        if cohort:
-            if not audit:
-                interpretation_core = BeautifulSoup(core, "html.parser")
-                interpretation_core.table["data-interpretation-comparison"] = "true"
-                bodies["interpretation"] = str(interpretation_core) + bodies["interpretation"]
-            bodies["protocol"] += "<p>" + message("completion_protocol", lang) + "</p>"
-            bodies["protocol"] += (
-                "<h2>"
-                + (message("reported_usage", lang))
-                + "</h2>"
-                + usage_table(methods, rows, lang, names)
-            )
-            bodies["protocol"] += message(
-                "usage_comes_from_native_response_metadata_or_billing_headers_incl", lang
-            )
-        hr = []
-        fields = ("price", "sku", "availability")
-        historical_fields = (*fields, "OutOfStock")
-        for method, scores in history["scores"].items():
-            cells = [esc(method)]
-            for field in historical_fields:
-                v = scores[field]["f1"]
-                best = max(s[field]["f1"] for s in history["scores"].values())
-                text = f"{v:.3f}"
-                if v == best:
-                    text = '<span class="comparison-winner">' + text + "</span>"
-                cells.append(f'<span data-history="{field}">{text}</span>')
-            hr.append(cells)
-        historical_names = [*lab[23:26], message("out_of_stock_f1", lang)]
-        headers = [
-            lab[15],
-            *[
-                f"{name}<br><small>{sum(bool(gt.get(field)) for gt in truth.values())}/{len(truth)} annotated</small>"
-                for name, field in zip(historical_names, historical_fields, strict=True)
-            ],
-        ]
-        if lang == "zh":
-            headers = [x.replace("annotated", message("annotated", lang)) for x in headers]
-        hist = table(headers, hr, attrs='data-history-table="true"', pin_method=True)
-        soup = BeautifulSoup(hist, "html.parser")
-        for row in soup.select("tbody tr"):
-            method = row.select_one("td").get_text()
-            for field, cell in zip(historical_fields, row.select("td")[1:], strict=True):
-                cell.attrs.update(
-                    {
-                        "data-metric": field,
-                        "data-metric-direction": "max",
-                        "data-sort": str(history["scores"][method][field]["f1"]),
-                    }
-                )
-        historical_title = message("historical_reproduction", lang, case_count=len(truth))
-        bodies["research" if cohort else "index"] += (
-            "<section><h2>" + historical_title + "</h2>" + str(soup) + "</section>"
-        )
-        dr = []
-        case_bodies = {}
-        pin = read_json(profile)["dataset"]
-        for cid, gt in sorted(truth.items()):
-            url = f"https://github.com/{pin['repository']}/blob/{pin['commit']}/dataset/html/{cid}.html.gz"
-            ref = {f: gt.get(f, []) for f in fields}
-            dr.append(
-                [
-                    f'<a href="source-{cid}.html"><code>{cid}</code></a>',
-                    f'<a href="{esc(gt["url"], quote=True)}">{esc(urlsplit(gt["url"]).netloc)}</a>',
-                    f'<a href="{url}">HTML.gz</a>',
-                    f"<details><summary>{lab[19]}</summary><pre>{esc(json.dumps(ref, ensure_ascii=False, indent=2))}</pre></details>",
-                ]
-            )
-            raw_html = (home / "dataset/html" / (cid + ".html")).read_text(encoding="utf-8")
-            source_soup = BeautifulSoup(raw_html, "html.parser")
-            structured = [
-                str(e)
-                for e in source_soup.select('script[type="application/ld+json"],meta[content]')
-            ]
-            outline = source_soup.get_text("\n", strip=True) + "\n\n" + "\n".join(structured)
-            source_body = (
-                f'<article data-source-case="{cid}"><p><code>{cid}</code></p>'
-                f'<p><a href="{esc(gt["url"], quote=True)}">{esc(gt["url"])}</a> · '
-                f'<a href="{url}">HTML.gz</a> · <a href="case-{cid}.html">'
-                + (message("compare_all_methods", lang))
-                + "</a></p>"
-                + (
-                    message(
-                        "original_annotations_follow_an_empty_array_contains_no_accepted_v", lang
-                    )
-                )
-                + "<pre data-source-reference>"
-                + esc(json.dumps(ref, ensure_ascii=False, indent=2))
-                + "</pre>"
-            )
-            image = model.get("source_screenshots", {}).get(cid)
-            if image:
-                source = content.parent / image["source"]
-                target = output / "source-images" / (cid + ".jpeg")
-                if source.is_symlink() or digest(source.read_bytes()) != image["sha256"]:
-                    raise ValueError("Source screenshot changed")
-                if not target.exists():
-                    target.parent.mkdir(exist_ok=True)
-                    target.write_bytes(source.read_bytes())
-                source_body += (
-                    "<details><summary>"
-                    + (message("author_screenshot_captured_before_html", lang))
-                    + "</summary>"
-                )
-                source_body += f'<figure><img class="source-screenshot" loading="lazy" src="../source-images/{cid}.jpeg" alt="'
-                source_body += (
-                    message("product_screenshot_saved_by_the_dataset_author", lang)
-                ) + '"><figcaption>'
-                source_body += (
-                    message(
-                        "the_author_captured_this_screenshot_before_the_html_snapshot_it_m", lang
-                    )
-                ) + "</figcaption></figure></details>"
-            if audit:
-                source_review = audit["sources"][cid]
-                source_body += (
-                    "<section data-source-audit><h2>"
-                    + (message("source_evidence_and_reference_audit", lang))
-                    + "</h2>"
-                )
-                source_body += table(
-                    message("field_audited_values_source_quote_reference_adjudication", lang),
-                    [
-                        [
-                            FIELD_LABELS[field][0 if lang == "zh" else 1],
-                            esc(
-                                json.dumps(
-                                    audit["audited_reference"][cid].get(field, []),
-                                    ensure_ascii=False,
-                                )
-                            ),
-                            "<blockquote>"
-                            + esc(source_review["source_fields"][field]["source_quote"])
-                            + "</blockquote>",
-                            esc(source_review["reference_review"][field]["reason"]),
-                        ]
-                        for field in fields
-                    ],
-                )
-                source_body += "</section>"
-            source_body += message(
-                "frozen_html_text_and_structured_data_includes_hidden_dom_text_not", lang
-            )
-            source_body += (
-                '<pre class="source-preview" data-source-outline>'
-                + esc(outline)
-                + "</pre></article>"
-            )
-            (directory / ("source-" + cid + ".html")).write_text(
-                page(
-                    lang,
-                    "dataset",
-                    (message("source_and_annotations", lang)) + cid[:12],
-                    source_body,
-                    detail=True,
-                    languages=languages,
-                    state=state,
-                ),
-                encoding="utf-8",
-            )
-            compared = []
-            case_rows = []
-            for method in methods:
-                row = next((r for r in rows if r["case_id"] == cid and r["method"] == method), None)
-                if row is None:
-                    continue
-                case_rows.append(row)
-                cells = [f'<a href="case-{cid}.html#{method}">{esc(names.get(method, method))}</a>']
-                for field in fields:
-                    result = row["field_results"][field]
-                    cells.append(
-                        '<span class="field-'
-                        + result["status"]
-                        + '">'
-                        + esc(json.dumps(result["actual"], ensure_ascii=False))
-                        + "</span><br><small>"
-                        + OUTCOMES[result["status"]][0 if lang == "zh" else 1]
-                        + "</small>"
-                    )
-                cells.extend(
-                    [
-                        esc(STAGES[row["failure_stage"]][0 if lang == "zh" else 1]),
-                        f"{row['elapsed_seconds']:.2f}"
-                        if row.get("elapsed_seconds") is not None
-                        else "—",
-                    ]
-                )
-                compared.append(cells)
-            case_body = (
-                f'<article data-same-case="{cid}"><p><a href="source-{cid}.html">'
-                + (message("source_and_annotations_a71c1ae7", lang))
-                + "</a></p>"
-            )
-            case_body += "<pre>" + esc(json.dumps(ref, ensure_ascii=False, indent=2)) + "</pre>"
-            case_body += (
-                table(
-                    [
-                        lab[15],
-                        message("field_labels_price", lang),
-                        "SKU",
-                        message("field_labels_availability", lang),
-                        message("stage", lang),
-                        message("seconds", lang),
-                    ],
-                    compared,
-                    attrs='data-case-comparison="true" data-sortable',
-                    pin_method=True,
-                    sort_values={5: [row.get("elapsed_seconds") for row in case_rows]},
-                )
-                + "</article>"
-            )
-            case_bodies[cid] = case_body
-        bodies["dataset"] += table(
-            [lab[14], message("source", lang), message("snapshot", lang), lab[19]],
-            dr,
-            attrs="data-dataset-inventory data-sortable",
-            inventory=True,
-        )
-        bodies["dataset"] = dataset_controls(lang) + bodies["dataset"]
-        if distribution:
-            bodies["dataset"] = (
-                '<p data-dataset-distribution><a href="'
-                + esc(distribution["url"])
-                + '">'
-                + esc(
-                    message("download_pinned_dataset", lang, revision=distribution["revision"][:12])
-                )
-                + "</a></p>"
-                + bodies["dataset"]
-            )
-        inventory = []
-        for r in rows:
-            cid = r["case_id"]
-            key = r["method"] + "-" + cid
-            ok = r.get("compatibility") == "structured_output"
-            status = lab[12] if ok else lab[11]
-            url = f"case-{cid}.html#{r['method']}"
-            error = (
-                ""
-                if ok
-                else (r["native_error"] or message("no_recognizable_product_fields_returned", lang))
-            )
-            evidence = "../public-evidence/" + (r["method"] if cohort else key) + ".json"
-            evidence_key = f' data-key="{cid}"' if cohort else ""
-            detail = f'<article data-report-detail="{"passed" if ok else "failed"}"><div data-result-summary><h2>{status}</h2><p>{esc(names.get(r["method"], r["method"]))}</p><p><code>{cid}</code></p></div>'
-            detail += (
-                f'<p class="case-links"><a href="case-{cid}.html">'
-                + (message("compare_all_methods", lang))
-                + f'</a><a href="source-{cid}.html">'
-                + (message("source_and_annotations_cf191383", lang))
-                + "</a></p>"
-            )
-            detail += (
-                (
-                    "<details><summary>"
-                    + message("original_field_judgments", lang)
-                    + "</summary>"
-                    + field_table(r, lang)
-                    + "</details>"
-                )
-                if r.get("review")
-                else field_table(r, lang)
-            )
-            if r.get("review"):
-                reviewed = {**r, "field_results": r["review"]["audited_fields"]}
-                detail += (
-                    "<section data-audited-result><h2>"
-                    + (message("field_diagnosis_after_reference_audit", lang))
-                    + "</h2>"
-                )
-                detail += (
-                    "<p>"
-                    + (
-                        message(
-                            "original_scores_remain_unchanged_this_diagnostic_uses_adjudicated",
-                            lang,
-                        )
-                    )
-                    + "</p>"
-                    + field_table(reviewed, lang).replace(
-                        'data-field-diagnostics="true"', 'data-audited-fields="true"'
-                    )
-                    + "</section>"
-                )
-            if r.get("review"):
-                findings = r["review"]
-                review_rows = []
-                for field, assessment in findings["reviewer_fields"].items():
-                    review_rows.append(
-                        [
-                            esc(field),
-                            esc(assessment["status"]),
-                            esc(assessment["reason"]),
-                            esc(assessment["source_quote"]),
-                            esc(findings["field_reconciliation"][field]["matcher_status"]),
-                        ]
-                    )
-                detail += (
-                    "<details data-reviewer-findings><summary>"
-                    + message("reviewer_findings", lang)
-                    + "</summary>"
-                )
-                detail += "<p>" + message("reviewer_reconciliation", lang) + "</p>"
-                detail += table(message("reviewer_findings_columns", lang), review_rows)
-                detail += "<p>" + esc(findings["reviewer_projection_issue"]) + "</p></details>"
-            if r.get("diagnosis") and r.get("compatibility") != "structured_output":
-                diagnosis = r["diagnosis"]
-                detail += (
-                    "<section data-reviewed-diagnosis><h2>"
-                    + (message("original_failure_and_treatment", lang))
-                    + "</h2><p>"
-                    + esc(diagnosis["cause"])
-                    + "</p><p>"
-                    + esc(diagnosis["treatment"])
-                    + "</p></section>"
-                )
-            if not ok:
-                detail += '<p data-failure-diagnosis>{part0}</p><details data-result-logs open><summary>{part1}</summary><pre data-kind="error">{part2}</pre></details>'.format(
-                    part0=message("no_scoreable_fields_returned_see_the_program_error_below", lang),
-                    part1=lab[21],
-                    part2=esc(error),
-                )
-            dialog_id = "evidence-" + r["method"]
-            detail += f'<p><button data-call-log-open="{dialog_id}" data-src="{evidence}"{evidence_key}>{message("developer_record", lang)}</button></p><dialog id="{dialog_id}" aria-labelledby="{dialog_id}-title"><h2 id="{dialog_id}-title">{message("developer_record", lang)}</h2><button data-call-log-close>{lab[10]}</button><pre></pre></dialog></article>'
-            case_bodies[cid] += (
-                f'<details data-result-panel id="{r["method"]}"><summary>'
-                + esc(names.get(r["method"], r["method"]))
-                + " · "
-                + status
-                + "</summary>"
-                + detail
-                + "</details>"
-            )
-            elapsed = f"{r['elapsed_seconds']:.2f}" if r.get("elapsed_seconds") is not None else "—"
-            field_cells = ""
-            outcomes = {
-                "correct": message("compact_outcome_correct", "zh"),
-                "missing": message("compact_outcome_missing", "zh"),
-                "unexpected": message("compact_outcome_unexpected", "zh"),
-                "wrong": message("compact_outcome_wrong", "zh"),
-            }
-            for field in fields:
-                outcome = r["field_results"][field]["status"]
-                field_cells += (
-                    f'<td><button class="field-button field-{outcome}" data-call-log-open="diagnosis" data-src="{evidence}"{evidence_key} data-field="{field}">'
-                    + (outcomes[outcome] if lang == "zh" else outcome)
-                    + "</button></td>"
-                )
-            data_fields = " ".join(
-                f'data-{field.lower()}="{value["status"]}"'
-                for field, value in r["field_results"].items()
-            )
-            correct = all(v["status"] == "correct" for v in r["field_results"].values())
-            search = cid + " " + truth[cid]["url"] + " " + error
-            inventory.append(
-                f'<tr data-case="{cid}" data-status="{"pass" if ok else "fail"}" data-method="{r["method"]}" data-stage="{r["failure_stage"]}" data-outcome="{"correct" if correct and ok else "wrong"}" data-search="{esc(search, quote=True)}" {data_fields}><td>{esc(names.get(r["method"], r["method"]))}</td><td><a href="{url}"><code>{cid[:12]}</code></a></td><td>{status}</td>{field_cells}<td>{r.get("http_status") or "—"}</td><td data-sort="{r.get("elapsed_seconds", "")}">{elapsed}</td><td><button data-call-log-open="diagnosis" data-src="{evidence}"{evidence_key}>{lab[9]}</button> · <a href="{url}">'
-                + (message("full_result", lang))
-                + "</a></td></tr>"
-            )
-        for cid, case_body in case_bodies.items():
-            (directory / ("case-" + cid + ".html")).write_text(
-                page(
-                    lang,
-                    "results",
-                    message("same_case_comparison", lang) + cid[:12],
-                    case_body,
-                    detail=True,
-                    languages=languages,
-                    state=state,
-                ),
-                encoding="utf-8",
-            )
-        if cohort:
-            observed = {(r["method"], r["case_id"]) for r in rows}
-            for method in methods:
-                for cid in sorted(truth):
-                    if (method, cid) not in observed:
-                        search = esc(cid + " " + truth[cid].get("url", ""), quote=True)
-                        inventory.append(
-                            f'<tr data-case="{cid}" data-status="pending" data-method="{method}" data-outcome="pending" data-search="{search}"'
-                            + "".join(
-                                " data-" + field + '="pending"' for field in (*FIELDS, "OutOfStock")
-                            )
-                            + f"><td>{esc(names.get(method, method))}</td><td><code>{cid[:12]}</code></td><td>{message('not_executed', lang)}</td>"
-                            + "<td>—</td>" * 6
-                            + "</tr>"
-                        )
-        if not cohort:
-            bodies["index"] = report_metric_guide(lang, records=False) + bodies["index"]
-        bodies["results"] += (
-            result_controls(methods, rows, names, lang)
-            + '<div class="table-wrap inventory" tabindex="0"><table data-sortable data-method-column="true"><thead><tr>'
-            + "".join(
-                "<th>" + x + "</th>"
-                for x in [
-                    lab[15],
-                    lab[14],
-                    lab[16],
-                    message("field_labels_price", lang),
-                    "SKU",
-                    message("field_labels_availability", lang),
-                    lab[17],
-                    lab[18],
-                    lab[9],
-                ]
-            )
-            + "</tr></thead><tbody>"
-            + "".join(inventory)
-            + "</tbody></table></div>"
-            + '<dialog id="diagnosis" aria-labelledby="diagnosis-title"><h2 id="diagnosis-title">'
-            + (message("field_and_call_evidence", lang))
-            + "</h2><button data-call-log-close>"
-            + lab[10]
-            + "</button><div data-diagnosis-body></div></dialog>"
-        )
-        for p in PAGES:
-            intro = authored_intro(model, p, lang)
-            if p == "interpretation":
-                bodies[p] = bind_model_tables(
-                    output, model.get("model_comparison"), lang, bodies[p])
-            rendered = page(
-                lang, p, titles[p], bodies[p], languages=languages, state=state, intro=intro
-            )
-            (directory / (p + ".html")).write_text(
-                rendered,
-                encoding="utf-8",
-            )
-            if intro:
-                page_intros[lang + "/" + p + ".html"] = page_intro_hash(rendered)
-    if "en" not in languages:
-        (output / "en").mkdir()
-        (output / "en/index.html").write_text(
-            message("english_not_generated_notice", "en"), encoding="utf-8"
-        )
-    (output / "index.html").write_text(
-        f'<!doctype html><html lang="{language}"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={language}/index.html"><title>Web Extract</title></head><body><a href="{language}/index.html">Web Extract</a></body></html>',
-        encoding="utf-8",
+    # Scope and observed current interfaces lead; historical scores remain separate.
+    methods = (
+        list(cohort_plan["participants"]) if cohort else sorted({r["method"] for r in rows})
     )
-    build_version = bind_build_version(output)
-    files = {
-        p.relative_to(output).as_posix(): digest(p.read_bytes())
-        for p in sorted(output.rglob("*"))
-        if p.is_file()
-    }
     public_bindings, metadata_receipt = project_evidence_view(
         "public-evidence/metadata.json",
-        json.dumps(bindings, ensure_ascii=False).encode(),
+        json_dumps(bindings, ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
     )
-    save_json(
-        output / "report-manifest.json",
-        {
-            "template": template_identity("web-extract"),
-            "page_intros": page_intros,
-            "model_comparison": model.get("model_comparison"),
-            "template_version": VERSION,
+    return ExtractEvidence(
+        output=output,
+        mode=state,
+        model=model,
+        content=content,
+        profile=profile,
+        home=home,
+        language=language,
+        languages=languages,
+        methods=methods,
+        labels=names,
+        truth=truth,
+        rows=rows,
+        prices=model.get("prices", {}),
+        audit=audit,
+        completion=completion,
+        input_profile=input_profile,
+        public_receipts=public_receipts,
+        observations=len(rows),
+        planned_methods=list(cohort_plan["participants"]) if cohort else None,
+        details={
+            "cohort": cohort,
+            "bindings": bindings,
+            "history": history,
+            "distribution": distribution,
+        },
+        manifest={
             "methods": methods,
-            "webstone": build_version,
-            **report_dependencies(),
-            "dataset_kind": "published-upstream"
-            if not read_json(profile).get("local_example", False)
-            else "local-example",
-            "mode": state,
-            "planned_methods": list(cohort_plan["participants"]) if cohort else None,
-            "method_labels": names,
-            "prices": model.get("prices", {}),
-            "method_examples": model.get("method_examples"),
-            "renderer_sha256": digest(Path(__file__).read_bytes()),
             "review": {
                 k: audit[k]
                 for k in (
@@ -3697,33 +3499,525 @@ def build(output: Path, content: Path, *, home: Path, run=None, language=None, p
             }
             if audit
             else None,
-            "required_review_scope": read_json(profile).get("independent_result_review_scope"),
             "audited_scores": audit.get("audited_scores") if audit else None,
             "completion_reference_exclusions": audit.get("excluded_fields", {}) if audit else {},
             "completion_audit": completion_audit,
-            "content_sha256": digest(content.read_bytes()),
-            "profile_sha256": digest(profile.read_bytes()),
-            "input_profile": input_profile,
-            "dataset_manifest_sha256": history["dataset_manifest_sha256"],
             "dataset_distribution": distribution,
-            "primary_language": language,
-            "languages": list(languages),
             "reference_populations": reference_populations(truth),
-            "case_count": len(truth),
-            "observations": len(rows),
-            "source_runs": json.loads(public_bindings),
+            "source_runs": json.loads(public_bindings, parse_float=precise_float),
             "source_metadata_view": metadata_receipt,
-            "public_evidence_views": public_receipts,
-            "files": files,
         },
-        exclusive=True,
     )
-    _check_rendered_report(output)
+
+
+def _product_pages(evidence, lang, write):
+    """Compose one language edition of the product report from its evidence."""
+    output, model, rows, truth = evidence.output, evidence.model, evidence.rows, evidence.truth
+    names, audit, completion = evidence.labels, evidence.audit, evidence.completion
+    home, profile, content = evidence.home, evidence.profile, evidence.content
+    methods, cohort = evidence.methods, evidence.details["cohort"]
+    bindings, history = evidence.details["bindings"], evidence.details["history"]
+    distribution = evidence.details["distribution"]
+    lab = LABELS[lang]
+    bodies = {p: model["pages"].get(p, {}).get("body", {}).get(lang, "") for p in PAGES}
+    bodies["protocol"] += method_examples(output, model.get("method_examples"), lang)
+    configurations = selected_execution_contracts(bindings)
+    titles = {
+        p: model["pages"]
+        .get(p, {})
+        .get("title", {})
+        .get(lang, page_label(p, lang))
+        for p in PAGES
+    }
+    bodies["protocol"] += execution_settings(configurations, methods, names, lang)
+    summary = []
+    bars = []
+    for method in methods:
+        subset = [r for r in rows if r["method"] == method]
+        called = sum(r["state"] in ("response_received", "call_error") for r in subset)
+        structured = sum(r.get("compatibility") == "structured_output" for r in subset)
+        bars.append(charts.Bar.rate(esc(names.get(method, method)), structured, len(subset)))
+        summary.append(
+            [
+                esc(method),
+                str(len(subset)),
+                str(called),
+                str(structured),
+                '<a href="results.html">' + lab[2] + "</a>",
+            ]
+        )
+    bodies["index"] = (
+        table(
+            [
+                lab[15],
+                message("planned_cases", lang),
+                message("api_calls", lang),
+                lab[12],
+                lab[9],
+            ],
+            summary,
+            attrs='data-core-metrics="compatibility"',
+            pin_method=True,
+        )
+        + bodies["index"]
+    )
+    home_chart = charts.charts(charts.ranked_bars(
+        bars, title=esc(message("chart_structured_output_rate", lang)),
+        caption=esc(message("chart_structured_output_caption", lang))))
+    if not cohort:
+        bodies["index"] += operating_metrics(
+            methods, rows, model.get("prices", {}), lang, names, execution=configurations
+        )
+        bodies["accounts"] += price_table(methods, model.get("prices", {}), lang, names)
+    if cohort:
+        core, timings = cohort_metrics(
+            methods, rows, bindings, len(truth), lang, names, truth=truth
+        )
+        core = with_completion_columns(core, completion, methods, lang)
+        bodies["index"] = (
+            core
+            + report_metric_guide(lang, records=False)
+            + operating_metrics(methods, rows, model.get("prices", {}), lang, names,
+                                execution=configurations)
+            + model["pages"].get("index", {}).get("body", {}).get(lang, "")
+        )
+        bodies["protocol"] += "<h2>" + (message("call_latency", lang)) + "</h2>" + timings
+        bodies["accounts"] += (
+            "<h2>"
+            + (message("prices_by_method", lang))
+            + "</h2>"
+            + price_table(methods, model.get("prices", {}), lang, names)
+        )
+    if audit:
+        review_body, interpretation_body = audit_explanation(
+            audit, rows, methods, names, lang, reference_view=completion["reference_view"] if completion else None, core_html=core if cohort else None,
+            authored_html=bodies["interpretation"],
+        )
+        bodies["review"] = review_body
+        bodies["interpretation"] = interpretation_body
+        bodies["index"] += (
+            '<p><a href="interpretation.html">'
+            + (message("read_the_interpretation", lang))
+            + '</a> · <a href="review.html">'
+            + (message("inspect_complete_audit_and_reference_changes", lang))
+            + "</a></p>"
+        )
+    resources = worker_resources(methods, rows, names, lang)
+    for route in ("index", "interpretation"):
+        bodies[route] += resources
+    if cohort:
+        if not audit:
+            interpretation_core = BeautifulSoup(core, "html.parser")
+            interpretation_core.table["data-interpretation-comparison"] = "true"
+            bodies["interpretation"] = str(interpretation_core) + bodies["interpretation"]
+        bodies["protocol"] += "<p>" + message("completion_protocol", lang) + "</p>"
+        bodies["protocol"] += (
+            "<h2>"
+            + (message("reported_usage", lang))
+            + "</h2>"
+            + usage_table(methods, rows, lang, names)
+        )
+        bodies["protocol"] += message(
+            "usage_comes_from_native_response_metadata_or_billing_headers_incl", lang
+        )
+    hr = []
+    fields = DECLARED
+    historical_fields = REPORTED
+    for method, scores in history["scores"].items():
+        cells = [esc(method)]
+        for field in historical_fields:
+            v = scores[field]["f1"]
+            best = max(s[field]["f1"] for s in history["scores"].values())
+            text = f"{v:.3f}"
+            if v == best and len(history["scores"]) > 1:
+                text = '<span class="comparison-winner">' + text + "</span>"
+            cells.append(f'<span data-history="{field}">{text}</span>')
+        hr.append(cells)
+    historical_names = [message(label_key("history_labels", field), lang) for field in historical_fields]
+    headers = [
+        lab[15],
+        *[
+            f"{name}<br><small>{sum(bool(gt.get(field)) for gt in truth.values())}/{len(truth)} annotated</small>"
+            for name, field in zip(historical_names, historical_fields, strict=True)
+        ],
+    ]
+    if lang == "zh":
+        headers = [x.replace("annotated", message("annotated", lang)) for x in headers]
+    hist = table(headers, hr, attrs='data-history-table="true"', pin_method=True)
+    soup = BeautifulSoup(hist, "html.parser")
+    for row in soup.select("tbody tr"):
+        method = row.select_one("td").get_text()
+        for field, cell in zip(historical_fields, row.select("td")[1:], strict=True):
+            cell.attrs.update(
+                {
+                    "data-metric": field,
+                    "data-metric-direction": "max",
+                    "data-sort": str(history["scores"][method][field]["f1"]),
+                }
+            )
+    historical_title = message("historical_reproduction", lang, case_count=len(truth))
+    bodies["research" if cohort else "index"] += (
+        "<section><h2>" + historical_title + "</h2>" + str(soup) + "</section>"
+    )
+    dr = []
+    case_bodies = {}
+    pin = read_json(profile)["dataset"]
+    for cid, gt in sorted(truth.items()):
+        url = f"https://github.com/{pin['repository']}/blob/{pin['commit']}/dataset/html/{cid}.html.gz"
+        ref = {f: gt.get(f, []) for f in fields}
+        dr.append(
+            [
+                f'<a href="source-{cid}.html"><code>{cid}</code></a>',
+                f'<a href="{esc(gt["url"], quote=True)}">{esc(urlsplit(gt["url"]).netloc)}</a>',
+                f'<a href="{url}">HTML.gz</a>',
+                f"<details><summary>{lab[19]}</summary><pre>{esc(json_dumps(ref, ensure_ascii=False, indent=2))}</pre></details>",
+            ]
+        )
+        raw_html = (home / "dataset/html" / (cid + ".html")).read_text(encoding="utf-8")
+        source_soup = BeautifulSoup(raw_html, "html.parser")
+        structured = [
+            str(e)
+            for e in source_soup.select('script[type="application/ld+json"],meta[content]')
+        ]
+        outline = source_soup.get_text("\n", strip=True) + "\n\n" + "\n".join(structured)
+        source_body = (
+            f'<article data-source-case="{cid}"><p><code>{cid}</code></p>'
+            f'<p><a href="{esc(gt["url"], quote=True)}">{esc(gt["url"])}</a> · '
+            f'<a href="{url}">HTML.gz</a> · <a href="case-{cid}.html">'
+            + (message("compare_all_methods", lang))
+            + "</a></p>"
+            + (
+                message(
+                    "original_annotations_follow_an_empty_array_contains_no_accepted_v", lang
+                )
+            )
+            + "<pre data-source-reference>"
+            + esc(json_dumps(ref, ensure_ascii=False, indent=2))
+            + "</pre>"
+        )
+        image = model.get("source_screenshots", {}).get(cid)
+        if image:
+            source = content.parent / image["source"]
+            target = output / "source-images" / (cid + ".jpeg")
+            if source.is_symlink() or digest(source.read_bytes()) != image["sha256"]:
+                raise ValueError("Source screenshot changed")
+            if not target.exists():
+                target.parent.mkdir(exist_ok=True)
+                target.write_bytes(source.read_bytes())
+            source_body += (
+                "<details><summary>"
+                + (message("author_screenshot_captured_before_html", lang))
+                + "</summary>"
+            )
+            source_body += f'<figure><img class="source-screenshot" loading="lazy" src="../source-images/{cid}.jpeg" alt="'
+            source_body += (
+                message("product_screenshot_saved_by_the_dataset_author", lang)
+            ) + '"><figcaption>'
+            source_body += (
+                message(
+                    "the_author_captured_this_screenshot_before_the_html_snapshot_it_m", lang
+                )
+            ) + "</figcaption></figure></details>"
+        if audit:
+            source_review = audit["sources"][cid]
+            source_body += (
+                "<section data-source-audit><h2>"
+                + (message("source_evidence_and_reference_audit", lang))
+                + "</h2>"
+            )
+            source_body += table(
+                message("field_audited_values_source_quote_reference_adjudication", lang),
+                [
+                    [
+                        FIELD_LABELS[field][0 if lang == "zh" else 1],
+                        esc(
+                            json_dumps(
+                                audit["audited_reference"][cid].get(field, []),
+                                ensure_ascii=False,
+                            )
+                        ),
+                        "<blockquote>"
+                        + esc(source_review["source_fields"][field]["source_quote"])
+                        + "</blockquote>",
+                        esc(source_review["reference_review"][field]["reason"]),
+                    ]
+                    for field in fields
+                ],
+            )
+            source_body += "</section>"
+        source_body += message(
+            "frozen_html_text_and_structured_data_includes_hidden_dom_text_not", lang
+        )
+        source_body += (
+            '<pre class="source-preview" data-source-outline>'
+            + esc(outline)
+            + "</pre></article>"
+        )
+        write(lang, "dataset", message("source_and_annotations", lang) + case_label(gt, cid), source_body,
+              detail_file="source-" + cid)
+        compared = []
+        case_rows = []
+        for method in methods:
+            row = next((r for r in rows if r["case_id"] == cid and r["method"] == method), None)
+            if row is None:
+                continue
+            case_rows.append(row)
+            cells = [f'<a href="case-{cid}.html#{method}">{esc(names.get(method, method))}</a>']
+            for field in fields:
+                result = row["field_results"][field]
+                outcome = shown_outcome(row, result["status"])
+                cells.append(
+                    '<span class="field-'
+                    + outcome
+                    + '">'
+                    + esc(json_dumps(result["actual"], ensure_ascii=False))
+                    + "</span><br><small>"
+                    + OUTCOMES[outcome][0 if lang == "zh" else 1]
+                    + "</small>"
+                )
+            cells.extend(
+                [
+                    esc(STAGES[row["failure_stage"]][0 if lang == "zh" else 1]),
+                    f"{row['elapsed_seconds']:.2f}"
+                    if row.get("elapsed_seconds") is not None
+                    else "—",
+                ]
+            )
+            compared.append(cells)
+        case_body = (
+            explorer.detail_navigation("results.html", back=message("back_to_results", lang),
+                                       previous=message("previous_result", lang), next_label=message("next_result", lang))
+            + f'<article data-same-case="{cid}"><p><a href="source-{cid}.html">'
+            + (message("source_and_annotations_a71c1ae7", lang))
+            + "</a></p>"
+        )
+        case_body += "<pre>" + esc(json_dumps(ref, ensure_ascii=False, indent=2)) + "</pre>"
+        case_body += (
+            table(
+                [
+                    lab[15],
+                    *(message(label_key("field_labels", field), lang) for field in DECLARED),
+                    message("stage", lang),
+                    message("seconds", lang),
+                ],
+                compared,
+                attrs='data-case-comparison="true" data-sortable',
+                pin_method=True,
+                sort_values={5: [row.get("elapsed_seconds") for row in case_rows]},
+            )
+            + "</article>"
+        )
+        case_bodies[cid] = case_body
+    bodies["dataset"] += table(
+        [lab[14], message("source", lang), message("snapshot", lang), lab[19]],
+        dr,
+        attrs="data-dataset-inventory data-sortable",
+        inventory=True,
+    )
+    bodies["dataset"] = dataset_controls(lang) + bodies["dataset"]
+    if distribution:
+        bodies["dataset"] = (
+            '<p data-dataset-distribution><a href="'
+            + esc(distribution["url"])
+            + '">'
+            + esc(
+                message("download_pinned_dataset", lang, revision=distribution["revision"][:12])
+            )
+            + "</a></p>"
+            + bodies["dataset"]
+        )
+    inventory = []
+    for r in rows:
+        cid = r["case_id"]
+        key = r["method"] + "-" + cid
+        ok = r.get("compatibility") == "structured_output"
+        status = lab[12] if ok else lab[11]
+        url = f"case-{cid}.html#{r['method']}"
+        error = (
+            ""
+            if ok
+            else (r["native_error"] or message("no_recognizable_product_fields_returned", lang))
+        )
+        evidence = "../public-evidence/" + (r["method"] if cohort else key) + ".json"
+        evidence_key = f' data-key="{cid}"' if cohort else ""
+        label_attr = f' data-case-label="{esc(case_label(truth[cid], cid), quote=True)}"'
+        verdict_error = "" if ok else f'<p data-verdict-error><b>{message("exact_error", lang)}</b> <code>{esc(error[:300])}</code></p>'
+        detail = f'<article data-report-detail="{"passed" if ok else "failed"}"><div data-result-summary><h2>{status}</h2><p>{esc(names.get(r["method"], r["method"]))}</p><p>{esc(case_label(truth[cid], cid))}</p>{verdict_error}</div>'
+        detail += (
+            f'<p class="case-links"><a href="case-{cid}.html">'
+            + (message("compare_all_methods", lang))
+            + f'</a><a href="source-{cid}.html">'
+            + (message("source_and_annotations_cf191383", lang))
+            + "</a></p>"
+        )
+        detail += (
+            (
+                "<details><summary>"
+                + message("original_field_judgments", lang)
+                + "</summary>"
+                + field_table(r, lang)
+                + "</details>"
+            )
+            if r.get("review")
+            else field_table(r, lang)
+        )
+        if r.get("review"):
+            reviewed = {**r, "field_results": r["review"]["audited_fields"]}
+            detail += (
+                "<section data-audited-result><h2>"
+                + (message("field_diagnosis_after_reference_audit", lang))
+                + "</h2>"
+            )
+            detail += (
+                "<p>"
+                + (
+                    message(
+                        "original_scores_remain_unchanged_this_diagnostic_uses_adjudicated",
+                        lang,
+                    )
+                )
+                + "</p>"
+                + field_table(reviewed, lang).replace(
+                    'data-field-diagnostics="true"', 'data-audited-fields="true"'
+                )
+                + "</section>"
+            )
+        if r.get("review"):
+            findings = r["review"]
+            review_rows = []
+            for field, assessment in findings["reviewer_fields"].items():
+                review_rows.append(
+                    [
+                        esc(field),
+                        esc(assessment["status"]),
+                        esc(assessment["reason"]),
+                        esc(assessment["source_quote"]),
+                        esc(findings["field_reconciliation"][field]["matcher_status"]),
+                    ]
+                )
+            detail += (
+                "<details data-reviewer-findings><summary>"
+                + message("reviewer_findings", lang)
+                + "</summary>"
+            )
+            detail += "<p>" + message("reviewer_reconciliation", lang) + "</p>"
+            detail += table(message("reviewer_findings_columns", lang), review_rows)
+            detail += "<p>" + esc(findings["reviewer_projection_issue"]) + "</p></details>"
+        if r.get("diagnosis") and r.get("compatibility") != "structured_output":
+            diagnosis = r["diagnosis"]
+            detail += (
+                "<section data-reviewed-diagnosis><h2>"
+                + (message("original_failure_and_treatment", lang))
+                + "</h2><p>"
+                + esc(diagnosis["cause"])
+                + "</p><p>"
+                + esc(diagnosis["treatment"])
+                + "</p></section>"
+            )
+        if not ok:
+            detail += '<p data-failure-diagnosis>{part0}</p><details data-result-logs open><summary>{part1}</summary><pre data-kind="error">{part2}</pre></details>'.format(
+                part0=message("no_scoreable_fields_returned_see_the_program_error_below", lang),
+                part1=lab[21],
+                part2=esc(error),
+            )
+        dialog_id = "evidence-" + r["method"]
+        detail += f'<p><button data-call-log-open="{dialog_id}" data-src="{evidence}"{evidence_key}>{message("developer_record", lang)}</button></p><dialog id="{dialog_id}" aria-labelledby="{dialog_id}-title"><h2 id="{dialog_id}-title">{message("developer_record", lang)}</h2><button data-call-log-close>{lab[10]}</button><pre></pre></dialog></article>'
+        case_bodies[cid] += (
+            f'<details data-result-panel id="{r["method"]}"><summary>'
+            + esc(names.get(r["method"], r["method"]))
+            + " · "
+            + status
+            + "</summary>"
+            + detail
+            + "</details>"
+        )
+        elapsed = f"{r['elapsed_seconds']:.2f}" if r.get("elapsed_seconds") is not None else "—"
+        field_cells = ""
+        outcomes = {
+            "correct": message("compact_outcome_correct", "zh"),
+            "missing": message("compact_outcome_missing", "zh"),
+            "unexpected": message("compact_outcome_unexpected", "zh"),
+            "wrong": message("compact_outcome_wrong", "zh"),
+            "not_returned": message("outcomes_not_returned", "zh"),
+        }
+        for field in fields:
+            outcome = shown_outcome(r, r["field_results"][field]["status"])
+            field_cells += (
+                f'<td><button class="field-button field-{outcome}" data-call-log-open="diagnosis" data-src="{evidence}"{evidence_key}{label_attr} data-field="{field}">'
+                + (outcomes[outcome] if lang == "zh" else OUTCOMES[outcome][1]
+                   if outcome == "not_returned" else outcome)
+                + "</button></td>"
+            )
+        data_fields = " ".join(
+            f'data-{field.lower()}="{value["status"]}"'
+            for field, value in r["field_results"].items()
+        )
+        correct = all(v["status"] == "correct" for v in r["field_results"].values())
+        search = cid + " " + truth[cid]["url"] + " " + error
+        inventory.append(
+            f'<tr data-case="{cid}" data-status="{"pass" if ok else "fail"}" data-method="{r["method"]}" data-stage="{r["failure_stage"]}" data-outcome="{"correct" if correct and ok else "wrong"}" data-search="{esc(search, quote=True)}" {data_fields}><td>{esc(names.get(r["method"], r["method"]))}</td><td><a href="{url}"><code>{cid[:12]}</code></a></td><td>{status}</td>{field_cells}<td>{r.get("http_status") or "—"}</td><td data-sort="{r.get("elapsed_seconds", "")}">{elapsed}</td><td><button data-call-log-open="diagnosis" data-src="{evidence}"{evidence_key}{label_attr}>{lab[9]}</button> · <a data-inventory-detail href="{url}">'
+            + (message("full_result", lang))
+            + "</a></td></tr>"
+        )
+    for cid, case_body in case_bodies.items():
+        write(lang, "results", message("same_case_comparison", lang) + case_label(truth[cid], cid),
+              case_body,
+              detail_file="case-" + cid)
+    if cohort:
+        observed = {(r["method"], r["case_id"]) for r in rows}
+        for method in methods:
+            for cid in sorted(truth):
+                if (method, cid) not in observed:
+                    search = esc(cid + " " + truth[cid].get("url", ""), quote=True)
+                    inventory.append(
+                        f'<tr data-case="{cid}" data-status="pending" data-method="{method}" data-outcome="pending" data-search="{search}"'
+                        + "".join(
+                            " data-" + field + '="pending"' for field in (*SCORED, *REPORTED_DERIVED)
+                        )
+                        + f"><td>{esc(names.get(method, method))}</td><td><code>{cid[:12]}</code></td><td>{message('not_executed', lang)}</td>"
+                        + "<td>—</td>" * 6
+                        + "</tr>"
+                    )
+    if not cohort:
+        bodies["index"] = report_metric_guide(lang, records=False) + bodies["index"]
+    if not cohort:
+        # Cohort home pages open on their core comparison table, which the release check binds.
+        bodies["index"] = home_chart + bodies["index"]
+    bodies["results"] += (
+        "<div" + explorer.inventory_attributes(result_control='select[data-result-filter="status"]', fallback="all") + ">"
+        + result_controls(methods, rows, names, lang)
+        + '<div class="table-wrap inventory" tabindex="0"><table data-sortable data-method-column="true"><thead><tr>'
+        + "".join(
+            "<th>" + x + "</th>"
+            for x in [
+                lab[15],
+                lab[14],
+                lab[16],
+                *(message(label_key("field_labels", field), lang) for field in DECLARED),
+                lab[17],
+                lab[18],
+                lab[9],
+            ]
+        )
+        + "</tr></thead><tbody>"
+        + "".join(inventory)
+        + "</tbody></table></div>"
+        + explorer.inventory_notice(message("inventory_no_failures_showing_all", lang), message("inventory_show_more", lang))
+        + "</div>"
+        + '<dialog id="diagnosis" aria-labelledby="diagnosis-title"><h2 id="diagnosis-title">'
+        + (message("field_and_call_evidence", lang))
+        + "</h2><button data-call-log-close>"
+        + lab[10]
+        + "</button><div data-diagnosis-body></div></dialog>"
+    )
+    for p in PAGES:
+        write(lang, p, titles[p], bodies[p])
 
 
 def report_dependencies():
     return {
-        "asset_sha256": {p.name: digest(p.read_bytes()) for p in ASSETS.iterdir() if p.is_file()},
+        "asset_sha256": {p.name: digest(p.read_bytes()) for p in sorted(ASSETS.iterdir())
+                         if p.is_file()},
         "messages_sha256": messages_sha256(),
         "interaction_sha256": digest(Path(__file__).with_name("report_ui.py").read_bytes()),
         "analysis_sha256": digest(Path(__file__).with_name("analysis.py").read_bytes()),
@@ -3731,6 +4025,8 @@ def report_dependencies():
 
 
 def validate_release_prices(manifest):
+    if not manifest.get("prices"):
+        raise ValueError("A release requires a declared price contract for every method")
     if manifest.get("dataset_kind") == "published-upstream":
         for value in manifest["prices"].values():
             if (
@@ -3743,7 +4039,7 @@ def validate_release_prices(manifest):
                 )
 
 
-def check_cost_disclosures(output, manifest):
+def check_cost_disclosures(output, manifest, *, plans=None):
     """Bind missing monetary telemetry to its population and frozen source plan."""
     selected = {
         method: value
@@ -3752,12 +4048,12 @@ def check_cost_disclosures(output, manifest):
     }
     if not selected:
         return
-    if manifest.get("mode") == "field-extraction-cohort":
+    if plans is None and manifest.get("mode") == "field-extraction-cohort":
         sources = read_json(output / "public-evidence/sources.json")
         plans = {method: [segment["plan_sha256"]
                           for segment in item.get("segments", [item])]
                  for method, item in sources.items()}
-    else:
+    elif plans is None:
         plans = {
             method: [item.get("source_plan_sha256")]
             for item in manifest.get("source_runs", [])
@@ -3818,8 +4114,69 @@ def check_price_coverage(output, methods, prices, language, labels):
         raise ValueError("Cost/pricing coverage differs from bound source")
 
 
+def template_record(mode):
+    """The maintained owner plus the base, track and variant template versions a manifest records."""
+    return {**template_identity(TEMPLATE.track), **TEMPLATE.record(variant_for_mode(mode).name)}
+
+
+def check_template_pages(output, manifest):
+    """Every generated edition fills its recorded variant's pages, roles and slot order."""
+    variant = recorded_variant(manifest.get("template"), TEMPLATE)
+    if variant is not variant_for_mode(manifest.get("mode")):
+        raise ValueError("Report template variant differs from its content mode")
+    for language in manifest["languages"]:
+        for selected in variant.pages:
+            path = output / language / selected.route
+            check_page(BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser"), selected)
+
+
+def check_page_titles(output, manifest):
+    """Titles name the page or case for readers, never a content hash or route file stem.
+
+    Ranked comparisons on the same pages keep their declared primary-metric order, and the
+    header speaks the page language with a theme toggle that exposes its state.
+    """
+    for name in manifest["files"]:
+        if not name.endswith(".html") or name.split("/")[0] not in manifest["languages"]:
+            continue
+        document = BeautifulSoup((output / name).read_text(encoding="utf-8"), "html.parser")
+        check_ranked_comparisons(document)
+        language = name.split("/")[0]
+        eyebrow = document.select_one(".page-head .eyebrow")
+        # The shared header and its theme control are checked by check_presentation.
+        if eyebrow is not None and eyebrow.get_text() != message("report_eyebrow", language):
+            raise ValueError("Report eyebrow must be localized")
+        for node in (document.title, document.h1):
+            if node is None:
+                continue
+            text = node.get_text(" ", strip=True)
+            parts = {part.strip() for part in text.split("·")}
+            if (
+                re.search(r"(?<![\w/.-])[0-9a-f]{12,}(?![\w/.-])", text)
+                or parts & set(PAGES)
+                or any(re.fullmatch(r"(?:case|source|c|d)-\S+", part) for part in parts)
+            ):
+                raise ValueError("Page title shows a hash or route name instead of a reader label")
+
+
+def check_unreturned_fields(document, language):
+    """A call that returned no structured output never renders a field match."""
+    label = message("outcomes_not_returned", language)
+    for row in document.select('tr[data-status="fail"]'):
+        if any("field-not_returned" not in button.get("class", [])
+               or button.get_text(strip=True) != (OUTCOMES["not_returned"][0 if language == "zh" else 1])
+               for button in row.select(".field-button")):
+            raise ValueError("A call without output shows a field outcome other than not returned")
+    for article in document.select('[data-report-detail="failed"]'):
+        for line in article.select("[data-field-diagnostics] tbody tr"):
+            if line.select("td")[3].get_text(strip=True) != label:
+                raise ValueError("A call without output shows a field outcome other than not returned")
+
+
 def check_reader_contract(output, manifest, *, release=False):
     report_editions(manifest)
+    check_template_pages(output, manifest)
+    check_page_titles(output, manifest)
     validate_catalog()
     if any(manifest.get(key) != value for key, value in report_dependencies().items()):
         raise ValueError("Report client dependencies changed; rebuild required")
@@ -3829,7 +4186,7 @@ def check_reader_contract(output, manifest, *, release=False):
         if route not in manifest["files"] or Path(route).is_absolute() or ".." in Path(route).parts:
             raise ValueError("Unsafe report page intro binding")
         document = BeautifulSoup((output / route).read_text(encoding="utf-8"), "html.parser")
-        nodes = document.select("main > [data-page-intro]")
+        nodes = document.select(INTRO_SELECTOR)
         if len(nodes) != 1 or digest(str(nodes[0]).encode()) != checksum:
             raise ValueError("Report page intro is missing or changed")
         if not intro_is_correctly_placed(document, nodes[0], route, manifest.get("mode")):
@@ -3918,12 +4275,13 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
     """Internal build self-check of rendered evidence and reader-facing semantics."""
     output = open_report(output)
     manifest = read_json(output / "report-manifest.json")
-    if manifest.get("mode") == "field-extraction-suite":
-        from harness.web_extract.report_suite import _check_rendered_suite
+    return report_shape(manifest.get("mode")).check(
+        output, release=release, visual_receipt=visual_receipt
+    )
 
-        return _check_rendered_suite(output, release=release, visual_receipt=visual_receipt)
-    if manifest.get("mode") == "field-extraction-cohort":
-        return _check_record_cohort(output, release=release, visual_receipt=visual_receipt)
+
+def _check_product(output, *, release=False, visual_receipt=None):
+    manifest = read_json(output / "report-manifest.json")
     link_index = LinkIndex(errors="strict")
     check_report_identity(output, manifest, "web-extract")
     if public_risk((output / "report-manifest.json").read_bytes()):
@@ -3953,8 +4311,6 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
             )
         ):
             raise ValueError("Formal releases require a complete certified cohort")
-    if manifest["renderer_sha256"] != digest(Path(__file__).read_bytes()):
-        raise ValueError("Renderer identity changed; rebuild required")
     review = manifest.get("review")
     if manifest.get("required_review_scope") == "all" and (
         not review
@@ -3988,6 +4344,8 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
         if path.suffix != ".html":
             continue
         soup = checked_page(path)
+        if name.split("/")[0] in manifest["languages"]:
+            check_unreturned_fields(soup, name.split("/")[0])
         if (
             name.endswith("/index.html")
             and name.split("/")[0] in manifest["languages"]
@@ -4020,10 +4378,10 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
                 for route in ("index", "results", "dataset", "protocol", "interpretation")
             ]
             if (
-                [a.get("href") for a in soup.select("nav > a")] != expected_primary
-                or len(soup.select("nav details.nav-more a")) != 4
-                or len(soup.select(".report-tools #theme")) != 1
-                or len(soup.select(".report-tools a")) != 1
+                [a.get("href") for a in soup.select(".shell-links > a")] != expected_primary
+                or len(soup.select(".shell-more a")) != 4
+                or len(soup.select(".shell-controls [data-shell-theme]")) != 1
+                or len(soup.select(".shell-controls a")) != 1
             ):
                 raise ValueError("Report navigation must separate core pages, resources and tools")
         if notice and (name != "en/index.html" or "en" in manifest["languages"]):
@@ -4109,9 +4467,7 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
                     or cells[2].get_text(strip=True) != str(returned)
                 ):
                     raise ValueError("Full cohort progress count differs")
-                for field, cell in zip(
-                    ("price", "sku", "availability", "OutOfStock"), cells[3:], strict=True
-                ):
+                for field, cell in zip(REPORTED, cells[3:], strict=True):
                     value = scores.get(method, {}).get(field, {}).get("f1")
                     if cell.get_text(strip=True) != ("—" if value is None else f"{value:.3f}"):
                         raise ValueError("Displayed quality differs from certified scores")
@@ -4162,7 +4518,7 @@ def _check_rendered_report(output: Path, *, release=False, visual_receipt=None):
                     cells = row.select("td:not([data-completion-metric])")
                     if [c.get_text(strip=True) for c in cells[2:]] != [
                         f"{scores[method][field]['f1']:.3f}"
-                        for field in ("price", "sku", "availability", "OutOfStock")
+                        for field in REPORTED
                     ]:
                         raise ValueError(
                             "Interpretation scores differ from original-reference scores"
@@ -4338,6 +4694,13 @@ def completion_authorities(profile, home):
                         from harness.web_extract.dataset import reference_revision_authorities
 
                         paths.extend(reference_revision_authorities(Path(home), read_json(path)))
+        if model.get("query_details"):
+            from harness.web_extract.query_details import input_authorities
+            paths.extend(input_authorities(model, content))
+        for saved in model.get("saved_query_runs", []):
+            from harness.web_extract.saved_query_evidence import authority_inputs
+
+            paths.extend(authority_inputs(saved))
         for group in model.get("evidence_runs", []):
             for source_home, selection in record_source_segments(Path(home), group):
                 paths.extend((source_home / "dataset", resolve_run_path(source_home, selection["run"])))
@@ -4521,12 +4884,18 @@ def record_cohort_inputs(home, model, *, profile):
         if method not in methods or method in seen:
             raise ValueError("Unexpected or duplicated report participant")
         seen.add(method)
+        diagnostic_measurement = all(
+            not part["receipt"]["certified"]
+            and part["receipt"].get("measurement_sha256")
+            for part in receipts
+        )
         stats = record_statistics(
             truth,
             rows,
             certified=all(part["receipt"]["certified"] for part in receipts),
             scorer=adapter.score,
             reference_policy=result["reference_policy"],
+            score_complete_uncertified=diagnostic_measurement,
         )
         result["methods"][method] = {"statistics": stats, "results": {}}
         result["sources"][method] = receipts[0] if len(receipts) == 1 else {"segments": receipts}
@@ -4543,7 +4912,7 @@ def record_cohort_inputs(home, model, *, profile):
         raw = Path(binding["path"]).read_bytes()
         if digest(raw) != binding["sha256"]:
             raise ValueError("Record audit differs from its report binding")
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         verify_record_reference(home, model, truth, native_rows, audit)
         result.update(
             audit=audit,
@@ -4646,7 +5015,7 @@ def record_field_rows(row, language):
             esc(row.get("field_labels", {}).get(field, field)),
             displayed_values(f["expected"], language, reference=True),
             displayed_values(f["actual"], language),
-            message("outcomes_" + f["status"], language),
+            message("outcomes_" + shown_outcome(row, f["status"]), language),
             "—" if f["hit"] is None else t("yes") if f["hit"] else t("no"),
             "—" if f["exact"] is None else t("yes") if f["exact"] else t("no"),
         ]
@@ -4682,10 +5051,36 @@ def record_result_href(method, case_id):
     return record_route("c", case_id) + ".html#" + method
 
 
-def record_comparison(headers, rows, metrics, *, sort_values=None, pin_method=False):
+def ranked(methods, values, labels):
+    """Order a comparison by its primary metric: highest first, unavailable last, ties by name."""
+    return sorted(
+        methods,
+        key=lambda m: (values[m] is None, -round(values[m] or 0, 12), labels.get(m, m)),
+    )
+
+
+def check_ranked_comparisons(document):
+    """A table declaring a primary metric lists methods from best to worst, ties by name."""
+    for view in document.select("table[data-rank-column]"):
+        column = int(view["data-rank-column"])
+        keys = []
+        for row in view.select("tbody tr"):
+            cells = row.select("td")
+            value = cells[column].get("data-sort")
+            name = cells[0].select_one("[data-method-label]") or cells[0]
+            keys.append((value is None, -round(float(value or 0), 12), name.get_text(strip=True)))
+        if keys != sorted(keys):
+            raise ValueError("Comparison rows are not ordered by their primary metric")
+
+
+def record_comparison(headers, rows, metrics, *, sort_values=None, pin_method=False,
+                      rank_column=None):
     """Use the common table owner and raw-value extrema checks for each metric."""
+    attrs = "data-sortable"
+    if rank_column is not None:
+        attrs += f' data-rank-column="{rank_column}"'
     soup = BeautifulSoup(
-        table(headers, rows, attrs="data-sortable", sort_values=sort_values, pin_method=pin_method),
+        table(headers, rows, attrs=attrs, sort_values=sort_values, pin_method=pin_method),
         "html.parser",
     )
     for column, (name, direction, values) in metrics.items():
@@ -4696,7 +5091,7 @@ def record_comparison(headers, rows, metrics, *, sort_values=None, pin_method=Fa
             if value is not None:
                 cell["data-sort"] = str(value)
                 observed.append((float(value), cell))
-        if observed and direction != "neutral":
+        if len(observed) > 1 and direction != "neutral":
             extreme = (min if direction == "min" else max)(value for value, _ in observed)
             for value, cell in observed:
                 if value == extreme:
@@ -4776,7 +5171,7 @@ def record_segment_configurations(sources, labels, language):
             rows.append([
                 esc(labels[method]) + " · " + str(index),
                 str(segment["case_count"]),
-                "<pre>" + esc(json.dumps({
+                "<pre>" + esc(json_dumps({
                     "native_options": contract.get("native_options", {}),
                     "participant": segment["participant"],
                 }, ensure_ascii=False, sort_keys=True)) + "</pre>",
@@ -4837,10 +5232,8 @@ def record_preview(home, model, *, local_example, audit=False):
     return receipt
 
 
-def build_record_cohort(output, content, *, home, language, profile):
-    """Render registered record schemas through the shared report layout and controls."""
-    from collections import Counter
-
+def _assemble_record(output, content, *, home, run, language, profile):
+    """Verify a record cohort's evidence and publish its public views."""
     from harness.web_extract.dataset import benchmark_config
 
     require_external_output(output)
@@ -4877,7 +5270,7 @@ def build_record_cohort(output, content, *, home, language, profile):
     (output / "data").mkdir()
     (output / "public-evidence").mkdir()
     (output / "style.css").write_text(CSS, encoding="utf-8")
-    (output / "app.js").write_text(JS, encoding="utf-8")
+    (output / "app.js").write_text(JS + explorer.INVENTORY_SCRIPT, encoding="utf-8")
     copy_report_assets(output, content, model)
     input_profile = copy_input_profile(output, profile)
     prices = model["prices"]
@@ -4900,12 +5293,12 @@ def build_record_cohort(output, content, *, home, language, profile):
             bucket[cid] = redact_account_endpoint(row)
         raw, receipt = project_evidence_view(
             "public-evidence/" + method + ".json",
-            json.dumps(bucket, ensure_ascii=False).encode(),
+            json_dumps(bucket, ensure_ascii=False).encode(),
             role="native_response",
             content_format="json",
             host_names=publication_host_names(),
         )
-        after = json.loads(raw)
+        after = json.loads(raw, parse_float=precise_float)
         for cid, row in after.items():
             verify_record_projection(truth[cid], row)
         (output / "public-evidence" / (method + ".json")).write_bytes(raw)
@@ -4913,14 +5306,14 @@ def build_record_cohort(output, content, *, home, language, profile):
         public_receipts.append(receipt)
     reference_raw, reference_receipt = project_evidence_view(
         "public-evidence/reference.json",
-        json.dumps(data["scoring_cases"], ensure_ascii=False).encode(),
+        json_dumps(data["scoring_cases"], ensure_ascii=False).encode(),
         role="scored_answer",
         content_format="json",
         host_names=publication_host_names(),
     )
     (output / "public-evidence/reference.json").write_bytes(reference_raw)
     public_receipts.append(reference_receipt)
-    scoring_truth = json.loads(reference_raw)
+    scoring_truth = json.loads(reference_raw, parse_float=precise_float)
     audit_binding = None
     if data["audit"] is not None:
         for name, payload, role in (
@@ -4941,9 +5334,9 @@ def build_record_cohort(output, content, *, home, language, profile):
             (output / "public-evidence" / name).write_bytes(raw)
             public_receipts.append(receipt)
             if name == "original-reference.json":
-                truth = json.loads(raw)
+                truth = json.loads(raw, parse_float=precise_float)
             else:
-                data["audit"] = json.loads(raw)
+                data["audit"] = json.loads(raw, parse_float=precise_float)
                 audit_binding = {
                     "path": "public-evidence/audit.json",
                     "source_sha256": model["audit"]["sha256"],
@@ -4963,6 +5356,10 @@ def build_record_cohort(output, content, *, home, language, profile):
                 certified=stats[method]["certified"],
                 scorer=adapter.score,
                 reference_policy=data["reference_policy"],
+                score_complete_uncertified=(
+                    not stats[method]["certified"]
+                    and stats[method]["scores"] is not None
+                ),
             )
             != stats[method]
         ):
@@ -4977,39 +5374,92 @@ def build_record_cohort(output, content, *, home, language, profile):
     save_json(output / "data/completion-metrics.json", completion)
     source_raw, source_receipt = project_evidence_view(
         "public-evidence/sources.json",
-        json.dumps(data["sources"], ensure_ascii=False).encode(),
+        json_dumps(data["sources"], ensure_ascii=False).encode(),
         role="native_response",
         content_format="json",
         host_names=publication_host_names(),
     )
     (output / "public-evidence/sources.json").write_bytes(source_raw)
     public_receipts.append(source_receipt)
+    preview_snapshot = record_preview(
+        home, model, local_example=bound_profile.get("local_example", False)
+    )
+    dataset_manifest = read_json(home / "dataset/manifest.json")
+    return ExtractEvidence(
+        output=output,
+        mode="field-extraction-cohort",
+        model=model,
+        content=content,
+        profile=profile,
+        home=home,
+        language=language,
+        languages=("zh",),
+        methods=methods,
+        labels=labels,
+        truth=truth,
+        rows=[row for m in methods for row in data["methods"][m]["results"].values()],
+        prices=prices,
+        audit=data["audit"],
+        completion=completion,
+        input_profile=input_profile,
+        public_receipts=public_receipts,
+        observations=sum(s["executed"] for s in stats.values()),
+        planned_methods=methods,
+        title=title,
+        site_prefix=site_prefix,
+        page_options={
+            "navigation": model.get("navigation"),
+            "notice": t("reviewed_notice") if audit_binding else None,
+        },
+        details={
+            "data": data,
+            "stats": stats,
+            "compared": compared,
+            "skipped": skipped,
+            "scoring_truth": scoring_truth,
+            "audit_binding": audit_binding,
+            "adapter": adapter,
+            "preview_snapshot": preview_snapshot,
+        },
+        manifest={
+            **({"site_prefix": site_prefix} if site_prefix else {}),
+            "local_example": bound_profile.get("local_example", False),
+            "dataset_benchmark": dataset_manifest.get("benchmark"),
+            "dataset_input_mode": dataset_manifest.get("input_mode", "snapshot"),
+            "comparison_methods": compared,
+            "skipped_methods": skipped,
+            "navigation": model.get("navigation"),
+            "preview_snapshot": preview_snapshot,
+            "complete_methods": [m for m in methods if stats[m]["certified"]],
+            "metrics_sha256": digest((output / "data/metrics.json").read_bytes()),
+            "audit": audit_binding,
+            "reference_policy": data["reference_policy"],
+        },
+    )
+
+
+def _record_pages(evidence, language, writer):
+    """Compose the record cohort report from its evidence."""
+    output, model, home, truth = evidence.output, evidence.model, evidence.home, evidence.truth
+    methods, labels, prices = evidence.methods, evidence.labels, evidence.prices
+    completion, title = evidence.completion, evidence.title
+    data, stats = evidence.details["data"], evidence.details["stats"]
+    compared, skipped = evidence.details["compared"], evidence.details["skipped"]
+    scoring_truth, adapter = evidence.details["scoring_truth"], evidence.details["adapter"]
+    audit_binding = evidence.details["audit_binding"]
+    preview_snapshot = evidence.details["preview_snapshot"]
+
+    def t(key):
+        return message("records_" + key, language)
 
     def route_link(route, label):
         return '<a href="' + route + '.html">' + esc(label) + "</a>"
 
-    page_intros = {}
-
     def write(route, heading, body):
-        intro = authored_intro(model, route, language) if route in PAGES else ""
-        if route == "interpretation":
-            body = bind_model_tables(output, model.get("model_comparison"), language, body)
-        rendered = page(
-            language, route, heading, body, detail=route not in PAGES,
-            languages=("zh",), state="field-extraction-cohort",
-            navigation=model.get("navigation"),
-            notice=t("reviewed_notice") if audit_binding else None, intro=intro,
-            site_prefix=site_prefix,
-        )
-        (output / "zh" / (route + ".html")).write_text(
-            rendered,
-            encoding="utf-8",
-        )
-        if intro:
-            page_intros[language + "/" + route + ".html"] = page_intro_hash(rendered)
+        writer(language, route, heading, body)
 
     def value(value):
-        return esc(json.dumps(value, ensure_ascii=False))
+        return esc(json_dumps(value, ensure_ascii=False))
 
     def score(method, *keys):
         current = stats[method]["scores"] if method in compared else None
@@ -5063,6 +5513,7 @@ def build_record_cohort(output, content, *, home, language, profile):
             )
         return label
 
+    order = ranked(methods, {m: score(m, "page_hit_macro", "f1") for m in methods}, labels)
     core_rows = [
         [
             method_cell(m),
@@ -5073,26 +5524,27 @@ def build_record_cohort(output, content, *, home, language, profile):
             metric(score(m, "exact_field_sets", "rate"), True),
             route_link("interpretation#" + m, t("interpretation")),
         ]
-        for m in methods
+        for m in order
     ]
     # Fragment links need the fragment after the filename.
-    for m, row in zip(methods, core_rows, strict=True):
+    for m, row in zip(order, core_rows, strict=True):
         row[-1] = '<a href="interpretation.html#' + esc(m) + '">' + t("interpretation") + "</a>"
     core = record_comparison(
         headers,
         core_rows,
         {
-            3: ("macro-f1", "max", [score(m, "page_hit_macro", "f1") for m in methods]),
-            4: ("micro-f1", "max", [score(m, "value_micro", "f1") for m in methods]),
-            5: ("exact-rate", "max", [score(m, "exact_field_sets", "rate") for m in methods]),
+            3: ("macro-f1", "max", [score(m, "page_hit_macro", "f1") for m in order]),
+            4: ("micro-f1", "max", [score(m, "value_micro", "f1") for m in order]),
+            5: ("exact-rate", "max", [score(m, "exact_field_sets", "rate") for m in order]),
         },
         sort_values={
-            1: [stats[m]["executed"] for m in methods],
-            2: [stats[m]["structured"] for m in methods],
+            1: [stats[m]["executed"] for m in order],
+            2: [stats[m]["structured"] for m in order],
         },
         pin_method=True,
+        rank_column=3,
     )
-    core = with_completion_columns(core, completion, methods, language, before_details=True)
+    core = with_completion_columns(core, completion, order, language, before_details=True)
     operations = operating_metrics(
         methods,
         [row for m in methods for row in data["methods"][m]["results"].values()],
@@ -5275,13 +5727,10 @@ def build_record_cohort(output, content, *, home, language, profile):
         + '"></form><p data-result-count></p>'
     )
     inventory_rows = []
-    preview_snapshot = record_preview(
-        home, model, local_example=bound_profile.get("local_example", False)
-    )
     snapshot_base = preview_snapshot.get("fixture_base")
     for cid, ref in sorted(truth.items()):
         data_route, comparison = record_route("d", cid), record_route("c", cid)
-        schema = benchmark_config(home)["adapter"].task_schema(home, ref)
+        schema = adapter.task_schema(home, ref)
         source = (
             '<article data-source-case="'
             + esc(cid)
@@ -5386,7 +5835,7 @@ def build_record_cohort(output, content, *, home, language, profile):
                     + esc(ref["site"])
                     + '"'
                     + ' data-field-outcomes="'
-                    + esc(json.dumps({field: "pending" for field in schema["properties"]}))
+                    + esc(json_dumps({field: "pending" for field in schema["properties"]}))
                     + '"'
                     + ' data-search="'
                     + esc(cid + " " + ref["site"])
@@ -5471,7 +5920,7 @@ def build_record_cohort(output, content, *, home, language, profile):
                     + "</summary>"
                     + '<pre data-kind="error">'
                     + esc(
-                        row["native_error"] or json.dumps(row.get("response"), ensure_ascii=False)
+                        row["native_error"] or json_dumps(row.get("response"), ensure_ascii=False)
                     )
                     + "</pre></details></section>"
                 )
@@ -5514,7 +5963,7 @@ def build_record_cohort(output, content, *, home, language, profile):
                 + '"'
                 + ' data-field-outcomes="'
                 + esc(
-                    json.dumps(
+                    json_dumps(
                         {field: result["status"] for field, result in row["field_results"].items()},
                         ensure_ascii=False,
                     )
@@ -5634,78 +6083,6 @@ def build_record_cohort(output, content, *, home, language, profile):
             ),
             bodies[route],
         )
-    (output / "en/index.html").write_text(
-        scope_record_html(message("english_not_generated_notice", "en"), site_prefix),
-        encoding="utf-8",
-    )
-    entry = (site_prefix + "/" if site_prefix else "") + "zh/index.html"
-    entry_base = '<base href="../">' if site_prefix else ""
-    (output / "index.html").write_text(
-        "<!doctype html><html><head>"
-        + entry_base
-        + '<meta http-equiv="refresh" content="0;url='
-        + entry
-        + '"></head><body><a href="'
-        + entry
-        + '">'
-        + esc(title)
-        + "</a></body></html>",
-        encoding="utf-8",
-    )
-    version = bind_build_version(output)
-    files = {
-        p.relative_to(output).as_posix(): digest(p.read_bytes())
-        for p in sorted(output.rglob("*"))
-        if p.is_file()
-    }
-    save_json(
-        output / "report-manifest.json",
-        {
-            "mode": "field-extraction-cohort",
-            **({"site_prefix": site_prefix} if site_prefix else {}),
-
-            "page_intros": page_intros,
-            "model_comparison": model.get("model_comparison"),
-            **report_dependencies(),
-            "local_example": bound_profile.get("local_example", False),
-            "dataset_kind": "local-example"
-            if bound_profile.get("local_example", False)
-            else "published-upstream",
-            "input_profile": input_profile,
-            "template": template_identity("web-extract"),
-            "template_version": VERSION,
-            "webstone": version,
-            "renderer_sha256": digest(Path(__file__).read_bytes()),
-            "profile_sha256": digest(profile.read_bytes()),
-            "content_sha256": digest(content.read_bytes()),
-            "dataset_manifest_sha256": digest((home / "dataset/manifest.json").read_bytes()),
-            "dataset_benchmark": read_json(home / "dataset/manifest.json").get("benchmark"),
-            "dataset_input_mode": read_json(home / "dataset/manifest.json").get(
-                "input_mode", "snapshot"
-            ),
-            "primary_language": "zh",
-            "languages": ["zh"],
-            "planned_methods": methods,
-            "comparison_methods": compared,
-            "skipped_methods": skipped,
-            "method_labels": labels,
-            "navigation": model.get("navigation"),
-            "method_examples": model.get("method_examples"),
-            "preview_snapshot": preview_snapshot,
-            "prices": prices,
-            "case_count": len(truth),
-            "observations": sum(s["executed"] for s in stats.values()),
-            "complete_methods": [m for m in methods if stats[m]["certified"]],
-            "metrics_sha256": digest((output / "data/metrics.json").read_bytes()),
-            "public_evidence_views": public_receipts,
-            "audit": audit_binding,
-            "reference_policy": data["reference_policy"],
-            "required_review_scope": bound_profile.get("independent_result_review_scope"),
-            "files": files,
-        },
-        exclusive=True,
-    )
-    _check_record_cohort(output)
 
 
 def _check_record_cohort(output, *, release=False, visual_receipt=None):
@@ -5730,8 +6107,6 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
     if public_risk((output / "report-manifest.json").read_bytes()):
         raise ValueError("Report metadata has a publication privacy risk")
     check_reader_contract(output, manifest, release=release)
-    if manifest["renderer_sha256"] != digest(Path(__file__).read_bytes()):
-        raise ValueError("Record renderer changed; rebuild required")
     expected_segments = BeautifulSoup(record_segment_configurations(
         read_json(output / "public-evidence/sources.json"), manifest["method_labels"], "zh"
     ), "html.parser").select_one("[data-segment-configurations]")
@@ -5796,7 +6171,8 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
         ]
         for path in (output / "zh").glob("*.html"):
             soup = BeautifulSoup(read_html(path), "html.parser")
-            actual_navigation = [(a.get("href"), a.get_text()) for a in soup.select("nav a")]
+            actual_navigation = [(a.get("href"), a.get_text())
+                                 for a in soup.select(".shell-links a, .shell-more a")]
             if actual_navigation != expected_navigation:
                 raise ValueError("Record navigation differs from its declared reader routes")
     views = manifest.get("public_evidence_views", [])
@@ -5838,7 +6214,7 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             "source_sha256"
         ):
             raise ValueError("Record audit public view differs from its source authority")
-        audit = json.loads(raw)
+        audit = json.loads(raw, parse_float=precise_float)
         expected_keys = {m + ":" + cid for m in manifest["planned_methods"] for cid in truth}
         if (
             audit.get("schema") != "record-complete-audit/1"
@@ -5893,6 +6269,10 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             certified=method in manifest["complete_methods"],
             scorer=adapter.score,
             reference_policy=manifest.get("reference_policy"),
+            score_complete_uncertified=(
+                method not in manifest["complete_methods"]
+                and metrics[method]["scores"] is not None
+            ),
         )
         if recomputed != metrics[method]:
             raise ValueError("Record report metrics do not reproduce: " + method)
@@ -5973,7 +6353,17 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
         rendered = soup.select(selector + " tbody tr")
         if len(rendered) != len(metrics):
             raise ValueError("Record core comparison participant count differs")
-        for method, row in zip(manifest["planned_methods"], rendered, strict=True):
+        order = ranked(
+            manifest["planned_methods"],
+            {
+                m: metrics[m]["scores"]["page_hit_macro"]["f1"]
+                if m in manifest["comparison_methods"] and metrics[m]["scores"]
+                else None
+                for m in manifest["planned_methods"]
+            },
+            manifest["method_labels"],
+        )
+        for method, row in zip(order, rendered, strict=True):
             cells = row.select("td")
             current = metrics[method]
             scores = current["scores"] if method in manifest["comparison_methods"] else None
@@ -6041,7 +6431,7 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
                     "scored-fields": str(derived["scored_fields"]),
                 }
                 field_outcomes = {f: v["status"] for f, v in derived["field_results"].items()}
-            if json.loads(rendered.get("data-field-outcomes", "{}")) != field_outcomes:
+            if json.loads(rendered.get("data-field-outcomes", "{}"), parse_float=precise_float) != field_outcomes:
                 raise ValueError(
                     "Record inventory field filter verdict differs from native evidence"
                 )
@@ -6066,6 +6456,10 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             ]
             if displayed != expected_cells:
                 raise ValueError("Record displayed fields differ from native evidence")
+            if row.get("compatibility") != "structured_output" and any(
+                cells[3] != message("outcomes_not_returned", "zh") for cells in displayed
+            ):
+                raise ValueError("A call without output shows a field outcome other than not returned")
             button = detail.select_one("[data-call-log-open]")
             if (
                 button is None
@@ -6165,3 +6559,44 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
         if not required.issubset(observed):
             raise ValueError("Incomplete record report detail, theme or viewport coverage")
     return manifest
+
+
+def _build_suite(output, content, *, home, run, language, profile):
+    from harness.web_extract.report_suite import build as build_suite
+
+    return build_suite(output, content, profile=profile, language=language)
+
+
+def _check_suite(output, *, release=False, visual_receipt=None):
+    from harness.web_extract.report_suite import _check_rendered_suite
+
+    return _check_rendered_suite(output, release=release, visual_receipt=visual_receipt)
+
+
+# Resolved at call time so a composed report and its tests reach the current hooks.
+_PRODUCT_SHAPE = ReportShape(
+    build=lambda *args, **kwargs: render(PRODUCT_BODY, *args, **kwargs),
+    check=lambda *args, **kwargs: _check_product(*args, **kwargs),
+)
+for _mode in ("compatibility", "full-cohort-progress"):
+    REPORT_SHAPES.register(_mode, _PRODUCT_SHAPE)
+REPORT_SHAPES.register("field-extraction-cohort", ReportShape(
+    build=lambda *args, **kwargs: render(RECORD_BODY, *args, **kwargs),
+    check=lambda *args, **kwargs: _check_record_cohort(*args, **kwargs),
+))
+REPORT_SHAPES.register("field-extraction-suite", ReportShape(
+    build=lambda *args, **kwargs: _build_suite(*args, **kwargs),
+    check=lambda *args, **kwargs: _check_suite(*args, **kwargs),
+))
+
+
+def _query_report(operation, *args, **kwargs):
+    from harness.web_extract import query_report
+
+    return getattr(query_report, operation)(*args, **kwargs)
+
+
+REPORT_SHAPES.register("query-diagnostic", ReportShape(
+    build=lambda *args, **kwargs: _query_report("build", *args, **kwargs),
+    check=lambda *args, **kwargs: _query_report("check", *args, **kwargs),
+))

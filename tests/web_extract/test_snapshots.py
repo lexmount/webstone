@@ -134,8 +134,17 @@ def binding(home, tmp_path):
     return value
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-@pytest.mark.parametrize("damage", [None, "manifest_sha256", "huggingface", "cloudflare"])
+# Only an undamaged legacy receipt is accepted; damaged identity fields fail in either mode.
+@pytest.mark.parametrize(
+    "legacy,damage",
+    [
+        (False, None),
+        (True, None),
+        (True, "manifest_sha256"),
+        (False, "huggingface"),
+        (True, "cloudflare"),
+    ],
+)
 def test_historical_fixture_omits_only_the_local_hosting_annotation(home, legacy, damage):
     from copy import deepcopy
 
@@ -194,6 +203,45 @@ def test_version_is_html_content_identity_not_reference_metadata(home, tmp_path)
         snapshots.inventory(home)
 
 
+def test_execution_policy_changes_version_without_changing_html(home, tmp_path):
+    root = home / "dataset"
+    raw = (
+        b'<html><div id="rows"></div><script>'
+        b'document.getElementById("rows").textContent="42";</script></html>'
+    )
+    (root / "html/case-a.html").write_bytes(raw)
+    (root / "html/case-b.html").write_bytes(raw)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest.update(cases=2, files={"html/" + cid + ".html": {"sha256": digest(raw)}
+                                 for cid in ["case-a", "case-b"]})
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "dataset/ground-truth.json").write_text(
+        json.dumps({"case-a": {}, "case-b": {}}), encoding="utf-8"
+    )
+    static_version, files = snapshots.inventory(home)
+    manifest["snapshot_execution"] = {"case-a": "javascript"}
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    (root / "dataset/ground-truth.json").write_text(json.dumps({
+        "case-a": {"task": {"snapshot_execution": "javascript"}}, "case-b": {},
+    }), encoding="utf-8")
+    executable_version, same_files = snapshots.inventory(home)
+    assert same_files == files and executable_version != static_version
+    site = tmp_path / "executable-site"
+    built = build_snapshot({"example": home}, site)
+    item = built["datasets"]["example"]
+    assert item["execution"] == {"case-a": "javascript"}
+    headers = (site / "_headers").read_text(encoding="utf-8")
+    assert f'/{item["path"]}/case-a\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/case-a.html\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/case-b.html\n  ! Content-Security-Policy\n' not in headers
+    assert "script-src 'unsafe-inline'" in headers and "unsafe-eval" not in headers
+    # Altering just the public execution metadata cannot grant script execution.
+    manifest["snapshot_execution"] = {"case-a": "javascript", "case-b": "javascript"}
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(ValueError, match="execution"):
+        snapshots.inventory(home)
+
+
 @pytest.mark.parametrize(
     "origin",
     ["http://host", "https://user:password@host", "https://host?key=secret"],
@@ -210,7 +258,7 @@ def test_new_plan_freezes_one_url_for_every_participant(home, tmp_path):
     source = tmp_path / "binding.json"
     source.write_text(json.dumps(value), encoding="utf-8")
     methods = [
-        name for name in METHODS if name not in {"firecrawl-parse-json", "zyte-custom"}
+        name for name in METHODS.names() if not METHODS.get(name).requires_custom_schema
     ]
     options = {
         method: {
@@ -229,6 +277,7 @@ def test_new_plan_freezes_one_url_for_every_participant(home, tmp_path):
             "scrapegraph-oss-json": "scrapegraph",
             "stagehand-local-json": "stagehand",
             "firecrawl-oss-json": "firecrawl",
+            "webextract-jev-json": "webextract_jev",
         }.items()
     }
     plan = create_plan(
@@ -266,9 +315,9 @@ def test_new_plan_freezes_one_url_for_every_participant(home, tmp_path):
     ],
 )
 def test_native_json_requests_send_snapshot_url_without_inline_html(method, monkeypatch):
-    for key in METHODS[method]["keys"]:
+    for key in METHODS.get(method).keys:
         monkeypatch.setenv(key, "test-credential")
-    options = {"input_route": "url"} if METHODS[method]["input"] != "url" else {}
+    options = {"input_route": "url"} if METHODS.get(method).input != "url" else {}
     response = type("Response", (), {"status": 200, "headers": {}, "text": lambda _: "{}"})()
     with patch("harness.web_extract.pipeline.request", return_value=response) as transport:
         result = provider_call(
@@ -300,7 +349,7 @@ def test_native_product_url_routes_fetch_at_vendor_without_upload(method, endpoi
 
     import harness.web_extract.pipeline as pipeline
 
-    for key in METHODS[method]["keys"]:
+    for key in METHODS.get(method).keys:
         monkeypatch.setenv(key, "test-credential")
     session = MagicMock()
     response = session.get.return_value.__enter__.return_value
@@ -452,7 +501,7 @@ def test_managed_resource_reuse_requires_confirmed_immutable_cloudflare_identity
     from types import SimpleNamespace
 
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "test-cf"},
     )
     calls = []
@@ -521,7 +570,7 @@ def test_cloudflare_discovers_and_reuses_existing_dataset_service(home, tmp_path
         },
     }
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "credential"},
     )
     monkeypatch.setattr(snapshots, "verify", lambda *a, **k: {"pages": [], "verified_pages": 1})
@@ -545,7 +594,7 @@ def test_external_host_requires_no_cloudflare_credentials(home, tmp_path, monkey
         snapshots, "check_manifest", lambda *a: (_ for _ in ()).throw(ValueError("No manifest"))
     )
     monkeypatch.setattr(snapshots, "verify", lambda *a, **k: {"pages": [], "verified_pages": 1})
-    with patch("harness.web_fetch.config.repository_env") as credentials:
+    with patch("harness.runtime_env.repository_env") as credentials:
         result = snapshots.host(
             home,
             tmp_path / "host.json",
@@ -649,7 +698,7 @@ def test_changed_cloudflare_snapshot_requires_approval_and_never_writes(
         "result": {"canonical_deployment": {"id": "old", "url": "https://old.dataset.pages.dev"}},
     }
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "credential"},
     )
     monkeypatch.setattr(
@@ -701,7 +750,7 @@ def test_hf_bound_immutable_deployment_uses_fast_identity_check(home, tmp_path, 
     metadata.write_text(json.dumps(item), encoding="utf-8")
     monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda *a, **k: str(metadata))
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "credential"},
     )
     with (
@@ -756,7 +805,7 @@ def test_approved_unchanged_proposal_deploys_and_checks_new_pages(
         "result": {"canonical_deployment": {"id": "new", "url": "https://new.dataset.pages.dev"}},
     }
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {
             "CLOUDFLARE_ACCOUNT_ID": "account",
             "CLOUDFLARE_API_TOKEN": "credential",
@@ -894,7 +943,7 @@ def test_selected_hf_edition_finds_matching_historical_deployment(home, tmp_path
     hf.dataset_info.return_value.sha = "a" * 40
     monkeypatch.setattr("huggingface_hub.HfApi", lambda: hf)
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "credential"},
     )
 
@@ -1260,7 +1309,7 @@ def test_managed_manifest_network_error_does_not_propose_redeployment(home, tmp_
     metadata.write_text(json.dumps(item), encoding="utf-8")
     monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda *a, **k: str(metadata))
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "credential"},
     )
     monkeypatch.setattr(
@@ -1294,7 +1343,7 @@ def test_existing_deployment_missing_manifest_requires_approval_not_a_network_by
     snapshots.save_json(metadata, item)
     monkeypatch.setattr("huggingface_hub.hf_hub_download", lambda *a, **k: str(metadata))
     monkeypatch.setattr(
-        "harness.web_fetch.config.repository_env",
+        "harness.runtime_env.repository_env",
         lambda: {"CLOUDFLARE_ACCOUNT_ID": "account", "CLOUDFLARE_API_TOKEN": "synthetic"},
     )
     monkeypatch.setattr(snapshots, "check_manifest", CHECK_MANIFEST)

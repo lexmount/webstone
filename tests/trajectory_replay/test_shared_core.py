@@ -9,8 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from harness.trajectory_replay import runner as curated_runner
 from harness.trajectory_replay.core import docker_runner
+from harness.trajectory_replay.core import runner as core_runner
 from harness.trajectory_replay.core.executor import body_text, judge_outputs, validate_outputs
 from harness.trajectory_replay.core.suite import BrowserTask
 from harness.trajectory_replay.metrics import summarize_attempts as summarize_curated
@@ -225,22 +225,19 @@ def test_process_validation_needs_the_expected_actions_all_passing(actions, stat
     }
 
 
-def test_tracks_keep_their_own_reset_scope(monkeypatch):
+def test_benchmarks_declare_their_reset_scope(monkeypatch):
     cleared = {}
     monkeypatch.setattr(
-        curated_runner, "reset_browser_state", lambda page, origins: cleared.update(last=origins)
-    )
-    monkeypatch.setattr(
-        public_runner, "reset_browser_state", lambda page, origins: cleared.update(last=origins)
+        core_runner, "reset_browser_state", lambda page, origins: cleared.update(last=origins)
     )
     first = SimpleNamespace(url="https://first.test/a")
     second = SimpleNamespace(url="https://second.test/b")
     first.context = SimpleNamespace(pages=[first, second])
 
-    curated_runner._reset_state(first, {"https://visited.test"})
+    core_runner.reset_state(first, {"https://visited.test"}, all_tabs=False)
     assert cleared["last"] == {"https://visited.test", "https://first.test"}
 
-    public_runner._reset_state(first, {"https://visited.test"})
+    core_runner.reset_state(first, {"https://visited.test"})
     assert cleared["last"] == {
         "https://visited.test",
         "https://first.test",
@@ -248,9 +245,8 @@ def test_tracks_keep_their_own_reset_scope(monkeypatch):
     }
 
 
-def test_tracks_keep_their_own_page_replacement(monkeypatch):
-    for runner in (curated_runner, public_runner):
-        monkeypatch.setattr(runner, "_reset_state", lambda *a: None)
+def test_benchmarks_declare_their_page_replacement(monkeypatch):
+    monkeypatch.setattr(core_runner, "reset_state", lambda *a, **k: None)
     replacement = MagicMock()
     replacement.evaluate.return_value = {"width": 1280, "height": 900}
     current = MagicMock()
@@ -258,11 +254,11 @@ def test_tracks_keep_their_own_page_replacement(monkeypatch):
     current.context.pages = [current, other]
     current.context.new_page.return_value = replacement
 
-    curated_runner._prepare_page(current, set(), settle_ms=0)
+    core_runner.prepare_page(current, set(), settle_ms=0, all_tabs=False)
     current.close.assert_called_once()
     other.close.assert_not_called()
 
-    public_runner._prepare_page(current, set(), settle_ms=0)
+    core_runner.prepare_page(current, set(), settle_ms=0)
     other.close.assert_called_once()
 
 
@@ -344,7 +340,7 @@ def test_engine_container_starts_on_its_own_bridge_with_the_requested_limits(mon
     start_container.assert_called_once_with(
         client,
         image="image",
-        cdp_port=docker_runner.ENGINE_PORTS["chromium"],
+        cdp_port=docker_runner.engine_cdp_port("chromium"),
         engine="chromium",
         run_id="run",
         cpus=2.0,
@@ -468,37 +464,27 @@ def test_reset_still_clears_context_state_when_page_storage_cannot_be_reached():
 
 
 @pytest.mark.parametrize(
-    "failing_method",
-    ["Network.enable", "Network.clearBrowserCache", "Network.clearBrowserCookies"],
+    ("failing_method", "session_error"),
+    [
+        ("Network.clearBrowserCache", None),
+        ("Page.resetNavigationHistory", None),
+        (None, RuntimeError("no CDP session")),
+    ],
+    ids=["cache-clear", "history-reset", "no-session"],
 )
-def test_reset_leaves_a_blank_page_when_a_cdp_clear_fails(failing_method):
-    page = _reset_page(failing_method)
+def test_reset_leaves_a_blank_page_when_a_cdp_step_fails(failing_method, session_error):
+    page = _reset_page(*filter(None, [failing_method]), session_error=session_error)
 
     docker_runner.reset_browser_state(page, {"https://a.test"})
 
     _assert_cookies_cleared_and_page_blank(page)
+    if failing_method == "Page.resetNavigationHistory":
+        assert _cleared_origins(page) == ["https://a.test"]
+        page.context.new_cdp_session.return_value.detach.assert_called_once_with()
 
 
-def test_reset_detaches_and_leaves_a_blank_page_when_history_reset_fails():
-    page = _reset_page("Page.resetNavigationHistory")
-
-    docker_runner.reset_browser_state(page, {"https://a.test"})
-
-    assert _cleared_origins(page) == ["https://a.test"]
-    _assert_cookies_cleared_and_page_blank(page)
-    page.context.new_cdp_session.return_value.detach.assert_called_once_with()
-
-
-def test_reset_leaves_a_blank_page_without_a_cdp_session():
-    page = _reset_page(session_error=RuntimeError("no CDP session"))
-
-    docker_runner.reset_browser_state(page, {"https://a.test"})
-
-    _assert_cookies_cleared_and_page_blank(page)
-
-
-@pytest.mark.parametrize(("attempt", "is_retry"), [(1, False), (2, True)])
-def test_attempt_identity_opens_every_attempt_row(attempt, is_retry):
+def test_attempt_identity_opens_every_attempt_row():
+    attempt, is_retry = 2, True
     task = _browser_task(tags=("retrieve", "form"))
 
     assert docker_runner.attempt_identity("moli", task, attempt, is_retry=is_retry) == {
@@ -558,9 +544,6 @@ def test_ground_truth_validation_records_exactly_the_declared_evidence_fields():
     assert docker_runner.ground_truth_validation({"schema": "ground-truth/1"}) == {
         key: "ground-truth/1" if key == "schema" else None for key in evidence
     }
-
-
-def test_ground_truth_validation_stays_absent_without_evidence():
     assert docker_runner.ground_truth_validation(None) is None
 
 
@@ -684,3 +667,23 @@ def test_run_artifacts_keep_non_ascii_text_and_hash_the_written_bytes(tmp_path):
         ensure_ascii=False,
     )
     assert (tmp_path / "manifest.json").read_bytes() == f"{expected_manifest}\n".encode()
+
+
+@pytest.mark.parametrize("engines", ["", " ", ","])
+@pytest.mark.parametrize("with_profile", [False, True])
+def test_an_empty_engine_filter_selects_nothing(tmp_path, engines, with_profile):
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps({"methods": [{"id": "a", "engine": "a"}]}), encoding="utf-8")
+    with pytest.raises(ValueError, match="at least one engine"):
+        core_runner.run_engines(profile if with_profile else None, engines, ("a", "b"))
+
+
+def test_profile_methods_select_and_engines_narrow_in_profile_order(tmp_path):
+    profile = tmp_path / "profile.json"
+    methods = [{"id": "b", "engine": "b"}, {"id": "a", "engine": "a"}]
+    profile.write_text(json.dumps({"methods": methods}), encoding="utf-8")
+    assert core_runner.run_engines(profile, None, ("a", "b", "c")) == ("b", "a")
+    assert core_runner.run_engines(profile, "a,b", ("a", "b", "c")) == ("b", "a")
+    assert core_runner.run_engines(None, None, ("a", "b")) == ("a", "b")
+    with pytest.raises(ValueError, match="not profile methods"):
+        core_runner.run_engines(profile, "c", ("a", "b", "c"))

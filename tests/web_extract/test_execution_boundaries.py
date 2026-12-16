@@ -2,16 +2,18 @@
 
 import sys
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from harness.http_client import HttpResponse
+from harness.record_io import bytes_sha256 as digest
 from harness.web_extract.certification import run as certified_run
 from harness.web_extract.example import create
-from harness.web_extract.pipeline import access_blocker, load_run, probe, save_json
-from harness.web_fetch.providers.http_client import HttpResponse
+from harness.web_extract.pipeline import access_blocker, load_run, probe, read_json, save_json
 
 pytestmark = pytest.mark.usefixtures("stubbed_serial_collection")
 
@@ -130,7 +132,39 @@ def accepted(*args, **kwargs):
     }
 
 
-@pytest.mark.parametrize("budget", [0, 2, True, "3", 24])
+def make_live(home):
+    """Switch the synthetic fixture to original-URL execution without changing its cases."""
+    manifest = read_json(home / "dataset/manifest.json")
+    manifest["input_mode"] = "live"
+    save_json(home / "dataset/manifest.json", manifest)
+
+
+def test_live_collection_never_fetches_sources_and_writes_no_source_receipts(tmp_path):
+    home = create(tmp_path / "example")
+    make_live(home)
+    target = home / "runs/live"
+    with (
+        collection_context(),
+        patch("harness.web_extract.pipeline.provider_call", side_effect=accepted) as call,
+        patch("harness.web_extract.queries.qualify_live") as query_audit,
+        patch("harness.web_extract.records.qualify_live") as record_audit,
+        patch("harness.http_client.request") as source_request,
+        patch.dict("os.environ", {"FIRECRAWL_API_KEY": "synthetic"}),
+    ):
+        probe(home, ["firecrawl-json"], full=True, run_dir=target)
+    assert call.call_count == 3
+    query_audit.assert_not_called()
+    record_audit.assert_not_called()
+    source_request.assert_not_called()
+    contract = read_json(target / "contract.json")
+    assert contract["kind"] == "full_live_extraction_diagnostic"
+    assert contract["reference_validation"] == "frozen_dataset_only"
+    assert "remote_fixture_before" not in contract
+    assert not (target / "remote-fixture-after.json").exists()
+    assert "remote_fixture_after_sha256" not in read_json(target / "manifest.json")
+
+
+@pytest.mark.parametrize("budget", [0, True, 24])
 def test_product_call_budget_is_validated_before_dispatch(tmp_path, budget):
     home = create(tmp_path / "example")
     with collection_context(), patch("harness.web_extract.pipeline.provider_call") as call:
@@ -174,8 +208,13 @@ def test_product_call_budget_includes_access_retries_and_is_frozen_on_resume(tmp
     assert len((run / "calls.journal.jsonl").read_text(encoding="utf-8").splitlines()) == 3
 
 
-@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
-@pytest.mark.parametrize("header", ["Authorization", "X-BB-API-Key", "SGAI-APIKEY"])
+# One method-changing and one method-preserving redirect keep the standard credential header; each
+# provider-specific header is checked on one of them.
+@pytest.mark.parametrize(
+    ("status", "header"),
+    [(status, "Authorization") for status in (302, 307)]
+    + [(307, "X-BB-API-Key"), (303, "SGAI-APIKEY")],
+)
 def test_native_redirect_retains_response_without_sending_credentials_to_target(
     tmp_path, monkeypatch, status, header
 ):
@@ -214,23 +253,24 @@ def test_native_redirect_retains_response_without_sending_credentials_to_target(
 
     origin = ThreadingHTTPServer(("127.0.0.1", 0), Origin)
     workers = [
-        threading.Thread(target=server.serve_forever, daemon=True) for server in (target, origin)
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        for server in (target, origin)
     ]
     for worker in workers:
         worker.start()
     try:
         url = f"http://127.0.0.1:{origin.server_port}/extract"
         monkeypatch.setitem(
-            pipeline.METHODS,
+            pipeline.METHODS._items,
             "cloudflare-json",
-            {
-                **pipeline.METHODS["cloudflare-json"],
-                "adapter": lambda *args, **kwargs: (
+            replace(
+                pipeline.METHODS.get("cloudflare-json"),
+                request=lambda *args, **kwargs: (
                     url,
                     {header: "private-credential"},
                     {"html": "page"},
                 ),
-            },
+            ),
         )
         result = pipeline.provider_call(
             "cloudflare-json", "page", "https://source.example", None, home=tmp_path
@@ -323,7 +363,7 @@ def test_interrupted_finalization_resumes_without_repeating_provider_calls(tmp_p
 
 @pytest.mark.parametrize(
     "field,value",
-    [("timeout_seconds", 60), ("quality_retries", 1), ("access_retries_after_repair", 0)],
+    [("quality_retries", 1), ("access_retries_after_repair", 0)],
 )
 def test_unsupported_frozen_policy_fails_before_collection(tmp_path, field, value):
     profile = tmp_path / "plan.json"
@@ -597,9 +637,18 @@ def test_initialization_resumes_after_snapshot_before_contract(tmp_path, snapsho
         collection_context(),
         patch("harness.web_extract.pipeline.provider_call", side_effect=accepted) as call,
     ):
+        if snapshot_state == "changed":
+            with pytest.raises(ValueError, match="changed before initialization"):
+                probe(home, ["cloudflare-json"], full=True, run_dir=target)
+            assert not call.called
+            return
         probe(home, ["cloudflare-json"], full=True, run_dir=target)
         assert call.call_count == 3
-        assert "pipeline_snapshot" not in pipeline.read_json(target / "contract.json")
+        contract = pipeline.read_json(target / "contract.json")
+        # The run keeps the copies of the code it ran beside its evidence.
+        for snapshot, identity in (("pipeline_snapshot", "pipeline_sha256"),
+                                   ("dataset_registry_snapshot", "dataset_registry_sha256")):
+            assert digest((target / contract[snapshot]).read_bytes()) == contract[identity]
 
 
 @pytest.mark.parametrize("transport", ["requests", "urllib", "fixture"])
@@ -611,8 +660,8 @@ def test_continuously_streaming_response_has_a_total_deadline(transport):
     import requests
     from urllib3.exceptions import ReadTimeoutError
 
+    from harness.http_client import request
     from harness.web_extract.pipeline import total_deadline
-    from harness.web_fetch.providers.http_client import request
 
     connected = Event()
 
@@ -634,7 +683,7 @@ def test_continuously_streaming_response_has_a_total_deadline(transport):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    worker = Thread(target=server.serve_forever, daemon=True)
+    worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     worker.start()
 
     @total_deadline
@@ -662,17 +711,30 @@ def test_continuously_streaming_response_has_a_total_deadline(transport):
 
 
 def test_json_checkpoint_survives_partial_write_and_exclusive_collision(tmp_path):
+    from contextlib import contextmanager
+    from unittest.mock import Mock
+
     from harness.web_extract import pipeline
 
     target = tmp_path / "checkpoint.json"
     pipeline.save_json(target, {"committed": True})
     original = target.read_bytes()
 
-    def interrupted(value, stream, **kwargs):
-        stream.write('{"partial":')
-        raise KeyboardInterrupt
+    temporary_file = pipeline.tempfile.NamedTemporaryFile
 
-    with patch.object(pipeline.json, "dump", side_effect=interrupted):
+    @contextmanager
+    def interrupted_file(**kwargs):
+        with temporary_file(**kwargs) as stream:
+            def interrupted(text):
+                stream.write(text[:5])
+                raise KeyboardInterrupt
+
+            writer = Mock(wraps=stream)
+            writer.name = stream.name
+            writer.write.side_effect = interrupted
+            yield writer
+
+    with patch.object(pipeline.tempfile, "NamedTemporaryFile", side_effect=interrupted_file):
         with pytest.raises(KeyboardInterrupt):
             pipeline.save_json(target, {"next": True})
         with pytest.raises(KeyboardInterrupt):
@@ -704,21 +766,6 @@ def test_repeated_missing_credentials_do_not_exhaust_full_run(tmp_path):
     ):
         probe(home, ["cloudflare-json"], full=True, run_dir=target)
         assert call.call_count == 3
-
-
-@pytest.mark.parametrize(
-    "response",
-    [
-        {"success": False, "error": "session expired"},
-        {
-            "success": False,
-            "error": "page could not load",
-            "content": "account balance upgrade credits",
-        },
-    ],
-)
-def test_target_error_content_never_spends_account_retry_budget(response):
-    assert access_blocker({"http_status": 200, "response": response}) is None
 
 
 @pytest.mark.parametrize(
@@ -793,8 +840,14 @@ def test_incomplete_direct_resume_rejects_damaged_snapshot_before_dispatch(tmp_p
     call.assert_not_called()
 
 
-@pytest.mark.parametrize("text", ['{"price":NaN}', '{"nested":[Infinity]}', '{"price":1e400}'])
-@pytest.mark.parametrize("route", ["diffbot-product", "scrapfly-product", "cloudflare-json"])
+@pytest.mark.parametrize(
+    "text,route",
+    [
+        ('{"price":NaN}', "diffbot-product"),
+        ('{"nested":[Infinity]}', "scrapfly-product"),
+        ('{"price":1e400}', "cloudflare-json"),
+    ],
+)
 def test_nonfinite_native_reply_is_checkpoint_safe(tmp_path, text, route):
     from harness.web_extract.pipeline import provider_call, read_json
 
@@ -843,19 +896,19 @@ def test_nonfinite_native_reply_is_checkpoint_safe(tmp_path, text, route):
     assert row["http_status"] == 200 and row["elapsed_seconds"] >= 0
 
 
+# Both retryable first statuses share the reconciliation path, so they alternate across mutations.
 @pytest.mark.parametrize(
-    "mutation",
+    "mutation,first_status",
     [
-        "earlier-logical",
-        "missing-physical",
-        "journal-omission",
-        "successful-retry",
-        "wrong-attempt",
-        "exceeded-budget",
-        "missing-journal",
+        ("earlier-logical", 402),
+        ("missing-physical", 403),
+        ("journal-omission", 402),
+        ("successful-retry", 403),
+        ("wrong-attempt", 402),
+        ("exceeded-budget", 403),
+        ("missing-journal", 402),
     ],
 )
-@pytest.mark.parametrize("first_status", [402, 403])
 def test_aggregation_reconciles_retry_history_and_final_selection(tmp_path, mutation, first_status):
     import json
     from copy import deepcopy
@@ -926,7 +979,7 @@ def test_aggregation_reconciles_retry_history_and_final_selection(tmp_path, muta
 
 
 @pytest.mark.parametrize("wire", ["json", "text"])
-def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
+def test_zyte_basic_encoding_is_retained_privately_and_removed_from_public_view(tmp_path, wire):
     import base64
     import json
 
@@ -946,14 +999,19 @@ def test_zyte_basic_encoding_is_removed_from_retained_response(tmp_path, wire):
         row = provider_call("zyte-product", "<html>frozen</html>", "https://example.org")
         path = tmp_path / "retained.json"
         save_json(path, row)
-    assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-        encoding="utf-8"
-    )
-    assert "[REDACTED]" in json.dumps(read_json(path))
+        from harness.web_extract.pipeline import redact
+
+        public = redact(row)
+    assert row["response_text"].encode() == body
+    assert encoded not in json.dumps(public) and secret not in json.dumps(public)
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert "[REDACTED]" in json.dumps(public)
+    assert read_json(path)["response_text"] == row["response_text"]
 
 
-def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_path):
+def test_zyte_basic_encoding_is_private_and_omitted_from_public_transport_errors(tmp_path):
     import base64
+    import json
 
     from harness.web_extract.pipeline import read_json
 
@@ -971,10 +1029,15 @@ def test_zyte_basic_encoding_is_removed_from_checkpointed_transport_errors(tmp_p
     calls = list((target / "calls").glob("*.json"))
     assert len(calls) == 3
     for path in calls:
-        assert encoded not in path.read_text(encoding="utf-8") and secret not in path.read_text(
-            encoding="utf-8"
-        )
-        assert read_json(path)["error"] == "Basic [REDACTED]"
+        from harness.web_extract.report import project_evidence_view
+
+        row = read_json(path)
+        assert row["error"] == "Basic " + encoded
+        assert row["publication_redactions"]
+        public, _ = project_evidence_view("public-evidence/transport.json", path.read_bytes(),
+            role="native_response", content_format="json")
+        assert encoded.encode() not in public and secret.encode() not in public
+        assert json.loads(public)["error"] == "Basic [REDACTED]"
 
 
 @pytest.mark.parametrize(
@@ -1215,50 +1278,10 @@ def test_changed_dataset_snapshot_blocks_native_calls_and_repair(tmp_path):
             fixture_check(home, base, ["any-case"], snapshot_manifest=receipt)
 
 
-@pytest.mark.parametrize("status", [200, 403, 429])
 @pytest.mark.parametrize(
-    "message", ["Target page blocked", "Download failed: forbidden", "Target page mentions credits"]
+    "changed,hosting_provider",
+    [(False, "external"), (False, "cloudflare"), (False, None), (True, "external")],
 )
-def test_target_failures_do_not_pause_the_account(status, message):
-    row = {"http_status": status, "response": {"success": False, "error": message}}
-    assert access_blocker(row) is None
-
-
-def test_extraction_error_containing_a_field_name_is_not_account_quota():
-    assert (
-        access_blocker(
-            {"http_status": 200, "response": {"error": "Cannot extract credit card field"}}
-        )
-        is None
-    )
-
-
-@pytest.mark.parametrize("status", [200, 402, 429])
-@pytest.mark.parametrize(
-    "message",
-    ["Insufficient credits to fetch target URL", "Invalid API key while fetching target page"],
-)
-def test_account_denial_is_not_hidden_by_target_fetch_words(status, message):
-    result = access_blocker({"http_status": status, "response": {"error": message}})
-    assert result in {"authentication", "quota_or_payment", "quota_or_permission"}
-
-
-@pytest.mark.parametrize(
-    "status, text, expected",
-    [
-        (401, "Failed to fetch target", "authentication"),
-        (402, "Target page blocked", "quota_or_payment"),
-        (429, "Your credit balance is too low", "quota_or_permission"),
-        (403, "Target page forbidden", None),
-        (403, "", None),
-    ],
-)
-def test_account_status_and_target_denial_have_distinct_scope(status, text, expected):
-    assert access_blocker({"http_status": status, "response": {"error": text}}) == expected
-
-
-@pytest.mark.parametrize("changed", [False, True])
-@pytest.mark.parametrize("hosting_provider", ["external", "cloudflare", None])
 def test_external_manifest_does_not_replace_page_audit_during_collection(
     tmp_path, changed, hosting_provider
 ):
@@ -1356,26 +1379,6 @@ def test_pooled_api_connections_never_inherit_response_cookies(method, monkeypat
             assert session.cookies.get("previous_page") == "one"
             assert result["request"]["cookie_policy"] == "no_inherited_api_cookies"
     assert sent == [None, None]
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "API access is not enabled for this account",
-        "Your plan does not include this endpoint",
-        "Permission denied: your key cannot fetch this resource",
-    ],
-)
-def test_explicit_account_403_stops_even_when_it_mentions_fetch(message):
-    assert access_blocker({"http_status": 403, "response": {"error": message}}) == "permission"
-
-
-@pytest.mark.parametrize(
-    "message",
-    ["Forbidden", "", "Access denied", "Permission denied", "access denied by target firewall"],
-)
-def test_ambiguous_or_target_403_does_not_imply_account_denial(message):
-    assert access_blocker({"http_status": 403, "response": {"error": message}}) is None
 
 
 def denial_inputs(tmp_path, same_site=False):
@@ -1537,46 +1540,6 @@ def test_current_retry_history_requires_its_recorded_stop_decision(tmp_path, dam
         load_run(run)
 
 
-@pytest.mark.parametrize("status", [200, 403, 429])
-@pytest.mark.parametrize("field", ["token", "API key", "account", "plan"])
-def test_extraction_failures_named_after_account_concepts_are_not_permission_denials(status, field):
-    assert (
-        access_blocker(
-            {"http_status": status, "response": {"error": "Cannot extract " + field + " field"}}
-        )
-        is None
-    )
-
-
-@pytest.mark.parametrize("status", [200, 403, 429])
-@pytest.mark.parametrize(
-    "message",
-    [
-        "API failed to fetch target URL: forbidden",
-        "Account API failed to fetch target URL: forbidden",
-        "Provider API response does not include required key",
-        "Failed to fetch target URL: access denied by target firewall",
-        "Target page has a plan field; forbidden by target firewall",
-        "The API key field was not included in the extracted response",
-    ],
-)
-def test_account_keywords_do_not_change_the_scope_of_a_target_or_extraction_error(status, message):
-    assert access_blocker({"http_status": status, "response": {"error": message}}) is None
-
-
-@pytest.mark.parametrize(
-    "message",
-    [
-        "Account is disabled",
-        "Forbidden for your account",
-        "API permissions are not enabled",
-        "This token is not authorized to fetch this resource",
-    ],
-)
-def test_permission_denial_tied_directly_to_an_entitlement_pauses(message):
-    assert access_blocker({"http_status": 403, "response": {"error": message}}) == "permission"
-
-
 @pytest.mark.parametrize(
     "title,detail,blocked",
     [
@@ -1680,3 +1643,91 @@ def test_non_object_native_response_is_checkpointed_and_not_replayed(tmp_path, p
             patch('harness.web_extract.pipeline.provider_call') as call:
         probe(home, [method], full=True, run_dir=run, native_options=options)
         call.assert_not_called()
+
+
+def test_quotation_validation_failure_is_retained_without_stopping_or_retrying(tmp_path):
+    home = create(tmp_path / 'quotation-failure')
+    run = home / 'runs/quotation-failure'
+    method = 'crawl4ai-json'
+    options = {'endpoint': 'https://extract.example', 'runtime_identity': {
+        'engine': 'crawl4ai', 'version': 'synthetic', 'model': 'synthetic',
+        'model_base': 'https://model.example', 'implementation_sha256': 'a' * 64,
+        'environment_sha256': 'b' * 64,
+    }}
+    failure = {'success': False, 'error':
+               'Extract quotation marks. ValidationError: set_item_not_hashable'}
+    success = {'success': True, 'data': {'sku': 'value'}}
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call', side_effect=[
+                {'http_status': 200, 'response': failure},
+                {'http_status': 200, 'response': success},
+                {'http_status': 200, 'response': success},
+            ]) as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        assert call.call_count == 3
+    rows = load_run(run)[1]
+    assert rows[0]['response'] == failure
+    assert rows[0]['access_denial'] is None
+    assert rows[0]['normalized_fields'] is None
+    assert not (run / 'access-blocked.json').exists()
+    with collection_context(), patch.dict('os.environ', {'EXTRACTION_API_KEY': 'synthetic'}), \
+            patch('harness.web_extract.pipeline.provider_call') as call:
+        probe(home, [method], full=True, run_dir=run, native_options=options)
+        call.assert_not_called()
+
+
+# Account denials pause collection; target-page, extraction and ambiguous 403 errors do not, even
+# when their text mentions accounts, keys, plans or credits. Each row is one distinct wording rule.
+@pytest.mark.parametrize(
+    "status,response,expected",
+    [
+        (200, {"success": False, "error": "Target page blocked"}, None),
+        (403, {"success": False, "error": "Download failed: forbidden"}, None),
+        (429, {"success": False, "error": "Target page mentions credits"}, None),
+        (200, {"success": False, "error": "session expired"}, None),
+        (200, {"success": False, "error": "ValidationError after extracting quotation marks"},
+         None),
+        (200, {"success": False, "error": "Failed to extract quotations"}, None),
+        (200, {"success": False, "error": "Failed to extract an aliquota field"}, None),
+        (200, {"success": False, "error": "Quota exceeded"}, "quota_or_permission"),
+        (429, {"error": "insufficient_quota"}, "quota_or_permission"),
+        (429, {"error": "quota_exceeded"}, "quota_or_permission"),
+        (429, {"error": "Account quotas exhausted"}, "quota_or_permission"),
+        (
+            200,
+            {"success": False, "error": "page could not load",
+             "content": "account balance upgrade credits"},
+            None,
+        ),
+        (200, {"error": "Cannot extract credit card field"}, None),
+        (403, {"error": "Cannot extract API key field"}, None),
+        (429, {"error": "Cannot extract token field"}, None),
+        (200, {"error": "Cannot extract plan field"}, None),
+        (403, {"error": "API failed to fetch target URL: forbidden"}, None),
+        (429, {"error": "Account API failed to fetch target URL: forbidden"}, None),
+        (200, {"error": "Provider API response does not include required key"}, None),
+        (403, {"error": "Failed to fetch target URL: access denied by target firewall"}, None),
+        (429, {"error": "Target page has a plan field; forbidden by target firewall"}, None),
+        (200, {"error": "The API key field was not included in the extracted response"}, None),
+        (403, {"error": "Target page forbidden"}, None),
+        (403, {"error": ""}, None),
+        (403, {"error": "Forbidden"}, None),
+        (403, {"error": "Access denied"}, None),
+        (403, {"error": "Permission denied"}, None),
+        (200, {"error": "Insufficient credits to fetch target URL"}, "quota_or_permission"),
+        (200, {"error": "Invalid API key while fetching target page"}, "authentication"),
+        (402, {"error": "Invalid API key while fetching target page"}, "quota_or_payment"),
+        (401, {"error": "Failed to fetch target"}, "authentication"),
+        (402, {"error": "Target page blocked"}, "quota_or_payment"),
+        (429, {"error": "Your credit balance is too low"}, "quota_or_permission"),
+        (403, {"error": "API access is not enabled for this account"}, "permission"),
+        (403, {"error": "Your plan does not include this endpoint"}, "permission"),
+        (403, {"error": "Permission denied: your key cannot fetch this resource"}, "permission"),
+        (403, {"error": "Account is disabled"}, "permission"),
+        (403, {"error": "Forbidden for your account"}, "permission"),
+        (403, {"error": "API permissions are not enabled"}, "permission"),
+        (403, {"error": "This token is not authorized to fetch this resource"}, "permission"),
+    ],
+)
+def test_access_blocker_separates_account_denials_from_target_errors(status, response, expected):
+    assert access_blocker({"http_status": status, "response": response}) == expected

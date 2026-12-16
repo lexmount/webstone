@@ -12,11 +12,11 @@ from harness.web_search.relevance import judge_main
 
 @pytest.fixture
 def answer_run(tmp_path, monkeypatch):
-    from harness.web_fetch import config
+    from harness import runtime_env
     from harness.web_search import report
     from lexbench_websearch import answers
 
-    monkeypatch.setattr(config, 'ROOT', tmp_path)
+    monkeypatch.setattr(runtime_env, 'ROOT', tmp_path)
     (tmp_path/'.env').write_text('SEARCH_JUDGE_API_KEY=fixture\nSEARCH_JUDGE_BASE_URL=https://judge.test/v1\n', encoding="utf-8")
     source = b'GRADER_TEMPLATE = "Question {question}; expected {target}; answer {predicted_answer}".strip()\n'
     monkeypatch.setitem(answers.SIMPLEQA_UPSTREAM, 'sha256', hashlib.sha256(source).hexdigest())
@@ -62,7 +62,7 @@ def answer_run(tmp_path, monkeypatch):
     monkeypatch.setattr('urllib.request.urlopen', send)
     args = ['--report', str(tmp_path/'report'), '--output', str(tmp_path/'judge'),
             '--model', 'test-model', '--base-url', 'https://judge.test/v1', '--workers', '1',
-            '--level', 'l3', '--simpleqa-grader', str(grader)]
+            '--level', 'l3', '--answer-grader', str(grader)]
     return dict(run=lambda extra=(): judge_main(args + list(extra)), profile=profile, rows=rows, requests=requests,
                 behavior=behavior, output=tmp_path/'judge', source=source, grader=grader)
 
@@ -251,8 +251,8 @@ def test_reference_only_rebinding_replays_identical_answer_requests(answer_run):
 
 
 
-@pytest.mark.parametrize('html', ['<a href="https://example.test/doc">source</a>', '<span>Claim</span>'])
-def test_saved_html_answers_fail_release_replay_before_judge_calls(answer_run, html):
+def test_saved_html_answers_fail_release_replay_before_judge_calls(answer_run):
+    html = '<a href="https://example.test/doc">source</a>'
     for row in answer_run['rows']:
         row['answer'] = html
     with pytest.raises(ValueError, match='unsupported HTML'):

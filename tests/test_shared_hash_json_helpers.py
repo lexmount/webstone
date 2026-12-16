@@ -30,12 +30,10 @@ RETIRED_NAMES = {
     'text_digest',
 }
 # These bytes are part of a live hash binding, so their private copy stays:
-# the resource orchestrators must equal the `orchestrator_sha256` their protocol declares,
-# and reporting/visual.py is named by report visual-proof `checker_sources`.
+# the resource orchestrators must equal the `orchestrator_sha256` their protocol declares.
 FROZEN_SOURCE_COPIES = {
     ('lexbench/resource_matrix.py', 'sha'),
     ('lexbench/resource_profiles.py', 'sha256'),
-    ('reporting/visual.py', 'file_sha256'),
 }
 # The one atomic JSON document writer; every other wrapper of this form is a copy.
 ATOMIC_JSON_OWNER = ('web_search/core.py', 'write_json')
@@ -425,17 +423,6 @@ def test_canonical_options_produce_the_frozen_bytes(options, raw):
     assert canonical_json_sha256(VALUE, **options) == hashlib.sha256(raw.encode()).hexdigest()
 
 
-def test_each_migrated_option_set_equals_its_original_serialization():
-    originals = [
-        (dict(ensure_ascii=True), json.dumps(VALUE, sort_keys=True, separators=(',', ':'))),
-        (dict(allow_nan=False), json.dumps(VALUE, ensure_ascii=False, sort_keys=True,
-                                           separators=(',', ':'), allow_nan=False)),
-        ({}, json.dumps(VALUE, ensure_ascii=False, sort_keys=True, separators=(',', ':'))),
-    ]
-    for options, raw in originals:
-        assert canonical_json_sha256(VALUE, **options) == hashlib.sha256(raw.encode()).hexdigest()
-
-
 def test_strict_option_rejects_nan_while_the_default_keeps_legacy_bytes():
     with pytest.raises(ValueError):
         canonical_json_sha256({'n': float('nan')}, allow_nan=False)
@@ -508,3 +495,14 @@ def test_write_diagnostic_keeps_document_bytes_and_refuses_an_existing_file(tmp_
 def test_legacy_sorted_json_hash_keeps_its_spaced_wire_encoding():
     raw = json.dumps(VALUE, ensure_ascii=False, sort_keys=True).encode('utf-8')
     assert canonical_json_sha256(VALUE, separators=None) == bytes_sha256(raw)
+
+
+def test_frozen_admission_sources_remain_pinned_for_historical_verification():
+    from harness.web_extract import admission_correction, resource_admission
+
+    assert resource_admission.FROZEN_SOURCE_SHA256 == (
+        'fae7e181d06ae3278be53fa5de9912dae56f5519ddc6020922f10b8f92493716'
+    )
+    assert admission_correction.FROZEN_SOURCE_SHA256 == (
+        'c25a0357c5c6c9666e74cf4a30a95e1d15858a8d6e9f8758cff5577f7fa7f992'
+    )

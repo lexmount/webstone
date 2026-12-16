@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "099c6f32f0179ebcae89279703f663455c96b3a3ae1a61559a8e94cdbde1598e"
+          "after_sha256": "0cc1d788bcf7c0bc433903c840344d9efa10cf586b63595182e79d562c0cd44b"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -116,7 +116,7 @@
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
-          "after_sha256": "394f7b3ee9d00a3020c6a8317a66ead4040017bb7c943c69c9dfb865e72f47ad"
+          "after_sha256": "ba76895d2b88b9bb74677663b4555fa56b383951d6ff7d766dc21eb4f0cab634"
         },
         "annotation_revisions.py": {
           "before_sha256": "98792092a82af477cf2b975c62e37378e75c083bf8370d75d65e08fd25f3d843",
@@ -4387,6 +4387,21 @@
             "tests/test_scoring_regressions.py",
             "tests/benchmarks/webfetch/test_stable_tasks.py"
           ]
+        },
+        {
+          "modules": [
+            "stable_tasks.py"
+          ],
+          "root_cause": "An auxiliary grid could supply prices and repeated marketing labels to the product record parser. A product contract can opt into applying reviewed region exclusions before parsing records, checking minimum counts and detecting duplicates.",
+          "regression_ids": [
+            "product-scope-complete-list-with-promotions",
+            "product-scope-only-promotion-prices",
+            "product-scope-duplicate-main-records"
+          ],
+          "tests": [
+            "tests/benchmarks/test_current_scoring_controls.py",
+            "tests/benchmarks/webfetch/test_record_scope_exclusions.py"
+          ]
         }
       ],
       "extensions": [
@@ -4418,6 +4433,16 @@
           "behavior": "Restore scope annotations from independently acquired frozen task bytes only after verifying every public task contract, source hash and bound reference text; scoring and acceptance rules are unchanged.",
           "tests": [
             "tests/benchmarks/webfetch/test_annotation_restore.py"
+          ]
+        },
+        {
+          "modules": [
+            "versions.py"
+          ],
+          "behavior": "Validate the separately versioned category-balanced cohort without adding its population to the frozen historical catalog. Corrupted cohort files still fail validation.",
+          "tests": [
+            "tests/benchmarks/webfetch/test_release_versions.py::test_shipped_catalog_retains_registered_task_suites_without_counting_annotations",
+            "tests/benchmarks/webfetch/test_release_versions.py::test_published_catalog_rejects_changed_population_rules_or_reference_bindings"
           ]
         }
       ]

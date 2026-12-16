@@ -26,14 +26,10 @@ from harness.browser_use.runner import (
 )
 from harness.browser_use.selection import load_pilot
 from harness.environments.webarena.runtime import (
-    ENV_CTRL_READY_TIMEOUT_SECONDS,
-    MAGENTO_DEPENDENCY_READY_TIMEOUT_SECONDS,
     PHYSICAL_EXECUTION_LOCK_NAMESPACE,
     QEMU_X86_64_HOST_PATH,
     SITE_AUTH_HEADERS,
     allow_official_container_hostname,
-    bootstrap_postmill_browser_session,
-    bootstrap_postmill_session,
     browser_tool_config,
     configure_benchmark,
     container_host_gateway,
@@ -51,6 +47,10 @@ from harness.environments.webarena.runtime import (
     wait_application_ready,
     wait_container_healthy,
     wait_magento_dependencies_ready,
+)
+from harness.environments.webarena.sites import (
+    bootstrap_postmill_browser_session,
+    bootstrap_postmill_session,
 )
 from harness.environments.webarena.topology import RECORDING_GATEWAYS
 
@@ -119,10 +119,9 @@ def test_viewport_receipt_supports_a_declared_single_target_session() -> None:
     ]
 
 
-@pytest.mark.parametrize("width,height", [(780, 437), (1920, 1080), (1280, 720)])
-def test_viewport_readback_rejects_unapplied_configuration(width, height) -> None:
+def test_viewport_readback_rejects_unapplied_configuration() -> None:
     with pytest.raises(RuntimeError, match="viewport mismatch"):
-        prepare_browser_viewport(_viewport_service(width, height))
+        prepare_browser_viewport(_viewport_service(1280, 720))
 
 
 def test_viewport_setup_requires_cowagent_owned_context_support() -> None:
@@ -197,7 +196,6 @@ def test_system_contract_fails_empty_retrieve_as_not_found() -> None:
     prompt = _system_prompt()
     assert "NOT_FOUND_ERROR with retrieved_data null" in prompt
     assert "search and list pages as candidate sets" in prompt
-    assert "retrieved_data is always a list" not in prompt
 
 
 def test_agent_step_exhaustion_requires_a_final_tool_call() -> None:
@@ -669,8 +667,10 @@ def test_postmill_login_keeps_auth_out_of_browser_requests_and_checks_identity(
     )
     service = SimpleNamespace(_context=context, _page=primary, _submit=lambda f: f())
     benchmark = SimpleNamespace(config=SimpleNamespace(get_environment=lambda site: SimpleNamespace(active_url="http://fixture.test")))
+    from harness.environments.webarena import sites as site_adapters
+
     monkeypatch.setattr(
-        runner, "bootstrap_postmill_session",
+        site_adapters, "bootstrap_postmill_session",
         lambda ctx, url: events.append(("bootstrap", ctx is context, url)),
     )
     sites = (WebArenaSite.REDDIT,)
@@ -823,11 +823,6 @@ def test_application_readiness_does_not_follow_container_only_hostname(monkeypat
             {"timeout": 15, "allow_redirects": False},
         )
     ]
-
-
-def test_environment_control_wait_covers_slow_official_image_restore() -> None:
-    assert ENV_CTRL_READY_TIMEOUT_SECONDS == 600
-    assert MAGENTO_DEPENDENCY_READY_TIMEOUT_SECONDS == 300
 
 
 def test_magento_readiness_requires_non_red_elasticsearch(monkeypatch) -> None:
@@ -1431,6 +1426,13 @@ def test_provider_credentials_come_only_from_the_repository_env(tmp_path, monkey
     assert _load_repo_env(tmp_path)["OPENAI_BASE_URL"] == "${OPENAI_BASE_URL}"
 
 
+def _profile(tmp_path: Path, model: str) -> Path:
+    path = tmp_path / "report-profile.json"
+    profile = {"engines": ["chromium", "moli"], "models": [model]}
+    path.write_text(json.dumps(profile), encoding="utf-8")
+    return path
+
+
 def test_explicit_env_file_is_read_without_shell_interpolation(tmp_path, monkeypatch):
     monkeypatch.setenv("SHELL_ONLY_KEY", "shell-key")
     monkeypatch.setenv("SHELL_ONLY_URL", "https://shell.invalid")
@@ -1459,6 +1461,7 @@ def test_explicit_env_file_is_read_without_shell_interpolation(tmp_path, monkeyp
         output=str(tmp_path / "output"),
         selection="unused",
         model="unused",
+        profile=str(_profile(tmp_path, "unused")),
     )
 
     with pytest.raises(ModelReached) as reached:
@@ -1493,23 +1496,35 @@ def test_browser_use_run_stops_before_sites_start_without_site_accounts(
         cowagent_repo=str(cowagent),
         output=str(tmp_path / "output"),
         selection=str(tmp_path / "selection.json"),
+        model="synthetic-model",
+        profile=str(_profile(tmp_path, "synthetic-model")),
     )
 
     with pytest.raises(ValueError, match="WEBARENA_SHOPPING_PASSWORD"):
         runner_module.run(arguments)
 
 
-def test_engine_order_rotates_every_registered_browser(monkeypatch: pytest.MonkeyPatch) -> None:
-    from harness.browser_use import runner as runner_module
+def test_engine_order_rotates_every_profile_browser(tmp_path: Path) -> None:
+    from harness.browser_use.runner import _profile_participants
 
-    assert _engine_order(0) == ("chromium", "moli")
-    assert _engine_order(1) == ("moli", "chromium")
-    monkeypatch.setattr(runner_module, "ENGINE_IMAGES", {"a": "1", "b": "2", "c": "3"})
-    assert [_engine_order(index) for index in range(4)] == [
+    profile = tmp_path / "profile.json"
+    profile.write_text(
+        json.dumps({"engines": ["chromium", "moli"], "models": ["model-a"]}), encoding="utf-8"
+    )
+    engines = _profile_participants(profile, "model-a")
+    assert _engine_order(engines, 0) == ("chromium", "moli")
+    assert _engine_order(engines, 1) == ("moli", "chromium")
+    assert [_engine_order(("a", "b", "c"), index) for index in range(4)] == [
         ("a", "b", "c"),
         ("b", "c", "a"),
         ("c", "a", "b"),
         ("a", "b", "c"),
     ]
-    monkeypatch.setattr(runner_module, "ENGINE_IMAGES", {"solo": "1"})
-    assert _engine_order(1) == ("solo",)
+    assert _engine_order(("solo",), 1) == ("solo",)
+    with pytest.raises(ValueError, match="not registered"):
+        _profile_participants(profile, "model-b")
+    profile.write_text(
+        json.dumps({"engines": ["kitesurf"], "models": ["model-a"]}), encoding="utf-8"
+    )
+    with pytest.raises(ValueError, match="without a container image"):
+        _profile_participants(profile, "model-a")

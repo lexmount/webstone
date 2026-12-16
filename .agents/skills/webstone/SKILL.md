@@ -1,6 +1,6 @@
 ---
 name: webstone
-description: Help an agent select Webstone tracks and benchmarks, prepare or resume evaluations, score saved evidence, build and share reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle; distinguish supported commands from stages requiring a source checkout or external services.
+description: Prepare or resume Webstone evaluations, score saved evidence, build reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle, including public input verification and dataset proposals.
 ---
 
 # Webstone workflow
@@ -27,6 +27,17 @@ Use the [CLI entry points](https://github.com/lexmount/webstone/blob/main/docs/a
 
 A changed scorer or reference reuses saved calls where possible. Never select retries for higher scores, overwrite historical verdicts or merge incomplete populations into a certified result. Retain denominator and source hashes. Keep all-call latency separate from success-only latency; retain actual charges, quoted intervals and missing cost separately.
 
+## Benchmark contributions
+
+Propose benchmark definitions through the public dataset PR boundary below.
+Include independently sourced references and accepted/rejected controls that run
+through the public preparation and scoring APIs. Keep input loading, scoring and
+runnable synthetic examples available from this repository.
+
+For CAPTCHA, distinguish backend acceptance, risk scores, page access and local
+checks. Retain real acceptance receipts and unknown challenge observations;
+disclose excluded broken fixtures.
+
 ## Report and share
 
 Build only when requested, through the selected track's existing report/check/package stages. Web Fetch `webstone report RUN` rebuilds saved fixture/generic evidence; specialized profiles use the guide's current owner. Inspect HTML, evidence links, language, units, cost and latency; do not claim unavailable measurements. Report sharing requires an authorized host bound in that report's profile. Use its existing publish/verify command; never borrow another report's destination. A build is not a deployment. Return the inspected report path or verified live link and exact source identity.
@@ -35,7 +46,7 @@ Build only when requested, through the selected track's existing report/check/pa
 
 When the user asks to submit leaderboard scores, reuse the installed `submit-webstone-result` skill or install it from [webstone-site](https://github.com/lexmount/webstone-site/blob/main/.agents/skills/submit-webstone-result/SKILL.md) using the agent's skill installer. If there is no installer, copy that complete `SKILL.md` into `submit-webstone-result/` under the agent's skills directory. Open and follow it for this submission.
 
-Hand off the measured scores, exact benchmark and participant versions, methods, and public evidence. The submission skill owns the result format, versioning and PR. It works with GitHub and Node.js. Submit only when asked, and leave merging to the maintainer.
+Produce the submission from the scored run with `webstone <track> export RUN_DIR --receipt RECEIPT --output report.json`, after the report is published; never type measured values. Hand it off with exact benchmark and participant versions, methods, and public evidence. The submission skill owns the result format, versioning and PR. It works with GitHub and Node.js. Submit only when asked, and leave merging to the maintainer.
 
 ## Update datasets
 

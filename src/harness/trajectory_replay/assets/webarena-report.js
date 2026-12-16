@@ -1,15 +1,9 @@
 const lang=document.documentElement.lang;
 const zh=lang==='zh';
 const base=zh?'':'../';
-document.documentElement.dataset.theme=localStorage.getItem('report-theme')||'light';
-document.querySelector('.theme')?.addEventListener('click',()=>{
-  const root=document.documentElement;
-  root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';
-  localStorage.setItem('report-theme',root.dataset.theme);
-});
 const fetchJson=async path=>{const response=await fetch(path);if(!response.ok)throw Error(`HTTP ${response.status}`);return response.json()};
 const enhanceTables=()=>{
-  const excluded='[data-results] table,[data-dataset-table] table,[data-task-matrix] table';
+  const excluded='[data-results] table,[data-dataset-table] table,[data-explorer] table';
   document.querySelectorAll('.table-scroll>table').forEach((table,tableIndex)=>{
     const headerRows=table.tHead?.rows||[];
     const body=table.tBodies[0];
@@ -55,8 +49,9 @@ const enhanceTables=()=>{
     };
     headers.forEach((header,column)=>{
       const button=document.createElement('button');
-      button.type='button';button.className='table-sort';button.textContent=header.textContent.trim();
-      button.setAttribute('aria-label',(zh?'按此列排序：':'Sort by column: ')+button.textContent);
+      button.type='button';button.className='table-sort';
+      button.setAttribute('aria-label',(zh?'按此列排序：':'Sort by column: ')+header.textContent.trim());
+      button.append(...header.childNodes);
       header.replaceChildren(button);
       button.addEventListener('click',()=>{
         direction=sortColumn===column&&direction==='ascending'?'descending':'ascending';
@@ -106,36 +101,6 @@ if(datasetTable){
   controls.forEach(control=>control.addEventListener(control.tagName==='INPUT'?'input':'change',applyDataset));
   applyDataset();
 }
-const matrix=document.querySelector('[data-task-matrix]');
-if(matrix){
-  const matrixRows=[...matrix.querySelectorAll('tbody tr')];
-  const relation=document.querySelector('[data-matrix-relation]');
-  relation.value='';
-  const site=document.querySelector('[data-matrix-site]');
-  const baseline=document.querySelector('[data-matrix-baseline]');
-  const boxes=[...document.querySelectorAll('[data-matrix-method]')];
-  const count=document.querySelector('[data-matrix-count]');
-  const applyMatrix=()=>{
-    boxes.forEach(box=>{box.disabled=box.value===baseline.value;box.closest('label')?.classList.toggle('disabled',box.disabled);if(box.disabled)box.checked=false});
-    const others=boxes.filter(box=>box.checked&&!box.disabled).map(box=>box.value);
-    const selected=[baseline.value,...others];
-    let shown=0;
-    matrixRows.forEach(row=>{
-      const pass=new Set((row.dataset.pass||'').split(' ').filter(Boolean));
-      const fail=new Set((row.dataset.fail||'').split(' ').filter(Boolean));
-      row.querySelectorAll('[data-participant]').forEach(link=>{link.hidden=!selected.includes(link.dataset.participant)});
-      const allMeasured=selected.every(engine=>pass.has(engine)||fail.has(engine));
-      const matchRelation=others.length>0&&(!relation.value||(allMeasured&&((relation.value==='different'&&selected.some(engine=>pass.has(engine))&&selected.some(engine=>fail.has(engine)))||(relation.value==='baseline-pass-others-fail'&&pass.has(baseline.value)&&others.every(engine=>fail.has(engine)))||(relation.value==='baseline-fail-others-pass'&&fail.has(baseline.value)&&others.every(engine=>pass.has(engine)))||(relation.value==='all-pass'&&selected.every(engine=>pass.has(engine)))||(relation.value==='all-fail'&&selected.every(engine=>fail.has(engine)))||(relation.value==='exact-pass'&&selected.every(engine=>pass.has(engine))&&pass.size===selected.length))));
-      const matchSite=!site.value||row.dataset.site===site.value;
-      row.hidden=!(matchRelation&&matchSite);
-      if(!row.hidden)shown++;
-    });
-    count.textContent=others.length?(zh?`找到 ${shown} / ${matrixRows.length} 个任务`:`Showing ${shown} / ${matrixRows.length} tasks`):(zh?'请至少选择一个对比方法':'Select at least one comparison method');
-  };
-  baseline.addEventListener('change',()=>{boxes.forEach(box=>box.checked=box.value!==baseline.value);applyMatrix()});
-  [...boxes,relation,site].forEach(control=>control.addEventListener('change',applyMatrix));
-  applyMatrix();
-}
 const inventory=document.querySelector('[data-results]');
 if(inventory){
   const rows=[...inventory.querySelectorAll('tbody tr')];
@@ -171,7 +136,19 @@ if(inventory){
     if(!result)return;
     const detail=result.detail_url||'result/'+result.key+'.html';
     dialog.querySelector('[data-dialog-title]').textContent=result.browser+' · '+(zh?'任务':'Task')+' #'+result.task_id;
-    dialog.querySelector('[data-dialog-stage]').textContent=result.failure_stage==='browser_session_setup'?(zh?'浏览器会话初始化':'Browser session setup'):result.failure_stage==='browser_tool_execution'?(zh?'浏览器动作':'Browser action'):result.failure_stage==='evidence_finalization'?(zh?'执行证据收尾':'Evidence finalization'):result.failure_stage==='official_evaluator_execution'?(zh?'官方评测器执行':'Official evaluator execution'):result.failure_stage==='side_effect_not_observed'?(zh?'网络验收条件未满足':'Network acceptance not satisfied'):result.failure_stage==='official_evaluation'?(zh?'官方验收':'Official evaluation'):(zh?'无':'None');
+    const stages={
+      browser_session_setup:['Browser session setup','浏览器会话初始化'],
+      browser_tool_execution:['Browser action','浏览器动作'],
+      evidence_finalization:['Evidence finalization','执行证据收尾'],
+      official_evaluator_execution:['Official evaluator execution','官方评测器执行'],
+      side_effect_not_observed:['Network acceptance not satisfied','网络验收条件未满足'],
+      official_evaluation:['Official evaluation','官方验收'],
+      task_timeout:['Task timeout','任务超时'],
+      runner_execution:['Runner execution','执行器运行'],
+      browser_cleanup:['Browser cleanup','浏览器清理'],
+      failure_evidence_capture:['Failure evidence capture','失败证据采集'],
+    };
+    dialog.querySelector('[data-dialog-stage]').textContent=(stages[result.failure_stage]||['None','无'])[zh?1:0];
     dialog.querySelector('[data-dialog-error]').textContent=zh?'正在读取完整证据…':'Loading complete evidence…';
     delete dialog.dataset.loaded;
     dialog.querySelector('[data-dialog-link]').href=detail;

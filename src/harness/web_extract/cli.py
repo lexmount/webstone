@@ -2,9 +2,13 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
+from harness.adapters import STAGES as FIXED_STAGES
+from harness.adapters import TrackStages
 from harness.report_languages import add_language_argument
+from harness.results.export import export_stage
 from harness.web_extract.dataset import BENCHMARKS
 from harness.web_extract.pipeline import (
     data_home,
@@ -16,10 +20,12 @@ from harness.web_extract.pipeline import (
 )
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+def build_parser(prog=None):
+    parser = argparse.ArgumentParser(prog=prog, description=__doc__)
     parser.add_argument("--home", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
+    # The frozen collection owner parses its own arguments, including --help.
+    sub.add_parser("run", help="Run a frozen cohort", add_help=False)
     p = sub.add_parser("model-compare", help="Collect a frozen model-only streaming diagnostic")
     p.add_argument("--plan", type=Path, required=True)
     p.add_argument("--output", type=Path, required=True)
@@ -40,11 +46,31 @@ def main(argv=None):
     p.add_argument("--repair-plan", type=Path, action="append")
     p.add_argument("--repair-run", type=Path, action="append")
     p = sub.add_parser("prepare")
-    p.add_argument("--benchmark", choices=tuple(BENCHMARKS), default="zyte")
-    p.add_argument("--source", type=Path)
+    p.add_argument("--benchmark", choices=BENCHMARKS.names(),
+                   help="Registered benchmark; defaults to the single-schema product benchmark")
+    p.add_argument("--source", type=Path,
+                   help="Local source; live queries default to the pinned catalog when omitted")
+    p.add_argument("--unit", choices=sorted({unit for _, item in BENCHMARKS.items()
+                                            for unit in item.task_units}),
+                   help="Compile the selected benchmark as one request per query or per page")
+    prepare_mode = p.add_mutually_exclusive_group()
+    prepare_mode.add_argument("--draft", action="store_true",
+                              help="Validate and export a query catalog for inspection")
+    prepare_mode.add_argument("--live-recheck", action="store_true",
+                              help="Prepare live queries for current-source verification")
+    p.add_argument("--page-id", action="append", dest="page_ids", metavar="ID",
+                   help="Select an explicit subset of a live recheck catalog; repeat for each page")
     p.add_argument("--dataset", help="Registered Hugging Face dataset; see datasets")
-    p.add_argument("--revision", help="Full dataset commit recorded by pin-dataset")
+    p.add_argument("--revision",
+                   help="Full locked commit for a registered dataset or pinned live queries")
     sub.add_parser("datasets", help="List registered datasets, editions and populations")
+    p = sub.add_parser("source-inventory",
+                       help="Inventory a locked source population for query authoring")
+    p.add_argument("--dataset", required=True)
+    p.add_argument("--population", required=True)
+    p.add_argument("--catalog", type=Path, action="append",
+                   help="Bind disjoint authored catalogs to original source IDs; repeat for scopes")
+    p.add_argument("--output", type=Path, required=True)
     sub.add_parser("reproduce")
     for command in ("snapshots-build", "snapshots-verify"):
         p = sub.add_parser(command)
@@ -89,6 +115,10 @@ def main(argv=None):
     p.add_argument(
         "--execution-purpose", choices=("quality", "latency", "throughput"), default="quality"
     )
+    p.add_argument("--timeout-seconds", type=int, default=120,
+                   help="Frozen wall-clock budget for every extraction call")
+    p.add_argument("--minimum-call-interval-seconds", type=float, default=0,
+                   help="Minimum start spacing shared by calls in each method lane")
     p.add_argument("--serial-reason", default="Isolated per-provider collection",
                    help="Reason for selecting one in-flight call")
     p.add_argument(
@@ -134,7 +164,8 @@ def main(argv=None):
         "--reference-revision", type=Path, help="Source-bound record reference correction"
     )
     p = sub.add_parser("report")
-    p.add_argument("--content", type=Path, required=True)
+    p.add_argument("--content", type=Path,
+                   help="Bound authored content; without it the report renders generated defaults")
     p.add_argument("--profile", type=Path, required=True, help="External report-instance profile")
     p.add_argument("--output", type=Path, required=True)
     add_language_argument(p)
@@ -177,7 +208,23 @@ def main(argv=None):
     p.add_argument("--additional-review", type=Path, action="append", default=[])
     p.add_argument("--additional-adjudication", type=Path, action="append", default=[])
     p.add_argument("--decisions", type=Path, help="Source-bound final reference decisions")
-    args = parser.parse_args(argv)
+    # A stage may also take --home after its name, as `webstone web-extract <stage>` passes it.
+    for command in sub.choices.values():
+        command.add_argument("--home", type=Path, default=argparse.SUPPRESS)
+    return parser
+
+
+def main(argv=None, *, prog=None):
+    parser = build_parser(prog)
+    args, remaining = parser.parse_known_args(argv)
+    if args.command == "run":
+        from harness.web_extract.certification import main as certified_run
+
+        home = ["--home", str(args.home)] if args.home is not None else []
+        certified_run([*home, *remaining])
+        return
+    if remaining:
+        parser.error("unrecognized arguments: " + " ".join(remaining))
     if args.command in ("check", "package", "publish") and args.home is None:
         parser.error("Check, package and publish require an explicit --home")
     if args.home is None:
@@ -279,12 +326,14 @@ def main(argv=None):
 
         print(json.dumps(registered_datasets(), ensure_ascii=False, indent=2))
     elif args.command == "prepare":
-        print(
-            "Verified",
-            prepare(args.home, benchmark=args.benchmark, source=args.source,
-                    dataset=args.dataset, revision=args.revision)["cases"],
-            "frozen pages",
-        )
+        prepared = prepare(args.home, benchmark=args.benchmark, source=args.source,
+                           dataset=args.dataset, revision=args.revision, unit=args.unit,
+                           draft=args.draft, live_recheck=args.live_recheck, page_ids=args.page_ids)
+        print({"state": prepared.get("state", "prepared"), "cases": prepared["cases"]})
+    elif args.command == "source-inventory":
+        from harness.web_extract.queries import source_inventory
+
+        print(source_inventory(args.dataset, args.population, args.output, catalog=args.catalog))
     elif args.command == "reproduce":
         print(reproduce(args.home))
     elif args.command == "plan":
@@ -297,6 +346,8 @@ def main(argv=None):
                 args.output,
                 snapshots=args.snapshots,
                 concurrency=args.concurrency,
+                timeout_seconds=args.timeout_seconds,
+                min_call_interval=args.minimum_call_interval_seconds,
                 execution_purpose=args.execution_purpose,
                 serial_reason=args.serial_reason,
                 require_execution_assessment=True,
@@ -432,5 +483,26 @@ def main(argv=None):
         print({k: value[k] for k in ("case_count", "result_count", "unresolved")})
 
 
+def _command(name):
+    def stage(argv):
+        main([name, *argv], prog=sys.argv[0].removesuffix(" " + name))
+
+    return stage
+
+
+def _commands():
+    parser = build_parser()
+    return next(action.choices for action in parser._actions
+                if isinstance(action, argparse._SubParsersAction))
+
+
+STAGES = TrackStages(
+    export=export_stage("harness.web_extract.export"),
+    **{name: _command(name) for name in _commands() if name in FIXED_STAGES},
+    extra={name: _command(name) for name in _commands() if name not in FIXED_STAGES},
+)
+
+
 if __name__ == "__main__":
     main()
+

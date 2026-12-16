@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from harness.lexbench.charts import combine_comparisons, render_chart
-from harness.lexbench.verification import validate, validate_release
+from harness.lexbench.verification import check_release_matrix, validate
 from tests.test_lexbench_cli import checkout_env
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -267,17 +267,10 @@ def report(tmp_path):
     return site, model
 
 
-def test_complete_synthetic_report_passes_real_evidence_validation(report):
-    site, model = report
-    assert validate(model, site)
-
-
 @pytest.mark.parametrize(
     "change,error",
     [
-        (lambda m: m["cases"].pop(), "inventory"),
-        (lambda m: m["metrics"]["on"]["baseline"].update(passes=0), "headline pass count"),
-        (lambda m: m["common_pass"]["cpu_total_ms"].update(off=99), "common pass CPU"),
+        # Inventory, headline and common-pass changes are verify()'s own negative controls.
         (lambda m: m["quality"]["off"]["calibration"].update(acceptable=False), "calibration"),
         (
             lambda m: m["functional_contract_correction"].update(success_rates_changed=True),
@@ -292,20 +285,6 @@ def test_corrupted_report_is_rejected_through_real_validator(report, change, err
         validate(model, site)
 
 
-def test_complete_report_runs_all_evidence_negative_controls(report):
-    from harness.lexbench.verification import verify_evidence
-
-    site, _ = report
-    summary = verify_evidence(site)
-    assert summary == {
-        "verified_cases": 372,
-        "verified_calls": 4482,
-        "verified_evidence_files": 2,
-        "negative_controls": 19,
-        "result": "pass",
-    }
-
-
 def test_release_binding_uses_selected_profile_registry():
     profile = {
         "resource_builds": {"engine-z": {"sha256": "a" * 64}},
@@ -318,7 +297,7 @@ def test_release_binding_uses_selected_profile_registry():
         "linux_comparison": {"configurations": [{"id": "engine-z"}]},
         "linux_resource_profiles": {"bound": True},
     }
-    validate_release(model, profile)
+    check_release_matrix(model, profile)
     for change, error in [
         (lambda m: m["resource_builds"]["engine-z"].update(sha256="b" * 64), "binaries"),
         (lambda m: m["functional_methods"].reverse(), "functional method matrix"),
@@ -332,7 +311,7 @@ def test_release_binding_uses_selected_profile_registry():
         altered = copy.deepcopy(model)
         change(altered)
         with pytest.raises(ValueError, match=error):
-            validate_release(altered, profile)
+            check_release_matrix(altered, profile)
 
 
 def test_profile_option_without_release_is_rejected_before_reading_site(tmp_path):
@@ -354,24 +333,8 @@ def test_profile_option_without_release_is_rejected_before_reading_site(tmp_path
     assert "FileNotFoundError" not in result.stderr
 
 
-def test_library_import_and_help_do_not_touch_private_report_inputs(tmp_path):
-    subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            f"import sys; sys.path.insert(0, {str(ROOT)!r}); "
-            "from harness.lexbench.verification import main; main(['--help'])",
-        ],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-
-
-@pytest.mark.parametrize("optimized", [False, True])
-def test_schema_rejection_remains_active_under_optimization(tmp_path, optimized):
-    command = [sys.executable] + (["-O"] if optimized else [])
+def test_schema_rejection_remains_active_under_optimization(tmp_path):
+    command = [sys.executable, "-O"]
     result = subprocess.run(
         command
         + [
@@ -438,17 +401,6 @@ def test_invalid_case_identifier_is_rejected_before_reading_cases(report, monkey
         validate(model, site)
 
 
-def test_three_configuration_report_passes_evidence_and_render_release_checks(report):
-    from harness.lexbench.verification import verify
-
-    site, _ = report
-    summary = verify(site)
-    assert summary["verified_cases"] == 372
-    assert summary["verified_calls"] == 4482
-    assert summary["negative_controls"] == 19
-    assert summary["result"] == "pass"
-
-
 def chinese_only_report(report):
     from harness.report_languages import write_language_contract
 
@@ -462,15 +414,6 @@ def chinese_only_report(report):
         encoding="utf-8"
     )
     return site, model
-
-
-def test_chinese_only_report_passes_release_checks_without_english_charts(report):
-    from harness.lexbench.verification import verify
-
-    site, _ = chinese_only_report(report)
-    summary = verify(site)
-    assert summary["result"] == "pass"
-    assert not list((site / "assets").glob("*-en.svg"))
 
 
 @pytest.mark.parametrize("stale", ["en/guide.html", "assets/comparison-all-success-resources-en.svg"])
@@ -504,7 +447,19 @@ def test_requested_editions_are_generated_and_verified_end_to_end(report, includ
         html = (site / entry).read_text(encoding="utf-8")
         assert ('lang="en"' in html) is include_english
         assert ("data-english-not-generated" in html) is not include_english
-    assert verify(site)["result"] == "pass"
+    if not include_english:
+        # The Chinese-only edition passes the validator; the full negative-control
+        # suite runs once on the bilingual edition.
+        assert validate(model, site)
+        return
+    # Evidence checks with every negative control, then the rendered release contract.
+    assert verify(site) == {
+        "verified_cases": 372,
+        "verified_calls": 4482,
+        "verified_evidence_files": 2,
+        "negative_controls": 19,
+        "result": "pass",
+    }
 
 
 def test_build_command_requires_explicit_option_for_english():

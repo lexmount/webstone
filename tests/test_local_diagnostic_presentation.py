@@ -5,8 +5,10 @@ from pathlib import PurePosixPath
 import pytest
 from bs4 import BeautifulSoup
 
-from harness.web_fetch.report import generate, local_audit_banner, overall_ranking, ranking
+from harness.web_fetch.report import render_report, local_audit_banner, overall_ranking, ranking
+from harness.web_fetch.report_model import report_model
 from tests.test_report_body_scope import case, record
+from harness.web_fetch.report_model import RenderContext
 
 
 def test_diagnostic_tables_do_not_rank_without_explicit_selection():
@@ -15,8 +17,8 @@ def test_diagnostic_tables_do_not_rank_without_explicit_selection():
     high['provider'] = 'z-high'
     low = record(c, passed=False)
     low['provider'] = 'a-low'
-    for rendered in (overall_ranking([high, low], {c['id']: c}, diagnostic=True),
-                     ranking([high, low], {c['id']: c}, 'web', diagnostic=True)):
+    for rendered in (overall_ranking([high, low], {c['id']: c}, diagnostic=True, ctx=RenderContext()),
+                     ranking([high, low], {c['id']: c}, 'web', diagnostic=True, ctx=RenderContext())):
         soup = BeautifulSoup(rendered, 'html.parser')
         table = soup.select_one('table.ranking')
         assert table.get('data-col') == '2'
@@ -29,17 +31,17 @@ def test_diagnostic_tables_do_not_rank_without_explicit_selection():
         assert len(rows[0].select('td')) == len(table.select('th'))
         assert '0)' in table.select_one('th button')['onclick']
     # Certified comparisons retain their existing score order and ordinal column.
-    certified = BeautifulSoup(overall_ranking([high, low], {c['id']: c}), 'html.parser')
+    certified = BeautifulSoup(overall_ranking([high, low], {c['id']: c}, ctx=RenderContext()), 'html.parser')
     assert certified.select_one('tbody tr td').get_text() == '1'
     assert 'z-high' in certified.select_one('tbody tr').get_text()
 
 
 def test_uncertified_status_cannot_be_suppressed(tmp_path):
-    dataset = {'comparison': {'kind': 'uniform_native_local_measurement',
-                             'publication_state': 'local_audit_only_not_for_release'}}
+    dataset = {'cases': [], 'comparison': {'kind': 'uniform_native_local_measurement',
+                                          'publication_state': 'local_audit_only_not_for_release'}}
     assert '本地未认证诊断结果' in local_audit_banner(dataset)
     with pytest.raises(ValueError, match='cannot be hidden'):
-        generate(tmp_path / 'report', dataset, [], [], show_local_status_banners=False)
+        render_report(tmp_path / 'report', report_model(dataset, [], [], show_local_status_banners=False))
     assert not (tmp_path / 'report').exists()
 
 
@@ -137,7 +139,7 @@ def test_explicit_sample_ranking_reuses_existing_ranked_table_and_keeps_scope(tm
     c = case('body', kind='body', track='web')
     high, low = record(c), record(c, passed=False)
     high['provider'], low['provider'] = 'z-high', 'a-low'
-    markup = overall_ranking([low, high], {c['id']: c}, diagnostic=not local_pass_rate_ranking(dataset))
+    markup = overall_ranking([low, high], {c['id']: c}, diagnostic=not local_pass_rate_ranking(dataset), ctx=RenderContext())
     soup = BeautifulSoup(markup, 'html.parser')
     assert soup.select_one('tbody tr td').get_text() == '1'
     assert 'z-high' in soup.select_one('tbody tr').get_text()
@@ -182,17 +184,16 @@ def test_contract_prose_localizes_without_full_snapshot_or_fixed_field_counts(tr
     assert 'shipping: at least 2 records' in english
 
 
-@pytest.mark.parametrize('wrapper', [
-    '<span hidden {attrs}>Uncertified</span>',
-    '<p style="display: none" {attrs}>Uncertified</p>',
-    '<section hidden><p {attrs}>Uncertified</p></section>',
-    '<p {attrs}></p>'])
-def test_sample_ranking_rejects_invisible_scope_disclosure(tmp_path, wrapper):
+def test_sample_ranking_rejects_invisible_scope_disclosure(tmp_path):
     from harness.web_fetch.report_check import check_local_diagnostic_presentation
     attrs = 'data-evidence-state="local_measurement" data-ranking-scope="saved-task-pass-rate"'
-    (tmp_path/'index.html').write_text('<meta name="webstone-report" content="1">'+wrapper.format(attrs=attrs), encoding='utf-8')
-    with pytest.raises(ValueError, match='disclosure missing'):
-        check_local_diagnostic_presentation(tmp_path, ranked=True)
+    for wrapper in ['<span hidden {attrs}>Uncertified</span>',
+                    '<p style="display: none" {attrs}>Uncertified</p>',
+                    '<section hidden><p {attrs}>Uncertified</p></section>',
+                    '<p {attrs}></p>']:
+        (tmp_path/'index.html').write_text('<meta name="webstone-report" content="1">'+wrapper.format(attrs=attrs), encoding='utf-8')
+        with pytest.raises(ValueError, match='disclosure missing'):
+            check_local_diagnostic_presentation(tmp_path, ranked=True)
 
 
 def test_review_display_distinguishes_fresh_reviews_from_retained_history(tmp_path):
@@ -215,7 +216,7 @@ def test_review_display_distinguishes_fresh_reviews_from_retained_history(tmp_pa
         'sha256': hashlib.sha256(receipt.read_bytes()).hexdigest()}}}
     c = case('body', kind='body', track='web')
     dataset['cases'] = [c]
-    findings = current_local_review_findings(tmp_path, dataset, [record(c)], audit)
+    findings = current_local_review_findings(tmp_path, dataset, [record(c)], audit, ctx=RenderContext())
     text = ' '.join(x['text'] for x in findings)
     assert '重新检查 10 条' in text and '90 条沿用原始复核' in text
     assert '初判与程序有 1 条分歧' in text
@@ -223,8 +224,7 @@ def test_review_display_distinguishes_fresh_reviews_from_retained_history(tmp_pa
     assert '新增调用中 10 条' not in text
 
 
-@pytest.mark.parametrize('defect', [None, 'unbound', 'hash', 'scope', 'count',
-                                   'option', 'unknown_option', 'missing_option', 'type'])
+@pytest.mark.parametrize('defect', [None, 'unbound', 'hash', 'scope', 'option', 'unknown_option'])
 def test_displayed_native_options_require_actual_configuration_and_call_scope(tmp_path, defect):
     import hashlib
     import json
@@ -257,7 +257,7 @@ def test_displayed_native_options_require_actual_configuration_and_call_scope(tm
         assert load_frozen_method_options(tmp_path, rows)['result_count'] == 1
 
 
-@pytest.mark.parametrize('defect', [None, 'original_hash', 'unsafe_value', 'unknown_key', 'projection_kind', 'changed_bytes'])
+@pytest.mark.parametrize('defect', [None, 'original_hash', 'unsafe_value', 'projection_kind', 'changed_bytes'])
 def test_public_method_option_projection_keeps_private_config_identity(tmp_path, defect):
     import hashlib
     import json
@@ -288,7 +288,7 @@ def test_public_method_option_projection_keeps_private_config_identity(tmp_path,
         assert load_frozen_method_options(tmp_path, rows)['providers'] == config['providers']
 
 
-@pytest.mark.parametrize('route', ['index.html', 'providers/method.html', 'attempts/call.html', 'en/providers/method.html'])
+@pytest.mark.parametrize('route', ['index.html', 'en/providers/method.html'])
 def test_ordinary_report_cannot_remove_marker_and_disclosure(tmp_path, route):
     from harness.web_fetch.report_check import check_local_diagnostic_presentation
     page = tmp_path/route

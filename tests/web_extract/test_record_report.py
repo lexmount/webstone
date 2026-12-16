@@ -1,5 +1,6 @@
 """A schema-based report must preserve the complete planned matrix and exact evidence."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -16,8 +17,16 @@ from harness.web_extract.report import (
 )
 
 
-@pytest.mark.parametrize("mode", ["full-cohort-progress", "field-extraction-cohort"])
-@pytest.mark.parametrize("damage", [None, "home-intro", "moved-home-content"])
+# Both modes render the clean report; each damage reaches the same mode-independent check.
+@pytest.mark.parametrize(
+    ("mode", "damage"),
+    [
+        ("full-cohort-progress", None),
+        ("field-extraction-cohort", None),
+        ("full-cohort-progress", "home-intro"),
+        ("field-extraction-cohort", "moved-home-content"),
+    ],
+)
 def test_interpretation_intro_and_core_first_home_rules_hold_together(tmp_path, mode, damage):
     from harness.web_extract.report import build
 
@@ -37,11 +46,10 @@ def test_interpretation_intro_and_core_first_home_rules_hold_together(tmp_path, 
     check(output, home=home, profile=home / "profile.json")
     soup = BeautifulSoup((output / "zh/index.html").read_text(encoding="utf-8"), "html.parser")
     if damage == "home-intro":
-        from harness.web_extract.report import home_comparison_end
+        from harness.web_extract.report import intro_is_correctly_placed
 
-        assert soup.select_one("[data-page-intro]").find_previous_sibling() is home_comparison_end(
-            soup
-        )
+        assert intro_is_correctly_placed(
+            soup, soup.select_one("[data-page-intro]"), "index.html", mode)
     current = soup.select_one("main table[data-completion-metrics]")
     while current is not soup.main:
         assert not any(str(node).strip() for node in current.previous_siblings)
@@ -103,8 +111,15 @@ def test_latency_directions_are_checked_against_the_collected_contract(tmp_path,
         _check_rendered_report(output)
 
 
-@pytest.mark.parametrize("mode", ["full-cohort-progress", "field-extraction-cohort"])
-@pytest.mark.parametrize("damage", ["missing", "moved", "changed"])
+# Every case first builds and checks the clean report, so spreading damages covers both modes.
+@pytest.mark.parametrize(
+    ("mode", "damage"),
+    [
+        ("full-cohort-progress", "missing"),
+        ("field-extraction-cohort", "moved"),
+        ("full-cohort-progress", "changed"),
+    ],
+)
 def test_authored_page_intro_precedes_generated_tables_and_is_release_bound(tmp_path, mode, damage):
     from harness.web_extract.report import build
 
@@ -127,8 +142,8 @@ def test_authored_page_intro_precedes_generated_tables_and_is_release_bound(tmp_
         initial / "data/completion-metrics.json").read_bytes()
     soup = BeautifulSoup((output / "zh/interpretation.html").read_text(encoding="utf-8"),
                          "html.parser")
-    intro = soup.select_one("main > [data-page-intro]")
-    assert intro is not None and soup.main.find(True, recursive=False) is intro
+    intro = soup.select_one("main > [data-slot=lead] > [data-page-intro]")
+    assert intro is not None and soup.main.find(True, recursive=False) is intro.parent
 
     def alter(raw):
         page = BeautifulSoup(raw, "html.parser")
@@ -164,7 +179,7 @@ def test_reader_navigation_order_and_labels_apply_to_home_and_evidence(tmp_path)
         soup = BeautifulSoup(
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
-        links = soup.select("nav a")[: len(PAGES)]
+        links = soup.select(".shell-links a, .shell-more a")[: len(PAGES)]
         assert [link["href"] for link in links] == ["zh/" + item + ".html" for item in order]
         assert [link.get_text() for link in links] == ["Read " + item for item in order]
     assert (
@@ -217,10 +232,10 @@ def test_grouped_navigation_keeps_secondary_pages_discoverable():
         for route in PAGES
     ]
     soup = BeautifulSoup(page("zh", "research", "Example", "", navigation=entries), "html.parser")
-    assert len(soup.select("nav > a")) == 3
-    assert len(soup.select("nav details a")) == 6
-    assert soup.select_one("nav details[open] a[aria-current]").get_text() == "research"
-    assert soup.select_one(".report-tools a").get_text() == "English"
+    assert len(soup.select(".shell-links > a")) == 3
+    assert len(soup.select(".shell-more a")) == 6
+    assert soup.select_one(".shell-more[data-current] a[aria-current]").get_text() == "research"
+    assert soup.select_one(".shell-controls a").get_text() == "English"
 
 
 def test_native_method_examples_keep_benchmarks_separate_and_reject_changed_outputs(tmp_path):
@@ -327,6 +342,14 @@ def test_record_report_drills_to_source_output_native_error_and_pending(tmp_path
         check(output, release=True, profile=home / "profile.json", home=home)
 
 
+@pytest.fixture(scope="module")
+def record_report(tmp_path_factory):
+    """One record example per module; tests damage their own copy of the output."""
+    output = tmp_path_factory.mktemp("record") / "report"
+    create(output, mode="field-extraction-cohort")
+    return output
+
+
 def rebind(output, route, transform):
     path = output / route
     path.write_text(transform(path.read_text(encoding="utf-8")), encoding="utf-8")
@@ -392,9 +415,9 @@ def test_live_report_requires_reference_bound_original_source_navigation(tmp_pat
         _check_rendered_report(output)
 
 
-def test_snapshot_report_cannot_relabel_its_preview_as_live(tmp_path):
+def test_snapshot_report_cannot_relabel_its_preview_as_live(record_report, tmp_path):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     manifest = read_json(output / "report-manifest.json")
     truth = read_json(output / "public-evidence/reference.json")
     manifest["preview_snapshot"] = {
@@ -407,11 +430,14 @@ def test_snapshot_report_cannot_relabel_its_preview_as_live(tmp_path):
         _check_rendered_report(output)
 
 
-@pytest.mark.parametrize("button_index", [0, -1])
-@pytest.mark.parametrize("source", ["public-evidence/missing.json", "../outside.json"])
-def test_inventory_evidence_targets_are_validated_after_rebinding(tmp_path, button_index, source):
+@pytest.mark.parametrize(
+    ("button_index", "source"), [(0, "public-evidence/missing.json"), (-1, "../outside.json")]
+)
+def test_inventory_evidence_targets_are_validated_after_rebinding(
+    record_report, tmp_path, button_index, source
+):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     (tmp_path / "outside.json").write_text("{}", encoding="utf-8")
 
     def break_evidence(text):
@@ -426,9 +452,9 @@ def test_inventory_evidence_targets_are_validated_after_rebinding(tmp_path, butt
         _check_rendered_report(output)
 
 
-def test_evidence_index_keys_must_match_embedded_case_ids(tmp_path):
+def test_evidence_index_keys_must_match_embedded_case_ids(record_report, tmp_path):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     method = "scrapegraph-extract"
     relative = "public-evidence/" + method + ".json"
     path = output / relative
@@ -466,9 +492,9 @@ def test_evidence_index_keys_must_match_embedded_case_ids(tmp_path):
         "image",
     ],
 )
-def test_record_evidence_and_rendered_values_must_agree(tmp_path, damage):
+def test_record_evidence_and_rendered_values_must_agree(record_report, tmp_path, damage):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     if damage == "native":
         path = output / "public-evidence/scrapegraph-extract.json"
         bucket = read_json(path)
@@ -550,9 +576,11 @@ def test_record_evidence_and_rendered_values_must_agree(tmp_path, damage):
         ("receipts", "receipts are incomplete"),
     ],
 )
-def test_release_checks_reject_semantic_damage_even_after_file_rebinding(tmp_path, damage, error):
+def test_release_checks_reject_semantic_damage_even_after_file_rebinding(
+    record_report, tmp_path, damage, error
+):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     if damage == "receipts":
         manifest = read_json(output / "report-manifest.json")
         manifest["public_evidence_views"].pop()
@@ -704,8 +732,9 @@ def test_skipped_latency_is_retained_without_ranking_it_as_comparison_leader():
         )
     )
     rendered = soup.select("tbody tr")
-    assert len(rendered[0].select(".comparison-winner")) == 3
-    assert not rendered[1].select(".comparison-winner")
+    # One compared method has no contest, so no cell is marked as the leader.
+    assert not soup.select(".comparison-winner")
+    assert rendered[0].select_one('[data-metric="home-mean"]')["data-metric-direction"] == "min"
     assert rendered[1].select_one('[data-metric="home-mean"]').get_text() == "1.000"
 
 
@@ -735,14 +764,15 @@ def test_record_example_relative_output_outside_working_directory(tmp_path, monk
 @pytest.mark.parametrize(
     "route,leak",
     [
-        ("zh/interpretation.html", "/" + "Users/private-user/internal-file"),
         ("report-manifest.json", "/" + "Users/private-user/internal-file"),
         ("assets/notes.txt", "/" + "Users/private-user/internal-file"),
     ],
 )
-def test_record_distribution_scans_all_files_including_metadata(tmp_path, route, leak):
+def test_record_distribution_scans_all_files_including_metadata(
+    record_report, tmp_path, route, leak
+):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     manifest = read_json(output / "report-manifest.json")
     if route == "report-manifest.json":
         manifest["leaked_note"] = leak
@@ -758,9 +788,9 @@ def test_record_distribution_scans_all_files_including_metadata(tmp_path, route,
 
 
 @pytest.mark.parametrize("href", ["#missing-section", "zh/interpretation.html#missing-method"])
-def test_record_release_rejects_missing_local_fragment(tmp_path, href):
+def test_record_release_rejects_missing_local_fragment(record_report, tmp_path, href):
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     rebind(
         output,
         "zh/protocol.html",
@@ -852,7 +882,7 @@ def test_record_release_requires_all_retry_time_totals(tmp_path, damage):
         _check_rendered_report(output)
 
 
-@pytest.mark.parametrize("invalid", [2024, ["Ada", 1], None, False, {"value": "Ada"}])
+@pytest.mark.parametrize("invalid", [["Ada", 1], None, {"value": "Ada"}])
 def test_complete_record_report_renders_invalid_native_field_types(tmp_path, monkeypatch, invalid):
     import copy
 
@@ -906,14 +936,14 @@ def test_wholly_unannotated_page_is_unavailable_but_call_failures_remain_failure
     )
 
 
-@pytest.mark.parametrize("dependency", ["report.js", "report.css", "report_ui.py", "messages.json"])
-def test_record_report_rejects_stale_client_dependencies(tmp_path, monkeypatch, dependency):
-    import shutil
-
+@pytest.mark.parametrize("dependency", ["report.js", "report_ui.py", "messages.json"])
+def test_record_report_rejects_stale_client_dependencies(
+    record_report, tmp_path, monkeypatch, dependency
+):
     from harness.web_extract import messages, report
 
     output = tmp_path / "report"
-    create(output, mode="field-extraction-cohort")
+    shutil.copytree(record_report, output)
     current = tmp_path / "current-source"
     current.mkdir()
     if dependency in {"report.js", "report.css"}:

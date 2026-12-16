@@ -5,8 +5,9 @@ import tempfile
 from pathlib import Path
 from harness.record_io import canonical_json_sha256
 
-from harness.web_fetch.task_outputs import require_native_task_routes
+from harness.web_fetch.providers.native_task_routes import require_native_task_routes
 from harness.web_fetch.report_interfaces import SPECS, browser_task_interface_matrix, method_access, method_spec
+from harness.web_fetch.report_model import MethodScope, RenderContext
 
 
 class NativeBrowserVariantTests(unittest.TestCase):
@@ -17,38 +18,44 @@ class NativeBrowserVariantTests(unittest.TestCase):
         return {"provider": self.candidate, "provider_type": "moli_webfetch", "case_id": "body", "ok": True,
                 "provider_metadata": metadata, **fields}
 
-    def test_branch_build_has_same_native_body_acceptance_as_release(self):
-        require_native_task_routes(self.cases, [self.row({"route": "ordinary_markdown", "output": "markdown"})])
-        with self.assertRaises(ValueError):
-            require_native_task_routes(self.cases, [self.row({"route": "json_body", "extractor": "node-html-markdown"})])
+    def test_native_route_validation_accepts_only_native_body_from_registered_moli(self):
+        for metadata, fields, accepted in (
+            ({"route": "ordinary_markdown", "output": "markdown"}, {}, True),
+            ({"route": "ordinary_markdown", "output": "markdown"},
+             {"provider": "moli-1.1.16-stack-1432"}, True),
+            ({"route": "json_body", "extractor": "node-html-markdown"}, {}, False),
+            ({"route": "ordinary_markdown", "output": "markdown"},
+             {"ok": False, "error_type": "configuration"}, False),
+            ({}, {"provider": "unregistered-browser", "provider_type": "headless_markdown"}, False),
+        ):
+            with self.subTest(metadata=metadata, fields=fields):
+                rows = [self.row(metadata, **fields)]
+                if accepted:
+                    require_native_task_routes(self.cases, rows)
+                else:
+                    with self.assertRaises(ValueError):
+                        require_native_task_routes(self.cases, rows)
 
-    def test_branch_configuration_failure_is_not_browser_capability(self):
-        with self.assertRaises(ValueError):
-            require_native_task_routes(self.cases, [self.row({"route": "ordinary_markdown", "output": "markdown"},
-                                                         ok=False, error_type="configuration")])
-
-    def test_candidate_slot_is_registered_as_moli(self):
-        from harness.web_fetch.methods import browser_method_label, native_browser_engine
-        self.assertEqual(native_browser_engine("moli-candidate"), "moli")
-        self.assertEqual(browser_method_label("moli-candidate"), "Moli candidate build")
-
-    def test_candidate_slot_is_distinct_from_release_without_report_lineage(self):
-        from harness.web_fetch.methods import browser_method_label, browser_method_registry, native_browser_engine
-        self.assertEqual(native_browser_engine("moli-candidate"), "moli")
-        self.assertEqual(browser_method_label("moli-release"), "Moli release build")
-        self.assertNotIn("source_url", browser_method_registry()["moli-candidate"])
-        from harness.web_fetch.methods import report_method
-        self.assertEqual(report_method("moli-candidate")["source_url"],
+    def test_candidate_slot_is_moli_but_distinct_from_release_without_report_lineage(self):
+        from harness.web_fetch.methods import (
+            browser_method_label,
+            browser_method_registry,
+            native_browser_engine,
+            report_method,
+        )
+        self.assertEqual(native_browser_engine("moli-candidate", scope=MethodScope()), "moli")
+        self.assertEqual(browser_method_label("moli-candidate", scope=MethodScope()), "Moli candidate build")
+        self.assertEqual(browser_method_label("moli-release", scope=MethodScope()), "Moli release build")
+        self.assertNotIn("source_url", browser_method_registry(scope=MethodScope())["moli-candidate"])
+        self.assertEqual(report_method("moli-candidate", scope=MethodScope())["source_url"],
                          "https://github.com/lexmount/moli")
-        self.assertNotEqual(browser_method_label("moli-candidate"),
-                            browser_method_label("moli-release"))
 
     def test_report_labels_mixed_fixed_evidence_by_measured_versions_and_counts(self):
         from harness.web_fetch.methods import browser_method_label, with_measured_method_labels
 
         @with_measured_method_labels
-        def render(out, dataset, records):
-            return browser_method_label("moli-candidate")
+        def render(out, dataset, records, *, scope):
+            return browser_method_label("moli-candidate", scope=scope)
 
         records = [
             {"provider": "moli-candidate", "provider_metadata": {"binary_sha256": "a" * 64}},
@@ -73,8 +80,8 @@ class NativeBrowserVariantTests(unittest.TestCase):
         from harness.web_fetch.methods import browser_method_label, with_measured_method_labels
 
         @with_measured_method_labels
-        def render(out, dataset, records):
-            return browser_method_label("moli-candidate")
+        def render(out, dataset, records, *, scope):
+            return browser_method_label("moli-candidate", scope=scope)
 
         records = [
             {"provider": "moli-candidate", "provider_metadata": {"binary_sha256": "a" * 64}},
@@ -92,18 +99,6 @@ class NativeBrowserVariantTests(unittest.TestCase):
             }), encoding="utf-8")
             self.assertEqual(render(out, {}, records), "Moli 1.1.17（候选版）")
 
-    def test_unknown_native_participant_cannot_bypass_route_validation(self):
-        with self.assertRaises(ValueError):
-            require_native_task_routes(self.cases, [self.row(
-                {}, provider="unregistered-browser", provider_type="headless_markdown"
-            )])
-
-    def test_version_labeled_moli_uses_its_declared_provider_type(self):
-        require_native_task_routes(self.cases, [self.row(
-            {"route": "ordinary_markdown", "output": "markdown"},
-            provider="moli-1.1.16-stack-1432",
-        )])
-
     def test_interface_matrix_covers_every_family_for_six_configurations(self):
         cases = {family: {"id": family, "url": "https://example.com/file.pdf" if family == "document" else "https://example.com/",
                            "track": family, "task_kind": "resource" if family in {"image", "video"} else "body"}
@@ -111,7 +106,7 @@ class NativeBrowserVariantTests(unittest.TestCase):
         cases["media-file"] = {"id": "media-file", "url": "https://example.com/file.png",
                                  "track": "image", "task_kind": "file"}
         providers = ["moli", "lightpanda", "obscura", "chromium", "kitesurf", self.candidate]
-        matrix = browser_task_interface_matrix(cases, providers)
+        matrix = browser_task_interface_matrix(cases, providers, ctx=RenderContext())
         self.assertEqual(len(matrix["rows"]), 7)
         self.assertEqual(sum(len(row["cells"]) for row in matrix["rows"]), 42)
         for row in matrix["rows"]:
@@ -144,7 +139,7 @@ class NativeBrowserVariantTests(unittest.TestCase):
                 "extractor": "lightpanda_native_markdown", "output_contract": "markdown",
                 "wait_until": "load", "navigation_wait_until": "domcontentloaded"}},
         ]
-        matrix = browser_task_interface_matrix(cases, ["moli", "lightpanda"], records)
+        matrix = browser_task_interface_matrix(cases, ["moli", "lightpanda"], records, ctx=RenderContext())
         rows = {row["track"]: row for row in matrix["rows"]}
         self.assertIn("Moli 原生 Markdown", rows["web"]["cells"]["moli"][0]["description"])
         self.assertEqual(rows["web"]["cells"]["moli"][0]["wait"], "输出完成条件 done")
@@ -157,8 +152,8 @@ class NativeBrowserVariantTests(unittest.TestCase):
                          "导航等待 domcontentloaded；输出完成条件 load")
 
     def test_branch_interface_description_uses_native_moli_contract(self):
-        self.assertIsNotNone(method_access(self.candidate, []))
-        description = method_spec(self.candidate, self.row({"reported_version": "moli 1.1.15"}))
+        self.assertIsNotNone(method_access(self.candidate, [], scope=MethodScope()))
+        description = method_spec(self.candidate, self.row({"reported_version": "moli 1.1.15"}), ctx=RenderContext())
         self.assertIn("Moli", description["entry"])
         self.assertNotIn("pypdf", description["notes"])
         self.assertEqual(
@@ -174,37 +169,33 @@ class NativeBrowserVariantTests(unittest.TestCase):
                 "reported_version": "moli 1.1.15", "route": "ordinary_markdown",
                 "dump": "markdown", "extractor": "moli_native_markdown",
                 "wait_until": "done",
-            }, provider=provider))
+            }, provider=provider), ctx=RenderContext())
             self.assertEqual(description["entry"],
                              "CLI · Moli · 路线以逐次调用记录为准")
             self.assertNotIn("HTML", description["entry"])
 
-    def test_moli_interface_discloses_native_default_timeout_policy(self):
-        description = method_spec(self.candidate, self.row({
-            "reported_version": "moli 1.1.17",
-            "internal_timeout_policy": "native_default",
-            "http_connect_timeout_ms": None,
-        }))
-        self.assertIn("未传入 Moli 内部超时参数", description["notes"])
-        self.assertIn("保留该二进制默认值", str(description["params"]))
+    def test_moli_interface_discloses_observed_timeout_policy(self):
+        from harness.web_fetch.report_i18n import translate_text
 
-    def test_moli_base_timeout_description_covers_both_evidence_policies(self):
         for method in ("moli-webfetch", "moli"):
             description = str(SPECS[method]["params"])
             self.assertIn("内部参数以冻结的调用记录为准", description)
             self.assertIn("未记录的内部默认值不作推断", description)
             self.assertNotIn("45 秒", description)
-
-    def test_moli_interface_discloses_observed_explicit_timeout_policy(self):
-        from harness.web_fetch.report_i18n import translate_text
-
+        description = method_spec(self.candidate, self.row({
+            "reported_version": "moli 1.1.17",
+            "internal_timeout_policy": "native_default",
+            "http_connect_timeout_ms": None,
+        }), ctx=RenderContext())
+        self.assertIn("未传入 Moli 内部超时参数", description["notes"])
+        self.assertIn("保留该二进制默认值", str(description["params"]))
         for timeout_ms in (45_000, 40_500):
             with self.subTest(timeout_ms=timeout_ms):
                 description = method_spec(self.candidate, self.row({
                     "reported_version": "moli 1.1.15",
                     "internal_timeout_policy": "explicit",
                     "http_connect_timeout_ms": timeout_ms,
-                }))
+                }), ctx=RenderContext())
                 self.assertIn("显式 Moli 超时", description["notes"])
                 self.assertIn(f"{timeout_ms:,} 毫秒", str(description["params"]))
                 self.assertNotIn("产品默认值。", str(description["params"]))
@@ -213,23 +204,19 @@ class NativeBrowserVariantTests(unittest.TestCase):
                 )
                 self.assertIn(f"{timeout_ms:,} ms", translate_text(timeout_description))
 
-    def test_chromium_interface_uses_observed_wait_and_binds_converter_wrapper(self):
+    def test_chromium_interface_uses_observed_wait_and_binds_only_observed_converter(self):
         digest = "a" * 64
         row = {"provider": "chromium", "provider_type": "headless_markdown",
                "provider_metadata": {"wait_until": "domcontentloaded",
                                      "navigation_wait_until": "load",
                                      "converter_sha256": digest}}
-        description = method_spec("chromium", row)
+        description = method_spec("chromium", row, ctx=RenderContext())
         self.assertEqual(description["request"]["wait_until"], "load")
         self.assertEqual(description["request"]["converter_sha256"], digest)
         self.assertIn(digest, str(description["params"]))
         self.assertIn("代码块围栏", description["notes"])
-
-    def test_chromium_interface_does_not_invent_unobserved_converter_hash(self):
-        row = {"provider": "chromium", "provider_type": "headless_markdown",
-               "provider_metadata": {"wait_until": "domcontentloaded"}}
-        description = method_spec("chromium", row)
-        self.assertNotIn("converter_sha256", description["request"])
+        del row["provider_metadata"]["converter_sha256"]
+        self.assertNotIn("converter_sha256", method_spec("chromium", row, ctx=RenderContext())["request"])
 
     def test_branch_only_report_requires_native_interface_contract(self):
         from harness.web_fetch.storage import require_current_report_profile
@@ -276,7 +263,7 @@ class NativeBrowserVariantTests(unittest.TestCase):
             path = out / "article.json"
             path.write_text(json.dumps(content), encoding="utf-8")
             body = _render_current_browser_article(out, cases, records,
-                {"path": "article.json", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+                {"path": "article.json", "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}, ctx=RenderContext(), scope=MethodScope())
             self.assertIn("5 种浏览器", body)
             self.assertIn("6 种配置", body)
             self.assertIn("Moli release build", body)
@@ -288,7 +275,7 @@ def test_same_reported_version_keeps_distinct_measured_builds_visible():
     from harness.web_fetch.methods import method_versions
     rows = [{'provider': 'other-browser', 'provider_metadata': {
         'reported_version': '2.4.0', 'binary_sha256': value * 64}} for value in ['a', 'b', 'a']]
-    assert method_versions(rows) == ['2.4.0 [aaaaaaaa, bbbbbbbb]']
-    assert method_versions(rows[:1]) == ['2.4.0']
+    assert method_versions(rows, scope=MethodScope()) == ['2.4.0 [aaaaaaaa, bbbbbbbb]']
+    assert method_versions(rows[:1], scope=MethodScope()) == ['2.4.0']
     assert method_versions([{'provider': 'other-browser', 'provider_metadata': {
-        'reported_version': '2.4.0'}}]) == ['2.4.0']
+        'reported_version': '2.4.0'}}], scope=MethodScope()) == ['2.4.0']

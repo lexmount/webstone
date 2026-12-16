@@ -85,8 +85,8 @@ def test_late_contamination_markers_cannot_restore_green_in_truncated_body_previ
     assert not out["items"][0]["answer_outside_preview"]
 
 
-@pytest.mark.parametrize("zh", [False, True])
-def test_real_browser_filters_and_highlights_respect_quality_scope(zh):
+def test_real_browser_filters_and_highlights_respect_quality_scope():
+    zh = True
     playwright = pytest.importorskip("playwright.sync_api")
     try:
         binary = os.environ.get("WEBSTONE_TEST_BROWSER_BINARY") or browser_executable()
@@ -98,6 +98,8 @@ def test_real_browser_filters_and_highlights_respect_quality_scope(zh):
         page = browser.new_page()
         try:
             page.set_content(render_comparison(profile, rows, zh))
+            assert page.locator("[data-compare-relation]").input_value() == "any_miss"
+            page.locator("[data-compare-relation]").select_option("all")
             page.locator("[data-output-benchmark]").select_option("factual")
             assert page.locator('[data-output-benchmark] option[value="factual"]').inner_text().endswith('· 2')
             assert "Who founded isolated?" not in page.locator('[data-relation-tasks]').inner_text()

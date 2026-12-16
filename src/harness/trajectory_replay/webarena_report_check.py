@@ -18,8 +18,14 @@ from bs4 import BeautifulSoup
 from harness.record_io import read_json
 from harness.reporting.presentation import visible_text as _visible_text
 from harness.reporting.privacy import TRAJECTORY_REPLAY
-from harness.reporting.release_check import check_report_identity, open_report, read_page
+from harness.reporting.release_check import (
+    check_report_identity,
+    check_template_pages,
+    open_report,
+    read_page,
+)
 from harness.trajectory_replay.report_languages import language_roots, report_languages
+from harness.trajectory_replay.template import TEMPLATE
 
 
 def _text_without_verified_embedded_images(text: str, image_digests: set[str]) -> str:
@@ -56,7 +62,9 @@ def _check_interpretation(
         offline = read_page(language_root / "article.html")
         article = integrated.select_one("article.interpretation")
         standalone = offline.select_one("article.interpretation")
-        if article is None or standalone is None or article.get_text() != standalone.get_text():
+        heading = integrated.select_one("main > h1")
+        if (article is None or standalone is None
+                or _article_text(article, heading) != _article_text(standalone)):
             raise ValueError("integrated and standalone article content differs")
         if offline.select("script, link[rel=stylesheet]"):
             raise ValueError("standalone article must be script-free and self-contained")
@@ -142,9 +150,15 @@ def _check_interpretation(
             if path.relative_to(language_root).parts[0] == "en":
                 continue
             page = read_page(path)
-            if page.select_one("header.top nav") is None:
+            # Template-era pages carry the interpretation link among the template pages;
+            # earlier reports injected it into their own header.
+            if page.select_one("main[data-page-role]") is not None:
+                links = page.select('.shell-links a[href$="interpretation.html"], '
+                                    'body > nav > .pages a[href$="interpretation.html"]')
+            elif page.select_one("header.top nav") is not None:
+                links = page.select("header.top nav a[data-report-interpretation]")
+            else:
                 continue
-            links = page.select("header.top nav a[data-report-interpretation]")
             expected = (language_root / "interpretation.html").resolve()
             if len(links) != 1 or (path.parent / links[0].get("href", "")).resolve() != expected:
                 raise ValueError("interpretation navigation is missing or broken")
@@ -155,6 +169,15 @@ def _check_interpretation(
         raise ValueError("localized article sections differ")
 
 
+def _article_text(article, heading=None) -> tuple[str, str]:
+    """An article's title and body text; a template page carries the title as its heading."""
+    title = article.find("h1") or heading
+    text = article.get_text()
+    if article.find("h1"):
+        text = text.replace(title.get_text(), "", 1)
+    return (title.get_text() if title else ""), text
+
+
 def _check_legacy_retrieval_audit(root: Path, chinese_home: str, english_home: str) -> None:
     legacy_audit = root / "data/legacy-retrieval-provenance.json"
     if 'class="callout historical-validity"' in chinese_home:
@@ -162,14 +185,15 @@ def _check_legacy_retrieval_audit(root: Path, chinese_home: str, english_home: s
             raise ValueError("historical retrieval provenance audit is missing")
         audit = read_json(legacy_audit)
         rows = audit.get("results")
+        browsers = {row.get("browser") for row in rows} if isinstance(rows, list) else set()
         if (
             audit.get("schema") != "trajectory_replay_legacy_retrieval_provenance/1"
             or not isinstance(rows, list)
-            or audit.get("retrieval_tasks") != 37
-            or audit.get("retrieval_results") != 74
-            or audit.get("frozen_answer_matches") != 74
-            or len(rows) != 74
-            or len({row.get("task_id") for row in rows}) != 37
+            or not rows
+            or audit.get("retrieval_results") != len(rows)
+            or audit.get("frozen_answer_matches") != len(rows)
+            or len({row.get("task_id") for row in rows}) != audit.get("retrieval_tasks")
+            or len(rows) != audit.get("retrieval_tasks") * len(browsers)
             or len({(row.get("browser"), row.get("task_id")) for row in rows}) != len(rows)
             or any(
                 row.get("source") != "frozen_agent_response_not_current_page_observation"
@@ -289,51 +313,6 @@ def _check_metric_populations(metrics: dict, results: list[dict], participants: 
                         )
 
 
-def _check_affected36_comparison(
-    root: Path,
-    compare: list[dict],
-    results: list[dict],
-    affected_ids: set[int],
-    participants: list[str],
-) -> None:
-    if [item.get("id") for item in compare] != participants:
-        raise ValueError("affected-task comparison omits a registered method")
-    for item in compare:
-        matched = [
-            row
-            for row in results
-            if row["participant_id"] == item["id"] and row["task_id"] in affected_ids
-        ]
-        if (
-            len(matched) != 36
-            or item.get("total") != 36
-            or item.get("passed") != sum(row["status"] == "pass" for row in matched)
-        ):
-            raise ValueError("affected-task comparison uses a wrong denominator or score")
-    maximum = max(item["passed"] for item in compare)
-    winners = [item["id"] for item in compare if item["passed"] == maximum]
-    unique_winner = winners[0] if len(winners) == 1 else None
-    for language_root in language_roots(root):
-        home = (language_root / "index.html").read_text(encoding="utf-8")
-        if ("36 题" if language_root == root else "36 failures") not in home:
-            raise ValueError("affected-task method comparison is absent from the home page")
-        for item in compare:
-            match = re.search(
-                rf'<tr><td><a href="results\.html\?participant={re.escape(item["id"])}&status=">'
-                rf'{re.escape(item["label"])}</a></td>'
-                r'<td data-metric="affected36-pass"[^>]*>(.*?)</td>',
-                home,
-                re.S,
-            )
-            if not match or not match.group(1).startswith(f"{item['passed']}/36"):
-                raise ValueError(
-                    "affected-task score or evidence link is missing from the home page"
-                )
-            marked = 'class="winner"' in match.group(1)
-            if marked != (item["id"] == unique_winner):
-                raise ValueError("affected-task highlight is missing or assigned to a tie")
-
-
 def _check_core_comparison(
     root: Path, metrics: dict, results: list[dict], participants: list[str]
 ) -> None:
@@ -384,7 +363,7 @@ def _check_core_comparison(
             participant = row["participant_id"]
             match = re.search(
                 rf'<tr><td>{re.escape(html.escape(row["label"]))}</td>'
-                r'<td data-metric="core-pass" data-metric-direction="higher" '
+                r'<td data-metric="core-pass" data-metric-direction="max" '
                 r'data-sort="([0-9]+)">(.*?)</td>',
                 home,
                 re.S,
@@ -407,7 +386,7 @@ def _check_core_comparison(
                 continue
             valid_match = re.search(
                 rf'<tr><td>{re.escape(html.escape(row["label"]))}</td>(?:(?!</tr>).)*?'
-                r'<td data-metric="verifiable-pass" data-metric-direction="higher" '
+                r'<td data-metric="verifiable-pass" data-metric-direction="max" '
                 r'data-sort="([0-9]+)">(.*?)</td>',
                 home,
                 re.S,
@@ -453,34 +432,31 @@ def _check_failure_matrix(page: str, results: list[dict], participants: list[str
     matrix = soup.select_one("[data-failure-matrix]")
     if matrix is None:
         raise ValueError("failure category matrix is missing")
-    method_rows = matrix.select("tbody tr[data-method]")
-    if [row["data-method"] for row in method_rows] != participants:
+    headers = matrix.select("thead th[data-method]")
+    if [cell["data-method"] for cell in headers] != participants:
         raise ValueError("failure matrix participant inventory differs")
-    counts = Counter(
-        (row["participant_id"], row.get("cause_code") or "unreviewed")
-        for row in results
-        if row["status"] != "pass"
-    )
+    counts = Counter((row["participant_id"], row.get("cause_code") or "unreviewed")
+                     for row in results if row["status"] != "pass")
     categories = {code for _, code in counts}
-    headers = matrix.select("thead [data-category]")
-    if len(headers) != len(categories) or {cell["data-category"] for cell in headers} != categories:
+    category_rows = matrix.select("tbody tr[data-category]")
+    if (len(category_rows) != len(categories)
+            or {row["data-category"] for row in category_rows} != categories):
         raise ValueError("failure matrix category inventory differs")
-    for row in method_rows:
-        method = row["data-method"]
+    for header in headers:
+        method = header["data-method"]
         population = [item for item in results if item["participant_id"] == method]
         failed = sum(item["status"] != "pass" for item in population)
-        total = row.select_one("[data-failure-total]")
-        if (
-            total is None
-            or total.text != f"{failed} / {len(population)}"
-            or int(total["data-failure-total"]) != failed
-        ):
+        total = header.select_one("[data-failure-total]")
+        if (total is None or total.text != f"{failed} / {len(population)}"
+                or int(total["data-failure-total"]) != failed):
             raise ValueError("failure matrix denominator differs")
-        cells = row.select("td[data-category]")
-        if len(cells) != len(categories) or {cell["data-category"] for cell in cells} != categories:
+    for row in category_rows:
+        code = row["data-category"]
+        cells = row.select("td[data-method]")
+        if [cell["data-method"] for cell in cells] != participants:
             raise ValueError("failure matrix cells are missing or duplicated")
         for cell in cells:
-            code = cell["data-category"]
+            method = cell["data-method"]
             count = counts[method, code]
             if cell.get("data-count") != str(count) or cell.get_text(strip=True) != str(count):
                 raise ValueError("failure matrix count differs from evidence")
@@ -488,17 +464,33 @@ def _check_failure_matrix(page: str, results: list[dict], participants: list[str
                 continue
             link = cell.select_one("a[href]")
             url = urlsplit(link["href"]) if link else None
-            source = next(item for item in population if item.get("cause_code") == code)
+            source = next(item for item in results
+                          if item["participant_id"] == method and item.get("cause_code") == code)
             expected = {"participant": [method], "status": ["fail"], "cause": [source["cause_zh"]]}
-            if (
-                url is None
-                or url.path != "results.html"
-                or url.fragment != "result-inventory"
-                or parse_qs(url.query) != expected
-            ):
+            if (url is None or url.path != "results.html"
+                    or url.fragment != "result-inventory" or parse_qs(url.query) != expected):
                 raise ValueError("failure matrix drilldown target differs")
             if soup.select_one("#result-inventory") is None:
                 raise ValueError("failure matrix inventory anchor is missing")
+
+
+def _check_same_task_explorer(page: str, participants: list[str], task_count: int) -> None:
+    """The shared explorer covers every registered participant and one row per task."""
+    explorer = BeautifulSoup(page, "html.parser").select_one("[data-explorer]")
+    if explorer is None:
+        raise ValueError("same-task comparison needs the shared explorer")
+    baseline = [option["value"] for option in explorer.select("[data-explorer-baseline] option")]
+    compared = [box["value"] for box in explorer.select("[data-explorer-compare] input")]
+    if baseline != participants or compared != participants:
+        raise ValueError(
+            "same-task comparison controls must come from the complete participant registry"
+        )
+    rows = explorer.select("tbody tr[data-explorer-row]")
+    if len(rows) != task_count or any(
+        [cell["data-participant"] for cell in row.select("td[data-participant]")] != participants
+        for row in rows
+    ):
+        raise ValueError("same-task comparison needs one outcome per participant and task")
 
 
 def _check_formal_execution_scope(manifest: dict) -> None:
@@ -513,14 +505,47 @@ def _check_formal_execution_scope(manifest: dict) -> None:
         raise ValueError("formal report requires a complete method-reset task cohort")
 
 
+def _check_trajectory_sources(root: Path, manifest: dict) -> None:
+    counts = manifest.get("trajectory_source_counts")
+    if counts is None:
+        return  # Earlier frozen reports retain their original presentation contract.
+    if (not isinstance(counts, dict) or not counts
+            or any(type(value) is not int or value <= 0 for value in counts.values())
+            or sum(counts.values()) != manifest["task_count"]):
+        raise ValueError("trajectory source counts do not cover the task cohort")
+    for language_root in language_roots(root):
+        page = read_page(language_root / "dataset.html")
+        rows = page.select("[data-dataset-table] tbody tr[data-task]")
+        observed = {}
+        for row in rows:
+            category = row.get("data-source")
+            observed[category] = observed.get(category, 0) + 1
+        summary = {node["data-source-category"]: int(node["data-source-count"])
+                   for node in page.select("[data-source-category][data-source-count]")}
+        options = {option["value"] for option in page.select(
+            '[data-dataset-filter="source"] option') if option.get("value")}
+        if observed != counts or summary != counts or options != set(counts):
+            raise ValueError("trajectory source labels, totals or filters disagree")
+
+
 def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, int]:
     root = open_report(report_dir)
     manifest = read_json(root / "report-manifest.json")
+    no_review = manifest.get("independent_result_review_scope") == "none"
+    _check_trajectory_sources(root, manifest)
     check_report_identity(root, manifest, "trajectory-replay", profile_path)
+    # Reports built before the template record keep their earlier page shape.
+    templated = "variant" in (manifest.get("template") or {})
+    if templated:
+        check_template_pages(root, manifest["template"], TEMPLATE)
     if profile_path is not None:
         profile = read_json(profile_path)
         if manifest.get("execution_backend") != profile.get("execution_backend"):
             raise ValueError("report backend differs from the bound instance profile")
+        if manifest.get("independent_result_review_scope", "machine_failures") != profile.get(
+            "independent_result_review_scope", "machine_failures"
+        ):
+            raise ValueError("report review scope differs from the bound instance profile")
     for lang, note in (manifest.get("measurement_notes") or {}).items():
         language_root = root if lang == "zh" else root / lang
         for name in ("index.html", "environment.html"):
@@ -584,11 +609,16 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
             "report must contain the complete manifest-declared participant-task matrix"
         )
     home = (root / "index.html").read_text(encoding="utf-8")
-    if f"{browser_count} 款浏览器组成 {method_count} 种方法配置" not in home:
+    stated = (
+        f'data-browser-count="{browser_count}" data-method-count="{method_count}"' in home
+        if templated
+        else f"{browser_count} 款浏览器组成 {method_count} 种方法配置" in home
+    )
+    if not stated:
         raise ValueError("report home does not state the browser and method populations")
     home_soup = BeautifulSoup(home, "html.parser")
     signature = home_soup.select_one("[data-failure-signatures]")
-    failing_participants = [
+    failing_participants = [] if no_review else [
         participant
         for participant in participants
         if any(row["participant_id"] == participant and row["status"] != "pass" for row in results)
@@ -698,11 +728,30 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
     ):
         raise ValueError("replay report contains a separate diagnostic appendix")
     failures = [item for item in results if item["status"] != "pass"]
-    if manifest["failed_results"] != len(failures) or manifest["reviewed_failures"] != len(
-        failures
-    ):
+    expected_reviews = 0 if no_review else len(failures)
+    if (manifest["failed_results"] != len(failures)
+            or manifest["reviewed_failures"] != expected_reviews):
         raise ValueError("report must contain a review for every final failure")
-    if any(not item[f"reason_{lang}"] for item in failures for lang in report_languages(root)):
+    if no_review and (manifest.get("review_sha256") is not None or any(
+        row.get("cause_code") or row.get("reason_en") or row.get("reason_zh") for row in failures
+    )):
+        raise ValueError("an unreviewed report cannot contain reviewed causes")
+    if no_review:
+        from harness.trajectory_replay.messages import report_text
+
+        for lang in report_languages(root):
+            page = read_page(root / ("review.html" if lang == "zh" else f"{lang}/review.html"))
+            scope = page.select_one('[data-review-scope="none"]')
+            note = report_text(lang)(
+                "review.none", "No result review was requested. Scores and recorded errors "
+                "are shown without a reviewed cause.")
+            if (scope is None or scope.get("data-reviewed") != "0"
+                    or scope.get("data-unreviewed") != str(len(failures))
+                    or scope.get_text() != note):
+                raise ValueError("report must disclose its unreviewed failure scope")
+    if not no_review and any(
+        not item[f"reason_{lang}"] for item in failures for lang in report_languages(root)
+    ):
         raise ValueError("every failed result needs a reviewed cause in each generated language")
 
     zh_details = {path.name for path in (root / "result").glob("*.html")}
@@ -791,7 +840,7 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         "evidence-viewer.html",
     )
     if manifest.get("interpretation"):
-        _check_interpretation(root, results, participants)
+        _check_interpretation(root, results, [] if no_review else participants)
         core_names += ("interpretation.html", "article.html")
     core, chinese_details, english_details = _semantic_page_inventory(root, core_names)
     forbidden = (
@@ -801,7 +850,6 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         "内部工作日志",
         "中位数",
         "median",
-        "后续 179 题",
     )
     for page in [*core, *chinese_details, *english_details]:
         text = page.read_text(encoding="utf-8")
@@ -873,8 +921,10 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
     ):
         raise ValueError("report contains a local path or credential-like token")
     css = (root / "assets/report.css").read_text(encoding="utf-8")
-    if ".inventory{height:" not in css or "overflow:auto" not in css:
-        raise ValueError("result inventory must be fixed-height and horizontally scrollable")
+    # A bounded scroller that shrinks to its rows: max-height, never a fixed height.
+    if (".inventory{max-height:" not in css or ".inventory{height:" in css
+            or "overflow:auto" not in css):
+        raise ValueError("result inventory must be a bounded, horizontally scrollable scroller")
     results_html = (root / "results.html").read_text(encoding="utf-8")
     if '<option value="fail">' not in results_html or 'id="diagnosis-dialog"' not in results_html:
         raise ValueError("result inventory must default to failure and open a diagnosis dialog")
@@ -919,6 +969,9 @@ def check(report_dir: Path, *, profile_path: Path | None = None) -> dict[str, in
         raise ValueError("step dialog must load qualified and actual evidence on demand")
     for page in (parent / "results.html" for parent in language_roots(root)):
         rendered = page.read_text(encoding="utf-8")
+        if templated:
+            _check_same_task_explorer(rendered, participants, task_count)
+            continue
         baseline = re.search(r"<select data-matrix-baseline>(.*?)</select>", rendered, re.S)
         if baseline is None:
             raise ValueError("same-task comparison needs a baseline browser selector")

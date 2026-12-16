@@ -1,6 +1,6 @@
 [project]
 name = "webstone"
-version = "0.9.0"
+version = "0.11.0"
 authors = [{ name = "Lexmount" }]
 description = "Webstone: the touchstone for your agent's web tools. Benchmark browsers and Web tools for AI agents: Web Fetch, Web Search, Web Extract and Browser Trajectory Replay"
 readme = "README.md"
@@ -15,10 +15,12 @@ dependencies = [
   "pillow>=11,<13",
   "idna==3.19",
   "markdown-it-py==4.2.0",
+  "simplejson>=3.20,<4",
+  "esprima==4.0.1",
 ]
 
 [project.scripts]
-webstone = "harness.web_fetch.cli:main"
+webstone = "harness.cli:main"
 lexbench-webfetch = "lexbench_webfetch.cli:main"
 lexbench-websearch = "lexbench_websearch.cli:main"
 
@@ -77,10 +79,12 @@ oss-eval = [
 ]
 
 web-extract-eval = [
+  "cssselect>=1.2,<2",
   "huggingface-hub==1.31.0",
   "jsonschema>=4.25,<5",
   "requests>=2.32,<3",
   "lxml>=5.3.0",
+  "pypdf>=5,<7",
 ]
 
 [tool.uv.sources]
@@ -91,6 +95,7 @@ webarena-verified = { git = "https://github.com/lexmount/webarena-verified.git",
 testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 markers = [
+  "node_packages: needs the Node packages that `npm ci` installs; skipped locally without them, required in CI",
   "real_smoke: accesses real containers or live deployment endpoints",
   "slow: one call takes about eight seconds or more; deselect with -m 'not slow'",
 ]
@@ -108,6 +113,7 @@ include = [
   "src/harness/trajectory_replay/**/*.py",
   "tests/browser_use/**/*.py",
   "tests/trajectory_replay/**/*.py",
+  "tests/baselines/**/*.py",
   "src/harness/benchmarks/**/*.py",
   "src/harness/lexbench/**/*.py",
   "src/harness/reporting/**/*.py",
@@ -117,6 +123,7 @@ include = [
   "src/harness/data_home.py",
   "src/harness/agent_workflows.py",
   "src/harness/distribution.py",
+  "src/harness/document_text.py",
   "src/harness/env_file.py",
   "src/harness/fix_log.py",
   "src/harness/numbers.py",
@@ -190,10 +197,13 @@ include = ["harness*", "lexbench_webfetch*", "lexbench_websearch*"]
 "harness.web_search" = ["messages.json", "data/*.json"]
 "harness.web_extract" = ["messages.json", "assets/*.css", "assets/*.js", "firecrawl_backend.mjs"]
 "harness" = ["licenses/*.txt"]
+"harness.reporting" = ["report-style.css", "shell.css", "shell.js", "messages.json", "data/frozen-sources/*.json", "data/frozen-sources/*.txt"]
 "harness.trajectory_replay" = ["messages.json", "resources/fixtures/*.html"]
 "harness.browser_use" = ["messages.json"]
+"harness.captcha" = ["*.json", "assets/*.css", "assets/*.js"]
 "harness.lexbench" = ["assets/*.js", "assets/*.cjs", "template/*"]
-"harness.web_fetch" = ["messages.json", "report-translations.json", "data/*.json", "data/latency-certifiers/*.txt", "templates/*.html", "assets/methodology/*.png", "assets/*.js", "html_to_markdown.mjs"]
+"harness.web_fetch" = ["messages.json", "report-translations.json", "data/*.json", "data/latency-certifiers/*.txt", "data/native-answer-policies/*", "templates/*.html", "assets/methodology/*.png", "assets/*.js", "html_to_markdown.mjs"]
+"harness.web_fetch.providers" = ["codex_capture.cjs"]
 "harness.web_fetch.workers" = ["*.mts", "*.mjs", "*.c"]
 "harness.environments.webarena" = ["runtime/*.ini", "topology.json"]
 
@@ -208,4 +218,7 @@ bundled-data = [
   "evaluation/browser-use-public/adoption-evidence.json",
   "evaluation/browser-use-public/benchmark-catalog.json",
   "evaluation/browser-use-public/report-changes.json",
+  "evaluation/browser-use-public/webarena-amd64-scope.json",
+  "research/trajectory-replay-validity-notices.json",
+  "examples/trajectory_replay/public_webarena/docker/moli.Dockerfile",
 ]

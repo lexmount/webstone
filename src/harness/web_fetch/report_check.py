@@ -18,7 +18,7 @@ from harness.record_io import file_sha256, load_jsonl, read_json
 from harness.report_languages import check_language_contract, generated_languages, visible_numbers
 from harness.reporting.presentation import check_presentation
 from harness.reporting.release_check import language_editions, open_report, read_page
-from harness.reporting.templates import resolve_template
+from harness.web_fetch.template import check_template_pages
 from harness.web_fetch.adjudication_evidence import (
     require_adjudication_evidence,
     require_current_review_state,
@@ -29,7 +29,7 @@ from harness.web_fetch.local_audit import (
 )
 from harness.web_fetch.local_execution_contract import local_measurement_cases
 from harness.web_fetch.methods import native_browser_engine
-from harness.web_fetch.publication_privacy import public_render_views, read_evidence_binding
+from harness.reporting.publication_privacy import public_render_views, read_evidence_binding
 from harness.web_fetch.reference_lifecycle import validate_resource_source_evidence
 from harness.web_fetch.reliability import require_reliable
 from harness.web_fetch.report import local_pass_rate_ranking
@@ -44,7 +44,8 @@ from harness.web_fetch.report_version import check_release
 from harness.web_fetch.result_ledger import validate_ledger
 from harness.web_fetch.storage import require_canonical_inputs, require_current_report_profile
 from harness.web_fetch.wcxb_report_check import check as check_wcxb
-from harness.web_fetch.webmainbench_report_check import check_sample_report
+from harness.web_fetch.report_variants import VARIANTS, comparison_kind, dataset_kind, variant_for_kind
+from harness.web_fetch.report_model import MethodScope, RenderContext
 
 
 def require_public_evidence_page(content, relative, views):
@@ -85,6 +86,53 @@ def check_public_evidence_pages(root, records):
             if not path.is_file():
                 raise ValueError('Public evidence result page is missing')
             require_public_evidence_page(path.read_text(encoding="utf-8"), relative, selected)
+
+
+def check_token_usage_presentation(content, records):
+    """Reject missing receipts, double-counted cache, or misleading extrema."""
+    from harness.web_fetch.report_usage import token_usage
+    expected = token_usage(records)
+    expected.sort(key=lambda item: (item['total_tokens'] is None,
+                                   item['total_tokens'] or 0, item['provider']))
+    soup = BeautifulSoup(content, 'html.parser')
+    table = soup.select_one('#token-usage')
+    if not expected:
+        if table is not None:
+            raise ValueError('Token usage table has no native receipts')
+        return
+    if table is None or len(table.select('thead button')) != 9:
+        raise ValueError('Token usage comparison or sorting is missing')
+    rows = table.select('tbody tr')
+    if len(rows) != len(expected):
+        raise ValueError('Token usage participant coverage differs')
+    comparable = (len(expected) > 1 and len({item['count'] for item in expected}) == 1
+                  and all(item['observed'] == item['count'] for item in expected))
+    fields = ('total_tokens', 'mean_tokens', 'p50_tokens', 'p95_tokens',
+              'uncached_input_tokens', 'cached_input_tokens', 'output_tokens')
+    for item, row in zip(expected, rows, strict=True):
+        if row.get('data-provider') != item['provider']:
+            raise ValueError('Token usage participant differs')
+        cells = row.select('td')
+        if len(cells) != 9 or cells[1].get_text() != f"{item['observed']}/{item['count']}":
+            raise ValueError('Token usage receipt coverage differs')
+        for index, key in enumerate(fields, start=2):
+            value = item[key]
+            cell = cells[index]
+            partial = cell.select_one('[data-partial-usage]')
+            needs_partial = value is not None and item['observed'] < item['count']
+            if bool(partial) != needs_partial:
+                raise ValueError('Token usage subset label differs from receipt coverage')
+            if partial is not None:
+                partial.decompose()
+            if (cell.get('data-sort') != (None if value is None else str(value))
+                    or cell.get_text() != ('—' if value is None else
+                        f'{value:,.1f}' if key in {'mean_tokens', 'p50_tokens', 'p95_tokens'} else f'{value:,}')):
+                raise ValueError('Token usage value differs from native receipts')
+            population = [entry[key] for entry in expected]
+            winner = (comparable and all(v is not None for v in population)
+                      and population.count(min(population)) == 1 and value == min(population))
+            if bool(cell.select('.comparison-winner.good')) != winner:
+                raise ValueError('Token usage highlight differs from its metric direction')
 
 
 class Tables(HTMLParser):
@@ -300,7 +348,7 @@ class VisibleLocalScope(HTMLParser):
             self.visible.update(self.stack[-1][2])
 
 
-def check_local_diagnostic_presentation(root: Path, *, ranked=False):
+def check_local_diagnostic_presentation(root: Path, *, ranked=False, external_scope_notes=False):
     """Track evidence state and scope any explicitly requested sample ranking."""
     from harness.report_languages import english_notice
     for path in root.rglob('*.html'):
@@ -313,14 +361,14 @@ def check_local_diagnostic_presentation(root: Path, *, ranked=False):
         disclosure.feed(page)
         if relative.as_posix() == 'en/index.html' and page == english_notice():
             continue
-        if not disclosure.is_report or 'evidence' not in disclosure.visible:
+        if not disclosure.is_report or (not external_scope_notes and 'evidence' not in disclosure.visible):
             raise ValueError('Local diagnostic disclosure missing: ' + str(path.relative_to(root)))
-        if ranked and 'ranking' not in disclosure.visible:
+        if ranked and not external_scope_notes and 'ranking' not in disclosure.visible:
             raise ValueError('Sample ranking scope missing: ' + str(path.relative_to(root)))
         for table in re.findall(r'<table\b[^>]*\bid="ranking-[^"]+".*?</table>', page, re.S):
             if not ranked and (re.search(r'<th>\s*(?:序号|Rank|No\.)\s*</th>', table) or 'comparison-winner' in table):
                 raise ValueError('Unrequested diagnostic ranking: ' + str(path.relative_to(root)))
-            if re.search(r'<th>\s*(?:序号|Rank|No\.)\s*</th>', table) and 'ranking' not in disclosure.visible:
+            if not external_scope_notes and re.search(r'<th>\s*(?:序号|Rank|No\.)\s*</th>', table) and 'ranking' not in disclosure.visible:
                 raise ValueError('Sample ranking scope missing: ' + str(path.relative_to(root)))
 
 
@@ -465,9 +513,7 @@ def check(root: Path, *, authority_root: Path, profile: Path | None = None, pres
     manifest_path = root / 'report-manifest.json'
     if manifest_path.is_file():
         manifest = read_json(manifest_path)
-        expected_template = resolve_template('webfetch', root=repository)
-        if manifest.get('template') != expected_template:
-            raise ValueError('Report manifest differs from the maintained template')
+        check_template_pages(root, manifest, authority_root=repository)
         for name in ('dataset', 'results'):
             path = root / ('dataset.json' if name == 'dataset' else 'results.jsonl')
             if manifest.get(name + '_sha256') != hashlib.sha256(path.read_bytes()).hexdigest():
@@ -488,17 +534,14 @@ def check(root: Path, *, authority_root: Path, profile: Path | None = None, pres
             raise ValueError('Report cases differ from frozen source dataset')
     check_language_contract(root)
     has_english = "en" in generated_languages(root)
-    if d.get("comparison", {}).get("kind") == "webmainbench_frozen_html_to_markdown":
-
-        check_sample_report(root, d, rs, authority_root=repository, profile_path=profile_path)
-        return (
-            "PASS: WebMainBench preselected-200 matrix, sample, scores, retries, "
-            "declared-language routes and reference assets verified"
-        )
+    selected = variant_for_kind(d.get("comparison", {}).get("kind"))
+    if selected.check is not None:
+        return selected.check(root, dataset=d, records=rs, authority_root=repository,
+                              profile_path=profile_path)
     public_payload_views = False
     current_snapshot_authority = False
     names = {r["provider"] for r in rs}
-    local_measurement = d.get("comparison", {}).get("kind") == "uniform_native_local_measurement"
+    local_measurement = dataset_kind(d).local_measurement
     if presentation_binding and not local_measurement:
         raise ValueError("Presentation binding requires a frozen uniform-native diagnostic snapshot")
     sample_ranking = local_measurement and local_pass_rate_ranking(d)
@@ -545,12 +588,12 @@ def check(root: Path, *, authority_root: Path, profile: Path | None = None, pres
     else:
         inventory = read_json(repository / "configs/evaluation-inventory.json")
         canonical_dataset = repository / "evaluation/dataset.json"
-    if d.get("comparison", {}).get("kind") in {"headless_html", "headless_markdown"}:
+    if dataset_kind(d).headless_cohort:
         headless = read_json(repository / "configs/providers.headless.json")
         if profile_path is None:
             raise ValueError("Headless report checks require --profile")
         profile = read_json(profile_path)
-        if profile.get("comparison_kind") not in {"headless_html", "headless_markdown"}:
+        if not comparison_kind(profile.get("comparison_kind")).headless_cohort:
             raise ValueError(
                 "Legacy headless report cannot be checked against a different "
                 "current report profile"
@@ -761,7 +804,7 @@ def check(root: Path, *, authority_root: Path, profile: Path | None = None, pres
         resource_summary = read_json(root / "resource-cohort/resource-comparison.json")
         guide = (root / "guide/index.html").read_text(encoding="utf-8")
         for page_name, text in [("home", home), ("guide", guide)]:
-            check_resource_presentation(text, resource_summary)
+            check_resource_presentation(text, resource_summary, ctx=RenderContext())
             if "data-resource-winner=" not in text:
                 raise ValueError((page_name, "missing resource winner summary"))
             if not all(label in text for label in (t('cpu_and_compute', 'CPU and compute'), t('memory', 'Memory'), t('network', 'Network'))):
@@ -775,7 +818,7 @@ def check(root: Path, *, authority_root: Path, profile: Path | None = None, pres
                     raise ValueError((page_name, "missing resource winner summary"))
                 if not all(label in text for label in ("CPU and compute", "Memory", "Network")):
                     raise ValueError((page_name, "missing grouped resource tables"))
-                check_resource_presentation(text, resource_summary)
+                check_resource_presentation(text, resource_summary, ctx=RenderContext())
     methodology = (root / "methodology/index.html").read_text(encoding="utf-8")
     for phrase in [
         t('included_in_latency', 'Included in latency'),
@@ -800,7 +843,28 @@ def main(argv=None, *, authority_root: Path | None = None):
     parser.add_argument("--authority-root", type=Path, default=authority_root or Path.cwd())
     parser.add_argument("--presentation-binding", type=Path)
     parser.add_argument("--visual-receipt",type=Path,help="Full snapshot-audit browser checks; save receipt outside the report")
+    parser.add_argument("--variant", choices=sorted(name for name, item in VARIANTS.items() if item.check),
+                        help="check a report of this registered variant with its own rule")
+    parser.add_argument("--source-spec", type=Path,
+                        help="saved-matrix variant: verify original sources beside this specification")
     args = parser.parse_args(argv)
+    if args.source_spec and not args.variant:
+        parser.error("--source-spec requires --variant")
+    if args.variant:
+        ignored = [name for name, value in (('--visual-receipt', args.visual_receipt),
+                                            ('--presentation-binding', args.presentation_binding),
+                                            ('--source-dataset', args.source_dataset)) if value]
+        if args.source_spec and args.variant != 'saved-matrix':
+            ignored.append('--source-spec')
+        if ignored:
+            parser.error(f"--variant {args.variant} does not check " + ", ".join(ignored))
+        profile = args.profile
+        if profile is not None and not profile.is_absolute():
+            profile = args.authority_root / profile
+        print(VARIANTS[args.variant].check(args.root, source_spec=args.source_spec,
+                                           authority_root=args.authority_root,
+                                           profile_path=profile))
+        return
     if args.visual_receipt:
         from harness.web_fetch.published_snapshot import check_snapshot_visual
         print(check_snapshot_visual(args.root,args.visual_receipt))
@@ -818,16 +882,13 @@ def check_revision(out: Path, *, authority_root: Path, profile_path: Path | None
         return "PASS: WCXB release scope and report acceptance checks verified"
     dataset = read_json(out / "dataset.json")
 
-    if dataset.get("comparison", {}).get("kind") == "webmainbench_frozen_html_to_markdown":
-
-        check_sample_report(out, authority_root=repository, profile_path=profile_path)
-        return (
-            "PASS: WebMainBench preselected-200 release scope and report acceptance checks verified"
-        )
+    selected = variant_for_kind(dataset.get("comparison", {}).get("kind"))
+    if selected.check is not None:
+        return selected.check(out, authority_root=repository, profile_path=profile_path)
     binding = dataset.get('comparison', {}).get('report_interpretation')
     if binding:
         check_current_browser_article(out, {case['id']:case for case in dataset['cases']},
-                                      load_jsonl(out/'results.jsonl'), binding)
+                                      load_jsonl(out/'results.jsonl'), binding, ctx=RenderContext(), scope=MethodScope())
     provenance_path = out / "implementation-provenance.json"
     if provenance_path.is_file():
         provenance = read_json(provenance_path)
@@ -835,7 +896,7 @@ def check_revision(out: Path, *, authority_root: Path, profile_path: Path | None
         home = read_page(out / "index.html")
         for item in provenance.get("implementations", []):
             name = item.get("provider")
-            if native_browser_engine(name) != "moli" or not item.get("version"):
+            if native_browser_engine(name, scope=MethodScope()) != "moli" or not item.get("version"):
                 continue
             hashes = {r.get("provider_metadata", {}).get("binary_sha256")
                       for r in records if r["provider"] == name}
@@ -872,6 +933,10 @@ def check_revision(out: Path, *, authority_root: Path, profile_path: Path | None
                 for selector in (".track-more", ".ranking-metric-help"):
                     if not not panel.select_one(selector).has_attr("open"):
                         raise ValueError(path)
+        status = soup.select_one("main [data-saved-completion]")
+        title = soup.select_one("main h1")
+        if status is not None and title is not None and title not in status.find_all_previous("h1"):
+            raise ValueError((path, "Status notes must follow the page title"))
         for pre in soup.select("pre"):
             pre.decompose()
         if not ("条件通过率" not in soup.get_text() and "条件达标率" not in soup.get_text()):
@@ -945,9 +1010,9 @@ def check_revision(out: Path, *, authority_root: Path, profile_path: Path | None
             if expected_failure not in [h.get_text() for h in soup.select("#filtered-table th")]:
                 raise ValueError(path)
     records = load_jsonl(out / 'results.jsonl')
-    synthetic = dataset.get('comparison', {}).get('kind') == 'synthetic_browser_report'
+    synthetic = dataset_kind(dataset).synthetic
     if records and all(row.get('provider_type') == 'fixture' for row in records) and (
-        synthetic or all(not native_browser_engine(row['provider']) for row in records)
+        synthetic or all(not native_browser_engine(row['provider'], scope=MethodScope()) for row in records)
     ):
         methods = read_page(out / 'adoption/index.html')
         for name in {row['provider'] for row in records}:
@@ -964,7 +1029,7 @@ def check_revision(out: Path, *, authority_root: Path, profile_path: Path | None
     interfaces = read_page(out / "adoption/index.html").select(
         '.interface-panel[id^="interface-"]'
     )
-    interface_names = set(SPECS) | {name for name in names if native_browser_engine(name)}
+    interface_names = set(SPECS) | {name for name in names if native_browser_engine(name, scope=MethodScope())}
 
     if not (
         len(interfaces) == len(interface_names)

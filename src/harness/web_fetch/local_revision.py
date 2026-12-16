@@ -35,7 +35,7 @@ from harness.web_fetch.native_projection import (
 )
 from harness.web_fetch.native_routes import verify_native_execution_manifests
 from harness.web_fetch.providers.moli import replay_native_http_error_context
-from harness.web_fetch.publication_privacy import (
+from harness.reporting.publication_privacy import (
     EvidenceBinding,
     bound_public_view,
     original_evidence_size,
@@ -538,10 +538,8 @@ def require_current_task_replacement(source, receipt, dataset, records):
         raise ValueError('Current replacement contract has a different task')
     # Score-only corrections may change requirements; frozen acquisition inputs
     # and all original physical-call constraints still apply to current calls.
-    scoring_fields = ALLOWED_FIELDS | {'diagnostic_any', 'acceptance_policy_version'}
     for case in frozen:
-        if ({k: v for k, v in case.items() if k not in scoring_fields}
-                != {k: v for k, v in current[case['id']].items() if k not in scoring_fields}):
+        if _acquisition_identity(case) != _acquisition_identity(current[case['id']]):
             raise ValueError('Current replacement acquisition contract changed')
     selected = [row for row in records if row['case_id'] == scope['added_case_id']]
     require_local_execution_contract(source, {'cases': frozen}, selected, contract, execution)
@@ -933,17 +931,20 @@ def _read_input_verdicts(source, binding, input_results_sha256, identifiers):
     return verdicts
 
 
-def _scope_input_identity(case):
-    """Keep scope evidence and input fields immutable during score-only revisions."""
-    profiles = copy.deepcopy(case.get('content_scopes'))
-    if isinstance(profiles, dict):
+def _acquisition_identity(case):
+    # JSON distinguishes booleans, integers and floats even when Python == does not.
+    scoring = ALLOWED_FIELDS | {'diagnostic_any', 'acceptance_policy_version'}
+    protected = {key: value for key, value in case.items() if key not in scoring}
+    scopes = copy.deepcopy(case.get('content_scopes'))
+    if isinstance(scopes, dict):
+        protected['content_scopes'] = scopes
         for name in ('main', 'full'):
-            profile = profiles.get(name)
+            profile = scopes.get(name)
             if isinstance(profile, dict) and isinstance(profile.get('requirements'), dict):
                 profile['requirements'] = {
                     key: value for key, value in profile['requirements'].items()
-                    if key not in ALLOWED_FIELDS}
-    return profiles
+                    if key not in ALLOWED_FIELDS or key == 'task_prompt'}
+    return json.dumps(protected, sort_keys=True, allow_nan=False)
 
 
 def _require_revision_step(source, receipt, dataset, records, outputs):
@@ -968,12 +969,10 @@ def _require_revision_step(source, receipt, dataset, records, outputs):
     changed_cases = set()
     for identifier, old in old_cases.items():
         new = new_cases[identifier]
-        fields = {key for key in old.keys() | new.keys() if old.get(key) != new.get(key)}
-        scoring_fields = ALLOWED_FIELDS | {'diagnostic_any', 'acceptance_policy_version'}
-        if ('content_scopes' in fields
-                and _scope_input_identity(old) == _scope_input_identity(new)):
-            scoring_fields = scoring_fields | {'content_scopes'}
-        if fields - scoring_fields:
+        fields = {key for key in old.keys() | new.keys()
+                  if key not in old or key not in new
+                  or json.dumps(old[key], sort_keys=True) != json.dumps(new[key], sort_keys=True)}
+        if _acquisition_identity(old) != _acquisition_identity(new):
             raise ValueError('Local score revision changed source or acquisition inputs')
         if fields:
             changed_cases.add(identifier)

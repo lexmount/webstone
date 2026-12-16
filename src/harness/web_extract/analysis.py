@@ -8,8 +8,15 @@ from decimal import InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 
-from harness.web_extract.pipeline import PRODUCT_FIELDS as FIELDS
-from harness.web_extract.pipeline import PROFILE, digest, official_scorer, valid_product_value
+from harness.web_extract.call_records import response_delivered
+from harness.web_extract.pipeline import PROFILE, digest, official_scorer
+from harness.web_extract.product_fields import (
+    BENCHMARK,
+    DECLARED,
+    NUMERIC,
+    REPORTED,
+    REPORTED_DERIVED,
+)
 
 
 def score_model_comparison(plan_path, run, contract_path, home, *, stage, repair=None):
@@ -68,8 +75,9 @@ def score_model_comparison(plan_path, run, contract_path, home, *, stage, repair
         )
         reference = case["reference"]
         native = {"http_status": 200 if response.get("success") else 0}
-        if case["dataset"] == "swde":
-            policy = contract["bindings"]["swde"]["reference_policy"]
+        if "values" in reference:
+            # Record references carry their population's declared reference policy.
+            policy = contract["bindings"][case["dataset"]]["reference_policy"]
             unavailable = {tuple(group) for group in policy["unavailable_reference_groups"]}
             native["normalized_fields"] = data
             fields = record_field_results(
@@ -88,7 +96,8 @@ def score_model_comparison(plan_path, run, contract_path, home, *, stage, repair
                 "success") else None
             fields = field_results(Path(home), reference, native)
             excluded = set(case.get("reference_excluded_fields", []))
-            fields = {k: v for k, v in fields.items() if k not in excluded and k != "OutOfStock"}
+            fields = {k: v for k, v in fields.items()
+                      if k not in excluded and k not in REPORTED_DERIVED}
             complete = not (set(case["schema"]["properties"]) & excluded)
         counts = {
             k: sum(v[k] for v in fields.values() if v["status"] != "unavailable")
@@ -180,22 +189,6 @@ def summarize_model_rows(rows, models):
     return groups
 
 
-REFERENCE_CONTROLS = (
-    ("locale-thousands-price", "price", ["24990"], "24990", "24.99"),
-    ("current-price-excludes-list-price", "price", ["99", "990"], "990.00", "1390"),
-    (
-        "product-id-not-request-token",
-        "sku",
-        ["140212369"],
-        "140212369",
-        "16067472565517510018016014",
-    ),
-    ("explicit-stock-not-default", "availability", ["OutOfStock"], "OutOfStock", "InStock"),
-    ("default-stock-still-required", "availability", ["InStock"], "InStock", None),
-    ("gtin-not-title-model", "sku", ["466/7999", "6935364088101"], "6935364088101", "TAPO C200"),
-)
-
-
 @lru_cache(maxsize=8)
 def matchers(home, profile, source_sha256):
     return official_scorer(home, profile)
@@ -206,12 +199,12 @@ def field_results(home, reference, row, *, profile=PROFILE):
         return record_field_results(reference, row)
     source_sha = digest((home / "dataset/evaluate.py").read_bytes())
     scorer = matchers(home, profile, source_sha)
-    prediction = (row.get("normalized_fields") or {}) if row.get("http_status") == 200 else {}
+    prediction = (row.get("normalized_fields") or {}) if response_delivered(row) else {}
     result = {}
-    for field in (*FIELDS, "OutOfStock"):
+    for field in REPORTED:
         expected = set(reference.get(field, []))
         actual = prediction.get(field)
-        match = scorer["decimal_matching"] if field == "price" else scorer["hard_matching"]
+        match = scorer["decimal_matching"] if field in NUMERIC else scorer["hard_matching"]
         try:
             tp, fp, fn = match(expected, actual)
         except InvalidOperation:
@@ -234,7 +227,7 @@ def field_results(home, reference, row, *, profile=PROFILE):
 
 def check_reference_controls(home, *, profile=PROFILE):
     """Paired positive/negative controls through the production field scorer."""
-    for name, field, accepted, valid, invalid in REFERENCE_CONTROLS:
+    for name, field, accepted, valid, invalid in BENCHMARK.reference_controls:
         for prediction, expected in ((valid, "correct"), (invalid, "incorrect")):
             result = field_results(
                 home,
@@ -244,19 +237,19 @@ def check_reference_controls(home, *, profile=PROFILE):
             )[field]
             if (result["status"] == "correct") != (expected == "correct"):
                 raise ValueError("Reference correction regression: " + name)
-    return [item[0] for item in REFERENCE_CONTROLS]
+    return [item[0] for item in BENCHMARK.reference_controls]
 
 
 def product_audit_scores(truth, reviews, methods, excluded, scorer):
     result = {}
     for method in methods:
         result[method] = {}
-        for field in (*FIELDS, "OutOfStock"):
+        for field in REPORTED:
             values = [
                 reviews[method + ":" + cid]["audited_fields"][field]
                 for cid in truth
                 if field not in excluded.get(cid, [])
-                and not (field == "OutOfStock" and "availability" in excluded.get(cid, []))
+                and REPORTED_DERIVED.get(field) not in excluded.get(cid, [])
             ]
             result[method][field] = {
                 **(
@@ -281,7 +274,9 @@ def check_product_audit(home, truth, rows, audit, *, profile):
     ):
         raise ValueError("Audit reference or scorer binding differs from current scoring inputs")
     excluded = audit.get("excluded_fields", {})
-    if set(excluded) - set(truth) or any(set(fields) - set(FIELDS) for fields in excluded.values()):
+    if set(excluded) - set(truth) or any(
+        set(fields) - set(DECLARED) for fields in excluded.values()
+    ):
         raise ValueError("Audit exclusion is outside the declared reference scope")
     recomputed = {}
     for row in rows:
@@ -342,7 +337,7 @@ def failure_stage(row):
 
 def record_field_results(reference, row, *, text_matching="literal", unavailable_fields=()):
     """Expose exact-set and official page-hit outcomes without changing saved scores."""
-    from harness.web_extract.swde import record_value_key
+    from harness.web_extract.benchmark_adapter import record_value_key
 
     if text_matching not in ("literal", "whitespace"):
         raise ValueError("Unsupported record text matching policy")
@@ -351,7 +346,7 @@ def record_field_results(reference, row, *, text_matching="literal", unavailable
         reference["values"][field] for field in unavailable
     ):
         raise ValueError("Unavailable record fields must be declared and unannotated")
-    prediction = (row.get("normalized_fields") or {}) if row.get("http_status") == 200 else {}
+    prediction = (row.get("normalized_fields") or {}) if response_delivered(row) else {}
     result = {}
     for field, gold in reference["values"].items():
         actual = prediction.get(field, [])
@@ -411,7 +406,10 @@ def record_field_results(reference, row, *, text_matching="literal", unavailable
     return result
 
 
-def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
+def record_statistics(
+    truth, rows, *, certified, scorer, reference_policy=None,
+    score_complete_uncertified=False,
+):
     """Summarize one declared method without scoring an incomplete population."""
     import math
     import statistics
@@ -420,7 +418,9 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
     by_case = {row["case_id"]: row for row in rows}
     if len(by_case) != len(rows) or set(by_case) - set(truth):
         raise ValueError("Record report requires one selected result per declared case")
-    complete = certified and set(by_case) == set(truth)
+    population_complete = set(by_case) == set(truth)
+    complete = certified and population_complete
+    scoreable = population_complete and (certified or score_complete_uncertified)
     durations = sorted(
         row["elapsed_seconds"] for row in rows if row.get("elapsed_seconds") is not None
     )
@@ -466,12 +466,12 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
         {
             case_id: (
                 (by_case[case_id].get("normalized_fields") or {})
-                if by_case[case_id].get("http_status") == 200
+                if response_delivered(by_case[case_id])
                 else {}
             )
             for case_id in truth
         }
-        if complete
+        if scoreable
         else None
     )
     return {
@@ -481,7 +481,11 @@ def record_statistics(truth, rows, *, certified, scorer, reference_policy=None):
         "certified": complete,
         "structured": sum(row.get("compatibility") == "structured_output" for row in rows),
         "schema_invalid": sum(row.get("schema_valid") is False for row in rows),
-        "scores": scorer(truth, predictions, **(reference_policy or {})) if complete else None,
+        "scores": (
+            scorer(truth, predictions, **(reference_policy or {}))
+            if scoreable
+            else None
+        ),
         "latency": latency,
         "field_outcomes": dict(field_counts),
         "failure_stages": dict(failures),
@@ -518,7 +522,7 @@ def completion_metrics(rows, fields_by_case, *, records):
                 preserve_native_types=True,
             )
         delivered = (
-            row.get("http_status") == 200
+            response_delivered(row)
             and row.get("compatibility") == "structured_output"
             and isinstance(prediction, dict)
         )
@@ -534,7 +538,7 @@ def completion_metrics(rows, fields_by_case, *, records):
                     and isinstance(value, list)
                     and all(isinstance(item, str) for item in value)
                 )
-            return valid_product_value(field, value)
+            return BENCHMARK.valid_value(field, value)
 
         correct = {
             f: delivered
@@ -675,7 +679,7 @@ def check_record_audit(home, truth, rows, audit, *, reference_revision=None):
             raise ValueError(
                 "Record audit differs from current native execution or field judgments"
             )
-        predictions[method][cid] = (current or {}) if row.get("http_status") == 200 else {}
+        predictions[method][cid] = (current or {}) if response_delivered(row) else {}
     scores = {
         method: adapter.score(references, predictions[method], **policy) for method in methods
     }

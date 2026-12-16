@@ -9,6 +9,7 @@ import importlib.metadata
 import importlib.util
 import json
 import os
+import re
 import resource
 import signal
 import stat
@@ -17,19 +18,43 @@ import sys
 import sysconfig
 import tempfile
 import time
-from functools import lru_cache
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cache, lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from harness.adapters import Registry
 from harness.benchmark_execution import validate_capacity
 from harness.record_io import optional_file_sha256
 
-ENGINES = {
-    "crawl4ai": "crawl4ai",
-    "scrapegraph": "scrapegraphai",
-    "stagehand": "stagehand",
-    "firecrawl": None,
-}
+
+def _no_change(identity):
+    return None
+
+
+@dataclass(frozen=True)
+class Engine:
+    """One native open-source extractor behind this boundary.
+
+    ``extract(value)`` returns ``(data, native)``; ``identity`` adds engine-specific
+    local runtime fields and ``attest`` verifies a remote backend into the
+    identity; ``failure(native)`` returns ``(http_status, machine errors)``;
+    ``unavailable()`` names a missing deployment setting, or returns ``None``.
+    """
+
+    version: Callable[[], str]
+    extract: Callable[[dict], tuple]
+    identity: Callable[[dict], None] = _no_change
+    attest: Callable[[dict], None] = _no_change
+    failure: Callable[[dict], tuple] = lambda native: (None, [])
+    unavailable: Callable[[], str | None] = lambda: None
+    project_record: Callable[[object, dict], dict | None] | None = None
+
+
+# Engines register below, after their extraction functions.
+ENGINES: Registry[Engine] = Registry("extraction engine")
 KEEPALIVE_SECONDS = 5
 IDENTITY_TIMEOUT_SECONDS = 5
 HOST_BOOT_ID_PATH = Path("/proc/sys/kernel/random/boot_id")
@@ -88,8 +113,9 @@ def validate_input(value):
         raise ValueError("Instruction must be a string")
     if value.get("engine") not in ENGINES:
         raise ValueError("Unknown extraction engine")
-    if value["engine"] == "firecrawl" and not os.environ.get("FIRECRAWL_BACKEND_URL"):
-        raise ValueError("Firecrawl backend is not configured")
+    unavailable = ENGINES.get(value["engine"]).unavailable()
+    if unavailable:
+        raise ValueError(unavailable)
     if value.get("expected_runtime") != runtime_identity(value["engine"]):
         raise ValueError("Runtime differs from the frozen extraction configuration")
     return value
@@ -168,7 +194,7 @@ def host_boot_sha256():
     return optional_file_sha256(HOST_BOOT_ID_PATH)
 
 
-@lru_cache(maxsize=len(ENGINES))
+@cache
 def local_runtime_identity(engine):
     base = urlsplit(os.environ["EXTRACTION_MODEL_BASE"])
     if (
@@ -182,9 +208,7 @@ def local_runtime_identity(engine):
         raise ValueError("Model base URL must not contain credentials, query or fragment")
     identity = {
         "engine": engine,
-        "version": importlib.metadata.version(ENGINES[engine])
-        if ENGINES[engine]
-        else os.environ["FIRECRAWL_IMAGE"],
+        "version": ENGINES.get(engine).version(),
         "model": os.environ["EXTRACTION_MODEL"],
         "model_base": os.environ["EXTRACTION_MODEL_BASE"],
         "model_context_tokens": int(os.environ.get("EXTRACTION_MODEL_CONTEXT_TOKENS", "128000")),
@@ -208,21 +232,7 @@ def local_runtime_identity(engine):
                                ("memory", Path("/sys/fs/cgroup/memory.max")))
         },
     }
-    if engine == "scrapegraph":
-        identity["native_input"] = "html"
-    if engine == "crawl4ai":
-        identity["llm_output_protocol"] = "xml_blocks"
-    if engine == "stagehand":
-        executable = Path(os.environ["CHROME_PATH"]).resolve()
-        with executable.open("rb") as stream:
-            if stream.read(2) == b"#!":
-                raise ValueError("CHROME_PATH must name the native browser, not a launcher script")
-        identity["browser_sha256"] = cached_browser_sha256(executable)
-        identity_stat = executable.stat()
-        identity["browser_version"] = browser_version(
-            str(executable),
-            (identity_stat.st_ino, identity_stat.st_size, identity_stat.st_mtime_ns)
-        )
+    ENGINES.get(engine).identity(identity)
     return identity
 
 
@@ -234,133 +244,303 @@ def worker_environment():
     }
 
 
-def backend_identity(url):
+_BACKEND_AUTH_ENVS = frozenset({"WEBEXTRACT_JEV_API_KEY"})
+_BACKEND_RESPONSE_LIMIT = 1_048_576
+_BACKEND_DIAGNOSTIC_LIMIT = 6_000
+
+
+def _backend_session():
+    import requests
+
+    class BackendSession(requests.Session):
+        def get_redirect_target(self, response):
+            # Requests can drain a redirect body while preparing Response.next.
+            # This session leaves all bodies to the bounded reader.
+            return None
+
+    return BackendSession()
+
+
+def _read_backend_body(response):
+    """Read a decoded response within the byte budget, or return None if it exceeds it."""
+    body = bytearray()
+    for chunk in response.iter_content(chunk_size=8192):
+        if len(body) + len(chunk) > _BACKEND_RESPONSE_LIMIT:
+            return None
+        body.extend(chunk)
+    return body
+
+
+def backend_identity(url, *, auth_env=None):
     """Bound DNS, response delivery and JSON parsing even in an ASGI thread."""
     import requests
 
+    command = [sys.executable, "-m", "harness.web_extract.self_hosted", "--backend-identity", url]
+    if auth_env is not None:
+        if auth_env not in _BACKEND_AUTH_ENVS:
+            raise ValueError("Unsupported backend auth environment variable")
+        command.extend(["--backend-auth-env", auth_env])
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "harness.web_extract.self_hosted", "--backend-identity", url],
+            command,
             capture_output=True, text=True, timeout=IDENTITY_TIMEOUT_SECONDS,
             env=worker_environment(),
         )
     except subprocess.TimeoutExpired as exc:
-        raise requests.Timeout("Firecrawl identity deadline exceeded") from exc
+        raise requests.Timeout("Backend identity deadline exceeded") from exc
     if completed.returncode:
-        raise requests.ConnectionError("Firecrawl identity request failed")
+        raise requests.ConnectionError("Backend identity request failed")
     envelope = json.loads(completed.stdout)
     if envelope["status"] >= 400:
-        raise requests.HTTPError("Firecrawl identity returned HTTP " + str(envelope["status"]))
+        raise requests.HTTPError("Backend identity returned HTTP " + str(envelope["status"]))
     return envelope["body"]
 
 
-def fetch_backend_identity(url):
+def fetch_backend_identity(url, *, auth_env=None):
     """Run only inside the deadline-owned HTTP subprocess."""
-    import requests
-
-    with requests.get(url, timeout=5, allow_redirects=False, stream=True) as response:
+    headers = {}
+    if auth_env is not None:
+        if auth_env not in _BACKEND_AUTH_ENVS:
+            raise ValueError("Unsupported backend auth environment variable")
+        token = os.environ.get(auth_env, "").strip()
+        if token:
+            headers["Authorization"] = "Bearer " + token
+    with (
+        _backend_session() as session,
+        session.get(
+            url, headers=headers, timeout=5, allow_redirects=False, stream=True
+        ) as response,
+    ):
         if response.status_code >= 400:
             return {"status": response.status_code, "body": None}
-        raw = bytearray()
-        for chunk in response.iter_content(chunk_size=8192):
-            raw.extend(chunk)
-            if len(raw) > 1_048_576:
-                raise ValueError("Firecrawl identity response exceeds one MiB")
+        raw = _read_backend_body(response)
+        if raw is None:
+            raise ValueError("Backend identity response exceeds one MiB")
         return {"status": response.status_code, "body": json.loads(raw)}
 
 
 def runtime_identity(engine):
     identity = dict(local_runtime_identity(engine))
-    if engine == "firecrawl":
-        endpoint = urlsplit(os.environ["FIRECRAWL_BACKEND_URL"])
-        attestation = urlsplit(os.environ["FIRECRAWL_IDENTITY_URL"])
-        if (
-            any(url.scheme not in ("http", "https") or not url.hostname
-                or url.username is not None or url.password is not None or url.query or url.fragment
-                for url in (endpoint, attestation))
-            or endpoint.scheme != attestation.scheme or endpoint.hostname != attestation.hostname
-            or endpoint.path not in ("", "/") or attestation.path != "/identity"
-        ):
-            raise ValueError("Firecrawl backend endpoint and identity differ")
-        backend = backend_identity(os.environ["FIRECRAWL_IDENTITY_URL"])
-        if not isinstance(backend, dict) or backend.get("schema") != "firecrawl-runtime/2":
-            raise ValueError("Incomplete Firecrawl backend attestation")
-        if any(
-            not isinstance(backend.get(key), str) or len(backend[key]) != 64
-            for key in (
-                "native_bundle_sha256",
-                "native_dependencies_sha256",
-                "node_sha256",
-                "wrapper_sha256",
-            )
-        ):
-            raise ValueError("Incomplete Firecrawl backend attestation")
-        controls = backend.get("controls", {})
-        if not isinstance(controls, dict):
-            raise ValueError("Incomplete Firecrawl backend controls")
-        port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
-        if backend.get("kind") != "extractor" or str(controls.get("PORT") or "3002") != str(port):
-            raise ValueError("Firecrawl backend endpoint kind or port differs")
-        if controls.get("PLAYWRIGHT_MICROSERVICE_URL"):
-            browser = backend.get("browser")
-            if not isinstance(browser, dict) or browser.get("schema") != "firecrawl-runtime/2":
-                raise ValueError("Incomplete Firecrawl browser attestation")
-        if controls.get("MODEL_NAME") != identity["model"] or controls.get(
-            "OPENAI_BASE_URL", ""
-        ).rstrip("/") != identity["model_base"].rstrip("/"):
-            raise ValueError("Firecrawl backend model differs from the declared configuration")
-        identity["backend"] = backend
-        identity["backend_url"] = os.environ["FIRECRAWL_BACKEND_URL"]
-        identity["identity_url"] = os.environ["FIRECRAWL_IDENTITY_URL"]
+    ENGINES.get(engine).attest(identity)
     return identity
+
+
+def extraction_model(schema):
+    """Carry the original JSON Schema through a Pydantic-shaped SDK interface.
+
+    SDKs receive the exact schema. Returned JSON is preserved without coercion,
+    field filtering or conversion of unique arrays to Python sets. The independent
+    scorer validates the original task schema after the complete method cohort.
+    """
+    from copy import deepcopy
+    from typing import Any
+
+    from pydantic import RootModel
+
+    frozen_schema = deepcopy(schema)
+
+    class ExtractedJSON(RootModel[Any]):
+        @classmethod
+        def model_json_schema(cls, *args, **kwargs):
+            return deepcopy(frozen_schema)
+
+    return ExtractedJSON
+
+
+def schema_requested_fields(schema, fields):
+    """Find root answer fields with the library's inherited dialect and resource scopes."""
+    from jsonschema import Draft3Validator, Draft4Validator, Draft6Validator, Draft7Validator
+    from jsonschema.validators import validator_for
+    from referencing import Registry, Resource
+    from referencing.exceptions import Unresolvable
+    from referencing.jsonschema import DRAFT202012, specification_with
+
+    root_validator = validator_for(schema)
+    resource = Resource.from_contents(schema, default_specification=DRAFT202012)
+    registry = Registry().with_resource("urn:webstone:answer", resource)
+    resources = {}
+
+    def remember(child, inherited):
+        if id(child.contents) in resources:
+            return
+        validator = validator_for(child.contents, default=inherited)
+        resources[id(child.contents)] = child, validator
+        # referencing's Draft 3 walker assumes extends is an array, although
+        # the dialect also accepts one schema. Normalize only the walker view.
+        walker = child
+        if validator is Draft3Validator and isinstance(child.contents.get("extends"), dict):
+            walker = Resource.from_contents(
+                {**child.contents, "extends": [child.contents["extends"]]},
+                default_specification=specification_with("http://json-schema.org/draft-03/schema#"),
+            )
+        for nested in walker.subresources():
+            remember(nested, validator)
+
+    remember(resource, root_validator)
+    requested, visited = set(), set()
+
+    def visit(node, current, inherited=root_validator, *, scoped=False):
+        if not isinstance(node, dict) or id(node) in visited:
+            return
+        visited.add(id(node))
+        if id(node) not in resources:
+            # A JSON pointer may target a schema under an extension keyword.
+            enclosing = current.lookup("#").contents
+            validator = resources.get(id(enclosing), (None, inherited))[1]
+            validator = validator_for(node, default=validator)
+            meta = validator.META_SCHEMA
+            specification = specification_with(meta.get("$id", meta.get("id")))
+            remember(Resource.from_contents(node, default_specification=specification), validator)
+        child, validator = resources[id(node)]
+        supported = validator.VALIDATORS
+        if not scoped:
+            current = current.in_subresource(child)
+        if "$ref" in node and validator in (
+                Draft3Validator, Draft4Validator, Draft6Validator, Draft7Validator):
+            node = {"$ref": node["$ref"]}
+        requested.update(node.get("properties", {}))
+        if isinstance(node.get("required"), list):
+            requested.update(node["required"])
+        candidates = node.get("enum", [])
+        if "const" in supported:
+            candidates = [node.get("const"), *candidates]
+        for candidate in candidates:
+            if isinstance(candidate, dict):
+                requested.update(candidate)
+        requested.update(name for name in fields
+                         if any(re.search(pattern, name)
+                                for pattern in node.get("patternProperties", {})))
+        for key in ("$ref", "$dynamicRef"):
+            if key in node and key in supported:
+                try:
+                    resolved = current.lookup(node[key])
+                except Unresolvable:
+                    requested.update(fields)
+                else:
+                    visit(resolved.contents, resolved.resolver, validator, scoped=True)
+        for key in ("allOf", "anyOf", "oneOf", "extends", "type"):
+            if key in supported:
+                branches = node.get(key, [])
+                if isinstance(branches, dict):
+                    branches = [branches]
+                if isinstance(branches, list):
+                    for branch in branches:
+                        visit(branch, current, validator)
+        negative = node.get("not")
+        if ("not" in supported and isinstance(negative, dict)
+                and set(negative) & supported.keys() == {"not"}):
+            # not(not(A)) has A's field declarations, including optional ones.
+            negative_resource = resources[id(negative)][0]
+            visit(negative["not"], current.in_subresource(negative_resource), validator)
+        if "if" in supported and "if" in node:
+            for key in ("if", "then", "else"):
+                visit(node.get(key), current, validator)
+        for key in ("dependentRequired", "dependencies", "dependentSchemas"):
+            if key not in supported:
+                continue
+            dependencies = node.get(key, {})
+            requested.update(dependencies)
+            for branch in dependencies.values():
+                if isinstance(branch, list):
+                    requested.update(branch)
+                elif isinstance(branch, str):
+                    requested.add(branch)
+                else:
+                    visit(branch, current, validator)
+
+    visit(schema, registry.resolver("urn:webstone:answer"))
+    candidates = fields.keys() & {"error", "tags", "content", "index"} - requested
+    if candidates:
+        # Indirect logical constraints can require a field without naming it in properties.
+        validator = root_validator(schema, registry=registry)
+        def violations(value):
+            pending = list(validator.iter_errors(value))
+            found = Counter()
+            while pending:
+                error = pending.pop()
+                count = (len(error.instance) if error.validator == "minProperties"
+                         and isinstance(error.instance, dict) else None)
+                signature = (tuple(error.absolute_path), tuple(error.absolute_schema_path),
+                             error.validator, repr(error.validator_value), count)
+                found[signature] += 1
+                pending.extend(error.context)
+            return found
+
+        try:
+            original = violations(fields)
+            for name in candidates:
+                without_field = {key: value for key, value in fields.items() if key != name}
+                if violations(without_field) - original:
+                    requested.add(name)
+        except Unresolvable:
+            requested.update(candidates)
+    return requested
+
+
+def project_crawl4ai_native(native, schema):
+    """Unwrap one native record without hiding unexpected answer fields.
+
+    Crawl4AI 0.9.5 writes ``error=False`` into parsed records itself. Only
+    remove that SDK flag when the task does not request a field named error.
+    The schema prompt does not prescribe index/tags/content metadata, so those
+    fields must remain visible to the independent schema validator.
+    """
+    item = native[0] if isinstance(native, list) and len(native) == 1 else native
+    if not isinstance(item, dict):
+        return None
+    requested = schema_requested_fields(schema, item)
+    if "error" not in requested and item.get("error") is True:
+        return None
+    if (item.get("tags") == ["error"]
+            and set(item) <= {"index", "error", "tags", "content"}
+            and not (item.keys() & requested)):
+        return None
+    data = dict(item)
+    if "error" not in requested and data.get("error") is False:
+        del data["error"]
+    return data
 
 
 async def crawl(value):
     from crawl4ai import AsyncWebCrawler, CacheMode, CrawlerRunConfig, LLMConfig
-    from crawl4ai.async_crawler_strategy import AsyncHTTPCrawlerStrategy
     from crawl4ai.extraction_strategy import LLMExtractionStrategy
 
+    chunking = os.environ.get("CRAWL4AI_APPLY_CHUNKING")
+    if chunking not in (None, "true", "false"):
+        raise ValueError("CRAWL4AI_APPLY_CHUNKING must be true or false")
     strategy = LLMExtractionStrategy(
         llm_config=LLMConfig(
             provider="openai/" + os.environ["EXTRACTION_MODEL"],
             api_token=os.environ["EXTRACTION_MODEL_API_KEY"],
             base_url=os.environ["EXTRACTION_MODEL_BASE"],
-            backoff_max_attempts=1,
         ),
         schema=value["schema"],
         instruction=value.get("instruction", "Extract the requested fields of the main record."),
         extraction_type="schema",
-        apply_chunking=False,
+        **({"apply_chunking": chunking == "true"} if chunking is not None else {}),
         input_format="markdown",
         force_json_response=False,
-        extra_args={"temperature": 0, "max_tokens": 8192},
     )
-    async with AsyncWebCrawler(crawler_strategy=AsyncHTTPCrawlerStrategy()) as crawler:
+    async with AsyncWebCrawler() as crawler:
         result = await crawler.arun(
             value["url"],
             config=CrawlerRunConfig(cache_mode=CacheMode.BYPASS, extraction_strategy=strategy),
         )
+    # Keep the page status separate from the SDK's structured output.
+    evidence = {"extracted_content": result.extracted_content, "usage": vars(strategy.total_usage)}
     if not result.success:
-        return None, {"error": result.error_message, "extracted_content": result.extracted_content}
+        evidence["error"] = result.error_message
     try:
         native = json.loads(result.extracted_content)
     except (ValueError, TypeError) as exc:
-        return None, {"error": str(exc), "extracted_content": result.extracted_content}
-    # The task asks for one record. Never choose the best of multiple candidates.
-    item = native[0] if isinstance(native, list) and len(native) == 1 else native
-    if not isinstance(item, dict) or item.get("error"):
-        return None, {"extracted_content": native, "usage": vars(strategy.total_usage)}
-    # Crawl4AI 0.9.5 overwrites its own error flag with False. Its tagged error
-    # envelope still identifies the failure; retain records with real fields.
-    if item.get("tags") == ["error"] and set(item) <= {"index", "error", "tags", "content"}:
-        return None, {"extracted_content": native, "usage": vars(strategy.total_usage)}
-    data = {k: v for k, v in item.items() if k in value["schema"]["properties"]}
-    return data, {"extracted_content": native, "usage": vars(strategy.total_usage)}
+        evidence.setdefault("error", str(exc))
+        return None, evidence
+    evidence["extracted_content"] = native
+    return project_crawl4ai_native(native, value["schema"]), evidence
 
 
 def graph(value):
     import requests
-    from json_schema_to_pydantic import create_model
     from langchain_openai import ChatOpenAI
     from scrapegraphai.graphs import SmartScraperGraph
 
@@ -368,23 +548,27 @@ def graph(value):
         model=os.environ["EXTRACTION_MODEL"],
         api_key=os.environ["EXTRACTION_MODEL_API_KEY"],
         base_url=os.environ["EXTRACTION_MODEL_BASE"],
-        temperature=0,
-        max_tokens=8192,
-        max_retries=0,
-        timeout=100,
     )
-    response = requests.get(
-        value["url"],
-        headers={"User-Agent": "Mozilla/5.0 Webstone-Snapshot/1.0"},
-        timeout=30,
-        allow_redirects=False,
-    )
-    if response.status_code != 200:
-        raise ValueError(f"Snapshot returned HTTP {response.status_code}")
+    input_mode = os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
+    if input_mode not in {"html", "url"}:
+        raise ValueError("SCRAPEGRAPH_INPUT_MODE must be html or url")
+    source = value["url"]
+    evidence = {"input_url": source}
+    if input_mode == "html":
+        response = requests.get(
+            value["url"],
+            headers={"User-Agent": "Mozilla/5.0 Webstone-Snapshot/1.0"},
+            timeout=30,
+            allow_redirects=False,
+        )
+        if response.status_code != 200:
+            raise ValueError(f"Snapshot returned HTTP {response.status_code}")
+        source = response.content.decode("utf-8")
+        evidence = {"input_html_sha256": hashlib.sha256(response.content).hexdigest()}
     extractor = SmartScraperGraph(
         prompt=value.get("instruction", "Extract the requested fields of the main record."),
-        source=response.content.decode("utf-8"),
-        schema=create_model(value["schema"]),
+        source=source,
+        schema=extraction_model(value["schema"]),
         config={
             "llm": {
                 "model_instance": model,
@@ -394,7 +578,6 @@ def graph(value):
             "headless": True,
             "reattempt": False,
             "loader_kwargs": {
-                "timeout": 30,
                 **(
                     {"executable_path": os.environ["CHROME_PATH"]}
                     if os.environ.get("CHROME_PATH")
@@ -407,13 +590,34 @@ def graph(value):
     return result, {
         "answer": result,
         "execution": extractor.get_execution_info(),
-        "input_html_sha256": hashlib.sha256(response.content).hexdigest(),
+        **evidence,
     }
+
+
+def stagehand_model_options(params):
+    """Forward SDK choices without imposing harness generation defaults."""
+    result = {}
+    if params.temperature is not None:
+        result["temperature"] = params.temperature
+    if params.stop_sequences is not None:
+        result["stop"] = params.stop_sequences
+    return result
+
+
+@contextlib.contextmanager
+def _native_phase(phase, receipt):
+    """Retain failure phase without replacing the SDK exception or answer."""
+    try:
+        yield
+    except Exception as error:
+        if not hasattr(error, "webstone_native_context"):
+            with contextlib.suppress(AttributeError, TypeError):
+                error.webstone_native_context = {"phase": phase, **receipt}
+        raise
 
 
 async def stagehand_extract(value):
     phase_started = time.monotonic()
-    from json_schema_to_pydantic import create_model
     from openai import AsyncOpenAI
     from stagehand import (
         LLMStructuredGenerateParams,
@@ -427,8 +631,6 @@ async def stagehand_extract(value):
     async with AsyncOpenAI(
         api_key=os.environ["EXTRACTION_MODEL_API_KEY"],
         base_url=os.environ["EXTRACTION_MODEL_BASE"],
-        max_retries=0,
-        timeout=100,
     ) as client:
 
         async def generate(params):
@@ -451,14 +653,15 @@ async def stagehand_extract(value):
                 messages.append(
                     {"role": message.role.value, "content": "\n".join(b["text"] for b in blocks)}
                 )
+            call = {"request": {"model": os.environ["EXTRACTION_MODEL"],
+                                "messages": messages, "schema": schema,
+                                "response_format": {"type": "json_object"},
+                                **stagehand_model_options(params)}}
+            calls.append(call)
             response = await client.chat.completions.create(
-                model=os.environ["EXTRACTION_MODEL"],
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0,
-                max_tokens=8192,
-                    )
-            calls.append(response.model_dump(mode="json"))
+                **{key: item for key, item in call["request"].items() if key != "schema"}
+            )
+            call["response"] = response.model_dump(mode="json")
             text = response.choices[0].message.content
             return LLMStructuredGenerateResult.model_validate(
                 {
@@ -495,23 +698,31 @@ async def stagehand_extract(value):
             try:
                 page = (await browser.context.pages())[0]
                 phase_started = time.monotonic()
-                await page.goto(value["url"])
+                with _native_phase("navigation", {"model_calls": calls}):
+                    await page.goto(value["url"])
                 timings["navigation_seconds"] = time.monotonic() - phase_started
                 phase_started = time.monotonic()
-                result = await extractor.extract(
-                    value.get("instruction", "Extract the fields of the main record."),
-                    create_model(value["schema"]),
-                )
+                with _native_phase("extraction", {"model_calls": calls}):
+                    result = await extractor.extract(
+                        value.get("instruction", "Extract the fields of the main record."),
+                        extraction_model(value["schema"]),
+                    )
                 timings["extraction_seconds"] = time.monotonic() - phase_started
                 return result.data.model_dump(mode="json"), {
                     "extract": result.model_dump(mode="json"),
                     "model_calls": calls,
                     "timings": timings,
                 }
+            except Exception as error:
+                return None, {"error": str(error), "error_type": type(error).__name__,
+                              "model_calls": calls, "timings": timings,
+                              **getattr(error, "webstone_native_context", {})}
             finally:
-                await extractor.close()
+                with _native_phase("extractor_close", {"model_calls": calls}):
+                    await extractor.close()
         finally:
-            await browser.close()
+            with _native_phase("browser_close", {"model_calls": calls}):
+                await browser.close()
 
 
 def firecrawl_extract(value):
@@ -530,9 +741,7 @@ def firecrawl_extract(value):
             ],
             "onlyMainContent": False,
             "maxAge": 0,
-            "timeout": 100000,
         },
-        timeout=105,
         allow_redirects=False,
     )
     try:
@@ -544,27 +753,273 @@ def firecrawl_extract(value):
     return native.get("data", {}).get("json"), native
 
 
+@lru_cache(maxsize=4)
+def playwright_browser_executable(browser="chromium-headless-shell"):
+    """Resolve the locked browser with Playwright's own installation planner."""
+    output = subprocess.check_output(
+        [sys.executable, "-m", "playwright", "install", "--dry-run", browser],
+        text=True, timeout=IDENTITY_TIMEOUT_SECONDS,
+    )
+    locations = [line.split("Install location:", 1)[1].strip()
+                 for line in output.splitlines() if "Install location:" in line]
+    if not locations:
+        raise ValueError("Playwright did not identify its browser installation")
+    names = {"chrome-headless-shell", "headless_shell", "chrome-headless-shell.exe"}
+    candidates = [path for path in Path(locations[0]).rglob("*")
+                  if path.name in names and path.is_file()]
+    if len(candidates) != 1:
+        raise ValueError("Playwright headless browser is missing or ambiguous")
+    return candidates[0].resolve()
+
+
+def crawl4ai_identity(identity):
+    chunking = os.environ.get("CRAWL4AI_APPLY_CHUNKING")
+    if chunking not in (None, "true", "false"):
+        raise ValueError("CRAWL4AI_APPLY_CHUNKING must be true or false")
+    identity.update(
+        llm_output_protocol="xml_blocks", apply_chunking=chunking,
+        browser_sha256=cached_browser_sha256(playwright_browser_executable()),
+    )
+
+
+def scrapegraph_identity(identity):
+    mode = os.environ.get("SCRAPEGRAPH_INPUT_MODE", "html")
+    identity["native_input"] = mode
+    if mode == "url":
+        executable = (Path(os.environ["CHROME_PATH"]).resolve()
+                      if os.environ.get("CHROME_PATH") else playwright_browser_executable())
+        identity["browser_sha256"] = cached_browser_sha256(executable)
+
+
+def stagehand_identity(identity):
+    executable = Path(os.environ["CHROME_PATH"]).resolve()
+    with executable.open("rb") as stream:
+        if stream.read(2) == b"#!":
+            raise ValueError("CHROME_PATH must name the native browser, not a launcher script")
+    identity["browser_sha256"] = cached_browser_sha256(executable)
+    identity_stat = executable.stat()
+    identity["browser_version"] = browser_version(
+        str(executable),
+        (identity_stat.st_ino, identity_stat.st_size, identity_stat.st_mtime_ns)
+    )
+
+
+def firecrawl_attestation(identity):
+    endpoint = urlsplit(os.environ["FIRECRAWL_BACKEND_URL"])
+    attestation = urlsplit(os.environ["FIRECRAWL_IDENTITY_URL"])
+    if (
+        any(url.scheme not in ("http", "https") or not url.hostname
+            or url.username is not None or url.password is not None or url.query or url.fragment
+            for url in (endpoint, attestation))
+        or endpoint.scheme != attestation.scheme or endpoint.hostname != attestation.hostname
+        or endpoint.path not in ("", "/") or attestation.path != "/identity"
+    ):
+        raise ValueError("Firecrawl backend endpoint and identity differ")
+    backend = backend_identity(os.environ["FIRECRAWL_IDENTITY_URL"])
+    if not isinstance(backend, dict) or backend.get("schema") != "firecrawl-runtime/2":
+        raise ValueError("Incomplete Firecrawl backend attestation")
+    if any(
+        not isinstance(backend.get(key), str) or len(backend[key]) != 64
+        for key in (
+            "native_bundle_sha256",
+            "native_dependencies_sha256",
+            "node_sha256",
+            "wrapper_sha256",
+        )
+    ):
+        raise ValueError("Incomplete Firecrawl backend attestation")
+    controls = backend.get("controls", {})
+    if not isinstance(controls, dict):
+        raise ValueError("Incomplete Firecrawl backend controls")
+    port = endpoint.port or (443 if endpoint.scheme == "https" else 80)
+    if backend.get("kind") != "extractor" or str(controls.get("PORT") or "3002") != str(port):
+        raise ValueError("Firecrawl backend endpoint kind or port differs")
+    if controls.get("PLAYWRIGHT_MICROSERVICE_URL"):
+        browser = backend.get("browser")
+        if not isinstance(browser, dict) or browser.get("schema") != "firecrawl-runtime/2":
+            raise ValueError("Incomplete Firecrawl browser attestation")
+    if controls.get("MODEL_NAME") != identity["model"] or controls.get(
+        "OPENAI_BASE_URL", ""
+    ).rstrip("/") != identity["model_base"].rstrip("/"):
+        raise ValueError("Firecrawl backend model differs from the declared configuration")
+    identity["backend"] = backend
+    identity["backend_url"] = os.environ["FIRECRAWL_BACKEND_URL"]
+    identity["identity_url"] = os.environ["FIRECRAWL_IDENTITY_URL"]
+
+
+def _webextract_jev_backend_base():
+    raw = os.environ.get("WEBEXTRACT_JEV_BACKEND_URL", "").strip()
+    parsed = urlsplit(raw)
+    if (
+        parsed.scheme not in ("http", "https")
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in ("", "/")
+    ):
+        raise ValueError("WebExtract-Jev backend URL must be an HTTP/HTTPS origin without path")
+    return raw.rstrip("/")
+
+
+def webextract_jev_extract(value):
+    base = _webextract_jev_backend_base()
+    headers = {}
+    token = os.environ.get("WEBEXTRACT_JEV_API_KEY", "").strip()
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    payload = {
+        "url": value["url"],
+        "schema": value["schema"],
+        "instruction": value.get(
+            "instruction", "Extract the fields defined by the schema from the main record."
+        ),
+    }
+    expected_backend = (value.get("expected_runtime") or {}).get("backend")
+    if isinstance(expected_backend, dict):
+        payload["expected_runtime"] = expected_backend
+    with (
+        _backend_session() as session,
+        session.post(
+            base + "/extract/webextract_jev",
+            headers=headers,
+            json=payload,
+            timeout=105,
+            allow_redirects=False,
+            stream=True,
+        ) as response,
+    ):
+        status = response.status_code
+        raw = _read_backend_body(response)
+    if raw is None:
+        error = f"WebExtract-Jev backend response exceeds {_BACKEND_RESPONSE_LIMIT} bytes"
+        return None, {
+            "http_status": status,
+            "response": {"error": error},
+        }
+    try:
+        native = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None, {
+            "http_status": status,
+            "response_text": raw[:_BACKEND_DIAGNOSTIC_LIMIT].decode("utf-8", "replace"),
+        }
+    if (
+        status != 200
+        or not isinstance(native, dict)
+        or native.get("success") is not True
+    ):
+        return None, {"http_status": status, "response": native}
+    return native.get("data"), native
+
+
+def webextract_jev_failure(native):
+    status, errors = native.get("http_status"), []
+    body = native.get("response")
+    if isinstance(body, dict):
+        inner = body.get("native_failure")
+        if isinstance(inner, dict):
+            if inner.get("http_status") is not None:
+                status = inner["http_status"]
+            if inner.get("error"):
+                errors.append(inner["error"])
+        if status == 200 and body.get("http_status") is not None:
+            status = body["http_status"]
+        elif status is None and body.get("http_status") is not None:
+            status = body["http_status"]
+        for key in ("error", "errors", "message"):
+            value = body.get(key)
+            if value and value not in errors:
+                errors.append(value)
+    return status, errors
+
+
+def webextract_jev_attestation(identity):
+    base = _webextract_jev_backend_base()
+    health = backend_identity(base + "/health", auth_env="WEBEXTRACT_JEV_API_KEY")
+    engines = health.get("engines") if isinstance(health, dict) else None
+    backend = engines.get("webextract_jev") if isinstance(engines, dict) else None
+    if not isinstance(backend, dict) or backend.get("engine") != "webextract_jev":
+        raise ValueError("Incomplete WebExtract-Jev backend attestation")
+    if any(
+        not isinstance(backend.get(key), str) or not backend[key]
+        for key in ("version", "model", "model_base")
+    ) or any(
+        not isinstance(backend.get(key), str) or len(backend[key]) != 64
+        for key in ("implementation_sha256", "environment_sha256")
+    ):
+        raise ValueError("Incomplete WebExtract-Jev backend attestation")
+    identity["backend"] = backend
+    identity["backend_url"] = base
+
+
+def firecrawl_failure(native):
+    status, errors = native.get("http_status"), []
+    body = native.get("response", {})
+    if isinstance(body, dict):
+        errors.extend(body.get(key) for key in ("error", "errors", "message") if body.get(key))
+    return status, errors
+
+
+def crawl4ai_failure(native):
+    errors = []
+    if isinstance(native.get("error"), str):
+        errors.append(native["error"])
+    extracted = native.get("extracted_content")
+    if isinstance(extracted, list):
+        errors.extend(row.get("content") for row in extracted
+                      if isinstance(row, dict) and row.get("tags") == ["error"])
+    return None, errors
+
+
 def native_failure(engine, native):
     """Expose machine error channels only, never arbitrary extracted page text."""
     if not isinstance(native, dict):
         return None
-    status, errors = None, []
-    if engine == "firecrawl":
-        status = native.get("http_status")
-        body = native.get("response", {})
-        if isinstance(body, dict):
-            errors.extend(body.get(key) for key in ("error", "errors", "message") if body.get(key))
-    elif engine == "crawl4ai":
-        if isinstance(native.get("error"), str):
-            errors.append(native["error"])
-        extracted = native.get("extracted_content")
-        if isinstance(extracted, list):
-            errors.extend(row.get("content") for row in extracted
-                          if isinstance(row, dict) and row.get("tags") == ["error"])
+    status, errors = ENGINES.get(engine).failure(native)
     if not errors and status is None:
         return None
     return {"source": "native-extractor-error", "engine": engine,
             "http_status": status, "error": " ".join(str(v) for v in errors if v is not None)}
+
+
+# Extraction functions are looked up at call time, so a test or a deployment
+# patching the module attribute replaces the engine's behaviour.
+ENGINES.register("crawl4ai", Engine(
+    version=lambda: importlib.metadata.version("crawl4ai"),
+    extract=lambda value: asyncio.run(crawl(value)),
+    identity=lambda identity: crawl4ai_identity(identity),
+    failure=lambda native: crawl4ai_failure(native),
+    project_record=project_crawl4ai_native,
+))
+ENGINES.register("scrapegraph", Engine(
+    version=lambda: importlib.metadata.version("scrapegraphai"),
+    extract=lambda value: graph(value),
+    identity=lambda identity: scrapegraph_identity(identity),
+))
+ENGINES.register("stagehand", Engine(
+    version=lambda: importlib.metadata.version("stagehand"),
+    extract=lambda value: asyncio.run(stagehand_extract(value)),
+    identity=lambda identity: stagehand_identity(identity),
+    failure=lambda native: (None, [native["error"]] if native.get("error") else []),
+))
+ENGINES.register("firecrawl", Engine(
+    version=lambda: os.environ["FIRECRAWL_IMAGE"],
+    extract=lambda value: firecrawl_extract(value),
+    attest=lambda identity: firecrawl_attestation(identity),
+    failure=lambda native: firecrawl_failure(native),
+    unavailable=lambda: None if os.environ.get("FIRECRAWL_BACKEND_URL")
+    else "Firecrawl backend is not configured",
+))
+ENGINES.register("webextract_jev", Engine(
+    version=lambda: "external",
+    extract=lambda value: webextract_jev_extract(value),
+    attest=lambda identity: webextract_jev_attestation(identity),
+    failure=lambda native: webextract_jev_failure(native),
+    unavailable=lambda: None if os.environ.get("WEBEXTRACT_JEV_BACKEND_URL", "").strip()
+    else "WebExtract-Jev backend is not configured",
+))
 
 
 def prepare_environment():
@@ -643,14 +1098,7 @@ def worker(value):
     validate_input(value)
     started = time.monotonic()
     with contextlib.redirect_stdout(sys.stderr):
-        if value["engine"] == "firecrawl":
-            data, native = firecrawl_extract(value)
-        elif value["engine"] == "scrapegraph":
-            data, native = graph(value)
-        else:
-            data, native = asyncio.run(
-                crawl(value) if value["engine"] == "crawl4ai" else stagehand_extract(value)
-            )
+        data, native = ENGINES.get(value["engine"]).extract(value)
     # This process serves one extraction. Recheck files, packages and settings
     # rather than returning the identity cached during input validation.
     local_runtime_identity.cache_clear()
@@ -672,6 +1120,44 @@ def worker(value):
             "rss_unit": "bytes" if sys.platform == "darwin" else "KiB",
         },
     }
+
+
+def worker_main():
+    """Emit attached diagnostics before preserving the worker's original exception."""
+    try:
+        payload = worker(json.load(sys.stdin))
+    except Exception as error:
+        context = getattr(error, "webstone_native_context", None)
+        if isinstance(context, dict):
+            with contextlib.suppress(Exception):
+                print(json.dumps({"native_context": context}, default=str), flush=True)
+        raise
+    print(json.dumps(payload, default=str))
+
+
+def redact_worker_secrets(value):
+    """Redact decoded diagnostics, including keys and nested JSON strings."""
+    if isinstance(value, dict):
+        return {redact_worker_secrets(key): redact_worker_secrets(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [redact_worker_secrets(item) for item in value]
+    if not isinstance(value, str):
+        return value
+    with contextlib.suppress(ValueError):
+        decoded = json.loads(value)
+        if isinstance(decoded, (dict, list, str)) and decoded != value:
+            redacted = redact_worker_secrets(decoded)
+            if redacted != decoded:
+                value = json.dumps(redacted, ensure_ascii=False)
+    for key in ("EXTRACTION_MODEL_API_KEY", "EXTRACTION_API_KEY", "WEBEXTRACT_JEV_API_KEY"):
+        raw = os.environ.get(key, "")
+        for secret in dict.fromkeys(item for item in (raw, raw.strip()) if item):
+            representations = (secret, json.dumps(secret, ensure_ascii=True)[1:-1],
+                               json.dumps(secret, ensure_ascii=False)[1:-1])
+            for representation in dict.fromkeys(representations):
+                value = value.replace(representation, "[REDACTED]")
+    return value
 
 
 def terminate_children(parent):
@@ -698,7 +1184,7 @@ def terminate_children(parent):
     psutil.wait_procs(list(descendants.values()), timeout=1)
 
 
-def supervise(command, *, timeout=110, parent_pid=None):
+def supervise(command, *, timeout=120, parent_pid=None):
     """Keep Linux orphans under one request, rather than the shared HTTP service."""
     import ctypes
 
@@ -734,9 +1220,11 @@ def supervise(command, *, timeout=110, parent_pid=None):
                 break
 
 
-def run_worker(value, *, timeout=110, command=None, lease_fd=None):
+def run_worker(value, *, timeout=120, command=None, lease_fd=None):
     """Contain native browser descendants, including SDK-created sessions."""
     import psutil
+
+    deadline = time.monotonic() + timeout
 
     # Fail before spawning when the host cannot enumerate this process's children.
     psutil.Process().children(recursive=True)
@@ -759,7 +1247,9 @@ def run_worker(value, *, timeout=110, command=None, lease_fd=None):
         pass_fds=(lease_fd,) if sys.platform == "linux" and lease_fd is not None else (),
     )
     try:
-        stdout, stderr = process.communicate(json.dumps(value), timeout=timeout)
+        stdout, stderr = process.communicate(
+            json.dumps(value), timeout=max(0, deadline - time.monotonic())
+        )
     except subprocess.TimeoutExpired:
         try:
             if sys.platform == "linux":
@@ -843,8 +1333,8 @@ def create_app():
             "status": "ok",
             "engines": {
                 e: runtime_identity(e)
-                for e in ENGINES
-                if e != "firecrawl" or os.environ.get("FIRECRAWL_BACKEND_URL")
+                for e, engine in ENGINES.items()
+                if not engine.unavailable()
             },
         }
 
@@ -914,18 +1404,22 @@ def create_app():
             try:
                 completed = await asyncio.to_thread(owned_worker)
                 if sys.platform == "linux" and completed.returncode == 128 + signal.SIGALRM:
-                    raise subprocess.TimeoutExpired("native-supervisor", 110)
+                    raise subprocess.TimeoutExpired("native-supervisor", 120)
                 if completed.returncode:
-                    error = completed.stderr
-                    for key in ("EXTRACTION_MODEL_API_KEY", "EXTRACTION_API_KEY"):
-                        if os.environ.get(key):
-                            error = error.replace(os.environ[key], "[REDACTED]")
-                    return await failed(error[-6000:])
+                    error = redact_worker_secrets(completed.stderr)
+                    payload = await failed(error[-6000:])
+                    with contextlib.suppress(ValueError, AttributeError):
+                        context = json.loads(completed.stdout).get(
+                            "native_context"
+                        )
+                        if isinstance(context, dict):
+                            payload["native_context"] = redact_worker_secrets(context)
+                    return payload
                 payload = json.loads(completed.stdout)
                 json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
                 return payload
             except subprocess.TimeoutExpired as exc:
-                raise HTTPException(504, "Native extraction exceeded 110 seconds") from exc
+                raise HTTPException(504, "Native extraction exceeded 120 seconds") from exc
             except Exception as exc:
                 # Keep process/decoder diagnostics private. Cancellation remains
                 # outside Exception and retains the existing cleanup path.
@@ -955,7 +1449,7 @@ def create_app():
                     payload = await failed(exc.detail, exc.status_code)
                 yield json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
             finally:
-                # A disconnected caller does not remove the worker's 110-second
+                # A disconnected caller does not remove the worker's 120-second
                 # deadline or process cleanup. Consume any eventual exception.
                 task.add_done_callback(lambda done: None if done.cancelled() else done.exception())
 
@@ -973,6 +1467,11 @@ if __name__ == "__main__":
         sys.exit(supervise(sys.argv[4:], timeout=float(sys.argv[2]), parent_pid=int(sys.argv[3])))
     elif sys.argv[1:2] == ["--backend-identity"]:
         signal.alarm(IDENTITY_TIMEOUT_SECONDS)
-        print(json.dumps(fetch_backend_identity(sys.argv[2])))
+        auth_env = (
+            sys.argv[4]
+            if len(sys.argv) >= 5 and sys.argv[3] == "--backend-auth-env"
+            else None
+        )
+        print(json.dumps(fetch_backend_identity(sys.argv[2], auth_env=auth_env)))
     else:
-        print(json.dumps(worker(json.load(sys.stdin)), default=str))
+        worker_main()

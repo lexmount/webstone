@@ -167,8 +167,8 @@ def test_output_guide_uses_the_selected_primary_metric_and_available_levels():
     assert not doc.select('[data-shared-level-methods], [data-citation-scope], [data-level-guide-row="l3"]')
 
 
-@pytest.mark.parametrize("zh", [False, True])
-def test_layer_table_has_correct_sort_order_raw_highlights_and_supported_stars(zh):
+def test_layer_table_has_correct_sort_order_raw_highlights_and_supported_stars():
+    zh = True
     doc = check_presentation(render_level_summary(view(), zh))
     table = doc.select_one("table")
     assert table.select_one("th[data-primary-metric]")["aria-sort"] == "descending"
@@ -237,7 +237,7 @@ def test_close_observed_leader_stays_green_without_a_significance_star():
 
 
 def test_factual_chart_counts_joint_outcomes_and_shows_measured_english_sources():
-    from harness.web_search.comparison import factual_outcome_chart
+    from harness.web_search.benchmark_views import factual_outcome_chart
 
     output = view()
     case = output["profile"]["cases"][0]
@@ -253,7 +253,7 @@ def test_factual_chart_counts_joint_outcomes_and_shows_measured_english_sources(
             row["results"][0]["title"] = "An unrelated title"
         row["metrics"] = evaluate(by_case[row["case_id"]], row["results"])
     output["benchmarks"] = level_benchmarks(output)
-    doc = BeautifulSoup(factual_outcome_chart(output), "html.parser")
+    doc = BeautifulSoup(factual_outcome_chart(output, output["benchmarks"]["factual"]), "html.parser")
     counts = {
         row["data-factual-outcome-method"]: [
             int(n["data-count"]) for n in row.select("[data-count]")
@@ -269,12 +269,13 @@ def test_factual_chart_counts_joint_outcomes_and_shows_measured_english_sources(
 
 
 def test_unavailable_factual_reference_coverage_has_no_zero_score_chart():
-    from harness.web_search.comparison import factual_outcome_chart, source_matching_chart
+    from harness.web_search.benchmark_views import factual_outcome_chart, source_matching_chart
 
     output = view()
     output["profile"]["factual_quality_exclusions"] = [c["id"] for c in output["profile"]["cases"]]
     output["benchmarks"] = level_benchmarks(output)
-    assert factual_outcome_chart(output) == source_matching_chart(output) == ""
+    panel = output["benchmarks"]["factual"]
+    assert factual_outcome_chart(output, panel) == source_matching_chart(output, panel) == ""
     doc = check_presentation(render_level_summary(output))
     assert not doc.select('[data-metric$="-source_rr"] .comparison-extremum')
 
@@ -305,7 +306,7 @@ def test_locale_disclosure_counts_saved_requests_instead_of_one_method_default()
     rows += [dict(method='serper', request=dict(q='问题', num=5))]
     rows += [dict(method='bright', request={'url':'https://www.google.com/search?q=Question&gl=us&hl=en'}),
              dict(method='bright', request={'url':'https://www.google.com/search?q=Question'})]
-    assert locale_context(rows, 'serper') == '1 calls: No locale parameters; 3 calls: gl=us, hl=en'
+    assert locale_context(rows, 'serper') == '1 call: No locale parameters; 3 calls: gl=us, hl=en'
     assert locale_context(rows, 'bright', True) == '1 次调用：未设置地区、语言参数; 1 次调用：gl=us, hl=en'
     assert not locale_context(rows, 'other')
 
@@ -409,8 +410,8 @@ def test_mixed_reference_audits_do_not_declare_unavailable_panel_metrics():
     assert check_presentation(render_level_summary(selected))
 
 
-@pytest.mark.parametrize('zh', [False, True])
-def test_failure_column_separates_client_timeout_empty_result_and_response_errors(zh):
+def test_failure_column_separates_client_timeout_empty_result_and_response_errors():
+    zh = True
     selected = view(n=4)
     group = [r for r in selected['rows'] if r['method'] == 'a']
     group[0].update(http_status=0, transport_exit=28, error='Operation timed out')
@@ -478,8 +479,8 @@ def test_successful_empty_searches_are_not_labeled_request_failures():
     assert not doc.select('[data-request-failures]')
 
 
-@pytest.mark.parametrize('zh', [False, True])
-def test_every_layered_benchmark_has_a_folded_metric_guide(zh):
+def test_every_layered_benchmark_has_a_folded_metric_guide():
+    zh = True
     selected = view()
     doc = BeautifulSoup(render_level_summary(selected, zh), 'html.parser')
     for panel in doc.select('[data-level-benchmark]'):

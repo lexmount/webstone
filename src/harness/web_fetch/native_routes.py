@@ -25,7 +25,7 @@ from harness.web_fetch.native_projection import (
     require_native_answer_projection,
     require_native_projection_schema,
 )
-from harness.web_fetch.publication_privacy import read_evidence_binding
+from harness.reporting.publication_privacy import read_evidence_binding
 from harness.web_fetch.retrieval_hints import native_default_case
 
 INPUT_MEDIA_KINDS = frozenset({
@@ -149,7 +149,7 @@ def _request_parameters(provider, case, cell, timeout_seconds):
         endpoint, arguments = provider.native_http_arguments(case, timeout_seconds)
         if canonical_json_sha256(endpoint) != cell['endpoint_sha256']:
             raise ValueError('Native request builder differs from its declared endpoint')
-        return normalized_http_parameters(case, arguments)
+        return normalized_http_parameters(provider, case, arguments)
     if cell['transport'] == 'cli':
         command = provider.native_cli_command(case)
         return {'argv': ['<native-binary>', *command[1:-1], '<input-url>'],
@@ -183,32 +183,26 @@ def encode_http_target_url(url):
     return quote(url, safe=":/?#[]@!$&'()*+,;=%")
 
 
-def normalized_http_parameters(case, arguments):
+def url_input_slot(body, case):
+    """Replace a top-level ``url`` or one-item ``urls`` task input with a placeholder."""
+    inputs = (case.url, encode_http_target_url(case.url))
+    slots = [key for key in ('url', 'urls') if key in body]
+    if slots == ['url'] and body['url'] in inputs:
+        body['url'] = '<input-url>'
+        return True
+    if slots == ['urls'] and body['urls'] in ([value] for value in inputs):
+        body['urls'] = ['<input-url>']
+        return True
+    return False
+
+
+def normalized_http_parameters(provider, case, arguments):
+    """Frozen transport parameters; the provider locates its own task input."""
     body = deepcopy(arguments.get('json_body'))
     if not isinstance(body, dict):
         raise ValueError('Native HTTP request lacks its declared input field')
-    slots = [key for key in ('url', 'urls') if key in body]
-    if slots == ['url'] and body['url'] in (case.url, encode_http_target_url(case.url)):
-        body['url'] = '<input-url>'
-    elif slots == ['urls'] and body['urls'] in ([case.url], [encode_http_target_url(case.url)]):
-        body['urls'] = ['<input-url>']
-    elif (not slots and body.get('messages') == [{'role': 'user', 'content': case.url}]
-          and body.get('tool_choice') == {'type': 'tool', 'name': 'web_fetch'}):
-        body['messages'][0]['content'] = '<input-url>'
-    elif (not slots and isinstance(body.get('extract'), dict)
-          and 'dom_id' not in body['extract']
-          and body['extract'].get('url') in (case.url, encode_http_target_url(case.url))):
-        body['extract']['url'] = '<input-url>'
-    else:
+    if not provider.normalize_native_http_body(body, case):
         raise ValueError('Native HTTP input differs from the frozen task URL')
-    # Native fetch-use requires a fresh opaque UUID per physical invocation.
-    # Normalize only this session token, never task or extraction parameters.
-    if 'session_id' in body and 'X-Browser-Use-API-Key' in arguments.get('headers', {}):
-        import uuid
-        token = body['session_id']
-        if not isinstance(token, str) or str(uuid.UUID(token)) != token:
-            raise ValueError('Native fetch session must be a canonical UUID')
-        body['session_id'] = '<ephemeral-session-id>'
     return {'method': arguments.get('method', 'GET'), 'body': body,
             'headers_sha256': canonical_json_sha256(arguments.get('headers', {})),
             'timeout_seconds': arguments.get('timeout'), 'max_bytes': arguments.get('max_bytes')}
@@ -259,7 +253,7 @@ class NativeRouteLedger:
             raise ValueError('Native route contract already exists; do not overwrite a run')
         for cell in self.cells.values():
             policy = cell['answer_selection_policy']
-            policy_source = native_projection_source()
+            policy_source = native_projection_source(cell['provider_type'])
             if hashlib.sha256(policy_source).hexdigest() != policy['source_sha256']:
                 raise ValueError('Native answer policy changed before the pre-call freeze')
             policy_path = contained_path(source, policy['source_path'], reject_symlinks=True)
@@ -518,9 +512,9 @@ def native_cases_by_id(root):
     return indexed
 
 
-# Adapters that declare no answer for a malformed (non-object JSON) envelope.
-_MALFORMED_ENVELOPE_IS_EVIDENCE = frozenset({'browser_use_fetch', 'browserbase_fetch', 'deepseek_fetch', 'kimi_fetch', 'zai_reader', 'claude_web_fetch', 'crawl4ai_cloud',
-                                    'lexmount', 'lexmount_cn'})
+def _record_capabilities(record):
+    from harness.web_fetch.providers.base import provider_capabilities
+    return provider_capabilities(record.get('provider_type'))
 
 
 def _expected_native_declaration(root, record, raw, cases_by_id, *, policy_version=3):
@@ -531,14 +525,16 @@ def _expected_native_declaration(root, record, raw, cases_by_id, *, policy_versi
     # Serialized inputs may omit EvalCase defaults; replay must use the same
     # routing defaults as acquisition without changing the frozen input bytes.
     case = {'task_kind': 'body', 'track': 'web', **case}
+    capabilities = _record_capabilities(record)
+    strict_envelope = capabilities.has('malformed_envelope_is_evidence')
     try:
-        if record['provider_type'] in _MALFORMED_ENVELOPE_IS_EVIDENCE:
+        if strict_envelope:
             payload = parse_utf8_json(raw)
         else:
-            payload = json.loads(raw) if record['provider_type'] not in {'moli_webfetch', 'brightdata_unlocker'} else {}
+            payload = json.loads(raw) if not capabilities.has('raw_answer_bytes') else {}
     except (ValueError, UnicodeDecodeError):
         payload = None
-    if record['provider_type'] in _MALFORMED_ENVELOPE_IS_EVIDENCE:
+    if strict_envelope:
         if not isinstance(payload, dict):
             return None  # Malformed API envelopes are evidence, never answers.
     if payload is None:
@@ -546,18 +542,21 @@ def _expected_native_declaration(root, record, raw, cases_by_id, *, policy_versi
     requests = record['provider_metadata']['native_route_receipt'].get('requests', [])
     interface = requests[0].get('signature', {}).get('interface') if requests else None
     output_contract = record['provider_metadata'].get('output_contract', interface)
-    # Historical Moli captures used a format label instead of an interface.
+    # Some historical captures used a format label instead of an interface.
     # Replay their frozen request route; current adapters retain the route in
     # output_contract. Never rewrite the old evidence to repair its label.
-    if record['provider_type'] == 'moli_webfetch' and output_contract == 'markdown':
+    if capabilities.has('legacy_markdown_output_label') and output_contract == 'markdown':
         output_contract = interface
     return native_answer_projection(record['provider_type'], case, payload,
                                     record['provider_metadata'].get('api_http_status', record.get('status_code')),
                                     interface=output_contract, policy_version=policy_version)
 
 
-def verify_saved_native_answer(root, record, *, cases_by_id=None):
+def verify_saved_native_answer(root, record, *, cases_by_id=None, approved_policies=None):
     """Validate newly declared saved answers at aggregation/release boundaries.
+
+    ``approved_policies`` maps historical policy digests to versions
+    (``approved_policy_versions``) for a caller that selected a bound registry.
 
     Older calls with no declaration need a separately recorded historical audit;
     their missing acquisition declarations must never be invented in place.
@@ -567,7 +566,7 @@ def verify_saved_native_answer(root, record, *, cases_by_id=None):
     policy = metadata.get('native_route_receipt', {}).get('answer_selection_policy')
     policy_version = 3
     if policy is not None:
-        policy_version = native_projection_policy_version(policy, record.get('provider_type'))
+        policy_version = native_projection_policy_version(policy, record.get('provider_type'), approved_policies)
         read_evidence_binding(root, {'path': policy['source_path'],
                                      'sha256': policy['source_sha256']})
     if not declaration:
@@ -584,7 +583,7 @@ def verify_saved_native_answer(root, record, *, cases_by_id=None):
             # A timed-out empty answer is deliberately discarded. Network or
             # pre-transport failures may have no raw response to select from.
             if record.get('error_type') != 'timeout':
-                bytes_source = record.get('provider_type') == 'moli_webfetch'
+                bytes_source = _record_capabilities(record).has('raw_stdout_evidence')
                 raw_path = metadata.get('raw_stdout_path' if bytes_source else 'raw_response_path')
                 raw_hash = metadata.get('raw_stdout_sha256' if bytes_source else 'raw_response_sha256')
                 if raw_path or raw_hash:
@@ -601,7 +600,7 @@ def verify_saved_native_answer(root, record, *, cases_by_id=None):
             raise ValueError('Discarded late native answer retains score-bearing fields')
         return
     stdout_source = (declaration.get('source_format') == 'bytes'
-                     and record.get('provider_type') != 'brightdata_unlocker')
+                     and not _record_capabilities(record).has('raw_http_evidence'))
     raw_path = metadata.get('raw_stdout_path' if stdout_source else 'raw_response_path')
     raw_hash = metadata.get('raw_stdout_sha256' if stdout_source else 'raw_response_sha256')
     if not raw_path or not raw_hash:
