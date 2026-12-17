@@ -808,7 +808,9 @@ def main() -> None:
         help='Confirm an operator restarted the hosted runtime after this task; '
              'resume still verifies the pinned browser identity',
     )
-    parser.add_argument("--action-timeout-ms", type=int, default=45_000)
+    parser.add_argument(
+        "--action-timeout-ms", help="Positive milliseconds or 'task' for the remaining task budget"
+    )
     parser.add_argument(
         "--navigation-wait-until", choices=("domcontentloaded", "load"),
         help="Default navigation readiness for Playwright; explicit action waits take priority",
@@ -816,7 +818,6 @@ def main() -> None:
     parser.add_argument(
         "--task-timeout-ms",
         type=int,
-        default=600_000,
         help=(
             "per-task execution budget; local engines additionally terminate an "
             "unresponsive browser process"
@@ -836,6 +837,19 @@ def main() -> None:
         help="JSON selection for a large unresolved-only replay",
     )
     args = parser.parse_args()
+    try:
+        if args.task_timeout_ms is None:
+            args.task_timeout_ms = int(
+                local_setting("WEBSTONE_REPLAY_TASK_TIMEOUT_MS", args.credential_env_file) or 600_000
+            )
+        action_limit = args.action_timeout_ms
+        if action_limit is None:
+            action_limit = local_setting(
+                "WEBSTONE_REPLAY_ACTION_TIMEOUT_MS", args.credential_env_file
+            ) or "45000"
+        args.action_timeout_ms = args.task_timeout_ms if action_limit == "task" else int(action_limit)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.navigation_wait_until is not None and args.backend != "playwright":
         parser.error("--navigation-wait-until requires --backend playwright")
     if args.status_receipt is None:
@@ -1040,6 +1054,13 @@ def _execute_catalog(args: argparse.Namespace) -> None:
             _load_task_selection(args.task_selection) if args.task_selection else args.task_id
         )
         ids = _task_ids(list(catalog["task_ids"]), args.task_from, args.task_to, selected)
+        resets = environment_profile.get("reset_before_task_ids", [])
+        if not isinstance(resets, list) or any(type(i) is not int for i in resets):
+            raise ValueError("reset boundaries must be integer task IDs")
+        if resets:
+            _task_ids(list(catalog["task_ids"])[1:], None, None, resets)
+            if set(resets).intersection(ids[1:]):
+                raise ValueError("catalog segment crosses a declared site reset")
         root = repository_root(Path(__file__))
         binding = {
             "schema": RUN_SCHEMA,
@@ -1076,6 +1097,8 @@ def _execute_catalog(args: argparse.Namespace) -> None:
                 file_sha256(args.task_selection) if args.task_selection is not None else None
             ),
         }
+        if resets:
+            binding["reset_before_task_ids"] = resets
         if args.navigation_wait_until is not None:
             binding["navigation_wait_until"] = args.navigation_wait_until
         if recovery is not None:

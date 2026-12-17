@@ -784,3 +784,28 @@ def test_execution_correction_cannot_repeat_an_unchanged_budget(tmp_path, monkey
     duplicate = _run(tmp_path, 'duplicate', [7], {})
     with pytest.raises(ValueError, match='changed action budget'):
         acceptance.audit(scope, [original], [duplicate], superseded_execution_tasks={7})
+
+
+@pytest.mark.parametrize("boundary,receipt,valid", [
+    ([8], "fresh", True), ([8], "same-reset", False), ([9], "fresh", False),
+    ([8, 8], "fresh", False), ([7], "fresh", False),
+])
+def test_predeclared_site_resets_preserve_one_ordered_sweep(
+    tmp_path, monkeypatch, boundary, receipt, valid
+):
+    monkeypatch.setattr(acceptance, "_verified_attempt", _fake_verified)
+    scope = _scope(tmp_path, [7, 8, 9])
+    runs = [_run(tmp_path, "first", [7], {}),
+            _run(tmp_path, "second", [8, 9], {}, preparation=receipt)]
+    for run in runs:
+        path = run / "inputs.json"
+        inputs = json.loads(path.read_text())
+        inputs["reset_before_task_ids"] = boundary
+        path.write_text(json.dumps(inputs))
+    if valid:
+        ledger = acceptance.audit(scope, runs, [])
+        assert ledger["site_preparation_receipt_sha256s"] == ["fresh", "same-reset"]
+        assert ledger["counts"]["physical_attempts"] == 3
+    else:
+        with pytest.raises(ValueError):
+            acceptance.audit(scope, runs, [])
