@@ -1413,7 +1413,7 @@ resolved by `command -v codex`; the adapter rejects changed executable bytes.
 
 Choose the mode from the original collection contract before planning.
 The default `source-qualified` includes page-source instructions.
-`natural-json` uses the original unextended instruction and compact JSON schema.
+`natural-json` uses the original instruction and compact JSON schema with recursively sorted keys.
 Both retain the same independent source checks and scoring boundary. Do not
 blend prompts within a collection. Keep previous calls and corrections separate.
 

@@ -382,7 +382,7 @@ def render_task(url, prompt, schema, options):
     """Render only participant inputs, without changing source qualification."""
     natural = options.get("prompt_mode") == "natural-json"
     instruction = PROMPT if natural else PROMPT + " " + source_scope.INSTRUCTIONS
-    formatting = {"separators": (",", ":")} if natural else {}
+    formatting = {"separators": (",", ":"), "sort_keys": True} if natural else {}
     return (instruction + "\nURL: " + url + "\nQuery: " + (prompt or "")
             + "\nSchema: " + json_dumps(schema, ensure_ascii=False, **formatting))
 

@@ -669,7 +669,7 @@ def test_natural_json_uses_frozen_prompt_and_compact_schema(native_cli):
     assert row["error"] is None
     assert row["request"]["subagent_prompt"] == (
         codex.PROMPT + "\nURL: https://source.example\nQuery: original query"
-        '\nSchema: {"type":"object","properties":{"value":{"type":"string"}}}'
+        '\nSchema: {"properties":{"value":{"type":"string"}},"type":"object"}'
     )
     assert row["request"]["native_options"]["prompt_mode"] == "natural-json"
     assert codex.source_scope.INSTRUCTIONS in call(native_cli)["request"]["subagent_prompt"]
