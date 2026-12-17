@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 from harness.record_io import json_dumps
 from harness.reporting.links import check as check_links
 from harness.reporting.presentation import check_presentation
+from harness.reporting.pricing import usd_per_thousand
 from harness.reporting.release_check import check_report_identity
 from harness.web_extract import report
 from harness.web_extract.dataset import benchmark_config, case_input_relative
@@ -32,6 +33,11 @@ NOTICE = {
     "zh": "线上诊断实测 · 冻结参考答案 · 机器评分",
 }
 PRIMARY_ROUTES = ("index", "results", "dataset", "protocol", "interpretation", "review")
+
+
+def reader_routes(in_protocol):
+    layout = report.page_layout(MODE, in_protocol)
+    return tuple(page.key for page in report.variant_for_mode(layout).pages)
 
 
 def page_label(route):
@@ -185,7 +191,59 @@ def verified_matrix(home, profile, model):
         matrix["result_reviews"] = model.get("result_reviews", {})
     if model.get("leaderboard_reports"):
         matrix["leaderboard_reports"] = archived_leaderboard_reports(model)
+        bindings = model["leaderboard_reports"]
+        if any("comparison_truth" in b for b in bindings):
+            shared = set(truth)
+            for binding, source in zip(bindings, matrix["leaderboard_reports"], strict=True):
+                selection = binding["comparison_truth"]
+                path = Path(selection["path"])
+                raw = path.read_bytes()
+                if path.is_symlink() or digest(raw) != selection["sha256"]:
+                    raise ValueError("Comparison task definitions changed")
+                other = json.loads(raw)
+                if any(set(other) != set(m["results"]) for m in source["methods"].values()):
+                    raise ValueError("Comparison task population differs from archived results")
+                shared &= shared_queries(truth, other)
+            if not shared:
+                raise ValueError("No shared query tasks")
+            matrix["shared_queries"] = sorted(shared)
+            matrix["comparison_note"] = model["pages"]["index"]["comparison_note"]
     return matrix
+
+
+def shared_queries(left, right):
+    """Compare task inputs, references and grading rules, excluding collection metadata."""
+    def contract(row):
+        task = {k: v for k, v in row["task"].items()
+                if k not in ("catalog_sha256", "live_observation")}
+        return {**row, "task": task}
+
+    return {cid for cid in left.keys() & right.keys()
+            if contract(left[cid]) == contract(right[cid])}
+
+
+def home_comparison(board, labels, prices, full):
+    if "shared_queries" not in board:
+        return full
+    ids = board["shared_queries"]
+    methods = {}
+    for method, item in board["methods"].items():
+        results = {cid: item["results"][cid] for cid in ids}
+        pages = {}
+        for cid, row in results.items():
+            pages.setdefault(board["cases"][cid]["page_id"], []).append(row["accepted"])
+        methods[method] = {
+            **item, "results": results,
+            "page_all_correct": {"accepted": sum(all(v) for v in pages.values()),
+                                 "total": len(pages)},
+        }
+    return (
+        "<p>" + escape(board["comparison_note"]) + "</p>"
+        + f"<h2>共同题目 · {len(ids)} 题</h2>"
+        + metric_table({**board, "methods": methods}, labels, prices)
+        + f"<details><summary>查看各版本完整成绩 · 每组 {len(board['cases'])} 题</summary>"
+        + full + "</details>"
+    )
 
 
 def archived_leaderboard_reports(model):
@@ -269,7 +327,12 @@ def leaderboard_view(matrix, labels, prices):
     return {**matrix, "methods": methods, "editions": editions}, labels, prices
 
 
-def metric_table(matrix, labels):
+def metric_table(matrix, labels, prices=None):
+    show_coverage = any(
+        row.get("elapsed_seconds") is None
+        for method in matrix["methods"].values()
+        for row in method["results"].values()
+    )
     records = []
     for method, value in matrix["methods"].items():
         results = value["results"].values()
@@ -283,6 +346,16 @@ def metric_table(matrix, labels):
                 f'<span class="edition-label"><span>{label}</span> '
                 f'<sup class="dataset-edition" title="题集版本">{escape(edition)}</sup></span>'
             )
+        times = sorted(r["elapsed_seconds"] for r in results
+                       if r.get("elapsed_seconds") is not None)
+        stats = report.latency_stats(times)
+        price = prices[method] if prices else {}
+        conversion = price.get("list_price_conversion")
+        amount = usd_per_thousand(**conversion)[0] if conversion else None
+        quote = report.price_quote(price, "zh") if price else "—"
+        if price.get("cost_unavailable") and not conversion:
+            quote = "—"
+        partial, partial_amount = report.component_quote(price, "zh")
         records.append(
             (
                 accepted / total,
@@ -290,12 +363,17 @@ def metric_table(matrix, labels):
                     label,
                     f"{accepted} / {total}",
                     f"{accepted / total:.2%}",
-                    str(sum(row["structured"] for row in results)),
                     f"{pages['accepted']} / {pages['total']}",
+                    *[report.record_metric(t) for t in stats],
+                    report.link_quote(price, quote),
+                    report.link_quote(price, partial),
+                    *([f"{len(times)} / {total}"] if show_coverage else []),
+                    str(sum(row["structured"] for row in results)),
                     str(sum(row["http_status"] is None for row in results))
                     if value.get("http_status_applicable", True)
                     else "—",
                 ],
+                [*stats, amount, partial_amount],
             )
         )
     records.sort(key=lambda item: (-item[0], unescape(item[1][0]).strip()))
@@ -304,34 +382,27 @@ def metric_table(matrix, labels):
             "方法",
             "正确 / 全部",
             "查询准确率 ↑",
-            "采集时识别的结构化回包",
             "全对网页 / 全部",
+            "平均（秒）",
+            "P50（秒）",
+            "P95（秒）",
+            "提取参考价<br><small>美元／1,000 次</small>",
+            "仅分项估价<br><small>美元／1,000 次</small>",
+            *(["计时 / 全部"] if show_coverage else []),
+            "结构化回包",
             "无 HTTP 回应",
         ],
-        [row for _, row in records],
-        {2: ("query-accuracy", "max", [n for n, _ in records])},
+        [row for _, row, _ in records],
+        {
+            2: ("query-accuracy", "max", [n for n, _, _ in records]),
+            **{
+                4 + i: (name, "neutral", [stats[i] for _, _, stats in records])
+                for i, name in enumerate(("mean", "p50", "p95"))
+            },
+        },
         pin_method=True,
+        sort_values={i + 4: [stats[i] for _, _, stats in records] for i in (3, 4)},
         rank_column=2,
-    )
-
-
-def timing_rows(matrix):
-    return [
-        {"method": method, "elapsed_seconds": row["elapsed_seconds"]}
-        for method, measurements in matrix["methods"].items()
-        for row in measurements["results"].values()
-    ]
-
-
-def timing_table(matrix, labels, prices):
-    return report.operating_metrics(
-        list(labels),
-        timing_rows(matrix),
-        prices,
-        "zh",
-        {key: f"{name} · {edition}" if (edition := matrix.get("editions", {}).get(key)) else name
-         for key, name in labels.items()},
-        compared=(),
     )
 
 
@@ -381,12 +452,17 @@ def assemble(output, content, *, home, run, language, profile):
     )
     matrix, task_receipts = query_details.public_tasks(matrix, output=output)
     save_json(output / DATA, matrix)
+
+    in_protocol = model.get("review_in_protocol") is True
+    if in_protocol and ("review" in model["pages"] or revision_table(matrix, labels)
+                        or any(v["reviewed"] for v in model.get("result_reviews", {}).values())):
+        raise ValueError("A separate review page is required for substantive review records")
     navigation = [
         {"route": route, "label": page_label(route), "primary": route in PRIMARY_ROUTES}
         for route in (
             *PRIMARY_ROUTES,
             *(route for route in report.PAGES if route not in PRIMARY_ROUTES),
-        )
+        ) if route in reader_routes(in_protocol)
     ]
     return report.ExtractEvidence(
         output=output,
@@ -416,7 +492,8 @@ def assemble(output, content, *, home, run, language, profile):
             if detail_pages
             else {},
         },
-        page_options={"notice": NOTICE[language], "sidebar": SIDEBAR, "navigation": navigation},
+        page_options={"notice": NOTICE[language], "sidebar": SIDEBAR, "navigation": navigation,
+                      "review_in_protocol": in_protocol},
     )
 
 
@@ -496,18 +573,15 @@ def check_dataset_page(document, cases, detail_pages=()):
         raise ValueError("Query dataset inventory or task details differ from frozen inputs")
 
 
-def home_reviews(model, matrix, labels):
-    """Keep historical reviews on the audit page and show the selected run on the home page."""
+def audit_reviews(model, matrix, labels):
+    """Keep historical coverage alongside the replacement runs on the audit page."""
     reviews = dict(model.get("result_reviews") or {})
     methods = dict(matrix["methods"])
     labels = dict(labels)
     for source in matrix.get("leaderboard_reports", []):
-        for current, previous in source.get("replaces", {}).items():
+        for current in source.get("replaces", {}):
             if reviews:
-                reviews.pop(previous)
                 reviews[current] = source["reviews"][current]
-            methods.pop(previous)
-            labels.pop(previous)
             methods[current] = source["methods"][current]
             labels[current] = source["labels"][current]
     return review_table({"result_reviews": reviews}, labels, methods)
@@ -613,18 +687,23 @@ def pages(evidence, language, write):
     matrix, labels, model = evidence.details, evidence.labels, evidence.model
     methods = matrix["methods"]
     board, board_labels, board_prices = leaderboard_view(matrix, labels, evidence.prices)
-    comparison = metric_table(board, board_labels)
+    comparison = metric_table(board, board_labels, board_prices)
     cases = matrix["cases"]
     detail_pages = evidence.manifest.get("query_detail_cases", {})
 
+    in_protocol = model.get("review_in_protocol") is True
     bodies = {
         "index": "<section data-core-metrics>"
-        + comparison
+        + home_comparison(board, board_labels, board_prices, comparison)
         + "</section>"
-        + "<p>准确率越高越好。耗时以秒计，包含失败请求，越低越好。"
-        "同一网页的查询全部通过才计为全对网页。</p>"
-        + timing_table(board, board_labels, board_prices)
-        + home_reviews(model, matrix, labels),
+        + "<p>同页所有查询都答对才计为全对网页。平均、P50（中位数）和 P95 均含失败请求，"
+        "按每题最后一次调用统计。</p>"
+        '<p>提取参考价按每千次网页提取折算，区间来自不同月付套餐用满额度后的单价，按下限排序。'
+        '分项只算标注的费用，无法换算的项目用破折号表示。'
+        '<a href="accounts.html">查看各档月费、用量和官网来源</a>。</p>'
+        + ('<p>成绩采用机器评分，各方法的复核范围不同。'
+           '<a href="review.html">查看审计与修正</a>。</p>'
+           if model.get("result_reviews") and not in_protocol else ""),
         "dataset": dataset_page(cases, detail_pages),
         "results": result_table(matrix, labels, detail_pages),
         "protocol": report.table(
@@ -644,17 +723,20 @@ def pages(evidence, language, write):
         + "</ul>",
         "research": "<p>HTTP 状态、Schema 合法性和评分结果可在逐条数据中查询。</p>"
         '<p><a href="interpretation.html">查看结果解读</a> · '
-        '<a href="review.html">查看审计与评分修正</a></p>',
+        + ('<a href="protocol.html">查看评测方法</a></p>' if in_protocol else
+           '<a href="review.html">查看审计与评分修正</a></p>'),
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
         "review": f"<p>机器评分 {evidence.observations:,} 条。</p>"
-        + review_table(model, labels, methods)
+        + audit_reviews(model, matrix, labels)
         + revision_table(matrix, labels),
         "interpretation": "<section data-interpretation-comparison>"
         + comparison
         + "</section>"
+        + failure_breakdown(matrix, labels, matrix.get("detail_pages"),
+                            model.get("failure_audits", {}))
         + failure_table(matrix, labels),
     }
-    for route in report.PAGES:
+    for route in reader_routes(in_protocol):
         addition = model.get("pages", {}).get(route, {}).get("body", "")
         heading = evidence.title if route == "index" else page_label(route)
         write(language, route, heading, bodies[route] + addition)
@@ -669,6 +751,195 @@ def pages(evidence, language, write):
                 case_body(cid, cases[cid], record, labels, instructions=matrix.get("instructions")),
                 detail_file=detail_pages[cid],
             )
+
+
+def failure_reason(value):
+    """Use the scored answer first, then explicit diagnostics from failed calls."""
+    from harness.web_extract.pipeline import decoded_response
+    from harness.web_extract.query_details import diagnostic_stage
+
+    summary = value["summary"]
+    if summary.get("failure_stage") == "source":
+        return "来源核验未通过"
+    stage = diagnostic_stage(value)
+    error = str(value.get("errors") or "")
+    if value.get("actual") is None and "wall-clock deadline exceeded" in error:
+        return "超时"
+    if stage not in {"provider_response", "content_or_runtime", "unspecified"}:
+        return {
+            "fields": "字段值与参考不符",
+            "empty_values": "字段全空",
+            "partial_fields": "部分字段匹配",
+            "invalid_structure": "结构不符",
+            "invalid_json": "JSON 无法解析",
+            "client_transport": "连接中断或无响应",
+            "timeout": "超时",
+            "provider_fetch": "抓页报错",
+            "challenge": "验证未通过",
+            "target_restricted": "域名受限",
+            "unsupported_media": "文件类型不支持",
+            "fetch_configuration": "抓取配置被拒",
+            "generation": "模型生成报错",
+            "extraction": "提取服务报错",
+            "model_capacity": "模型容量不足",
+        }.get(stage, stage)
+    raw = value.get("raw_response")
+    payload = decoded_response(raw) if isinstance(raw, str) else raw
+    data = payload if isinstance(payload, dict) else {}
+    if "RPCError: [" in error and "structuredContent" in error:
+        return "服务校验拒绝空值" if "received null" in error else "服务端结构校验失败"
+    if "RPCError: Navigation start timed out" in error:
+        return "超时"
+    if "Session with given id not found" in error:
+        return "浏览器会话丢失"
+    if error.startswith("Received HTTP 403 for "):
+        return "目标页拒绝访问"
+    native = data.get("native")
+    if isinstance(native, dict):
+        if str(native.get("error")).startswith("Blocked by anti-bot protection"):
+            return "工具报告反爬拦截"
+        if "Failed on navigating ACS-GOTO" in str(native.get("error")):
+            return "浏览器加载或读页失败"
+        if native.get("extracted_content") == []:
+            return "提取记录列表为空"
+        if isinstance(native.get("response"), dict):
+            data = native["response"]
+    code = str(data.get("code") or data.get("title"))
+    errors = data.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        data = errors[0]
+    message = str(data.get("message") or data.get("error"))
+    for token, reason in (
+        ("The page content is too large to process within the AI model", "超出模型上下文"),
+        ("The execution context was destroyed", "浏览器执行环境已销毁"),
+        ("Network connection", "连接中断或无响应"),
+        ("A timeout was reached", "超时"),
+        ("fetch timed out", "超时"),
+        ("Could not connect to the requested URL", "目标网址连接失败"),
+        ("The fetched URL did not return content", "网页内容无法转换"),
+        ("Failed to scrape after", "浏览器加载或读页失败"),
+        ("Attempt 1 failed: Page.", "浏览器加载或读页失败"),
+    ):
+        if message.startswith(token):
+            return reason
+    status = summary.get("http_status")
+    return {
+        "INVALID_BODY_PROPERTY": "请求参数被拒",
+        "REQUEST_FAILED_AFTER_TOO_MANY_RETRIES": "重试耗尽",
+        "RATE_LIMIT_EXCEEDED": "请求限流",
+        "PARSE_FAILED": "解析失败",
+        "SCRAPE_ALL_ENGINES_FAILED": "所有抓取引擎失败",
+        "SCRAPE_UNSUPPORTED_FILE_ERROR": "文件类型不支持",
+    }.get(code, f"HTTP {status}，无结构化答案" if status else "未记录 HTTP 状态和答案")
+
+
+def failure_breakdown(matrix, labels, details, audits):
+    from harness.web_extract.query_details import case_route, method_anchor
+
+    if not details:
+        if audits:
+            raise ValueError("Failure audit requires case evidence")
+        return ""
+    groups = {
+        "连接或超时": {"连接中断或无响应", "超时"},
+        "抓页或访问": {
+            "抓页报错",
+            "验证未通过",
+            "域名受限",
+            "工具报告反爬拦截",
+            "目标网址连接失败",
+            "浏览器加载或读页失败",
+            "所有抓取引擎失败",
+            "浏览器执行环境已销毁",
+            "浏览器会话丢失",
+            "目标页拒绝访问",
+        },
+        "服务未交付": set(),
+        "格式错误": {"结构不符", "JSON 无法解析", "服务校验拒绝空值", "服务端结构校验失败"},
+        "字段全空": {"字段全空"},
+        "部分匹配": {"部分字段匹配"},
+        "值不符": {"字段值与参考不符"},
+        "来源不符": {"来源核验未通过"},
+    }
+    rows, panels, sections = [], [], []
+    total = 0
+    numbers = []
+
+    def drill(method, title, buckets):
+        count = sum(map(len, buckets.values()))
+        if not count:
+            return 0
+        key = f"failure-{len(panels)}"
+        heading = escape(labels[method] + " · " + title)
+        body = ""
+        for reason, ids in sorted(buckets.items(), key=lambda item: -len(item[1])):
+            links = " · ".join(
+                f'<a href="{case_route(cid)}.html#{method_anchor(method)}">'
+                + escape(matrix["cases"][cid]["query_id"])
+                + "</a>"
+                for cid in ids
+            )
+            body += f"<h4>{escape(reason)}（{len(ids)}）</h4><p>{links}</p>"
+        panels.append(
+            f'<aside popover="auto" id="{key}" aria-label="{heading}" class="failure-panel">'
+            f'<button popovertarget="{key}" popovertargetaction="hide">关闭</button>'
+            f"<h3>{heading}（{count}）</h3>{body}</aside>"
+        )
+        return (
+            f'<button class="failure-count" popovertarget="{key}" '
+            f'aria-label="{heading}，{count} 题">{count}</button>'
+        )
+
+    for method, item in matrix["methods"].items():
+        failed = {cid for cid, row in item["results"].items() if not row["accepted"]}
+        total += len(failed)
+        counts = {name: {} for name in groups}
+        for cid in sorted(failed):
+            reason = failure_reason(details[cid]["methods"][method])
+            group = next((k for k, reasons in groups.items() if reason in reasons), "服务未交付")
+            counts[group].setdefault(reason, []).append(cid)
+        numbers.append([len(failed), *(sum(map(len, v.values())) for v in counts.values())])
+        rows.append(
+            [escape(labels[method]), len(failed), *(drill(method, k, v) for k, v in counts.items())]
+        )
+        if method in audits:
+            audit = audits[method]
+            ids = [cid for group in audit["groups"] for cid in group["cases"]]
+            if len(ids) != len(failed) or set(ids) != failed:
+                raise ValueError("Failure audit must partition the measured failures")
+            sections.append(
+                f"<h2>{escape(labels[method])} · {len(ids)} 题排查结果</h2>"
+                f"<p>{escape(audit['summary'])}</p>"
+                + report.table(
+                    ["主要问题", "题数", "判断依据"],
+                    [
+                        [
+                            escape(g["label"]),
+                            drill(method, g["label"], {g["label"]: g["cases"]}),
+                            escape(g["note"]),
+                        ]
+                        for g in audit["groups"]
+                    ],
+                )
+            )
+    if set(audits) - set(labels):
+        raise ValueError("Unknown failure audit participant")
+    return (
+        '<section data-query-failures id="failures"><h2>哪些环节没通过？</h2>'
+        f"<p>共 {total:,} 条未通过。每种方法每题只计一次。"
+        "点击数字查看细分原因，再点题目查看该方法的回答和错误记录。</p>"
+        + report.table(
+            ["方法", "未通过", *groups],
+            rows,
+            pin_method=True,
+            attrs="data-sortable",
+            sort_values={i + 1: values for i, values in enumerate(zip(*numbers, strict=True))},
+        )
+        + "<p>来源核验未通过的题单列。格式错误包括服务端校验失败。"
+        "格式正确时，按字段全空、部分匹配和值不符区分。"
+        "服务未交付包括参数被拒、生成失败和未给出具体原因的错误。"
+        "仅凭空字段无法判断网页是否被拦截。</p>" + "".join(sections + panels) + "</section>"
+    )
 
 
 def failure_table(matrix, labels):
@@ -730,19 +1001,35 @@ def verify_authority(output, profile, home):
         or read_json(output / DATA) != matrix
     ):
         raise ValueError("Query report results or population differ from frozen measurements")
-    for route in ("index", "review"):
+    in_protocol = model.get("review_in_protocol") is True
+    if manifest["template"]["variant"] != report.page_layout(MODE, in_protocol):
+        raise ValueError("Query layout differs from the selected report")
+    for route in ("index", "protocol" if in_protocol else "review"):
         document = BeautifulSoup(
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
         expected = BeautifulSoup(
-            home_reviews(model, matrix, manifest["method_labels"])
-            if route == "index"
-            else review_table(model, manifest["method_labels"], matrix["methods"]),
+            ""
+            if route != "review"
+            else audit_reviews(model, matrix, manifest["method_labels"]),
             "html.parser",
         )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
     details, receipts = query_details.assemble(original, model, content, home)
+    if manifest["prices"] != model["prices"]:
+        raise ValueError("Query pricing differs from the bound sources")
+    section = failure_breakdown(
+        matrix, manifest["method_labels"], details, model.get("failure_audits", {})
+    )
+    actual = BeautifulSoup(
+        (output / "zh/interpretation.html").read_text(encoding="utf-8"), "html.parser"
+    )
+    expected = BeautifulSoup(
+        report.page("zh", "interpretation", "", section, state=MODE), "html.parser"
+    )
+    if actual.select("[data-query-failures]") != expected.select("[data-query-failures]"):
+        raise ValueError("Failure counts or case evidence differ from the frozen results")
     if details is not None:
         for cid, record in details.items():
             path = output / (
@@ -807,7 +1094,7 @@ def check(output, *, release=False, visual_receipt=None):
         ):
             raise ValueError("Unsafe or changed query report file: " + name)
     board, board_labels, board_prices = leaderboard_view(matrix, labels, manifest["prices"])
-    comparison = BeautifulSoup(metric_table(board, board_labels), "html.parser").table
+    comparison = metric_table(board, board_labels, board_prices)
     check_links(output)
     for route, selector in (
         ("index", "[data-core-metrics]"),
@@ -816,17 +1103,16 @@ def check(output, *, release=False, visual_receipt=None):
         document = BeautifulSoup(
             (output / "zh" / (route + ".html")).read_text(encoding="utf-8"), "html.parser"
         )
-        if document.select_one(selector + " table") != comparison:
+        expected = (home_comparison(board, board_labels, board_prices, comparison)
+                    if route == "index" else comparison)
+        section = BeautifulSoup(f"<section {selector[1:-1]}>{expected}</section>", "html.parser")
+        if document.select_one(selector) != section.section:
             raise ValueError("Query report comparison differs from the measured results")
-    home = BeautifulSoup((output / "zh/index.html").read_text(encoding="utf-8"), "html.parser")
-    timings = BeautifulSoup(timing_table(board, board_labels, board_prices), "html.parser")
-    for anchor in timings.select('a[href="accounts.html"]'):
-        anchor["href"] = "zh/accounts.html"
-    if home.select_one("[data-operating-metrics]") != timings.select_one(
-        "[data-operating-metrics]"
-    ):
-        raise ValueError("Query report latency table differs from the measured results")
-    review = BeautifulSoup((output / "zh/review.html").read_text(encoding="utf-8"), "html.parser")
+    in_protocol = manifest["template"]["variant"] == "query-protocol"
+    if in_protocol and (output / "zh/review.html").exists():
+        raise ValueError("Unexpected standalone review page")
+    route = "protocol" if in_protocol else "review"
+    review = BeautifulSoup((output / f"zh/{route}.html").read_text(encoding="utf-8"), "html.parser")
     revision_selector = "[data-query-revision]"
     expected_revision = BeautifulSoup(revision_table(matrix, labels), "html.parser")
     if review.select(revision_selector) != expected_revision.select(revision_selector):
@@ -855,7 +1141,7 @@ def check(output, *, release=False, visual_receipt=None):
         matrix["cases"],
         manifest.get("query_detail_cases", {}),
     )
-    for route in report.PAGES:
+    for route in reader_routes(in_protocol):
         path = output / "zh" / (route + ".html")
         document = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
         notice = document.select_one('[data-evidence-state="query-diagnostic"]')
@@ -876,5 +1162,7 @@ def check(output, *, release=False, visual_receipt=None):
             raise ValueError("Query detail route inventory differs")
         check_pages(output, matrix, labels)
     if release:
-        report.check_visual_receipt(output, manifest, visual_receipt)
+        report.check_visual_receipt(
+            output, manifest, visual_receipt, routes=reader_routes(in_protocol)
+        )
     return manifest

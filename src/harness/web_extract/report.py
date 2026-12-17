@@ -261,10 +261,10 @@ def page(
     notice=None,
     site_prefix="",
     sidebar="",
-
+    review_in_protocol=False,
     intro="",
 ):
-    variant = variant_for_mode(state)
+    variant = variant_for_mode(page_layout(state, review_in_protocol))
     role = "results"
     if not detail:
         role = variant.page(route).role
@@ -302,8 +302,7 @@ def page(
     )
     if (
         (not variant.options.get("external_navigation") and (
-            len(entries) != len(PAGES)
-            or {entry.get("route") for entry in entries} != set(PAGES)
+            {entry.get("route") for entry in entries} != {p.key for p in variant.pages}
         ))
         or not entries
         or len({entry.get("route") for entry in entries}) != len(entries)
@@ -871,8 +870,26 @@ def price_remarks(value, lang, *, summary=False):
     return text
 
 
+def component_quote(value, lang):
+    from harness.reporting.pricing import usd_per_thousand
+
+    component = value.get("component_quote")
+    if not component:
+        return "—", None
+    bounds = usd_per_thousand(**component["conversion"])
+    quote = price_quote({"usd_per_1000_range": bounds}, lang)
+    return quote + " · " + component["label"][lang], bounds[0]
+
+
 def price_quote(value, lang):
     if cost_unavailability(value, lang):
+        if "list_price_conversion" in value:
+            from harness.reporting.pricing import usd_per_thousand
+
+            bounds = usd_per_thousand(**value["list_price_conversion"])
+            quote = price_quote({"usd_per_1000_range": bounds}, lang)
+            label = value.get("quote_basis", {}).get(lang)
+            return quote + (" · " + label if label else "")
         software_fee = value.get("software_fee_usd_per_1000")
         if software_fee is not None:
             return message("software_fee_plus_model", lang, fee=f"{software_fee:g}")
@@ -1734,6 +1751,21 @@ def cohort_metrics(methods, rows, bindings, count, lang, labels=None, *, truth=N
     return str(result) + "<p>" + note + "</p>", str(timing)
 
 
+def link_quote(price, amount):
+    """Only attach a rate card explicitly selected from the verified price sources."""
+    url = price.get("rate_card")
+    if not url or amount == "—" or not amount.startswith("$"):
+        return esc(amount)
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname
+            or url.split("#")[0] not in price["sources"]):
+        raise ValueError("Rate card must match a declared HTTPS pricing source")
+    return (
+        f'<a class="rate-card" href="{esc(url, quote=True)}" target="_blank" '
+        f'rel="noopener noreferrer">{esc(amount)}</a>'
+    )
+
+
 def price_table(methods, prices, lang, labels=None):
     labels = labels or {}
     records = []
@@ -1754,6 +1786,8 @@ def price_table(methods, prices, lang, labels=None):
         ):
             raise ValueError("Every participant requires sourced cost/pricing terms: " + method)
         terms = esc(price_remarks(value, lang))
+        if value.get("component_quote"):
+            terms = "<strong>" + link_quote(value, component_quote(value, lang)[0]) + "</strong><br>" + terms
         unavailable = cost_unavailability(value, lang)
         if unavailable:
             separate_model = value.get("software_fee_usd_per_1000") is not None
@@ -1774,7 +1808,7 @@ def price_table(methods, prices, lang, labels=None):
         records.append(
             [
                 esc(labels.get(method, method)),
-                esc(price_quote(value, lang)),
+                link_quote(value, price_quote(value, lang)),
                 terms,
                 esc(value["verified_at"]),
                 " · ".join(
@@ -2046,6 +2080,13 @@ def check_worker_resources(output, methods, rows, labels, language):
             raise ValueError("Worker resource comparison differs from retained measurements")
 
 
+def latency_stats(values):
+    """Mean, median and nearest-rank P95 of sorted, timed calls."""
+    if not values:
+        return [None] * 3
+    return [statistics.mean(values), statistics.median(values), values[math.ceil(len(values) * .95) - 1]]
+
+
 def operating_metrics(methods, rows, prices, lang, labels, *, compared=None, execution=None):
     """Home-page latency and price, with the measured population kept explicit."""
     price_table(methods, prices, lang, labels)
@@ -2059,15 +2100,7 @@ def operating_metrics(methods, rows, prices, lang, labels, *, compared=None, exe
         values = sorted(
             r["elapsed_seconds"] for r in selected if r.get("elapsed_seconds") is not None
         )
-        stats = (
-            [
-                statistics.mean(values),
-                statistics.median(values),
-                values[max(0, math.ceil(len(values) * 0.95) - 1)],
-            ]
-            if values
-            else [None] * 3
-        )
+        stats = latency_stats(values)
         records.append(
             [
                 esc(labels.get(method, method)),
@@ -3119,7 +3152,9 @@ def render(body: ReportBody, output, content, *, home, run, language, profile):
     profile_model = read_json(evidence.profile)
     fields = {
         "mode": evidence.mode,
-        "template": template_record(evidence.mode),
+        "template": template_record(page_layout(
+            evidence.mode, evidence.page_options.get("review_in_protocol", False)
+        )),
         "template_version": VERSION,
         "webstone": version,
         **report_dependencies(),
@@ -4137,6 +4172,12 @@ def check_price_coverage(output, methods, prices, language, labels):
         raise ValueError("Cost/pricing coverage differs from bound source")
 
 
+def page_layout(mode, review_in_protocol):
+    if mode == "query-diagnostic" and review_in_protocol:
+        return "query-protocol"
+    return mode
+
+
 def template_record(mode):
     """The maintained owner plus the base, track and variant template versions a manifest records."""
     return {**template_identity(TEMPLATE.track), **TEMPLATE.record(variant_for_mode(mode).name)}
@@ -4145,7 +4186,8 @@ def template_record(mode):
 def check_template_pages(output, manifest):
     """Every generated edition fills its recorded variant's pages, roles and slot order."""
     variant = recorded_variant(manifest.get("template"), TEMPLATE)
-    if variant is not variant_for_mode(manifest.get("mode")):
+    layout = page_layout(manifest.get("mode"), variant.name == "query-protocol")
+    if variant is not variant_for_mode(layout):
         raise ValueError("Report template variant differs from its content mode")
     for language in manifest["languages"]:
         for selected in variant.pages:

@@ -75,9 +75,11 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     source_view["reviews"] = {"other-edition": {
         "reviewed": 0, "total": 2, "scope": "Machine only", "status": "New", "remaining": "All"
     }}
-    model["result_reviews"] = {"current": {"status": "Obsolete"}}
-    review = query_report.home_reviews(model, current, {"current": "Current"})
-    assert "Machine only" in review and "Obsolete" not in review
+    model["result_reviews"] = {"current": {
+        "status": "Historical", "total": 1, "reviewed": 0, "scope": "Old", "remaining": "All"
+    }}
+    review = query_report.audit_reviews(model, current, {"current": "Current"})
+    assert "Machine only" in review and "Historical" in review
     model["leaderboard_reports"][0]["methods"]["engine"]["participant"] = "current"
     with pytest.raises(ValueError, match="participant or population"):
         query_report.archived_leaderboard_reports(model)
@@ -112,20 +114,34 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
             "accepted": method({"one"}, [200, 200]),
         },
     }
+    matrix["methods"]["no-answer"]["results"]["two"]["elapsed_seconds"] = 2.75
+    matrix["methods"]["accepted"]["results"]["one"]["elapsed_seconds"] = 1
+    matrix["methods"]["accepted"]["results"]["two"]["elapsed_seconds"] = 3
     labels = {"no-answer": "No correct answer", "accepted": "One correct answer"}
-    document = BeautifulSoup(query_report.metric_table(matrix, labels), "html.parser")
+    prices = {"accepted": {"usd_per_1000": "$4"}, "no-answer": {"usd_per_1000": "$9"}}
+    document = BeautifulSoup(query_report.metric_table(matrix, labels, prices), "html.parser")
     check_presentation(document)
     rows = [
         [cell.get_text(strip=True) for cell in row.select("td")]
         for row in document.select("tbody tr")
     ]
     assert rows == [
-        ["One correct answer", "1 / 2", "50.00%", "2", "0 / 1", "0"],
-        ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
+        ["One correct answer", "1 / 2", "50.00%", "0 / 1", "2.000", "2.000", "3.000",
+         "$4", "—", "2 / 2", "2", "0"],
+        ["No correct answer", "0 / 2", "0.00%", "0 / 1", "2.750", "2.750", "2.750",
+         "$9", "—", "1 / 2", "1", "1"],
     ]
     assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == [
         "50.00%"
     ]
+
+    assert "计时 / 全部" in document.thead.get_text()
+    matrix["methods"]["no-answer"]["results"]["one"]["elapsed_seconds"] = 0
+    complete = BeautifulSoup(query_report.metric_table(matrix, labels, prices), "html.parser")
+    assert "计时 / 全部" not in complete.thead.get_text()
+    for row in complete.tbody.select("tr"):
+        assert len(row.select("td")) == len(complete.select("thead th")) == 11
+    assert [cell.text for cell in complete.tbody.tr.select("td")[-2:]] == ["2", "0"]
 
 
 def test_revision_shows_frozen_and_recalculated_acceptance():
@@ -434,3 +450,84 @@ def test_task_projection_is_verified_without_changing_original_scores(synthetic_
     save_json(frozen, matrix)
     with pytest.raises(ValueError, match="task public views differ"):
         report.check(output, profile=profile, home=home)
+
+def test_shared_queries_keep_grading_rules_and_recompute_page_scores():
+    left = {"a": {"task": {"catalog_sha256": "old"}}, "b": {"task": {}}}
+    right = {"a": {"task": {"catalog_sha256": "new"}}, "b": {"task": {"equality": "literal"}}}
+    assert query_report.shared_queries(left, right) == {"a"}
+    board = {
+        "cases": {"a": {"page_id": "p"}, "b": {"page_id": "p"}},
+        "shared_queries": ["a"], "comparison_note": "Two editions",
+        "methods": {"m": {"results": {
+            cid: {"accepted": cid == "a", "structured": True, "http_status": 200,
+                  "elapsed_seconds": seconds} for cid, seconds in [("a", 1), ("b", 3)]
+        }, "page_all_correct": {"accepted": 0, "total": 1}}},
+    }
+    labels = {"m": "Method"}
+    full = query_report.metric_table(board, labels)
+    page = BeautifulSoup(query_report.home_comparison(board, labels, {}, full), "html.parser")
+    assert [c.text for c in page.table.tbody.select("td")[1:5]] == [
+        "1 / 1", "100.00%", "1 / 1", "1.000"
+    ]
+    assert page.details.table == BeautifulSoup(full, "html.parser").table
+
+
+def test_query_review_can_be_folded_into_protocol(synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    previous, profile, home = synthetic_query_report
+    assert (previous / "zh/review.html").is_file()
+    content = profile.parent / "content.json"
+    model = read_json(content)
+    model["review_in_protocol"] = True
+    model.setdefault("pages", {}).pop("review", None)
+    model["pages"]["protocol"] = {"body": "<p>Machine scoring only.</p>"}
+    save_json(content, model)
+    instance = read_json(profile)
+    instance["research_report"]["content"]["sha256"] = digest(content.read_bytes())
+    save_json(profile, instance)
+    output = previous.parent / "protocol-report"
+    report.build(output, content, home=home, profile=profile, language="zh")
+    report.check(output, profile=profile, home=home)
+    assert not (output / "zh/review.html").exists()
+    assert "Machine scoring only." in (output / "zh/protocol.html").read_text()
+    assert all("review.html" not in page.read_text() for page in output.rglob("*.html"))
+    assert (previous / query_report.DATA).read_bytes() == (output / query_report.DATA).read_bytes()
+
+
+def test_rate_card_must_be_bound_and_unavailable_is_not_linked():
+    from harness.web_extract.report import link_quote
+
+    url = "https://example.org/pricing"
+    price = {"sources": [url], "rate_card": url + "#tokens"}
+    link = BeautifulSoup(link_quote(price, "$2 · model"), "html.parser").a
+    assert link["href"] == url + "#tokens" and link.text == "$2 · model"
+    assert link_quote(price, "—") == "—"
+    with pytest.raises(ValueError, match="Rate card"):
+        link_quote({**price, "rate_card": "https://other.example/"}, "$2")
+
+
+def test_failure_counts_partition_only_failures_and_bind_case_targets():
+    from harness.web_extract.query_details import case_route, method_anchor
+
+    rows = {"pass": {"accepted": True}, "miss": {"accepted": False}}
+    matrix = {"cases": {"miss": {"query_id": "question"}},
+              "methods": {"one": {"results": rows}}}
+    value = {"summary": rows["miss"], "actual_available": True, "actual": {"x": ""},
+             "scoring": {"schema_valid": True}, "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"}}
+    details = {"miss": {"methods": {"one": value}}}
+    group = {"label": "Empty", "note": "Checked", "cases": ["miss"]}
+    audit = {"one": {"summary": "Checked", "groups": [group]}}
+    html = query_report.failure_breakdown(matrix, {"one": "One"}, details, audit)
+    soup = BeautifulSoup(html, "html.parser")
+    assert soup.select_one("tbody td:nth-of-type(2)").text == "1"
+    assert len(soup.select(".failure-count")) == 2
+    assert "字段全空" in soup.select_one(".failure-count")["aria-label"]
+    for button in soup.select(".failure-count"):
+        panel = soup.find(id=button["popovertarget"])
+        assert panel.a["href"] == case_route("miss") + ".html#" + method_anchor("one")
+    for invalid in ([], ["pass"], ["miss", "miss"]):
+        group["cases"] = invalid
+        with pytest.raises(ValueError, match="partition"):
+            query_report.failure_breakdown(matrix, {"one": "One"}, details, audit)

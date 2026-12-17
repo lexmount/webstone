@@ -106,3 +106,9 @@ Reports contain no scope switch, counterpart links or duplicate page tree.
 Release checks reject missing or wrong scope labels, hidden retry provenance,
 wrong totals and missing failure evidence. Scope-specific interpretation and
 independent review judgments require their own evidence.
+
+For Web Extract query comparisons, link displayed estimates to the selected official
+rate card in the bound sources. Keep missing prices unlinked. Group failed queries
+by observed outcome and link each count to its exact method and case evidence.
+Show additional diagnoses separately and verify that each audited method's groups
+partition its failed cases without changing scores.

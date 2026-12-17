@@ -189,3 +189,47 @@ body:has(.query-sidebar) {
     margin-top: 0.1em;
     white-space: nowrap;
 }
+
+.query-sidebar ~ main table[data-rank-column] :is(td, th) {
+    padding: 9px 8px;
+    white-space: nowrap;
+}
+.query-sidebar ~ main table[data-rank-column] :is(td, th):first-child {
+    white-space: normal;
+}
+.query-sidebar ~ main table[data-rank-column] th small {
+    min-width: 0;
+    display: block;
+    font-weight: 400;
+    font-size: 12px;
+}
+
+.rate-card, .failure-count {
+    color: var(--accent);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+.failure-count {
+    cursor: pointer;
+    background: none;
+    font: inherit;
+    border: 0;
+    padding: 3px 6px;
+}
+.failure-panel {
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    width: min(680px, 88vw);
+    max-height: 75vh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+    padding: 20px;
+    margin: auto;
+}
+.failure-panel::backdrop { background: #14231e55; }
+.failure-panel button { float: right; position: sticky; top: 0; }
+
+[data-query-failures] .table-wrap { max-height: none; }
+[data-query-failures] { scroll-margin-top: 1rem; }
