@@ -139,7 +139,8 @@ def report_method(name, record=None, *, language="zh", scope):
     methods = (report_method_catalog() if language == "zh" else report_method_catalog(language))["methods"]
     record = record or scope.records.get(name, {})
     metadata = record.get("provider_metadata") or {}
-    if metadata.get("engine"):
+    adapter = report_method_catalog(language)['adapters'].get(record.get('provider_type'), {})
+    if metadata.get("engine") and adapter.get("engine_is_method", True):
         if metadata["engine"] in methods:
             return methods[metadata["engine"]]
         matches = [item for item in methods.values()
