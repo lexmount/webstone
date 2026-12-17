@@ -213,6 +213,19 @@ def test_chromium_qualification_uses_a_separate_ephemeral_profile() -> None:
     assert moli[-2:] == ["--profile-dir", "/tmp/qualification-profile"]
 
 
+def test_moli_transfer_limit_is_optional_and_accepts_zero(monkeypatch):
+    args = SimpleNamespace(engine="moli", binary=Path("/opt/moli"))
+    monkeypatch.delenv("WEBSTONE_MOLI_HTTP_TIMEOUT_MS", raising=False)
+    assert "--http-timeout" not in _browser_command(args, 9222, "/tmp/profile")
+    for value in ("0", "90000"):
+        monkeypatch.setenv("WEBSTONE_MOLI_HTTP_TIMEOUT_MS", value)
+        command = _browser_command(args, 9222, "/tmp/profile")
+        assert command[command.index("--http-timeout") + 1] == value
+    monkeypatch.setenv("WEBSTONE_MOLI_HTTP_TIMEOUT_MS", "-1")
+    with pytest.raises(ValueError):
+        _browser_command(args, 9222, "/tmp/profile")
+
+
 def test_comparison_browsers_use_their_native_cdp_serve_contracts() -> None:
     lightpanda = _browser_command(
         SimpleNamespace(engine="lightpanda", binary=Path("/opt/lightpanda")),
