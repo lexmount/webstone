@@ -28,7 +28,8 @@ from harness.web_fetch.report_usage import token_usage
 @pytest.mark.parametrize("delayed", [False, True])
 def test_documented_capture_transfer_preserves_shell_literals_and_split_unicode(tmp_path, retained, body_kind, delayed):
     guide = Path("src/harness/web_fetch/NATIVE_SUBAGENT.md").read_text(encoding="utf-8")
-    capture = guide.split("```javascript\n")[2].split("```", 1)[0]
+    capture, = (block.split("```", 1)[0] for block in guide.split("```javascript\n")[1:]
+                if "--capture-script" in block.split("```", 1)[0])
     directory = tmp_path / "case with spaces"
     directory.mkdir()
     body = "x" * 32767 + "😀\n'$() `literal` 中文" if body_kind == "unicode" else "'" * 40000
@@ -376,3 +377,240 @@ await captureNative(input.directory,'arbitrary_native_tool',{},input.body);
     assert len(receipt['blocks'])==180 and len(receipt['artifacts'])==182
     assert all((directory/item['path']).is_file() for item in receipt['artifacts'])
     assert set(summary)=={'status','path','saved_at','receipt_sha256'}
+
+
+@pytest.mark.parametrize("budget,count", [(1, 1), (None, 3)])
+def test_dispatch_and_final_delivery(tmp_path, capsys, budget, count):
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
+
+    scope = {
+        "requirements": {
+            "task_prompt": "Return the original text.",
+            "required_patterns": [{"id": "saved", "pattern": "private-marker"}],
+        },
+        "evidence": {"scope": "synthetic", "source_sha256": "a" * 64},
+    }
+    dataset = tmp_path / "dataset.json"
+    dataset.write_text(
+        json.dumps(
+            {
+                "tool": "web_fetch",
+                "cases": [
+                    {
+                        "id": "sample",
+                        "name": "Sample",
+                        "url": "https://example.test/",
+                        "category": "web",
+                        "expected_any": ["private-marker"],
+                        "content_scopes": {"version": 1, "main": scope, "full": scope},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    profile = tmp_path / "profile.json"
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    profile.write_text(
+        json.dumps(
+            dict(
+                model="model",
+                reasoning_effort="medium",
+                fetch_budget=budget,
+                max_failure_retries=0,
+                timeout_seconds=300,
+                dataset_sha256=digest(dataset),
+                prompt_template="Frozen task",
+                delivery_label="Save to",
+                max_in_flight=2,
+                delivery_mode="capture" if budget else "file",
+                scoring_source_sha256=SCORING_SOURCE_SHA256,
+            )
+        ),
+        encoding="utf-8",
+    )
+    args = ["--profile", str(profile), "--profile-sha256", digest(profile), "--case-id", "sample"]
+    frozen = profile.read_bytes()
+    changed = {**json.loads(frozen), "scoring_source_sha256": "0" * 64}
+    profile.write_text(json.dumps(changed), encoding="utf-8")
+    with pytest.raises(ValueError, match="scoring source"):
+        main(
+            [
+                "--profile",
+                str(profile),
+                "--profile-sha256",
+                digest(profile),
+                "--case-id",
+                "sample",
+                "--prepare-dispatch",
+            ]
+        )
+    profile.write_bytes(frozen)
+    main([*args, "--preview-dispatch"])
+    expected = json.loads(capsys.readouterr().out)
+    assert not (tmp_path / "deliveries").exists()
+    main([*args, "--prepare-dispatch"])
+    spawn = json.loads(capsys.readouterr().out)
+    assert spawn == expected
+    assert spawn["fork_turns"] == "none" and "private-marker" not in spawn["message"]
+    with pytest.raises(FileExistsError):
+        main([*args, "--prepare-dispatch"])
+    folder = tmp_path / "deliveries" / spawn["task_name"]
+    if budget:
+        assert "Save to: " + str(folder) + "\n" in spawn["message"]
+        script = (folder / "capture-procedure.txt").read_text(encoding="utf-8")
+        assert "captureNative" in script and "setTimeout" not in script
+        (folder / ".raw-response.partial").write_text('"private-marker"', encoding="utf-8")
+        stamp = save_native_response(folder)["saved_at"]
+        binding = {"receipt_sha256": digest(folder / "receipt.json")}
+    else:
+        assert spawn["message"].endswith(str(folder / "answer.txt"))
+        (folder / "answer.txt").write_bytes(b"private-marker")
+        stamp = "2026-01-01T12:00:00Z"
+        binding = {"receipt_sha256": None, "answer_sha256": digest(folder / "answer.txt")}
+    trace = folder / "rollout.jsonl"
+    trace.write_text(
+        json.dumps(
+            {
+                "type": "session_meta",
+                "payload": {
+                    "id": "child",
+                    "cli_version": "observed",
+                    "source": {
+                        "subagent": {
+                            "thread_spawn": {
+                                "depth": 1,
+                                "parent_thread_id": "parent",
+                                "agent_path": "/root/" + spawn["task_name"],
+                            }
+                        }
+                    },
+                },
+            }
+        )
+        + "\n"
+        + json.dumps({"type": "turn_context", "payload": {"model": "model", "effort": "medium"}}),
+        encoding="utf-8",
+    )
+    terminal = tmp_path / "terminals" / (spawn["task_name"] + ".json")
+    terminal.parent.mkdir()
+    proof = dict(
+        slot=spawn["task_name"],
+        spawn=spawn,
+        child_id="child",
+        case_id="sample",
+        trace_sha256=digest(trace),
+        parent_id="parent",
+        **binding,
+        terminal_state="completed",
+        acquisitions=count,
+        started_at=stamp,
+        ended_at=stamp,
+    )
+    terminal.write_text(json.dumps(proof), encoding="utf-8")
+    main([*args, "--score-delivery", digest(terminal)])
+    scored = json.loads(capsys.readouterr().out)
+    assert scored["passed"] and scored["cli_version"] == "observed"
+    other = {**proof, "parent_id": "unrelated"}
+    terminal.write_text(json.dumps(other), encoding="utf-8")
+    with pytest.raises(ValueError, match="parent"):
+        main([*args, "--score-delivery", digest(terminal)])
+    terminal.write_text(json.dumps(proof), encoding="utf-8")
+    if not budget:
+        late = {**proof, "ended_at": "2026-01-01T12:05:01Z"}
+        terminal.write_text(json.dumps(late), encoding="utf-8")
+        main([*args, "--score-delivery", digest(terminal)])
+        assert not json.loads(capsys.readouterr().out)["ok"]
+        terminal.write_text(json.dumps(proof), encoding="utf-8")
+    if budget == 1:
+        terminal.write_text(json.dumps({**proof, "acquisitions": 2}), encoding="utf-8")
+        with pytest.raises(ValueError, match="acquisition budget"):
+            main([*args, "--score-delivery", digest(terminal)])
+        terminal.write_text(json.dumps(proof), encoding="utf-8")
+    (folder / "answer.txt").write_bytes(b"modified")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        main([*args, "--score-delivery", digest(terminal)])
+    proof["spawn"]["fork_turns"] = "all"
+    terminal.write_text(json.dumps(proof), encoding="utf-8")
+    with pytest.raises(ValueError, match="Dispatch"):
+        main([*args, "--score-delivery", digest(terminal)])
+
+
+def test_native_capacity_and_frozen_resume(tmp_path, capsys):
+    from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256
+
+    scope = {
+        "requirements": {
+            "task_prompt": "Fetch",
+            "required_patterns": [{"id": "body", "pattern": "text"}],
+        },
+        "evidence": {"scope": "synthetic", "source_sha256": "a" * 64},
+    }
+    dataset = tmp_path / "dataset.json"
+    dataset.write_text(
+        json.dumps(
+            {
+                "tool": "web_fetch",
+                "cases": [
+                    {
+                        "id": key,
+                        "name": key,
+                        "url": "https://example.test/" + key,
+                        "category": "web",
+                        "expected_any": ["text"],
+                        "content_scopes": {"version": 1, "main": scope, "full": scope},
+                    }
+                    for key in ("one", "two", "three")
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    profile = tmp_path / "profile.json"
+    plan = dict(
+        model="model",
+        reasoning_effort="medium",
+        fetch_budget=None,
+        max_failure_retries=0,
+        timeout_seconds=300,
+        max_in_flight=2,
+        dataset_sha256=hashlib.sha256(dataset.read_bytes()).hexdigest(),
+        scoring_source_sha256=SCORING_SOURCE_SHA256,
+        delivery_mode="file",
+        prompt_template="Fetch",
+        delivery_label="Output",
+    )
+
+    def reserve(key):
+        profile.write_text(json.dumps(plan), encoding="utf-8")
+        main(
+            [
+                "--prepare-dispatch",
+                "--profile",
+                str(profile),
+                "--profile-sha256",
+                hashlib.sha256(profile.read_bytes()).hexdigest(),
+                "--case-id",
+                key,
+            ]
+        )
+        return json.loads(capsys.readouterr().out)["task_name"]
+
+    first = reserve("one")
+    assert first != reserve("two")
+    with pytest.raises(ValueError, match="capacity"):
+        reserve("three")
+    terminal = tmp_path / "terminals" / (first + ".json")
+    terminal.parent.mkdir()
+    terminal.write_text(
+        json.dumps(dict(slot=first, ended_at="2026-01-01T12:00:00Z", terminal_state="interrupted")),
+        encoding="utf-8",
+    )
+    plan["model"] = "changed"
+    with pytest.raises(ValueError, match="fresh run"):
+        reserve("three")
+    plan["model"] = "model"
+    assert first != reserve("three")
