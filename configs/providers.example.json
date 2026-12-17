@@ -154,7 +154,6 @@
     },
     "lexmount-global": {
       "type": "lexmount",
-      "use_proxy": false,
       "base_url": "https://api.lexmount.com",
       "api_key": "${LEXMOUNT_API_KEY}",
       "project_id": "${LEXMOUNT_PROJECT_ID}",
@@ -162,7 +161,6 @@
     },
     "lexmount-cn": {
       "type": "lexmount_cn",
-      "use_proxy": false,
       "base_url": "https://api.lexmount.cn",
       "api_key": "${LEXMOUNT_CN_API_KEY}",
       "project_id": "${LEXMOUNT_CN_PROJECT_ID}",

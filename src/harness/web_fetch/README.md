@@ -544,9 +544,10 @@ A passing task stops immediately. Request errors, timeouts, empty output
 and failed content checks follow the same policy, including native requests.
 Product-internal retries are unaffected. Frozen plans retain their declared policy.
 
-Both shipped Lexmount configurations explicitly send `use_proxy: false`.
-Keep this value for no-proxy runs. Set it to true only for a proxy comparison.
-Omitting it in a custom configuration delegates the decision to the service. Give each variant a distinct provider
+The default Lexmount profiles omit `use_proxy` because some API versions
+reject the field even when it is false. Omission leaves proxy behavior to
+the service. Only set a boolean value for endpoints that support the option.
+Give each variant a distinct provider
 name and save configuration comparisons separately from the main leaderboard.
 Use the existing saved report composition and packaging checks.
 
