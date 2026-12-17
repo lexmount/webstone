@@ -84,9 +84,18 @@ variable names plus the same Map and Wikipedia URLs in its generated runtime
 config, which never holds login values. Scaling the pool does
 not copy the large Map or Wikipedia volumes.
 
+For the pinned Reddit image, mount both files from `deploy/webarena-rainbond/`
+as config files before copying the baseline. Mount `reddit-env-ctrl.ini` at
+`/etc/supervisor.d/env-ctrl.ini` and `reddit-env-ctrl-init.ini` at
+`/etc/supervisor.d/env-ctrl-init.ini`. The first runs the official initializer with
+`WA_ENV_CTRL_EXTERNAL_SITE_URL` before serving health checks. The second disables the
+image's duplicate invocation without a URL. Keep GitLab's baked listener on port 8023
+with `WA_ENV_CTRL_SKIP_RECONFIGURE=true`. The HTTP control endpoint on these images
+calls the initializer without a base URL. Its connection can close on a Python exception.
+
 The baseline also contains a small digest-pinned initializer component. It calls the
 Reddit and GitLab `env-ctrl` endpoints only over Rainbond's internal service network,
-then exposes a harmless readiness page on its unique slice domain. The unauthenticated
+waits for both status responses to report success, then exposes a harmless readiness page on its unique slice domain. The unauthenticated
 control endpoints themselves are never published through the gateway.
 `deploy/webarena-rainbond/initializer.sh` is mounted as a Rainbond `config-file` at
 `/opt/webarena/initializer.sh` and run as `/bin/sh /opt/webarena/initializer.sh` by
