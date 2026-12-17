@@ -295,6 +295,26 @@
    "backend": "playwright",
    "binary_sha256": null,
    "catalog_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+   "collection": {
+    "environment": {
+     "machine": "x86_64",
+     "python": "3.11.0",
+     "release": "6.0",
+     "system": "Linux"
+    },
+    "installed_datasets": {
+     "webarena-replay": {
+      "repository": "Lexmount/LexBench-WebArena-Replay",
+      "revision": "5ae9d59533f932b2da966c304aaae0cb7571e88b"
+     }
+    },
+    "software": {
+     "modified": false,
+     "revision": null,
+     "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+     "version": "0.0.0"
+    }
+   },
    "corrections_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
    "cowagent_revision": null,
    "engine": "kitesurf",
@@ -716,6 +736,26 @@
     "backend": "playwright",
     "binary_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
     "catalog_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "collection": {
+     "environment": {
+      "machine": "x86_64",
+      "python": "3.11.0",
+      "release": "6.0",
+      "system": "Linux"
+     },
+     "installed_datasets": {
+      "webarena-replay": {
+       "repository": "Lexmount/LexBench-WebArena-Replay",
+       "revision": "5ae9d59533f932b2da966c304aaae0cb7571e88b"
+      }
+     },
+     "software": {
+      "modified": false,
+      "revision": null,
+      "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "version": "0.0.0"
+     }
+    },
     "corrections_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "cowagent_revision": null,
     "engine": "chromium",

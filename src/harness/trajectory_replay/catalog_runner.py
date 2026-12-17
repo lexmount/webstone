@@ -34,6 +34,7 @@ from harness.environments.webarena.topology import (
 )
 from harness.process_ownership import bind_parent_lifetime
 from harness.record_io import file_sha256
+from harness.reporting.versions import collection_identity
 from harness.safety import unlinked_path
 from harness.trajectory_replay.catalog_contracts import (
     RUN_SCHEMA,
@@ -64,7 +65,10 @@ from harness.trajectory_replay.runtime_deadline import (
     check_deadline,
     deadline_path,
 )
-from harness.trajectory_replay.webarena_corrections import load_corrections
+from harness.trajectory_replay.webarena_corrections import (
+    catalog_corrections,
+    load_corrections,
+)
 from harness.trajectory_replay.webarena_runtime_source import verify_webarena_runtime_source
 
 
@@ -1027,6 +1031,8 @@ def _execute_catalog(args: argparse.Namespace) -> None:
         )
         require_site_credentials(sites)
         corrections = load_corrections()
+        if "corrections_sha256" in catalog:
+            corrections = catalog_corrections(catalog["corrections_sha256"])
         benchmark = remote_benchmark(sites)
         if args.task_selection is not None and args.task_id:
             raise ValueError("task selection file cannot be combined with explicit task IDs")
@@ -1037,6 +1043,7 @@ def _execute_catalog(args: argparse.Namespace) -> None:
         root = repository_root(Path(__file__))
         binding = {
             "schema": RUN_SCHEMA,
+            "collection": collection_identity("webarena-replay"),
             "catalog_sha256": file_sha256(args.catalog),
             "portable_suite_sha256": file_sha256(args.portable_suite),
             "site_map_sha256": file_sha256(args.site_map),
@@ -1049,6 +1056,8 @@ def _execute_catalog(args: argparse.Namespace) -> None:
             "task_timeout_ms": args.task_timeout_ms,
             "runtime_phase_timeout_policy": "remaining_task_budget",
             "corrections_sha256": corrections.source_sha256,
+            **({"catalog_corrections_sha256": catalog["corrections_sha256"]}
+               if "corrections_sha256" in catalog else {}),
             "webarena_revision": webarena_runtime.revision,
             "runner_revision": subprocess.check_output(
                 ["git", "-C", str(root), "rev-parse", "HEAD"], text=True
@@ -1093,8 +1102,12 @@ def _execute_catalog(args: argparse.Namespace) -> None:
     if args.action_overrides is not None:
         binding["action_overrides_sha256"] = file_sha256(args.action_overrides)
     binding_path = args.output / "inputs.json"
-    if binding_path.exists() and json.loads(binding_path.read_text(encoding="utf-8")) != binding:
-        raise ValueError("resumed run inputs changed")
+    if binding_path.exists():
+        prior = json.loads(binding_path.read_text(encoding="utf-8"))
+        if "collection" not in prior:
+            binding.pop("collection")
+        if prior != binding:
+            raise ValueError("resumed run inputs changed")
     os.umask(0o077)
     args.output.mkdir(parents=True, exist_ok=True)
     if default_catalog:

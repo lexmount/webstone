@@ -27,6 +27,7 @@ from lexbench_webfetch.paths import contained_path, safe_identifier
 from lexbench_webfetch.response_input import apply_request_status
 from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, load_list_reference
 
+from harness.reporting.versions import collection_identity
 from harness.benchmark_execution import ExecutionPolicy, ExecutionStop, Job, run_jobs, validate_capacity
 from harness.record_io import bytes_sha256, load_jsonl, optional_file_sha256, write_json
 from harness.reporting.privacy import WEB_FETCH_DIAGNOSTIC
@@ -651,6 +652,7 @@ def run_evaluation(
             "max_failure_retries": max_failure_retries,
         },
         "webstone": software_identity(),
+        "collection": collection_identity("webfetch"),
         "started_at": started_at,
         "dataset": {
             "id": dataset_meta.get("id"),
@@ -1251,6 +1253,7 @@ def run_frozen_cohort(benchmark, args) -> None:
 
     if args.output.exists():
         raise ValueError("Output exists; measured evidence is immutable")
+    collector = collection_identity(benchmark.name)
     selected = benchmark.cases(args)
     records = selected.records
     if args.limit:
@@ -1382,6 +1385,7 @@ def run_frozen_cohort(benchmark, args) -> None:
         "implementation_identity": before,
         "environment": {"python": platform.python_version(), "platform": platform.platform()},
         "source_dataset_sha256": selected.source_sha256,
+        "collection": collector,
         "selection_manifest": selected.selection,
         "runner_sha256": bytes_sha256(Path(__file__).read_bytes()),
         "network_isolation_probe": network_isolation_probe,

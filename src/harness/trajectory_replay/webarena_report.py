@@ -62,7 +62,10 @@ from harness.trajectory_replay.report_inputs import (
 )
 from harness.trajectory_replay.runtime_identity import request_bridge_identity
 from harness.trajectory_replay.template import TEMPLATE
-from harness.trajectory_replay.webarena_corrections import load_corrections
+from harness.trajectory_replay.webarena_corrections import (
+    catalog_corrections,
+    load_corrections,
+)
 from harness.trajectory_replay.webarena_review import (
     load_validated_failure_review,
     programmatic_failure,
@@ -1877,7 +1880,7 @@ def build_webarena_replay_report(
         "measurement_notes": {lang: profile["measurement_notes"][lang] for lang in languages}
         if profile.get("measurement_notes") else {},
     }
-    manifest['webstone'] = bind_build_version(output)
+    manifest['webstone'] = bind_build_version(output, runs=results.get("measurement_runs", []))
     _write_clean_json(output / "report-manifest.json", manifest)
     if language is not None:
         entry = select_report_language(output, language)
@@ -1992,6 +1995,8 @@ def build_catalog_acceptance_report(
     directories, rows_by_digest = _catalog_progress_index(evidence_root)
     benchmark = remote_benchmark(load_remote_sites(site_map_path)) if site_map_path else None
     corrections = load_corrections() if site_map_path else None
+    if site_map_path and "corrections_sha256" in catalog:
+        corrections = catalog_corrections(catalog["corrections_sha256"])
     accepted: dict[int, tuple[dict, dict, dict, Path]] = {}
     for accepted_row in ledger["rows"]:
         task_id = int(accepted_row["task_id"])
@@ -2228,6 +2233,16 @@ def build_catalog_acceptance_report(
         "site_counts": site_counts,
         "route_counts": {"case": len(official), "evidence_json": len(official)},
     }
+    runs = []
+    for run in ledger["runs"]:
+        if "inputs_sha256" not in run:
+            runs.append(run)
+            continue
+        path = directories[run["progress_sha256"]] / "inputs.json"
+        if path.is_symlink() or file_sha256(path) != run["inputs_sha256"]:
+            raise ValueError("Catalog run inputs changed")
+        runs.append(read_json(path))
+    manifest["webstone"] = bind_build_version(output, runs=runs)
     write_json(output / "manifest.json", manifest)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as bundle:
         for path in sorted(output.rglob("*")):
@@ -2248,7 +2263,10 @@ def validate_catalog_acceptance_report(
 ) -> dict:
     """Validate the public boundary of a catalog report package."""
 
+    from harness.reporting.versions import check_build_version
+
     manifest = read_json(output / "manifest.json")
+    check_build_version(output, manifest)
     task_count = int(manifest.get("task_count") or 0)
     if (
         manifest.get("schema") != LEGACY_CATALOG_REPORT_SCHEMA

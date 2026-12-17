@@ -4204,9 +4204,9 @@ def _write_english_edition(
         t = _ZH
 
 
-def _bind_build_version(stage: Path, audit: dict[str, Any]) -> None:
+def _bind_build_version(stage: Path, audit: dict[str, Any], bundles) -> None:
     from harness.reporting.versions import bind_build_version
-    audit['webstone'] = bind_build_version(stage)
+    audit['webstone'] = bind_build_version(stage, runs=[b['manifest'] for b in bundles])
     write_json(stage / "data/summary.json", audit, parents=True)
     write_json(stage / "report-data.json", audit, parents=True)
     (stage / ".generated-report").write_text("browser-use-report/2\n", encoding="utf-8")
@@ -4250,7 +4250,7 @@ def build_report(*, evidence: Path | Iterable[Path], output: Path, selection_pat
         write_language_contract(stage, include_english=include_english)
         if language is not None:
             select_report_language(stage, language)
-        _bind_build_version(stage, audit)
+        _bind_build_version(stage, audit, inputs.bundles)
         _publish_stage(stage, output)
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)

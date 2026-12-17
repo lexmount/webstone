@@ -28,7 +28,11 @@ from harness.trajectory_replay.runtime_identity import (
     runtime_identities,
     runtime_identity,
 )
-from harness.trajectory_replay.webarena_corrections import apply_correction, load_corrections
+from harness.trajectory_replay.webarena_corrections import (
+    apply_correction,
+    catalog_corrections,
+    load_corrections,
+)
 
 RESULTS_SCHEMA = "lex_webarena_catalog_comparison_results/1"
 DATASET_SCHEMA = "lex_webarena_catalog_comparison_dataset/1"
@@ -74,6 +78,8 @@ def build_catalog_comparison_dataset(
     )
     benchmark = remote_benchmark(sites)
     corrections = load_corrections()
+    if "corrections_sha256" in catalog:
+        corrections = catalog_corrections(catalog["corrections_sha256"])
     trajectories = []
     for frozen in catalog["rows"]:
         task_id = int(frozen["task_id"])
@@ -335,6 +341,7 @@ def build_catalog_comparison_results(
         canonical_sites = load_remote_sites(canonical_site_map_path)
     attempts = []
     physical_executions = []
+    measurement_runs = []
     seen_participants = set()
     for participant in participants:
         participant_id = participant.get("id")
@@ -352,6 +359,20 @@ def build_catalog_comparison_results(
         ledger_runtimes = runtime_identities(ledger_participant)
         ledger_request_bridge = request_bridge_identity(ledger_participant)
         index = _progress_index(evidence_root)
+        for run in ledger.get("runs", []):
+            receipt = run["progress_sha256"]
+            if receipt not in index:
+                raise ValueError("Missing catalog progress receipt")
+            directory, _ = index[receipt]
+            path = directory / "inputs.json"
+            _artifact(path, run["inputs_sha256"])
+            inputs = json.loads(path.read_bytes())
+            keys = ("collection", "runner_revision", "environment_profile_sha256",
+                    "catalog_sha256", "portable_suite_sha256", "site_map_sha256")
+            measurement_runs.append({
+                "cohort_receipt_sha256": receipt,
+                **{key: inputs[key] for key in keys if key in inputs},
+            })
         site_resets = _site_reset_index(evidence_root)
         if ledger.get("site_reset_receipt_sha256") not in site_resets:
             raise ValueError(f"{participant_id}: initial site reset receipt is missing")
@@ -397,6 +418,7 @@ def build_catalog_comparison_results(
         "site_map_sha256": site_map_sha256,
         "attempts": attempts,
         "physical_executions": physical_executions,
+        "measurement_runs": measurement_runs,
     }
 
 

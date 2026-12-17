@@ -205,3 +205,46 @@ def test_checkout_scorer_edits_mark_the_builder_modified(tmp_path, monkeypatch, 
     assert changed['modified']
     assert changed['source_sha256'] != original['source_sha256']
     assert changed['revision'] == original['revision']
+
+
+def test_rebuild_keeps_collection_identity_separate_from_builder(tmp_path, monkeypatch):
+    (tmp_path / "index.html").write_text("<body><footer></footer></body>", encoding="utf-8")
+    run = versions.collection_identity("websearch")
+    frozen = json.loads(json.dumps(run))
+    monkeypatch.setattr(versions, "software_identity", lambda: {
+        "version": "7.8.9", "revision": "b" * 40, "modified": False, "source_sha256": "c" * 64,
+    })
+    inputs = [{"collection": run, "profile_sha256": "a" * 64,
+               "environment": {"hostname": "private.example"}, "token": "secret"}, {}]
+    binding = versions.bind_build_version(tmp_path, runs=inputs)
+    versions.check_build_version(tmp_path, {"webstone": binding})
+    raw = (tmp_path / versions.FILENAME).read_text(encoding="utf-8")
+    info = json.loads(raw)
+    assert info["version"] == "7.8.9"
+    assert info["measurements"][0]["collection"] == frozen
+    assert info["measurements"][0]["profile_sha256"] == "a" * 64
+    assert info["measurements"][1] == {}
+    assert "private.example" not in raw and "secret" not in raw
+    assert frozen["environment"]["python"]
+    assert set(frozen["installed_datasets"]) == {"websearch", "simpleqa-verified"}
+    assert "Measurement" in (tmp_path / "index.html").read_text(encoding="utf-8")
+    assert run == frozen
+
+
+def test_report_rejects_untrusted_measurement_metadata(tmp_path):
+    run = versions.collection_identity("webfetch")
+    run["environment"]["token"] = "do not publish"
+    with pytest.raises(ValueError, match="collection"):
+        versions.bind_build_version(tmp_path, runs=[{"collection": run}])
+    assert not (tmp_path / versions.FILENAME).exists()
+
+
+def test_resume_rejects_runtime_drift_and_preserves_legacy_input():
+    current = versions.collection_identity("webfetch")
+    previous = json.loads(json.dumps(current))
+    previous["environment"]["python"] = "3.9.0"
+    with pytest.raises(ValueError, match="identity changed"):
+        versions.check_collection_resume({"collection": previous}, current)
+    legacy = {"runner_revision": "a" * 40}
+    versions.check_collection_resume(legacy, current)
+    assert "collection" not in legacy

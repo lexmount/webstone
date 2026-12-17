@@ -39,6 +39,8 @@ def test_resume_checks_dataset_selection_before_requests_or_saved_changes(tmp_pa
         runner.run(source, output, certified=True)
     contract = json.loads((output / 'run-contract.json').read_bytes())
     assert contract['installed_benchmark_datasets'] == data.dependencies('websearch')
+    assert contract["collection"]["installed_datasets"] == data.dependencies("websearch")
+    assert contract["collection"]["environment"]["python"]
     if changed == 'missing':
         contract.pop('installed_benchmark_datasets')
         (output / 'run-contract.json').write_text(json.dumps(contract), encoding='utf-8')

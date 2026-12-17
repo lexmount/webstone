@@ -1890,7 +1890,26 @@ def _write_manifest(
     redactions, billing_corrections, diagnostics = inputs.redactions, inputs.billing_corrections, inputs.diagnostics
     review_data, relevance_data = inputs.review_data, inputs.relevance_data
     authored, reading_sections = inputs.authored, inputs.reading_sections
-    build_version = bind_build_version(output)
+    runs = []
+    for path in ([source] if source else []) + [path for _, path in cohorts]:
+        contract = path / "run-contract.json"
+        if contract.is_file():
+            saved = json.loads((path / "receipt.json").read_bytes())
+            raw = contract.read_bytes()
+            bound = {item["path"]: item["sha256"] for item in saved.get("bindings", [])}
+            for name, digest in bound.items():
+                if re.fullmatch(r"resume-[0-9]+/previous-run-contract.json", name):
+                    previous = (path / name).read_bytes()
+                    if (path / name).is_symlink() or bytes_sha256(previous) != digest:
+                        raise ValueError("Previous run contract changed")
+                    runs.append(json.loads(previous))
+            if contract.name in bound:
+                if contract.is_symlink() or bound[contract.name] != bytes_sha256(raw):
+                    raise ValueError("Run contract changed")
+                runs.append(json.loads(raw))
+                continue
+        runs.append({})
+    build_version = bind_build_version(output, runs=runs)
     bundle.append({"path": FILENAME, "sha256": build_version["sha256"]})
     write_json(
         output / "manifest.json",

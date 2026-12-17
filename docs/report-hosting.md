@@ -105,3 +105,17 @@ contention. Changing upload concurrency preserves the existing operation key,
 session and expected version. The shared file uploader retries only explicit
 HTTP409 `upload_conflict` responses with `retryable: true`, using the same path
 and bytes and the existing four-attempt limit; other conflicts remain errors.
+
+## Tracing a report back to a run
+
+Open the Webstone link on the report home page. The top level of
+`webstone-version.json` identifies the report builder. Each entry in
+`measurements` describes a saved run. Its `collection` records the Webstone
+package version, checkout commit when available, source digest, Python version,
+OS and architecture. The report manifest binds this file by SHA-256.
+
+`installed_datasets` lists the Hugging Face repositories and full commits
+available to the collector. For a custom input, use the recorded input hashes
+and the track's evidence manifest to identify the actual selection. A tag
+alone does not select a dataset. A rebuild preserves missing collection details
+as unknown. It never substitutes the build machine for the original runtime.

@@ -36,6 +36,7 @@ from harness.record_io import bytes_sha256 as digest
 from harness.record_io import json_dumps, parse_utf8_json
 from harness.record_io import read_json as shared_read_json
 from harness.reporting.publication_privacy import capture_text_redactions
+from harness.reporting.versions import check_collection_resume, collection_identity
 from harness.runtime_env import load_runtime_env
 from harness.web_extract import codex as codex_transport
 from harness.web_extract import source_scope
@@ -2852,6 +2853,21 @@ def _probe_unlocked(
     if native_options is not None:
         requested["native_options"] = native_options
     scheduler_source = Path(__file__).parents[1] / "benchmark_execution.py"
+    requested["collection"] = collection_identity()
+    profile = read_json(selected_profile(home))
+    source = profile.get("source_distribution") or {}
+    manifest = read_json(home / "dataset/manifest.json")
+    revision = manifest.get("distribution_revision") or source.get("revision")
+    if revision:
+        from harness.web_extract.dataset import binding, canonical_source_name
+
+        track = source.get("dataset") or canonical_source_name(
+            "tracks", profile["dataset"]["distribution"]["track"]
+        )
+        selected = binding(track, revision)
+        requested["collection"]["installed_datasets"][track] = {
+            key: selected[key] for key in ("repository", "revision")
+        }
     requested["execution_scheduler_sha256"] = digest(scheduler_source.read_bytes())
     requested["execution_scheduler_snapshot"] = "execution/benchmark_execution.py"
     # The run keeps copies of the code it ran; later verification reads these copies.
@@ -2863,6 +2879,7 @@ def _probe_unlocked(
         contract = read_json(run / "contract.json")
         if contract.get("method_sources", {}) != requested.get("method_sources", {}):
             raise ValueError("Resume native method implementation changed")
+        check_collection_resume(contract, requested["collection"])
         if contract.get("snapshot_manifest") != requested.get("snapshot_manifest"):
             raise ValueError("Resume dataset snapshot manifest changed")
         if contract.get("input_mode") != requested.get("input_mode"):

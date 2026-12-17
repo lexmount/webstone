@@ -1,5 +1,6 @@
 """Matched-query collection with frozen inputs and bounded provider execution."""
 
+from harness.reporting.versions import check_collection_resume, collection_identity
 from harness.distribution import repository_root, source_path
 
 import argparse
@@ -230,7 +231,7 @@ def prepare_execution_revision(profile_path, output, revision_path, *, cohort="p
     for identity, row in retained_partial.items():
         write_json(output / "partial-results" / (identity + ".json"), {
             "profile_sha256": bytes_sha256(new_bytes), "row": row})
-    write_json(output / "run-contract.json", {**contract, "profile_sha256": bytes_sha256(new_bytes), "implementation": sources, "installed_benchmark_datasets": selected_datasets, "resume_unit": "logical", "execution_revision": {"path": (archive / "execution-revision.json").relative_to(output).as_posix(), "sha256": bytes_sha256(revision_bytes)}})
+    write_json(output / "run-contract.json", {**contract, "collection": collection_identity("websearch"), "profile_sha256": bytes_sha256(new_bytes), "implementation": sources, "installed_benchmark_datasets": selected_datasets, "resume_unit": "logical", "execution_revision": {"path": (archive / "execution-revision.json").relative_to(output).as_posix(), "sha256": bytes_sha256(revision_bytes)}})
     return retained
 
 
@@ -611,6 +612,7 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
             validate_resume_datasets(original_contract, output)
         else:
             validate_resume_implementation(output, original_contract)
+            check_collection_resume(original_contract, collection_identity("websearch"))
         # Validate frozen inputs before changing saved evidence.
         if not (output / "references-before.json").is_file():
             raise ValueError("Resume requires frozen references-before.json")
@@ -634,6 +636,7 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
             dict(
                 profile_sha256=bytes_sha256(profile_bytes),
                 implementation=sources,
+                collection=collection_identity("websearch"),
                 installed_benchmark_datasets=dependencies("websearch"),
                 physical_call_accounting="write-ahead-reservations/1",
                 started_at=datetime.now(UTC).isoformat(),

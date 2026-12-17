@@ -65,6 +65,7 @@ from harness.environments.webarena.topology import (
     require_site_credentials,
 )
 from harness.record_io import load_jsonl
+from harness.reporting.versions import collection_identity
 from harness.resource_accounting import (
     DockerStatsResources,
     ResourceSampler,
@@ -648,10 +649,15 @@ def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915
         site_access_host = gateway_addresses.pop()
         benchmark = configure_benchmark(hostname=site_access_host)
         resolved = validate_against_official(selection, benchmark)
+        collector = collection_identity()
+        if (run_config_file.exists()
+                and "collection" not in json.loads(run_config_file.read_bytes())):
+            collector = None
         _write_or_validate_run_config(
             run_config_file,
             {
                 "schema": "lex_browser_use_run_config/1",
+                **({"collection": collector} if collector else {}),
                 "selection_sha256": selection.sha256,
                 "webstone_commit": harness_commit,
                 "cowagent_commit": cowagent_commit,
@@ -733,6 +739,7 @@ def run(args: argparse.Namespace) -> Path:  # noqa: PLR0915
             break
 
     manifest = {
+        **({"collection": collector} if collector else {}),
         "schema": "lex_browser_use_manifest/1",
         "run_id": run_id,
         "run_ids": sorted({str(row.get("run_id")) for row in completed.values()}),

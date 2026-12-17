@@ -368,7 +368,9 @@ def write_frozen_presentation_manifest(output, manifest, *, show_local_status_ba
     current.update(template=report_template('local-audit'), languages=languages, generated_languages=languages,
                    presentation={"show_local_status_banners": show_local_status_banners,
                                  "frozen_scores": True, "authored_interpretation": authored_interpretation})
-    current['webstone'] = bind_build_version(output)
+    execution = output / "execution.json"
+    batches = json.loads(execution.read_bytes())["batches"] if execution.is_file() else []
+    current['webstone'] = bind_build_version(output, runs=batches)
     (output / "report-manifest.json").write_text(json.dumps(current, ensure_ascii=False, indent=2) + "\n", encoding='utf-8')
 
 
@@ -914,7 +916,7 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
             template_manifest.update(evidence_state='local_measurement', certified=False,
                 languages=template_manifest['generated_languages'], provider_calls_added=0)
         from harness.reporting.versions import bind_build_version
-        template_manifest['webstone'] = bind_build_version(staging)
+        template_manifest['webstone'] = bind_build_version(staging, runs=manifests)
         (staging/'report-manifest.json').write_text(json.dumps(template_manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
         check_content_scope_presentation(staging, scope_state)
         (staging/marker).write_text('Generated from persisted evidence. Rebuild; do not edit.\n', encoding='utf-8')
@@ -1102,7 +1104,7 @@ def build_webmainbench_report(source: Path, output: Path, *, include_english: bo
             content_binding['relative_path']: content_binding['sha256']})
         shutil.copy2(content_binding_path, staging / 'report-content-binding.json')
         render_report(staging, dataset, records, summaries, manifests, review, research, corrections, adoption, fixture_correction, teds_revision, anomaly_review, latency_diagnostic, include_english=include_english, report_content=report_content, variant='webmainbench-sample')
-        record_build_version(staging)
+        record_build_version(staging, runs=manifests)
         if language is not None:
             select_report_language(staging, language)
         (staging / '.generated-report').write_text('Generated from persisted evidence. Rebuild; do not edit.\n', encoding='utf-8')
@@ -1328,7 +1330,7 @@ def build_webmainbench_full_report(source: Path, output: Path, *, authority_root
                 shutil.copy2(asset_source, staging / 'assets' / asset['name'])
         render_report(staging, dataset, records,
                                    summaries, display_profile, variant='webmainbench-full')
-        record_build_version(staging)
+        record_build_version(staging, runs=json.loads((staging / 'execution.json').read_bytes()).get('batches', []))
         from harness.web_fetch.webmainbench_report_check import (
             check as check_webmainbench_full,
         )
@@ -1479,6 +1481,7 @@ def build_wcxb_report(source: Path, corpus: Path, sample_path: Path, profile: di
             (staging / 'references' / f'{case["track_id"]}.txt').write_text(case['groundtruth_content'], encoding='utf-8')
             (staging / 'inputs' / f'{case["track_id"]}.txt').write_text(case['html'], encoding='utf-8')
         identities = {}
+        runs = []
         for batch in certificate['providers']:
             provider = batch['provider']
             run_dir = source / provider
@@ -1491,6 +1494,7 @@ def build_wcxb_report(source: Path, corpus: Path, sample_path: Path, profile: di
             if manifest['run_id'] != batch['run_id'] or manifest['source_dataset_sha256'] != corpus_hash:
                 raise ValueError('WCXB run identity changed: ' + provider)
             identities[provider] = manifest['implementation_identity']
+            runs.append(manifest)
             raw_rows = load_jsonl(results_file, skip_blank=True)
             if len(raw_rows) != len(records):
                 raise ValueError('WCXB provider results incomplete: ' + provider)
@@ -1572,7 +1576,7 @@ def build_wcxb_report(source: Path, corpus: Path, sample_path: Path, profile: di
         if language is not None:
             select_report_language(staging, language)
         from harness.web_fetch.wcxb_publication import write_inventory
-        record_build_version(staging)
+        record_build_version(staging, runs=runs)
         write_inventory(staging, profile)
         if output.exists():
             backup = Path(tempfile.mkdtemp(prefix='.wcxb-report-old-', dir=output.parent)) / 'report'
