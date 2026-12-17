@@ -799,9 +799,9 @@ def test_predeclared_site_resets_preserve_one_ordered_sweep(
             _run(tmp_path, "second", [8, 9], {}, preparation=receipt)]
     for run in runs:
         path = run / "inputs.json"
-        inputs = json.loads(path.read_text())
+        inputs = json.loads(path.read_text(encoding="utf-8"))
         inputs["reset_before_task_ids"] = boundary
-        path.write_text(json.dumps(inputs))
+        path.write_text(json.dumps(inputs), encoding="utf-8")
     if valid:
         ledger = acceptance.audit(scope, runs, [])
         assert ledger["site_preparation_receipt_sha256s"] == ["fresh", "same-reset"]
