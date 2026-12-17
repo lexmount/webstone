@@ -229,3 +229,58 @@ single-open-only `_project_open_outputs` reader to arbitrary multiple-fetch
 deliveries: valid retained text need not carry numbered web lines. Bind the
 projection source hash and executable `native-delivery-*` controls in correction
 receipts; preserve the prior raw outputs and scores.
+
+## Reproduce a frozen task
+
+Use a separate external directory per method. Place the pinned full-scope
+`dataset.json` with its verified reference inputs and the original `profile.json`
+in that directory. The profile contains `dataset_sha256`, `model`,
+`reasoning_effort`, `timeout_seconds`, `max_failure_retries`, `fetch_budget`,
+`prompt_template` and `delivery_label`. Copy the last two strings verbatim
+from the original approved dispatch contract. A report summary alone cannot
+recover them. Bind the exact profile hash in the parent plan before admission.
+
+For the native comparison use gpt-6-luna, medium effort, 300 seconds, zero
+retries and two concurrent children. Use JSON number 1 for at most one
+acquisition and null for autonomous multiple acquisitions. The parent checks
+that the selected prompt permits only the declared actions and budget.
+Preserve the ban on interactive browsing. Do not force a particular fetch tool.
+
+After the shared scheduler admits a case, run the following once in the parent
+environment. Keep the plan and references outside the child's readable inputs.
+
+```sh
+native_task() {
+  uv run --frozen python -m harness.web_fetch.native_subagent \
+    --profile "$PROFILE" --profile-sha256 "$PROFILE_SHA256" --case-id "$CASE_ID" "$@"
+}
+native_task --prepare-dispatch
+```
+
+Pass the returned object directly to the parent's native
+`collaboration.spawn_agent` tool. This command reserves a unique directory
+and emits arguments only. It cannot launch an agent from a shell.
+The parent retains the dispatch arguments and child ID. On interruption,
+reconcile the original reservation. A second reservation fails closed.
+Capture the selected return once using the existing capture helper in the
+directory containing the specified answer path. Preserve the child trace as
+`deliveries/<task_name>/rollout.jsonl` beside the capture receipt.
+
+After termination the parent writes `terminals/<task_name>.json` outside
+the child directory. Include `case_id`, `slot` (the task name), actual
+`spawn` arguments, `child_id`, `trace_sha256`, `receipt_sha256` (null if
+missing), ISO timestamps `started_at` and `ended_at`, `terminal_state`
+and audited integer `acquisitions`. Count retrieval actions, including
+shell and tool routes, from the complete trace. Unknown counts block replay.
+The parent verifies child uniqueness and terminal receipts across all tasks,
+freezes the receipt hashes and waits for all tasks to terminate before scoring.
+
+```sh
+native_task --score-delivery "$TERMINAL_SHA256"
+```
+
+This offline command checks the supplied proof and capture hashes, projects
+the final selected return through the shared delivery decoder, and emits
+full-scope metrics, timing and last cumulative usage. It does not infer
+arbitrary shell behavior, recreate missing source records, launch a provider
+or authorize publication. Opaque prompt equality stays unknown.

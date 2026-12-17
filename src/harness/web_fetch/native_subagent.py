@@ -398,6 +398,191 @@ def delivery_timing(*, started_at, saved_at=None, ended_at=None):
     }
 
 
+def _verified_bytes(path, expected):
+    if any(p.is_symlink() for p in (path, *path.parents)) or not path.is_file():
+        raise ValueError("Unsafe or missing native evidence")
+    raw = path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("Native evidence hash mismatch")
+    return raw
+
+
+def native_dispatch(profile, *, slot, url, directory):
+    """Build only the arguments visible to one child, never the case record."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", slot):
+        raise ValueError("Invalid dispatch slot")
+    if type(profile["max_failure_retries"]) is not int or profile["max_failure_retries"] != 0:
+        raise ValueError("Native dispatch requires a zero-retry plan")
+    budget = profile["fetch_budget"]
+    if budget is not None and (type(budget) is not int or budget != 1):
+        raise ValueError("Expected one acquisition or an unlimited budget")
+    for key in ("model", "reasoning_effort", "prompt_template", "delivery_label"):
+        if not isinstance(profile[key], str) or not profile[key].strip():
+            raise ValueError("Missing frozen dispatch field")
+    message = (
+        profile["prompt_template"]
+        + "\nURL: "
+        + url
+        + "\n"
+        + profile["delivery_label"]
+        + ": "
+        + str(directory / "answer.txt")
+    )
+    return dict(
+        task_name=slot,
+        fork_turns="none",
+        model=profile["model"],
+        reasoning_effort=profile["reasoning_effort"],
+        message=message,
+    )
+
+
+def _saved_delivery(directory, receipt_hash):
+    receipt = json.loads(_verified_bytes(directory / "receipt.json", receipt_hash))
+    if receipt["status"] != "saved" or receipt["path"] != "answer.txt":
+        raise ValueError("Invalid delivery receipt")
+    artifacts = {}
+    for item in receipt["artifacts"]:
+        name = item["path"]
+        if name in artifacts or not re.fullmatch(
+            r"raw-response\.json|answer\.txt|block-\d+\.(?:bin|txt)", name
+        ):
+            raise ValueError("Invalid delivery artifact")
+        artifacts[name] = _verified_bytes(directory / name, item["sha256"])
+    if "answer.txt" not in artifacts or not receipt["saved_at"]:
+        raise ValueError("Incomplete delivery receipt")
+    # Project only the envelope selected at final save, never intermediate responses.
+    return project_native_delivery(json.loads(artifacts["raw-response.json"])), receipt["saved_at"]
+
+
+def score_delivery(case, profile, dispatch, directory, proof, reference_root):
+    """Score one terminal delivery using the parent's frozen acquisition audit."""
+    from lexbench_webfetch.metrics import task_measured, task_passed
+    from lexbench_webfetch.scoring import load_list_reference, score_attempt
+
+    if proof["case_id"] != case.id or proof["slot"] != dispatch["task_name"]:
+        raise ValueError("Wrong native delivery slot")
+    checks = dispatch_checks(
+        proof["spawn"],
+        **{key: dispatch[key] for key in ("task_name", "message", "model", "reasoning_effort")},
+    )
+    if False in checks.values():
+        raise ValueError("Dispatch differs from frozen task")
+    events = [
+        json.loads(line)
+        for line in _verified_bytes(directory / "rollout.jsonl", proof["trace_sha256"]).splitlines()
+        if line.strip()
+    ]
+    meta = [e["payload"] for e in events if e["type"] == "session_meta"]
+    if (
+        len(meta) != 1
+        or not proof["child_id"]
+        or meta[0]["id"] != proof["child_id"]
+        or not meta[0].get("source", {}).get("subagent")
+    ):
+        raise ValueError("Unverified child identity")
+    if assess_protocol(
+        [
+            e
+            for e in events
+            if e["type"] == "response_item"
+            and e["payload"]["type"] in ("function_call", "custom_tool_call")
+        ]
+    )[0]:
+        raise ValueError("Disallowed acquisition route")
+    contexts = [e["payload"] for e in events if e["type"] == "turn_context"]
+    if not contexts or any(
+        c.get("model") != profile["model"]
+        or c.get("effort", c.get("reasoning_effort")) != profile["reasoning_effort"]
+        for c in contexts
+    ):
+        raise ValueError("Unexpected native child configuration")
+    count = proof["acquisitions"]
+    if (
+        type(count) is not int
+        or count < 0
+        or (profile["fetch_budget"] is not None and count > profile["fetch_budget"])
+    ):
+        raise ValueError("Unverified or exceeded acquisition budget")
+    if profile["fetch_budget"] == 1:
+        opens = [
+            e
+            for e in events
+            if e.get("type") == "event_msg"
+            and e.get("payload", {}).get("type") == "item_completed"
+            and (e["payload"].get("item", {}).get("action") or {}).get("type") == "openPage"
+        ]
+        if len(opens) > count:
+            raise ValueError("Native trace exceeds declared acquisitions")
+    if not proof["ended_at"]:
+        raise ValueError("Missing terminal time")
+    delivery = saved = None
+    if proof["receipt_sha256"] is not None:
+        delivery, saved = _saved_delivery(directory, proof["receipt_sha256"])
+    elif any(
+        (directory / name).exists() or (directory / name).is_symlink()
+        for name in ("receipt.json", "answer.txt", "raw-response.json")
+    ):
+        raise ValueError("Unbound delivery receipt")
+    timing = delivery_timing(
+        started_at=proof["started_at"], saved_at=saved, ended_at=proof["ended_at"]
+    )
+    ok = bool(
+        delivery
+        and delivery.ok
+        and count
+        and proof["terminal_state"] == "completed"
+        and timing["delivery_ms"] <= profile["timeout_seconds"] * 1000
+    )
+    metrics = score_attempt(
+        case,
+        delivery.content.encode() if delivery else b"",
+        ok=ok,
+        delivered_files=[f["data"] for f in delivery.files] if delivery else [],
+        content_scope="full",
+        scoring_scope="full",
+        list_reference=load_list_reference(case, reference_root),
+    )
+    return dict(
+        case_id=case.id,
+        ok=ok,
+        metrics=metrics,
+        dispatch_checks=checks,
+        timing=timing,
+        terminal_usage=trace_telemetry(events)["terminal_usage"],
+        passed=task_passed(ok, metrics, case.task_kind),
+        measured=task_measured(metrics, case.task_kind),
+    )
+
+
+def _native_task(args):
+    from harness.web_fetch.config import load_dataset
+
+    profile = json.loads(_verified_bytes(args.profile, args.profile_sha256))
+    if type(profile["timeout_seconds"]) is not int or profile["timeout_seconds"] <= 0:
+        raise ValueError("Invalid native deadline")
+    dataset = args.profile.parent / "dataset.json"
+    _verified_bytes(dataset, profile["dataset_sha256"])
+    _, cases = load_dataset(dataset, content_scope="full", scoring_scope="full")
+    case = next((c for c in cases if c.id == args.case_id), None)
+    if case is None:
+        raise ValueError("Case outside the frozen dataset")
+    slot = hashlib.sha256((args.profile_sha256 + case.id).encode()).hexdigest()
+    directory = args.profile.absolute().parent / "deliveries" / slot
+    if any(p.is_symlink() for p in (directory, *directory.parents)):
+        raise ValueError("Unsafe delivery directory")
+    dispatch = native_dispatch(profile, slot=slot, url=case.url, directory=directory)
+    if args.prepare_dispatch:
+        directory.mkdir(parents=True, exist_ok=False)
+        return dispatch
+    terminal = args.profile.parent / "terminals" / (slot + ".json")
+    proof = json.loads(_verified_bytes(terminal, args.score_delivery))
+    from harness.web_fetch.reference_inputs import input_tree
+
+    root = input_tree(dataset, "list-references").parent
+    return score_delivery(case, profile, dispatch, directory, proof, root)
+
+
 def main(argv=None):
     import argparse
 
@@ -405,10 +590,19 @@ def main(argv=None):
     action = parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--save-native-response", type=Path)
     action.add_argument("--capture-script", action="store_true")
+    action.add_argument("--prepare-dispatch", action="store_true")
+    action.add_argument("--score-delivery", metavar="TERMINAL_SHA256")
+    parser.add_argument("--profile", type=Path)
+    parser.add_argument("--profile-sha256")
+    parser.add_argument("--case-id")
     parser.add_argument("--fetch-ms", type=float)
     parser.add_argument("--receipt-summary", action="store_true")
     args = parser.parse_args(argv)
-    if args.capture_script:
+    if args.prepare_dispatch or args.score_delivery is not None:
+        if not (args.profile and args.profile_sha256 and args.case_id):
+            parser.error("Native tasks require --profile, --profile-sha256 and --case-id")
+        print(json.dumps(_native_task(args), ensure_ascii=False))
+    elif args.capture_script:
         print(CAPTURE_SCRIPT)
     else:
         receipt = save_native_response(args.save_native_response, fetch_ms=args.fetch_ms)
