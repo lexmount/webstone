@@ -230,15 +230,39 @@ def _execute_replay_call(
                     page.keyboard.press(f"{modifier}+A")
                     page.keyboard.press("Backspace")
                     page.keyboard.insert_text(text)
-                    state = locator.evaluate(
-                        "(element, expected) => { "
-                        "element.dispatchEvent(new Event('input', {bubbles: true})); "
-                        "element.dispatchEvent(new Event('change', {bubbles: true})); "
-                        "if (element.value !== expected) "
-                        "throw new Error('filled value was not committed'); "
-                        "return {value: element.value}; }",
-                        text,
-                    )
+                    if locator.evaluate(
+                        "e => e.matches('.monaco-editor textarea')"
+                    ) is True:
+                        # Monaco's textarea is a sliding input buffer. Read the document
+                        # through its copy handler without touching the system clipboard.
+                        page.keyboard.press(f"{modifier}+A")
+                        try:
+                            state = locator.evaluate(
+                                r"""(element, expected) => {
+                                    const data = new DataTransfer();
+                                    element.dispatchEvent(new ClipboardEvent('copy', {
+                                        bubbles: true, cancelable: true, clipboardData: data
+                                    }));
+                                    const value = data.getData('text/plain');
+                                    const lf = s => s.replaceAll('\r\n', '\n');
+                                    if (!data.types.includes('text/plain')
+                                        || lf(value) !== lf(expected))
+                                        throw new Error('filled value was not committed');
+                                    return {value};
+                                }""", text,
+                            )
+                        finally:
+                            page.keyboard.press("ArrowRight")
+                    else:
+                        state = locator.evaluate(
+                            "(element, expected) => { "
+                            "element.dispatchEvent(new Event('input', {bubbles: true})); "
+                            "element.dispatchEvent(new Event('change', {bubbles: true})); "
+                            "if (element.value !== expected) "
+                            "throw new Error('filled value was not committed'); "
+                            "return {value: element.value}; }",
+                            text,
+                        )
                 if diagnostics is not None:
                     diagnostics["fill_dispatch_state"] = state
             else:
