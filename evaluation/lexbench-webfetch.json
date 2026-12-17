@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "847bc59008428e44238334ceb0c7ec529cea9834",
+  "revision": "e1102cc958d388372ec662d639c6b5fd14001e09",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -118,10 +118,11 @@
       "directory": "evaluation/category-balanced",
       "files": {
         "annotation-provenance.json": "2afeadc314c8cca23556020c08bac318a736d70c36caf25c1a0b3b340f6f3dd7",
-        "dataset-catalog.json": "955b8dac45f658bcb0cf5a7699ec9b37d427781e9e7e3db5bf2c019ddb96ef80",
+        "dataset-catalog.json": "b5bf64b28808c4e7f6eb654d6dcb1e5c7edfb52784bbf6c55d9cb6f425cc45a1",
         "scoring-regressions.json": "ccf8d2f2ec47cd8f0e9b3d3c6e33ee76c791bb31d391d67764daaca8994aa65a",
-        "source-inputs.json": "fa9128396d6c8d7b9aeba52b1571bc0894bae849146b5378487d614233056da0",
-        "tasks.json": "7234b8d9742aaff47b08a9587d0ede8b697bc47a17e43d81acf16a995922d5de"
+        "shell-scope-correction.json": "5e847fd897975ea45e58be6059d4d4f6acced39ebe7273f8468fa8c0fd40b820",
+        "source-inputs.json": "faf5bbb8bde0f10e48ae41353239fa3ef483c4bca7bcbe8d2970d63907a6d8fe",
+        "tasks.json": "fd554a44308a6ae4398aa5c0fa1a981d86eab664b86d384de21fbd2c726920d8"
       },
       "id": "category-balanced",
       "kind": "category_balanced_cohort",
@@ -157,5 +158,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "31fd629749024d2c44d10c00c45d56146af2a1d6"
+  "source_revision": "847bc59008428e44238334ceb0c7ec529cea9834"
 }
