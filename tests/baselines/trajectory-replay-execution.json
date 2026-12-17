@@ -305,7 +305,7 @@
     "installed_datasets": {
      "webarena-replay": {
       "repository": "Lexmount/LexBench-WebArena-Replay",
-      "revision": "5ae9d59533f932b2da966c304aaae0cb7571e88b"
+      "revision": "faf5829a38b16f7e59d454e3226d594f878923f6"
      }
     },
     "software": {
@@ -746,7 +746,7 @@
      "installed_datasets": {
       "webarena-replay": {
        "repository": "Lexmount/LexBench-WebArena-Replay",
-       "revision": "5ae9d59533f932b2da966c304aaae0cb7571e88b"
+       "revision": "faf5829a38b16f7e59d454e3226d594f878923f6"
       }
      },
      "software": {
