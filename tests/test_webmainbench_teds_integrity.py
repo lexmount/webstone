@@ -190,3 +190,12 @@ def test_revision_reader_rejects_a_hash_consistent_but_incomplete_matrix(revisio
     path.write_text(json.dumps(audit), encoding="utf-8")
     with pytest.raises(ValueError, match="matrix"):
         diagnostics.validate_teds_revision(corrected)
+
+
+def test_revision_preserves_failed_extraction_zeros(revision):
+    source, corrected, rows, _, _, save = revision
+    rows[0]["ok"] = False
+    for metric in rows[0]["metrics"].values():
+        metric["score"] = 0.0
+    save()
+    assert diagnostics.review_teds_correction(source, corrected)["status"] == "passed"

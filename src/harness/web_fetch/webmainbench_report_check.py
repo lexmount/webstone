@@ -13,6 +13,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 from lexbench_webfetch.metrics import percentile
+from harness.web_fetch.webmainbench_scoring import aggregate
 from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import file_sha256, load_jsonl, read_json
@@ -492,7 +493,7 @@ def check(root: Path, *, authority_root: Path | None = None) -> None:
         raise ValueError("On-demand evidence viewer missing")
 
 
-SAMPLE_METRICS = ("text_edit", "code_edit", "table_edit", "table_TEDS", "formula_edit")
+
 EXPECTED_STYLE_SHA256 = hashlib.sha256((STYLE + EXTRA).encode("utf-8")).hexdigest()
 EXPECTED_SCRIPT_SHA256 = hashlib.sha256(JS.encode("utf-8")).hexdigest()
 
@@ -645,14 +646,9 @@ def check_sample_report(root: Path, dataset: dict | None = None,
         if file_sha256(root / "sources" / f"{case_id}.html.txt") != case["input_html_sha256"]:
             raise ValueError("WebMainBench frozen input HTML hash mismatch: " + case_id)
     for provider, rows in grouped.items():
-        totals = {metric: 0.0 for metric in SAMPLE_METRICS}; denominators = {metric: 0 for metric in SAMPLE_METRICS}
-        for row in rows:
-            for metric in SAMPLE_METRICS:
-                value = row.get("metrics", {}).get(metric, {})
-                if value.get("success"):
-                    totals[metric] += value["score"]; denominators[metric] += 1
-        scores = {metric: totals[metric] / denominators[metric] if denominators[metric] else 0.0 for metric in SAMPLE_METRICS}
-        scores["overall"] = sum(scores.values()) / len(SAMPLE_METRICS)
+        expected_summary = aggregate(rows)
+        denominators = expected_summary["denominators"]
+        scores = expected_summary["scores"]
         observed = summaries[provider]["official_aggregate"]
         if denominators != observed["denominators"] or any(not close(value, observed["scores"][name]) for name, value in scores.items()):
             raise ValueError(provider + ": report score summary mismatch")
