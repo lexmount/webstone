@@ -2,12 +2,12 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Search",
-  "revision": "3f7b9f2f52745dc5eba4328e432fe227caf4adba",
+  "revision": "dc9bce6fd8eca0bd9de915270cfcf44c126f7b67",
   "datasets": {
     "factual-v1": {
       "count": 831,
       "path": "datasets/factual-v1.json",
-      "sha256": "5f2b5362e98fde9172b2eca45dec35b70e14147b94863970c35ec39dfbb937e3"
+      "sha256": "35894b369e2d968ad38086cfd528d3ba165dbbea4947472cce9a34410e3e438f"
     },
     "scenarios-v1": {
       "count": 149,
@@ -21,8 +21,8 @@
     }
   },
   "definition_files": {
-    "registry.json": "c554f31737526aa5386441cedbd188862ffd39d3f702288e115904bedd633064",
+    "registry.json": "c162696f04c0a9535fad1fbd56fcb60daebb1229d07e5c4e47d442592d08e730",
     "benchmark-release.json": "0d9d84ef66d1eab3c4907c639ba2174b769f430fbf8efd8b2cf924671081cf63"
   },
-  "source_revision": "ca0fe840af2306fef601ea35aa9de1f4ba160566"
+  "source_revision": "3f7b9f2f52745dc5eba4328e432fe227caf4adba"
 }

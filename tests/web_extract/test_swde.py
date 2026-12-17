@@ -1447,6 +1447,7 @@ def test_custom_schema_projection_retains_fields_and_invalid_types(method):
         "firecrawl-parse-json": {"data": {"json": value}},
         "browserbase-json": {"statusCode": 200, "content": value},
         "oxylabs-json": {"results": [{"json": value}]},
+        "mrscraper-json": {"data": value},
         "scrapegraph-extract": {"json": value},
         "scrapfly-json": {"result": {"extracted_data": {"data": value}}},
         "zyte-custom": {"customAttributes": {"values": value}},
@@ -2283,6 +2284,7 @@ def test_record_adjudication_accepts_hash_bound_readonly_review_projection(
         "zyte-custom",
         "browserbase-json",
         "oxylabs-json",
+        "mrscraper-json",
         "scrapegraph-extract",
         "firecrawl-parse-json",
         "firecrawl-json",
@@ -2328,6 +2330,8 @@ def test_shared_instructions_reach_every_native_request_and_its_receipt(monkeypa
                 fields = body["json"]["schema"]["properties"]
             elif method == "firecrawl-json":
                 fields = body["formats"][0]["schema"]["properties"]
+            elif method == "mrscraper-json":
+                fields = json.loads(body["prompt"].split("Json Schema:\n", 1)[1])["properties"]
             else:
                 fields = body["schema"]["properties"]
         captured.append(fields)
@@ -2346,7 +2350,9 @@ def test_shared_instructions_reach_every_native_request_and_its_receipt(monkeypa
     assert row["request"]["schema"]["properties"] == captured[0]
     assert row["request"]["instructions"]["text"] == pipeline.RECORD_INSTRUCTIONS
     assert row["request"]["standalone_prompt"] == (
-        "Extract the fields defined by the schema." if method == "scrapegraph-extract" else None
+        "Extract the fields defined by the schema."
+        if method in ("scrapegraph-extract", "mrscraper-json")
+        else None
     )
     assert schema == original
 
