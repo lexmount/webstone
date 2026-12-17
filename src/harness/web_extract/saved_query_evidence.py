@@ -5,6 +5,7 @@ import runpy
 from datetime import datetime
 from pathlib import Path
 
+from harness.record_io import parse_jsonl
 from harness.web_extract.pipeline import digest, read_json
 
 
@@ -124,6 +125,61 @@ def load_subagent(source, binding, home, truth):
     }
 
 
+def _supplement_authorities(run):
+    """Verify the shared admission owners and freeze exactly their evidence chain."""
+    from harness.web_extract import admission, resource_admission
+
+    verified = (admission.verify(run), resource_admission.verify(run))
+    receipts = [
+        run / name
+        for name in (admission.RECEIPT, admission.RESPONSE_RECEIPT, resource_admission.RECEIPT)
+        if (run / name).exists()
+    ]
+    if not receipts:
+        return ()
+    metadata = [
+        run / name
+        for name in (
+            "manifest.json",
+            "measurement.json",
+            "certificate.json",
+            "certification-precall.json",
+        )
+        if (run / name).exists()
+    ]
+    journal = run / "calls.journal.jsonl"
+    paths = [*receipts, *metadata, journal]
+    if any(path.is_symlink() or not path.is_file() for path in paths):
+        raise ValueError("Unsafe saved-call supplement authority")
+
+    def include(value):
+        if isinstance(value, dict):
+            if "path" in value and "sha256" in value:
+                relative = Path(value["path"])
+                path = run / relative
+                if (
+                    relative.is_absolute()
+                    or ".." in relative.parts
+                    or any(parent.is_symlink() for parent in (path, *path.parents))
+                ):
+                    raise ValueError("Unsafe saved-call supplement authority")
+                if not path.is_file() or digest(path.read_bytes()) != value["sha256"]:
+                    raise ValueError("Saved-call supplement digest mismatch")
+                paths.append(path)
+            for child in value.values():
+                include(child)
+        elif isinstance(value, list):
+            for child in value:
+                include(child)
+
+    for value in verified:
+        include(value)
+    for path in [*receipts, *metadata]:
+        include(read_json(path))
+    include(parse_jsonl(journal.read_bytes()))
+    return tuple(dict.fromkeys(paths))
+
+
 def load_calls(source, binding, home, truth):
     """Read a hash-bound selection of disjoint saved calls without creating a run."""
     from harness.web_extract.pipeline import verify_execution_snapshot
@@ -151,6 +207,7 @@ def load_calls(source, binding, home, truth):
             raise ValueError("Saved call dataset manifest differs")
         run = (source / item["path"]).parent
         verify_execution_snapshot(run, contract)
+        _supplement_authorities(run)
         contracts[run.relative_to(source).as_posix()] = contract
     method = binding["method"]
     rows, seen = [], set()
@@ -277,5 +334,7 @@ def authority_inputs(binding):
         source / binding["summary"]["path"],
         *(source / item["path"] for item in binding["contracts"]),
         *((source / item["path"]).parent / "execution" for item in binding["contracts"]),
+        *(path for item in binding["contracts"]
+          for path in _supplement_authorities((source / item["path"]).parent)),
         *(source / item["run"] / item["path"] for item in inventory["calls"]),
     )

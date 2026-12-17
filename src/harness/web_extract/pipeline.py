@@ -3026,6 +3026,9 @@ def verify_execution_snapshot(run, contract):
 
 def verify_retry_history(run, manifest, contract):
     """Require a complete physical sequence and its final logical selection."""
+    from harness.web_extract.admission import corrected_retained_reason, native_retry_scope
+
+    retained_reason = corrected_retained_reason(retained_access_reason, native_retry_scope(run))
     sessions = collection_sessions(run)
     session_ids = {r["session_id"] for r in sessions}
     current_binding = collection_session_binding(run)
@@ -3060,7 +3063,7 @@ def verify_retry_history(run, manifest, contract):
         attempt = row.get("physical_attempt", 1)
         if type(attempt) is not int or attempt != len(sequence) + 1:
             raise ValueError("Physical call attempt sequence is incomplete")
-        retained_access_reason(row, contract)
+        retained_reason(row, contract)
         sequence.append(row)
         latest[key] = entry
     selected = {}
@@ -3082,7 +3085,7 @@ def verify_retry_history(run, manifest, contract):
         if len(dispatched) > 1 + retries:
             raise ValueError("Physical retry budget exceeded")
         for row in sequence[:-1]:
-            if row.get("compatibility") == "structured_output" or not retained_access_reason(
+            if row.get("compatibility") == "structured_output" or not retained_reason(
                 row, contract
             ):
                 raise ValueError("Retry is outside the declared access-repair policy")
@@ -3107,7 +3110,7 @@ def verify_retry_history(run, manifest, contract):
 
 def load_run(run: Path):
     manifest = read_json(run / "manifest.json")
-    from harness.web_extract.admission_correction import verify as verify_admission_correction
+    from harness.web_extract.admission import verify as verify_admission_correction
 
     verify_admission_correction(run, manifest=manifest)
     from harness.web_extract.resource_admission import verify as verify_resource_admission
