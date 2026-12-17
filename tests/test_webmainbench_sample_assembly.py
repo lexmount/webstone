@@ -190,3 +190,34 @@ def test_single_shard_audit_preserves_arbitrary_input_directory_contract(tmp_pat
     review = json.loads(output.read_bytes())
     assert review['status'] == 'passed'
     assert all(path.startswith('custom/') for path in review['bindings']['provider_files_sha256'])
+
+
+@pytest.mark.parametrize('credit', [0.0, 0.5])
+def test_review_counts_failed_call_only_against_available_references(tmp_path, credit):
+    fixture = sample_fixture(tmp_path, providers=('engine',), size=1, recovery_call=1)
+    shard = fixture['root'] / 'engine'
+    for filename in ('physical-attempts.jsonl', 'results.jsonl', 'scored-results.jsonl'):
+        row, = read_jsonl(shard / filename)
+        row.update(ok=False, error_type='timeout')
+        if 'metrics' in row:
+            row['metrics']['text_edit']['score'] = credit
+            for name, metric in row['metrics'].items():
+                if name != 'text_edit':
+                    metric['details'] = {'availability': 'reference_error'}
+        write_rows(shard / filename, [row])
+    summary = json.loads((shard / 'score-summary.json').read_bytes())
+    totals = summary['official_aggregate']
+    for name in totals['denominators']:
+        totals['denominators'][name] = int(name == 'text_edit')
+    totals['scores'].update(text_edit=credit, overall=credit / 5)
+    write_json(shard / 'score-summary.json', summary)
+    output = tmp_path / 'reviewed.json'
+    args = ['--source-root', str(fixture['root']), '--dataset', str(fixture['source']),
+            '--sample-manifest', str(fixture['manifest']), '--profile', str(fixture['profile']),
+            '--output', str(output)]
+    if credit:
+        with pytest.raises(SystemExit):
+            sample_review_main(args)
+    else:
+        sample_review_main(args)
+    assert json.loads(output.read_bytes())['status'] == ('failed' if credit else 'passed')

@@ -686,8 +686,8 @@ def review_teds_correction(source, corrected):
         if file_sha256(contained_path(corrected, new["artifact_path"])) != new["output_sha256"]:
             raise ValueError("Changed raw output bytes")
         if not old["ok"]:
-            if new["metrics"]:
-                raise ValueError("Added scores to a failed conversion")
+            if new["metrics"] != old["metrics"]:
+                raise ValueError("Changed scores for a failed conversion")
             continue
         a, b = old["metrics"]["table_TEDS"], new["metrics"]["table_TEDS"]
         if a["success"] != b["success"] and not (
@@ -934,8 +934,10 @@ def sample_review_main(argv=None, *, root=None) -> None:
             if not close(sum(item["elapsed_ms"] for item in attempts), row["total_elapsed_ms"]):
                 failures.append(f"{provider}/{track_id}: retry latency total")
             if not row["ok"]:
-                if row.get("metrics"):
-                    failures.append(f"{provider}/{track_id}: failed request has quality metrics")
+                metrics = row.get("metrics", {})
+                if metrics and (not metrics.get("text_edit", {}).get("success")
+                                or any(value.get("score") not in (None, 0) for value in metrics.values())):
+                    failures.append(f"{provider}/{track_id}: invalid failed request scores")
                 continue
             predicted = artifact.read_text(encoding="utf-8")
             text_score = normalized_edit(predicted, record["groundtruth_content"])
@@ -956,7 +958,9 @@ def sample_review_main(argv=None, *, root=None) -> None:
         for row in logical:
             for name in core:
                 metric = row.get("metrics", {}).get(name, {})
-                if metric and metric.get("details", {}).get("availability") != "reference_not_applicable":
+                if metric and metric.get("details", {}).get("availability") not in {
+                    "reference_not_applicable", "reference_error"
+                }:
                     totals[name] += metric["score"] if metric.get("success") else 0.0
                     denominators[name] += 1
         scores = {name: totals[name] / denominators[name] if denominators[name] else 0.0 for name in core}
