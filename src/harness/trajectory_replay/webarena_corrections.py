@@ -216,6 +216,20 @@ def load_corrections(
     )
 
 
+def catalog_corrections(digest: str) -> CorrectionCatalog:
+    """Resolve the exact evaluator selected by a public catalog, including old editions."""
+    from harness.benchmarks.data import binding, definition_path
+
+    track = "webarena-replay"
+    name = "annotations/full-corrections.json"
+    current = binding(track)
+    for item in (current, *current.get("history", [])):
+        entry = item["files"].get("definitions/" + name)
+        if entry and entry["sha256"] == digest:
+            return load_corrections(definition_path(track, name, item["revision"]))
+    raise ValueError("Unknown replay catalog corrections digest")
+
+
 def apply_correction(
     task: WebArenaVerifiedTask,
     catalog: CorrectionCatalog,

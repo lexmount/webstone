@@ -32,7 +32,10 @@ from harness.trajectory_replay.runtime_identity import (
     request_bridge_identity,
     runtime_identity,
 )
-from harness.trajectory_replay.webarena_corrections import load_corrections
+from harness.trajectory_replay.webarena_corrections import (
+    catalog_corrections,
+    load_corrections,
+)
 from harness.trajectory_replay.webarena_runtime_source import (
     WEBARENA_VERIFIED_REVISION,
     verify_webarena_runtime_source,
@@ -317,7 +320,8 @@ def audit(
         if site_map_path is not None
         else {site: f"http://{site.value}.invalid" for site in WebArenaSite}
     )
-    corrections = load_corrections()
+    original = load_corrections()
+    selected_corrections = {}
     override_sources = {}
     for path in action_overrides_paths or []:
         _amendments, digest = load_action_overrides(path)
@@ -332,6 +336,14 @@ def audit(
     ):
         for directory in directories:
             binding, rows = _read_run(directory)
+            corrections = original
+            if "catalog_corrections_sha256" in binding:
+                digest = binding["catalog_corrections_sha256"]
+                if digest != binding["corrections_sha256"]:
+                    raise ValueError("Catalog corrections differ from the execution contract")
+                if digest not in selected_corrections:
+                    selected_corrections[digest] = catalog_corrections(digest)
+                corrections = selected_corrections[digest]
             run_revision = binding.get("webarena_revision")
             run_evaluator_fixes_sha256 = binding.get("evaluator_fixes_sha256")
             if "action_overrides_sha256" in binding:

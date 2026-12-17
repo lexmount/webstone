@@ -211,7 +211,7 @@
   "en/engines/moli.html 0804d2c7272fa6538b66",
   "en/evidence-viewer.html b35a392d18cda31ed707",
   "en/fixes/index.html 5f0de97b959510e345e2",
-  "en/index.html 790bc7e64629a6b06941",
+  "en/index.html 79bf13bd935878bc1f9c",
   "en/methodology/index.html cdeb5c9a110ae0e79e50",
   "en/reproduce/index.html 0d566daaf6289b0004f6",
   "en/results/gpt-5.6-sol-chromium-44.html 5b2859159c30491d86c4",
@@ -221,7 +221,7 @@
   "engines/moli.html 397f533a8f0e9ea0b888",
   "evidence-viewer.html fa05a5b85e1d9ed724d7",
   "fixes/index.html 2287d1a0b47080117adc",
-  "index.html 1e9f3d1521fb25b1a091",
+  "index.html 75485ef3bf6e5f5c42cd",
   "methodology/index.html da474266accf7d7d2d0d",
   "report-changes.json ca3d163bab0553818272",
   "report-data.json 24e5300a1ed58a04a8f9",
@@ -230,6 +230,6 @@
   "results/gpt-5.6-sol-chromium-44.html a6159e53aaeded2aaacc",
   "results/gpt-5.6-sol-moli-44.html fd36d627b0682bc16f6d",
   "review/index.html 706b151a65757487e832",
-  "webstone-version.json 561aadb67df5738a512b"
+  "webstone-version.json d8869191c203b5c65dcd"
  ]
 }

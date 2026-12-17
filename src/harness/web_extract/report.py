@@ -3109,7 +3109,12 @@ def render(body: ReportBody, output, content, *, home, run, language, profile):
             encoding="utf-8",
         )
     (output / "index.html").write_text(body.entry(evidence), encoding="utf-8")
-    version = bind_build_version(output)
+    bindings = evidence.details.get("bindings", [])
+    if "data" in evidence.details:
+        bindings = evidence.details["data"]["sources"].values()
+    runs = [segment["contract"] for entry in bindings for segment in entry.get("segments", [entry])
+            if "contract" in segment]
+    version = bind_build_version(output, runs=runs)
     files = rendered_files(output)
     profile_model = read_json(evidence.profile)
     fields = {

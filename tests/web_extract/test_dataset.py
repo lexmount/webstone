@@ -44,7 +44,7 @@ def distribution(tmp_path, monkeypatch, *, html=None):
         assert track == "web-extract"
         if revision not in (None, "b" * 40):
             raise ValueError("Unrecorded dataset revision")
-        return {"revision": "b" * 40}
+        return {"revision": "b" * 40, "repository": "fixture/products"}
 
     monkeypatch.setattr(dataset, "binding", binding)
     monkeypatch.setattr(dataset, "definition_path", lambda track, name, revision: source / name)

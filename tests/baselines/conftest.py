@@ -11,5 +11,8 @@ BUILDER = {"version": "0.0.0", "revision": None, "source_sha256": "0" * 64,
 
 @pytest.fixture(autouse=True)
 def pinned_builder_identity(monkeypatch):
+    monkeypatch.setattr(versions, "_environment", lambda: {
+        "python": "3.11.0", "system": "Linux", "release": "6.0", "machine": "x86_64",
+    })
     monkeypatch.setattr(versions, "software_identity", lambda: dict(BUILDER))
     monkeypatch.setattr(runner, "software_identity", lambda: dict(BUILDER))

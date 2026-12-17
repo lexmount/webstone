@@ -798,3 +798,26 @@ def test_coupon_requests_use_exact_final_dom_state_without_submission(
     assert evaluate_corrected_contract(
         benchmark, applied, agent_response=response, network_trace=empty_har
     ).score == 1
+
+
+def test_catalog_uses_the_bound_evaluator_even_after_a_dataset_upgrade(monkeypatch):
+    from harness.benchmarks import data
+    from harness.trajectory_replay import webarena_corrections as rules
+
+    original = rules.load_corrections()
+    name = "definitions/annotations/full-corrections.json"
+    historical = {"revision": "a" * 40, "files": {name: {"sha256": original.source_sha256}}}
+    current = {"revision": "b" * 40, "files": {name: {"sha256": "c" * 64}},
+               "history": [historical]}
+    monkeypatch.setattr(data, "binding", lambda track: current)
+
+    def resolve(track, relative, revision):
+        assert track == "webarena-replay"
+        assert "definitions/" + relative == name
+        assert revision == historical["revision"]
+        return original.source_path
+
+    monkeypatch.setattr(data, "definition_path", resolve)
+    assert rules.catalog_corrections(original.source_sha256).records == original.records
+    with pytest.raises(ValueError, match="Unknown replay catalog corrections"):
+        rules.catalog_corrections("f" * 64)
