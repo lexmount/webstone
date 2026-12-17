@@ -42,6 +42,8 @@ def prerequisites():
 
 
 def validate_options(options):
+    if options.get("prompt_mode", "source-qualified") not in ("source-qualified", "natural-json"):
+        raise ValueError("Unsupported Codex prompt mode")
     identity = options.get("runtime_identity", {})
     if not identity.get("version") or not identity.get("cli_sha256"):
         raise ValueError("Codex requires a frozen runtime_identity: version and cli_sha256")
@@ -376,6 +378,15 @@ def collect_child(server, parent, timeout, setup_deadline, parent_turn=None):
     }
 
 
+def render_task(url, prompt, schema, options):
+    """Render only participant inputs, without changing source qualification."""
+    natural = options.get("prompt_mode") == "natural-json"
+    instruction = PROMPT if natural else PROMPT + " " + source_scope.INSTRUCTIONS
+    formatting = {"separators": (",", ":")} if natural else {}
+    return (instruction + "\nURL: " + url + "\nQuery: " + (prompt or "")
+            + "\nSchema: " + json_dumps(schema, ensure_ascii=False, **formatting))
+
+
 def request(method, html, source_url, fixture_url, *, timeout, home, native_options,
             schema=None, prompt=None, collection_context=None):
     """Reuse the collection dispatcher; each task gets one fork_turns=none child."""
@@ -395,9 +406,7 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
     url = fixture_url
     model = native_options.get("model", "gpt-6-luna")
     effort = native_options.get("reasoning_effort", "low")
-    task = (PROMPT + " " + source_scope.INSTRUCTIONS
-            + "\nURL: " + url + "\nQuery: " + (prompt or "")
-            + "\nSchema: " + json_dumps(schema, ensure_ascii=False))
+    task = render_task(url, prompt, schema, native_options)
     config = {
         "model": model, "model_reasoning_effort": "high", "web_search": "live",
         "agents.enabled": True, "agents.default_subagent_model": model,
@@ -432,6 +441,14 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
                 "send follow-up messages or spawn other agents. Wait for the child; "
                 "the controller captures its final reply.\n\n" + task
             )
+            if native_options.get("prompt_mode") == "natural-json":
+                dispatcher = (
+                    'Spawn exactly one new subagent with fork_turns="none", '
+                    f'model={json.dumps(model)}, and reasoning_effort={json.dumps(effort)}. '
+                    'Pass the following task verbatim. Do not solve it, modify its answer, '
+                    'send it follow-up messages, or spawn other agents. Wait for the child; '
+                    'the controller will capture its final reply.\n\n' + task
+                )
             parent_turn = server.rpc("turn/start", {
                 "threadId": parent, "cwd": cwd, "effort": "high",
                 "input": [{"type": "text", "text": dispatcher}],

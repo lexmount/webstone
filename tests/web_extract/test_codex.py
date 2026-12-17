@@ -650,3 +650,17 @@ def test_nonreading_server_cannot_block_request_write():
                 server.send({"message": "x" * 2000000}, codex.time.monotonic() + 0.2)
     finally:
         os.close(reader)
+
+
+def test_natural_json_uses_frozen_prompt_and_compact_schema(native_cli):
+    options = {**native_cli, "prompt_mode": "natural-json"}
+    row = call(options)
+    assert row["error"] is None
+    assert row["request"]["subagent_prompt"] == (
+        codex.PROMPT + "\nURL: https://source.example\nQuery: original query"
+        '\nSchema: {"type":"object","properties":{"value":{"type":"string"}}}'
+    )
+    assert row["request"]["native_options"]["prompt_mode"] == "natural-json"
+    assert codex.source_scope.INSTRUCTIONS in call(native_cli)["request"]["subagent_prompt"]
+    with pytest.raises(ValueError, match="prompt mode"):
+        pipeline.validate_native_options("codex-subagent-json", {**options, "prompt_mode": "other"})

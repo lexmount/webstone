@@ -759,7 +759,7 @@ register_method(
     requires_custom_schema=True, task_prompt_location="subagent.prompt",
     response_is_answer=True, instructions_in_schema=False, request=codex_transport.request,
     project=lambda payload, preserve: payload,
-    options=("model", "reasoning_effort", "runtime_identity"),
+    options=("model", "reasoning_effort", "runtime_identity", "prompt_mode"),
     prerequisites=codex_transport.prerequisites,
     validate_options=codex_transport.validate_options,
     implementation_files=("codex.py", "source_scope.py"),

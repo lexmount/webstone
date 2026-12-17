@@ -1402,12 +1402,32 @@ resolved by `command -v codex`; the adapter rejects changed executable bytes.
   "codex-subagent-json": {
     "model": "gpt-6-luna",
     "reasoning_effort": "low",
+    "prompt_mode": "source-qualified",
     "runtime_identity": {
       "version": "EXACT_CODEX_VERSION",
       "cli_sha256": "EXECUTABLE_SHA256"
     }
   }
 }
+```
+
+Choose the mode from the original collection contract before planning.
+The default `source-qualified` includes page-source instructions.
+`natural-json` uses the original unextended instruction and compact JSON schema.
+Both retain the same independent source checks and scoring boundary. Do not
+blend prompts within a collection. Keep previous calls and corrections separate.
+
+For a historical natural JSON run, set `prompt_mode` to `natural-json` in the
+external options file. Use the full dataset commit from the saved contract,
+a fresh data home and the archived CLI executable on PATH. Verify its recorded
+version and SHA-256 before preflight. Never substitute the installed version
+or rewrite the saved identity to match it. Compare the per-case URL, query,
+schema and rendered task bytes with the original inputs before collection.
+
+```sh
+uv run --frozen --extra web-extract-eval python -m harness.web_extract.cli \
+  --home /absolute/data/query-live prepare --benchmark queries --unit query \
+  --live-recheck --revision "${DATASET_COMMIT:?full dataset commit required}"
 ```
 
 For an already prepared live-query data home:
