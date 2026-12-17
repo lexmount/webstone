@@ -515,7 +515,8 @@ def test_failure_counts_partition_only_failures_and_bind_case_targets():
     matrix = {"cases": {"miss": {"query_id": "question"}},
               "methods": {"one": {"results": rows}}}
     value = {"summary": rows["miss"], "actual_available": True, "actual": {"x": ""},
-             "scoring": {"schema_valid": True}, "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"}}
+             "scoring": {"schema_valid": True},
+             "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"}}
     details = {"miss": {"methods": {"one": value}}}
     group = {"label": "Empty", "note": "Checked", "cases": ["miss"]}
     audit = {"one": {"summary": "Checked", "groups": [group]}}
