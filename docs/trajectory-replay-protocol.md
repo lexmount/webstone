@@ -612,6 +612,11 @@ Command-line options override exported values, which override the selected envir
 The run records both resolved limits in milliseconds. Changing either prevents a resume.
 Page scripts and browser operations can still have their own limits.
 
+Local Moli launches inherit `MOLI_REALTIME`. Export `WEBSTONE_MOLI_HTTP_TIMEOUT_MS=0`
+in the shell to disable the binary's HTTP transfer deadline on releases that support
+`--http-timeout`. Leaving it unset preserves the release default. The catalog records
+these two public launch settings in the run inputs and checks them on resume.
+
 When a write changes the initial state required by a later task, declare the later batch
 starts in the environment profile's `reset_before_task_ids` array before collection.
 Keep the catalog order and split the run at each boundary. Restore the writable sites from

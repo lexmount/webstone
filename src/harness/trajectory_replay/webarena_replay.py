@@ -245,7 +245,8 @@ def _execute_replay_call(
                                     }));
                                     const value = data.getData('text/plain');
                                     const lf = s => s.replaceAll('\r\n', '\n');
-                                    if (!data.types.includes('text/plain') || lf(value) !== lf(expected))
+                                    if (!data.types.includes('text/plain')
+                                        || lf(value) !== lf(expected))
                                         throw new Error('filled value was not committed');
                                     return {value};
                                 }""", text,

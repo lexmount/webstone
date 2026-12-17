@@ -840,14 +840,17 @@ def main() -> None:
     try:
         if args.task_timeout_ms is None:
             args.task_timeout_ms = int(
-                local_setting("WEBSTONE_REPLAY_TASK_TIMEOUT_MS", args.credential_env_file) or 600_000
+                local_setting("WEBSTONE_REPLAY_TASK_TIMEOUT_MS", args.credential_env_file)
+                or 600_000
             )
         action_limit = args.action_timeout_ms
         if action_limit is None:
             action_limit = local_setting(
                 "WEBSTONE_REPLAY_ACTION_TIMEOUT_MS", args.credential_env_file
             ) or "45000"
-        args.action_timeout_ms = args.task_timeout_ms if action_limit == "task" else int(action_limit)
+        args.action_timeout_ms = (
+            args.task_timeout_ms if action_limit == "task" else int(action_limit)
+        )
     except ValueError as exc:
         parser.error(str(exc))
     if args.navigation_wait_until is not None and args.backend != "playwright":
@@ -1099,6 +1102,11 @@ def _execute_catalog(args: argparse.Namespace) -> None:
         }
         if resets:
             binding["reset_before_task_ids"] = resets
+        browser_env = {
+            key: os.environ[key] for key in adapter.local_runtime_env if key in os.environ
+        }
+        if browser_env:
+            binding["browser_environment"] = browser_env
         if args.navigation_wait_until is not None:
             binding["navigation_wait_until"] = args.navigation_wait_until
         if recovery is not None:

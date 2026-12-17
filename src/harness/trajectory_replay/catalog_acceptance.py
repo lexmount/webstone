@@ -398,6 +398,7 @@ def audit(
                 binding.get("task_timeout_ms"),
                 binding.get("navigation_wait_until"),
                 binding.get("environment_profile_sha256"),
+                binding.get("browser_environment"),
             )
             if kind == "segment":
                 if sweep_contract is None:
