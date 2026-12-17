@@ -25,18 +25,9 @@ the parent. Use a new task name and directory for each physical call; an
 unfinished reservation is reconciled before reuse. Never start an unrecorded
 replacement because an answer is missing or a score is low.
 
-The parent supplies these arguments directly to `collaboration.spawn_agent`:
-
-```javascript
-{
-  task_name: slot,
-  fork_turns: "none",
-  model: contract.model,
-  reasoning_effort: contract.reasoning_effort,
-  message: contract.prompt_template + "\nURL: " + targetUrl
-    + "\n" + contract.delivery_label + ": " + answerPath
-}
-```
+Pass the complete JSON object emitted by `--prepare-dispatch` to
+`collaboration.spawn_agent`. The parent owns scheduling and terminal evidence.
+Use `--preview-dispatch` to inspect the exact request without reserving a slot.
 
 The prompt and delivery label are external frozen inputs, including their
 original language. Keep their hashes in the contract. Set the fetch budget to
@@ -115,21 +106,15 @@ hash. The complete receipt, including every block and artifact hash, stays in
 Exclusive save claims, raw JSON, ordered text, binary blocks, hashes and timers
 keep their existing owner.
 
-Autonomous multiple-fetch children may inspect intermediate fetched bodies and
-choose how to fetch. The final selected delivery is saved execution-side without
-printing its body as part of the save receipt.
-Once the final delivery is saved, return only a small save receipt
-(status, path, byte count and hash). Never read the delivered body back for
-confirmation or print it again. The same rule applies to single-fetch.
-The final save must use `await captureNative(...)` above (with a string delivery or the
-untouched selected native envelope); its execution-side writer returns only the
-receipt. Do not append `cat`, `head`, `tail`, previews or model summaries to that
-save. File writing runs in the execution layer; the model need not reproduce
-bytes already held there.
-Use the same capture wrapper in a distinct per-call directory when preserving
-multiple raw returns. Preserve the selected delivery and all raw calls; leave
-absent delivery absent. Capture does not transform a model-written delivery into
-a synthetic native response.
+## Autonomous file delivery
+
+The child chooses how to fetch and may inspect intermediate results. It writes
+the final bytes to the assigned `answer.txt` and ends without returning the
+page body to the parent. Preserve binary files as bytes. The parent hashes
+the exact file after termination and retains the trace separately. A missing
+delivery stays missing. An earlier successful tool response cannot replace it.
+The file mode never needs a capture wrapper, a receipt-only tool policy or a
+specific first tool.
 
 Do not instruct children to emit extra progress messages, poll completion, read
 back the delivered file or sleep after saving for the harness's convenience.
@@ -139,16 +124,12 @@ unavoidable terminal status separately. The parent reclaims the child slot
 only after its terminal state is observed. Do not instruct the child to stay
 pending until interrupted just to suppress a final status.
 
-Freeze the delivery boundary before calls: session start through the execution
-layer's successful save receipt is delivery latency; session start through
-termination is total lifecycle latency. Keep the post-delivery interval separate.
-`save_native_response` now retains `saved_at` in its receipt. `delivery_timing`
-projects these intervals and leaves a missing receipt unavailable. Historical
-receipts without timestamps may use a hash-bound successful save-command
-completion from the runtime trace, labeled as that boundary; never substitute
-filesystem mtime or the parent's next poll. Keep the original timing unchanged.
-Retain all actual child tokens. Do not subtract estimated confirmation/polling
-cost to present a contaminated execution as a clean one.
+The deadline covers child startup through terminal completion. Capture
+receipts also measure delivery and post-delivery time. Direct file delivery
+has no independent save timestamp. Keep that value unavailable. Historical
+single-fetch timings included waiting for the parent to interrupt the child.
+New collection ends naturally after saving. Disclose this change before
+comparing latency. Record total child usage, including cached input once.
 
 ## Offline audit, usage and scoring
 
@@ -221,7 +202,7 @@ successful HTTP request. Missing HTTP status stays unavailable. Do not turn
 The existing saved report's `ok`/normal-return metric retains its adapter-defined
 meaning; it does not measure origin HTTP success for these native children.
 
-Saved native deliveries use `project_native_delivery` for offline answer selection.
+Direct file delivery scores the exact final bytes. Captured envelopes use `project_native_delivery` for offline answer selection.
 It accepts the capture writer's text/command/MCP answer fields and original binary
 blocks. It removes recognized numbered web-tool framing, including a serialized
 web-text return, but preserves plain selected text. Do not apply the historical
@@ -232,55 +213,72 @@ receipts; preserve the prior raw outputs and scores.
 
 ## Reproduce a frozen task
 
-Use a separate external directory per method. Place the pinned full-scope
-`dataset.json` with its verified reference inputs and the original `profile.json`
-in that directory. The profile contains `dataset_sha256`, `model`,
-`reasoning_effort`, `timeout_seconds`, `max_failure_retries`, `fetch_budget`,
-`prompt_template` and `delivery_label`. Copy the last two strings verbatim
-from the original approved dispatch contract. A report summary alone cannot
-recover them. Bind the exact profile hash in the parent plan before admission.
+Use one private run directory per method with the selected full-scope
+`dataset.json`, its verified reference inputs and an external `profile.json`.
+Freeze the inputs before starting preflight. New profiles use these fields.
 
-For the native comparison use gpt-6-luna, medium effort, 300 seconds, zero
-retries and two concurrent children. Use JSON number 1 for at most one
-acquisition and null for autonomous multiple acquisitions. The parent checks
-that the selected prompt permits only the declared actions and budget.
-Preserve the ban on interactive browsing. Do not force a particular fetch tool.
+| Field | Single acquisition | Autonomous acquisitions |
+| --- | --- | --- |
+| `delivery_mode` | `"capture"` | `"file"` |
+| `fetch_budget` | 1 | null |
+| `max_failure_retries` | 0 | 0 |
+| `timeout_seconds` | 300 | 300 |
+| `max_in_flight` | 2 | 2 |
+| `model` | `"gpt-6-luna"` | `"gpt-6-luna"` |
+| `reasoning_effort` | `"medium"` | `"medium"` |
 
-After the shared scheduler admits a case, run the following once in the parent
-environment. Keep the plan and references outside the child's readable inputs.
+Include `dataset_sha256` and the original `scoring_source_sha256`. The scorer
+must match before dispatch or replay. Use the original task instruction as
+`prompt_template` and the original destination label as `delivery_label`.
+Exclude the URL and path lines from that instruction. The dispatch command
+adds them once. Capture writes a current procedure into the assigned directory
+and replaces the obsolete absolute procedure path and wait instruction.
+Keep the original source prompts in the external archive.
+
+Load the selected scorer from a verified checkout of its original revision
+via `PYTHONPATH` when it differs from the installed scorer. Run from the
+Webstone checkout. Set `PROFILE` to the absolute path, `PROFILE_SHA256` to
+the digest saved in the plan and `CASE_ID` to an admitted dataset ID.
 
 ```sh
 native_task() {
   uv run --frozen python -m harness.web_fetch.native_subagent \
     --profile "$PROFILE" --profile-sha256 "$PROFILE_SHA256" --case-id "$CASE_ID" "$@"
 }
-native_task --prepare-dispatch
+native_task --preview-dispatch
 ```
 
-Pass the returned object directly to the parent's native
-`collaboration.spawn_agent` tool. This command reserves a unique directory
-and emits arguments only. It cannot launch an agent from a shell.
-The parent retains the dispatch arguments and child ID. On interruption,
-reconcile the original reservation. A second reservation fails closed.
-Capture the selected return once using the existing capture helper in the
-directory containing the specified answer path. Preserve the child trace as
-`deliveries/<task_name>/rollout.jsonl` beside the capture receipt.
+Only after preflight and admission, run `native_task --prepare-dispatch`
+for each selected case. This reserves the slot and emits the actual spawn
+arguments. The shell cannot launch a native agent. The parent calls the native
+tool, preserves its arguments, observes the deadline and interrupts an expired
+child. Use the runtime's own tool discovery. Record the available inventory
+when exposed. No manual tool selection or CLI version pin is required.
+The scorer records the CLI version from session metadata and observed tools.
+Do not publish session logs, prompts containing local paths or private evidence.
 
-After termination the parent writes `terminals/<task_name>.json` outside
-the child directory. Include `case_id`, `slot` (the task name), actual
-`spawn` arguments, `child_id`, `trace_sha256`, `receipt_sha256` (null if
-missing), ISO timestamps `started_at` and `ended_at`, `terminal_state`
-and audited integer `acquisitions`. Count retrieval actions, including
-shell and tool routes, from the complete trace. Unknown counts block replay.
-The parent verifies child uniqueness and terminal receipts across all tasks,
-freezes the receipt hashes and waits for all tasks to terminate before scoring.
+The first reservation locks a run to its profile. A repeated reservation fails.
+On resume, reconcile existing live children and terminal evidence first.
+Keep the run directory parent-controlled. Copy the original uncompressed
+child trace into `deliveries/<task_name>/rollout.jsonl`. After observing
+termination, atomically publish `terminals/<task_name>.json` with these fields.
+
+- Bind `case_id`, `slot` (task name), actual `spawn` arguments, `parent_id`,
+  `child_id`, and `trace_sha256`.
+- Include ISO timestamps `started_at` and `ended_at` and `terminal_state`
+  (`completed`, `failed`, `interrupted` or `cancelled`).
+- Set `acquisitions` from the audited retrieval actions, including shell routes.
+  An unknown count blocks scoring. A single native HTTP redirect is not a retry.
+- For capture, set `receipt_sha256` to the receipt digest or null if missing.
+  For a direct file set `receipt_sha256` to null and `answer_sha256` to the
+  exact file digest or null if missing.
+
+The parent checks child uniqueness, freezes terminal hashes and waits until
+the full cohort is terminal before invoking the offline scorer for each case.
 
 ```sh
 native_task --score-delivery "$TERMINAL_SHA256"
 ```
 
-This offline command checks the supplied proof and capture hashes, projects
-the final selected return through the shared delivery decoder, and emits
-full-scope metrics, timing and last cumulative usage. It does not infer
-arbitrary shell behavior, recreate missing source records, launch a provider
-or authorize publication. Opaque prompt equality stays unknown.
+This emits full-scope metrics, delivery and lifecycle timing, observed tool
+calls and the final cumulative usage. Opaque prompt equality remains unknown.
