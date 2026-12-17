@@ -1133,7 +1133,7 @@ case "$*" in
     esac ;;
   *) exit 2 ;;
 esac
-""")
+""", encoding="utf-8")
     wget.chmod(0o755)
     busybox = tmp_path / "busybox"
     busybox.write_text("""#!/bin/sh
@@ -1142,7 +1142,7 @@ case "$1" in
   httpd) cat "$6/index.html" ;;
   *) exit 1 ;;
 esac
-""")
+""", encoding="utf-8")
     busybox.chmod(0o755)
     result = subprocess.run(
         ["sh", str(script)], text=True,
@@ -1192,7 +1192,7 @@ def test_reddit_control_port_waits_for_explicit_url_initialization(tmp_path, res
     cli.write_text("""#!/bin/sh
 echo "$*"
 if [ "$1" = init ]; then exit "$RESULT"; fi
-""")
+""", encoding="utf-8")
     cli.chmod(0o755)
     run = subprocess.run(
         command, text=True, capture_output=True, timeout=5,
