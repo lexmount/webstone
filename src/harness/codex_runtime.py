@@ -12,6 +12,7 @@ import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import quote, urlsplit
 from uuid import UUID
 
 from harness.call_diagnostics import emit
@@ -25,6 +26,7 @@ class NativeResult:
     error_message: str | None = None
     metadata: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
+    title: str | None = None
 
 
 def _jsonl_prefix(data, *, terminated):
@@ -114,8 +116,64 @@ def _open_arguments(source):
         return None
 
 
+def _same_page(requested, observed):
+    if not isinstance(observed, str):
+        return False
+    try:
+        left, right = urlsplit(requested), urlsplit(observed)
+    except ValueError:
+        return False
+    # Allow the tool's escape spelling within the path. Preserve separators
+    # and the query so a different address cannot inherit the page reference.
+    return left._replace(path=quote(left.path, safe="/%")) == right._replace(
+        path=quote(right.path, safe="/%")
+    )
+
+
+def _valid_open(entries, url, first, targets):
+    if first:
+        return entries == [{"ref_id": url}]
+    return isinstance(entries, list) and bool(entries) and all(
+        isinstance(entry, dict)
+        and set(entry) == {"ref_id", "lineno"}
+        and isinstance(entry["ref_id"], str)
+        and entry["ref_id"] in targets
+        and type(entry["lineno"]) is int
+        and entry["lineno"] >= 0
+        for entry in entries
+    )
+
+
+def _page_results(item, url, first, targets):
+    action = item.get("action")
+    if not isinstance(action, dict) or not (
+        (action.get("type") == "open_page" and _same_page(url, action.get("url")))
+        or (not first and action.get("type") == "other")
+    ):
+        raise ValueError("Unexpected Codex page action")
+    results = item.get("results", [])
+    if not isinstance(results, list) or any(not isinstance(r, dict) for r in results):
+        raise ValueError("Invalid Codex page results")
+    titles = set()
+    for result in results:
+        if result.get("type") != "text_result":
+            continue
+        if not _same_page(url, result.get("url")):
+            raise ValueError("Unverified Codex page target")
+        ref = result.get("ref_id")
+        if isinstance(ref, str) and ref.strip():
+            if ref != url:
+                targets.add(ref)
+            title = result.get("title")
+            if first and isinstance(title, str) and title.strip():
+                titles.add(title)
+    return titles.pop() if len(titles) == 1 else None
+
+
 def parse_returns(url, mode, events, session):
     items = [e["payload"] for e in session if e.get("type") == "response_item"]
+    if any(not isinstance(p, dict) or not isinstance(p.get("type"), str) for p in items):
+        raise ValueError("Invalid Codex response item")
     calls = [p for p in items if p["type"].endswith("_call")]
     outputs = [p for p in items if p["type"] == "custom_tool_call_output"]
     web = [
@@ -125,34 +183,28 @@ def parse_returns(url, mode, events, session):
     ]
     permitted = bool(web) and len(calls) == len(outputs) == len(web)
     permitted &= mode == "same-page" or len(web) == 1
-    targets = {url}
+    targets = set()
+    title = None
     lines = {}
     files = []
     tool_error = False
     for i, (call, output, action) in enumerate(zip(calls, outputs, web, strict=False)):
         parameters = _open_arguments(call.get('input', ''))
         entries = parameters.get('open', []) if parameters else []
-        valid_entries = (
-            isinstance(entries, list)
-            and bool(entries)
-            and all(
-                isinstance(entry, dict)
-                and isinstance(entry.get("ref_id"), str)
-                and entry["ref_id"] in targets
-                and set(entry) <= {"ref_id", "lineno"}
-                and ("lineno" not in entry or type(entry["lineno"]) is int)
-                for entry in entries
-            )
-        )
         permitted &= bool(
-            valid_entries
+            _valid_open(entries, url, i == 0, targets)
             and set(parameters) <= {'open','response_length'}
             and parameters.get('response_length') == 'long'
-            and (i > 0 or entries == [{"ref_id": url}])
             and call.get("name") == "exec"
-            and call.get("call_id") == output.get("call_id")
+            and call.get("call_id")
+            and call["call_id"] == output.get("call_id")
         )
-        targets.update(r["ref_id"] for r in action.get("results", []) if r.get("ref_id"))
+        try:
+            initial_title = _page_results(action, url, i == 0, targets)
+            if not i:
+                title = initial_title
+        except ValueError:
+            permitted = False
         blocks = output.get("output", [])
         if isinstance(blocks, str):
             blocks = [{"text": blocks}]
@@ -170,10 +222,21 @@ def parse_returns(url, mode, events, session):
                 r"^(?:Error:\s*)?(?:Failed to fetch(?:\s+https?://\S+(?::\s.*)?)?\s*$"
                 r"|Internal Error(?:\s*\(\))?\s*$)", header, re.M))
             for number, value in re.findall(r"^L(\d+)(?:@P\d+(?:-\d+)?)?: ?(.*)$", body, re.M):
-                lines.setdefault(int(number), value)
+                permitted &= lines.setdefault(int(number), value) == value
     content = "\n".join(lines[n] for n in sorted(lines))
     content = re.sub(r"【\d+†([^】]*)】", lambda m: m[1].split("†")[0], content)
     content = re.sub(r"\[Button: ([^\]]*)\]", r"\1", content)
+    metadata = {"web_calls": len(web), "compliant": permitted}
+    versions = {
+        e["payload"]["cli_version"] for e in session
+        if e.get("type") == "session_meta" and isinstance(e.get("payload"), dict)
+        and isinstance(e["payload"].get("cli_version"), str)
+        and e["payload"]["cli_version"].strip()
+    }
+    if len(versions) == 1:
+        metadata["cli_version"] = versions.pop()
+    if title and permitted and not tool_error:
+        metadata["page_information"] = {"title": title}
     return NativeResult(
         bool(permitted and not tool_error and (content or files)),
         content if permitted else "",
@@ -182,7 +245,8 @@ def parse_returns(url, mode, events, session):
                        "Native page read failed" if tool_error else
                        "Native page returned no readable content"
                        if not (content or files) else None),
-        metadata={"web_calls": len(web), "compliant": permitted},
+        metadata=metadata,
+        title=title if permitted and not tool_error else None,
     )
 
 

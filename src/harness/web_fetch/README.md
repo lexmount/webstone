@@ -538,11 +538,18 @@ validation, not each measured fetch; a changed binary requires revalidation.
 A repair run may retain successful results and rerun only cases with a declared cause (changed input, provider route or version, runtime contract, source validity or infrastructure failure), not failures as such; without one, label the results cumulative and diagnostic. A predeclared failure retry is part of the run contract. Keep every physical call and select the final response under the declared retry/correction policy. Recompute scores for the complete selected result population when the scorer changes; rescoring does not require new provider calls. If executable builds differ, disclose their fingerprints and selected result counts as cumulative results. This does not establish the full-suite result or speed of one build.
 
 
-All methods default to one retry after a failed task. Set
-`--max-failure-retries N` to any nonnegative integer; `0` disables retries.
-There are at most N+1 calls per task, stopping as soon as the task passes.
-The same rule covers request errors, timeouts, empty output and content-rule
-failures, including methods using native parameters.
+Web Fetch defaults to one retry after a failed task across all methods.
+Set `--max-failure-retries 0` to disable retries or `1` to allow one retry.
+A passing task stops immediately. Request errors, timeouts, empty output
+and failed content checks follow the same policy, including native requests.
+Product-internal retries are unaffected. Frozen plans retain their declared policy.
+
+The default Lexmount profiles omit `use_proxy` because some API versions
+reject the field even when it is false. Omission leaves proxy behavior to
+the service. Only set a boolean value for endpoints that support the option.
+Give each variant a distinct provider
+name and save configuration comparisons separately from the main leaderboard.
+Use the existing saved report composition and packaging checks.
 
 Each method and task produces one current authoritative result. The final call,
 never the best one, replaces the earlier answer, verdict, metrics and profile-defined
@@ -1935,7 +1942,11 @@ runs used Codex CLI 0.169.1 and 0.171.0-alpha.13 respectively. Use the
 content-scopes-530 dataset export described above.
 
 Use the same run, scoring and report commands as the other Web Fetch providers.
-Each Codex method starts a fresh conversation for every URL, with no earlier
+For historical native Subagent comparisons, use the
+[clean-child dispatch and final-delivery commands](NATIVE_SUBAGENT.md#reproduce-a-frozen-task).
+The following CLI-only open modes have a different tool policy and evidence boundary.
+
+Each CLI method starts a fresh conversation for every URL, with no earlier
 task history or usage counters. Both request complete content using Luna, medium reasoning, live
 web, high context and long tool returns. The scorer evaluates the content
 delivered by the tool. Select one method per run:
