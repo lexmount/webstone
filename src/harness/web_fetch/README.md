@@ -1942,7 +1942,11 @@ runs used Codex CLI 0.169.1 and 0.171.0-alpha.13 respectively. Use the
 content-scopes-530 dataset export described above.
 
 Use the same run, scoring and report commands as the other Web Fetch providers.
-Each Codex method starts a fresh conversation for every URL, with no earlier
+For historical native Subagent comparisons, use the
+[clean-child dispatch and final-delivery commands](NATIVE_SUBAGENT.md#reproduce-a-frozen-task).
+The following CLI-only open modes have a different tool policy and evidence boundary.
+
+Each CLI method starts a fresh conversation for every URL, with no earlier
 task history or usage counters. Both request complete content using Luna, medium reasoning, live
 web, high context and long tool returns. The scorer evaluates the content
 delivered by the tool. Select one method per run:
