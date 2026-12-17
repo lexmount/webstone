@@ -589,19 +589,25 @@ class RainbondSlicePool:
             f"Rainbond initializer did not become ready: {service_id}: {last_status}"
         )
 
-    def _wait_site(self, url: str) -> None:
+    def _wait_site(self, url: str, *, readiness_marker: bool = False) -> None:
         deadline = time.monotonic() + self.config.readiness_timeout_seconds
         last_error = "not checked"
         while time.monotonic() < deadline:
             try:
                 request = urllib.request.Request(url, method="GET")
                 with urllib.request.urlopen(request, timeout=20) as response:
-                    if 200 <= response.status < 500:
+                    if readiness_marker:
+                        if (response.status == 200 and response.geturl() == request.full_url
+                                and response.read(7) == b"ready\n"):
+                            return
+                        last_error = "missing initializer readiness marker"
+                    elif 200 <= response.status < 500:
                         return
-                    last_error = f"HTTP {response.status}"
+                    else:
+                        last_error = f"HTTP {response.status}"
             except urllib.error.HTTPError as exc:
                 # urlopen raises for 4xx/5xx; an application answering 4xx is up.
-                if 200 <= exc.code < 500:
+                if not readiness_marker and 200 <= exc.code < 500:
                     return
                 last_error = f"HTTP {exc.code}"
             except (OSError, urllib.error.URLError) as exc:
@@ -721,7 +727,7 @@ class RainbondSlicePool:
             timings["deploy_request_seconds"] = round(time.monotonic() - phase_started, 3)
             phase_started = time.monotonic()
             self._wait_component_running(app_id, str(initializer["service_id"]))
-            self._wait_site(str(initializer["readiness_url"]))
+            self._wait_site(str(initializer["readiness_url"]) + "/", readiness_marker=True)
             for component in components.values():
                 self._wait_site(str(component["site_url"]))
             timings["readiness_seconds"] = round(time.monotonic() - phase_started, 3)
