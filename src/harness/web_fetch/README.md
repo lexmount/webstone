@@ -538,9 +538,10 @@ validation, not each measured fetch; a changed binary requires revalidation.
 A repair run may retain successful results and rerun only cases with a declared cause (changed input, provider route or version, runtime contract, source validity or infrastructure failure), not failures as such; without one, label the results cumulative and diagnostic. A predeclared failure retry is part of the run contract. Keep every physical call and select the final response under the declared retry/correction policy. Recompute scores for the complete selected result population when the scorer changes; rescoring does not require new provider calls. If executable builds differ, disclose their fingerprints and selected result counts as cumulative results. This does not establish the full-suite result or speed of one build.
 
 
-The default is one call per task. Set `--max-failure-retries 1` to request
-one additional diagnostic call after any task failure, including a failed
-content check on a successful response. Record this as caller assistance.
+Web Fetch defaults to one retry after a failed task across all methods.
+Set `--max-failure-retries 0` to disable retries or `1` to allow one retry.
+A passing task stops immediately. Request errors, timeouts, empty output
+and failed content checks follow the same policy, including native requests.
 Product-internal retries are unaffected. Frozen plans retain their declared policy.
 
 For Lexmount, omit `use_proxy` to keep the service default, or set the boolean

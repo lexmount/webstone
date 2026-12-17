@@ -1,7 +1,7 @@
 {
  "records": [
   {
-   "artifact_path": "artifacts/fixture/fixture-body/run-001.txt",
+   "artifact_path": "artifacts/fixture/fixture-body/run-001-physical-001.txt",
    "attempt_id": "fixture__fixture-body__r001",
    "case_id": "fixture-body",
    "elapsed_ms": 0.0,
@@ -90,7 +90,7 @@
    "status_code": 200
   },
   {
-   "artifact_path": "artifacts/fixture/fixture-failure/run-001.txt",
+   "artifact_path": "artifacts/fixture/fixture-failure/run-001-physical-002.txt",
    "attempt_id": "fixture__fixture-failure__r001",
    "case_id": "fixture-failure",
    "elapsed_ms": 0.0,
@@ -269,8 +269,10 @@
      "h2: 运行与评分信息",
      "h2: 运行日志与证据",
      "h3: 程序错误",
-     "h3: 最终物理调用",
-     "h2: 最终物理调用",
+     "h3: 物理调用 1",
+     "h2: 物理调用 1",
+     "h3: 物理调用 2",
+     "h2: 物理调用 2",
      "h2: 原始运行证据"
     ],
     "tables": [
@@ -433,8 +435,10 @@
      "h2: Run and scoring details",
      "h2: Run logs and evidence",
      "h3: Program error",
-     "h3: Final physical call",
-     "h2: Final physical call",
+     "h3: Physical call 1",
+     "h2: Physical call 1",
+     "h3: Physical call 2",
+     "h2: Physical call 2",
      "h2: Original run evidence"
     ],
     "tables": [
@@ -606,7 +610,7 @@
     "tables": [
      [
       "No. | Method | Batch | Outer timeout | Method minimum interval | Runner delay between calls | Planned runs | Failure retry limit",
-      "1 | fixture | 1 | 30 seconds | 0 seconds | 0 seconds | 1 | 0"
+      "1 | fixture | 1 | 30 seconds | 0 seconds | 0 seconds | 1 | 1"
      ],
      [
       "No. | Task family | Tasks | Identity required | Literal text | Fact groups | Body regions | Records | Resource targets | Full reference | Minimum length ≤1",
@@ -761,7 +765,7 @@
     "tables": [
      [
       "序号 | 方法 | 批次 | 外层超时 | 方法最小调用间隔 | 运行器调用间延迟 | 计划轮数 | 失败重试上限",
-      "1 | fixture | 1 | 30 秒 | 0 秒 | 0 秒 | 1 | 0"
+      "1 | fixture | 1 | 30 秒 | 0 秒 | 0 秒 | 1 | 1"
      ],
      [
       "序号 | 任务类别 | 任务数 | 要求页身份 | 固定文字 | 事实组 | 正文范围 | 记录结构 | 资源目标 | 全文参考 | 长度下限≤1",
@@ -823,17 +827,19 @@
    "accounts/index.html 7d9427e9f6a3726dcb68",
    "adoption/index.html 6a9a763f35c12e67452b",
    "analysis/index.html b0a16e591977f86def01",
-   "artifacts/fixture/fixture-body/run-001.txt 3cc1bcd96fa85d877a2f",
-   "artifacts/fixture/fixture-failure/run-001.txt 6117969f2b18de8feeb5",
+   "artifacts/fixture/fixture-body/run-001-physical-001.txt 3cc1bcd96fa85d877a2f",
+   "artifacts/fixture/fixture-failure/run-001-physical-001.txt 6117969f2b18de8feeb5",
+   "artifacts/fixture/fixture-failure/run-001-physical-002.txt 6117969f2b18de8feeb5",
    "assets/methodology/annotation.png ca37357825ee094e1aee",
    "assets/methodology/scoring.png 76a05e398ac6d49513a9",
    "assets/methodology/validation.png 45141f56838bd4416c5a",
    "assets/report.js 728b73295c1e53f11daa",
    "assets/style.css a52c2809367389e72683",
-   "attempts/fixture__fixture-body__r001.html d1cde21b487374fe5d6a",
-   "attempts/fixture__fixture-failure__r001.html 819e2576819e8b7e829e",
-   "call-logs/fixture/fixture-body/run-001-physical-001.json 310ba2f010b33496afb2",
-   "call-logs/fixture/fixture-failure/run-001-physical-001.json 5989a3723c4fe507b293",
+   "attempts/fixture__fixture-body__r001.html 06606f80cef4ed16d496",
+   "attempts/fixture__fixture-failure__r001.html 96f80cf8287c6b627929",
+   "call-logs/fixture/fixture-body/run-001-physical-001.json 254342b035c9740f344c",
+   "call-logs/fixture/fixture-failure/run-001-physical-001.json da19785be0ed9c0ce774",
+   "call-logs/fixture/fixture-failure/run-001-physical-002.json 38c2c42d1846f99e3927",
    "changes/index.html 9d8669fc75aabb820a9b",
    "dataset.json 8c8a952ccb27cd99d884",
    "datasets/fixture-body.html 6aff1472c381c1386930",
@@ -842,22 +848,22 @@
    "en/accounts/index.html 445f263f4c658555a8a5",
    "en/adoption/index.html 834b23b1b59a57af16db",
    "en/analysis/index.html 44c6352cf77f9c595fe3",
-   "en/attempts/fixture__fixture-body__r001.html 8f9b296dbd753a3a43e4",
-   "en/attempts/fixture__fixture-failure__r001.html 5c2404b192fd9b1e122b",
+   "en/attempts/fixture__fixture-body__r001.html f5ad3bf917dd3d8a3d5d",
+   "en/attempts/fixture__fixture-failure__r001.html d7af6bd4ba4b94e12ec1",
    "en/changes/index.html dbae6bef9399df66a831",
    "en/datasets/fixture-body.html 2a0b10b132661772b9da",
    "en/datasets/fixture-failure.html 702a949ec2a149ef52e1",
    "en/datasets/index.html e402f1c7ec627bd61585",
    "en/guide/index.html 0b8ccebbb3a0c084d2fa",
    "en/index.html 8254d7b9f5357d6647f9",
-   "en/methodology/index.html 9e5d2914943a807333ce",
+   "en/methodology/index.html b07e5687956a55c9b566",
    "en/providers/fixture.html ff8c0ea0f048d13f7799",
    "en/reproduce/index.html df19d2fafcf69711c2da",
    "en/review/index.html f3c28955bad4ce95d695",
-   "execution.json 56db1c13fa3a3e2db7a2",
+   "execution.json c217a0f8a42b1166f1aa",
    "guide/index.html 325067c2d298add05cea",
    "index.html 9f8720a7c4796c39285c",
-   "methodology/index.html 8a50d3397044812c6e82",
+   "methodology/index.html 12d1c3d743a8086a61b1",
    "providers/fixture.html 1f43352eb46977b213c9",
    "references/fixture-body.txt 1bdcf2f4d6204108d756",
    "references/fixture-failure.txt 1bdcf2f4d6204108d756",
@@ -865,17 +871,19 @@
    "report-languages.json 157feaf364b79467aabe",
    "report-manifest.json 5cc3da2b3a5f8e929305",
    "reproduce/index.html 76cddedb9d78a299d738",
-   "results.jsonl df9f480766fa07063d59",
+   "results.jsonl d4cf1167e81ce1cf51f5",
    "review/index.html 95fdded61579e5bcc664",
    "summary.json 7e7be63a178bb3e35f48",
    "webstone-version.json 561aadb67df5738a512b"
   ]
  },
  "run_files": [
-  "artifacts/fixture/fixture-body/run-001.txt",
-  "artifacts/fixture/fixture-failure/run-001.txt",
+  "artifacts/fixture/fixture-body/run-001-physical-001.txt",
+  "artifacts/fixture/fixture-failure/run-001-physical-001.txt",
+  "artifacts/fixture/fixture-failure/run-001-physical-002.txt",
   "call-logs/fixture/fixture-body/run-001-physical-001.json",
   "call-logs/fixture/fixture-failure/run-001-physical-001.json",
+  "call-logs/fixture/fixture-failure/run-001-physical-002.json",
   "dataset.json",
   "manifest.json",
   "results.jsonl",
