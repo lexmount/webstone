@@ -152,6 +152,7 @@ def test_incomplete_or_unverified_delivery_cannot_be_scored(native_cli, monkeypa
     assert row["state"] == "call_error"
     assert row["response"] is None
     assert "response_text" not in row
+    assert row["execution_blocked"] == (scenario not in {"failed", "duplicate"})
 
 
 def test_invalid_json_is_retained_without_repair(native_cli, monkeypatch):
@@ -517,8 +518,9 @@ def test_archive_failure_keeps_the_confirmed_answer_and_stops_admission(native_c
 
 
 
-def test_archive_failure_is_checkpointed_and_resume_cannot_bypass_it(
-    tmp_path, monkeypatch, native_cli,
+@pytest.mark.parametrize("failure", ["archive", "wrong-task", "wrong-effort"])
+def test_contract_failure_is_checkpointed_and_resume_cannot_bypass_it(
+    tmp_path, monkeypatch, native_cli, failure,
 ):
     from harness.web_extract import queries
     from harness.web_extract.certification import create_plan, run
@@ -538,20 +540,29 @@ def test_archive_failure_is_checkpointed_and_resume_cannot_bypass_it(
     original = codex.AppServer.rpc
 
     def fail_archive(server, method, params, deadline):
-        if method == "thread/archive":
+        if failure == "archive" and method == "thread/archive":
             raise TimeoutError("Synthetic archive timeout")
         return original(server, method, params, deadline)
 
+    if failure != "archive":
+        monkeypatch.setenv("WEBSTONE_FAKE_SCENARIO", failure)
     with patch.object(codex.AppServer, "rpc", fail_archive):
-        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+        error = "cleanup is unresolved" if failure == "archive" else "Execution validation failed"
+        with pytest.raises(RuntimeError, match=error):
             run(home, plan, "codex-subagent-json", target)
     saved = list((target / "calls").glob("*.json"))
     assert len(saved) == 1
     row = pipeline.read_json(saved[0])
-    assert row["response"] == {"value": "ok"} and row["cleanup_unresolved"]
+    if failure == "archive":
+        assert row["response"] == {"value": "ok"} and row["cleanup_unresolved"]
+    else:
+        assert row["execution_blocked"] and row["codex"]["verification_error"]
+    with pytest.raises(ValueError, match="Incomplete execution"):
+        codex.source_scope.require_verified([row])
     before = saved[0].read_bytes()
     with patch.object(codex, "AppServer") as launch:
-        with pytest.raises(RuntimeError, match="cleanup is unresolved"):
+        error = "cleanup is unresolved" if failure == "archive" else "Retained execution is blocked"
+        with pytest.raises(RuntimeError, match=error):
             run(home, plan, "codex-subagent-json", target)
     launch.assert_not_called()
     assert saved[0].read_bytes() == before and not (target / "scores.json").exists()

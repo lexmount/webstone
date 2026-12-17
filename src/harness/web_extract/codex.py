@@ -551,8 +551,10 @@ def request(method, html, source_url, fixture_url, *, timeout, home, native_opti
             server = session.server
             receipt = receipt or {"error": str(error), "elapsed_seconds": None,
                                   "response_text": None, "child_usage": None}
+            # Ordinary child failures return a terminal receipt from collect_child.
+            # An exception here leaves the execution contract unverified even if cleanup worked.
+            receipt["verification_error"] = str(error) or type(error).__name__
             if receipt.get("dispatcher_cleanup_error") and not receipt.get("error"):
-                receipt["verification_error"] = str(error)
                 receipt["cleanup_unresolved"] = True
             else:
                 receipt["error"] = str(error)
