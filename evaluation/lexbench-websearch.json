@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Search",
-  "revision": "dc9bce6fd8eca0bd9de915270cfcf44c126f7b67",
+  "revision": "404ba7204c4a39f7fb588550a9dacdd6f607b3d7",
   "datasets": {
     "factual-v1": {
       "count": 831,
@@ -24,5 +24,5 @@
     "registry.json": "c162696f04c0a9535fad1fbd56fcb60daebb1229d07e5c4e47d442592d08e730",
     "benchmark-release.json": "0d9d84ef66d1eab3c4907c639ba2174b769f430fbf8efd8b2cf924671081cf63"
   },
-  "source_revision": "3f7b9f2f52745dc5eba4328e432fe227caf4adba"
+  "source_revision": "dc9bce6fd8eca0bd9de915270cfcf44c126f7b67"
 }
