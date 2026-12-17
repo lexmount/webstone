@@ -176,6 +176,15 @@ class ProviderTest(unittest.TestCase):
             "x-setaria-version": "build-20261202",
         })
 
+    def test_shipped_lexmount_requests_disable_proxy(self):
+        for name in ("providers.example.json", "providers.resources.json"):
+            path = Path(__file__).resolve().parents[1] / "configs" / name
+            providers = json.loads(path.read_text(encoding="utf-8"))["providers"]
+            for key in ("lexmount-global", "lexmount-cn"):
+                provider = LexmountProvider(key, providers[key])
+                _, options = provider.native_http_arguments(self.case, 30)
+                self.assertIs(options["json_body"]["use_proxy"], False)
+
     @patch("harness.web_fetch.providers.lexmount.request")
     def test_lexmount_proxy_preserves_existing_native_request(self, mock_request) -> None:
         mock_request.return_value = HttpResponse(
