@@ -303,7 +303,34 @@ def _uncalled_without_result(row):
             and row.get('record_path') is None)
 
 
-def _joined_presentation(output, *, ctx):
+def _delivery_view(root, record, label):
+    """Project saved answer delivery for display, retaining native errors and file answers."""
+    metadata = record.get('provider_metadata') or {}
+    files = metadata.get('file_evaluation', {}).get('files', [])
+    if any(f.get('bytes', 0) > 0 for f in files):
+        return
+    status = record.get('status_code')
+    if status is not None and not 200 <= status < 300:
+        if record['ok']:
+            raise ValueError('Saved success conflicts with response status')
+        return
+    # An unsuccessful response can carry an HTTP 200 error envelope. Only
+    # classify explicit empty answers, never timeouts or upstream errors.
+    if not record['ok']:
+        if metadata.get('failed_result_errors'):
+            return
+        if record.get('error_type') != 'empty_content':
+            detail = (record.get('diagnosis') or {}).get('evidence', '')
+            if status != 200 or not re.search(r'"result"\s*:\s*""', detail):
+                return
+    path = contained_path(root, record['artifact_path'], reject_symlinks=True)
+    if path.read_text(encoding='utf-8', errors='replace').strip():
+        return
+    record['ok'] = False
+    record['diagnosis'] = dict(record.get('diagnosis') or {}, category=label, stage=label, evidence=label)
+
+
+def _joined_presentation(output, *, ctx, replacement=None):
     """Join frozen renderer inputs through a one-to-one task identity mapping."""
     from harness.record_io import load_jsonl
     base = _read(output / 'dataset.json')
@@ -360,6 +387,43 @@ def _joined_presentation(output, *, ctx):
         if (verdict != row['passed']
                 or record['elapsed_ms'] != row['elapsed_ms']):
             raise ValueError('Joined presentation changed saved scores or latency')
+    if replacement:
+        selected = output / 'selected'
+        incoming, = _read(selected / 'matrix.json')['providers']
+        old = replacement['provider']
+        if old not in {p['id'] for p in providers} or incoming['id'] in {p['id'] for p in providers}:
+            raise ValueError('Replacement requires one existing method and one distinct incoming method')
+        mapping = _extension_case_routes(cases, _read(selected / 'dataset.json')['cases'])
+        rows = _read(selected / 'matrix.json')['rows']
+        saved = {(r['suite'] + '--' + r['case_id']): r for r in rows}
+        if len(rows) != len(mapping) or set(saved) != set(mapping):
+            raise ValueError('Replacement must cover the complete task population')
+        incoming_records = {}
+        for item in load_jsonl(selected / 'results.jsonl'):
+            source_id = item['case_id']
+            target = mapping[source_id]
+            row = saved[source_id]
+            case = _read(contained_path(output, row['case_path'], reject_symlinks=True))
+            if (target in incoming_records or item['provider'] != incoming['id']
+                    or row['provider'] != incoming['id'] or item['elapsed_ms'] != row['elapsed_ms']
+                    or item['artifact_path'] != row['answer_path']
+                    or item['url'] != cases[target]['url'] or not measured(item, case, ctx=ctx)
+                    or succeeded(item, case, ctx=ctx) != row['passed']):
+                raise ValueError('Replacement differs from its saved tasks, scores or timing')
+            views[incoming['id'], target] = dict(case=case, task_href='datasets/'+source_id+'.html',
+                                                 attempt_href='attempts/'+item['attempt_id']+'.html')
+            item['case_id'] = target
+            incoming_records[target] = item
+        if set(incoming_records) != set(cases):
+            raise ValueError('Missing saved replacement results')
+        records = [incoming_records[r['case_id']] if r['provider'] == old else r for r in records]
+        providers = [incoming if p['id'] == old else p for p in providers]
+        for record in records:
+            case = views[record['provider'], record['case_id']]['case']
+            before = succeeded(record, case, ctx=ctx)
+            _delivery_view(output, record, replacement['empty_label'])
+            if before != succeeded(record, case, ctx=ctx):
+                raise ValueError('Delivery presentation cannot change task acceptance')
     return cases, records, providers, base.get('report_suites', []), views
 
 
@@ -421,18 +485,18 @@ def _apply_presentation_options(page, presentation):
             container.append(details)
 
 
-def _shared_presentations(output, *, options=None):
+def _shared_presentations(output, *, options=None, replacement=None):
     """Render one participant matrix through the existing shared components."""
     from harness.web_fetch import report as renderer
     from harness.web_fetch.report_model import MethodScope, RenderContext, model_render_context
-    cases, records, providers, suites, views = _joined_presentation(output, ctx=RenderContext())
+    cases, records, providers, suites, views = _joined_presentation(output, ctx=RenderContext(), replacement=replacement)
     suites = _presentation_suites(suites, options)
     from harness.web_fetch.report_model import report_model
     model = report_model({'cases': list(cases.values())}, records, participants=providers, suites=suites)
     labels = model.labels
     ctx = model_render_context(model, methods=MethodScope(), descriptive_ranks=True, result_views=views)
     overall = renderer.overall_ranking(records, cases, passing_latency=True, ctx=ctx)
-    return {'options': options or {}, 'family_order': [suite['id'] for suite in suites],
+    return {'providers': providers, 'options': options or {}, 'family_order': [suite['id'] for suite in suites],
             'family_labels': {suite['id']: suite['label'] for suite in suites},
             'overall': overall, 'usage': renderer.token_usage_comparison(records, ctx=ctx),
             'method_prices': _read(output/'extension-prices.json') if (output/'extension-prices.json').is_file() else {},
@@ -1024,6 +1088,56 @@ def build_published_extension(spec_path, output):
     return output / 'index.html'
 
 
+def _check_delivery_revision(output, proof):
+    """Reconstruct a saved delivery comparison, including every selected result route."""
+    from bs4 import BeautifulSoup
+    from urllib.parse import urljoin, urlsplit, unquote
+    revision = proof['delivery_revision']
+    import hashlib
+    if hashlib.sha256(json.dumps(revision, sort_keys=True).encode()).hexdigest() != proof['spec_sha256']:
+        raise ValueError('Delivery specification changed')
+    if _hash(output / 'selected/saved-matrix-audit.json') != revision['audit']:
+        raise ValueError('Selected source changed')
+    for prefix in ('', 'additional/', 'selected/'):
+        frozen = _read(output / prefix / 'saved-matrix-audit.json')['files']
+        for name, digest in frozen.items():
+            if name.endswith('.html') and not name.startswith('evidence/'):
+                continue
+            if prefix == 'selected/' and name.startswith('assets/'):
+                continue
+            target = prefix + name
+            if prefix == 'selected/' and '/' in name:
+                target = name
+            if proof['files'].get(target) != digest:
+                raise ValueError('Changed source evidence: ' + target)
+    presentation = _shared_presentations(output, replacement=revision)
+    if proof['providers'] != presentation['providers']:
+        raise ValueError('Wrong selected providers')
+    home = BeautifulSoup((output / 'index.html').read_bytes(), 'lxml')
+    def values(table):
+        return [(Path(row.a['href']).stem, row.td.get_text(strip=True),
+                 [(td['data-sort'], td.get_text(strip=True)) for td in row.select('td[data-sort]')])
+                for row in table.select('tbody tr')]
+
+    for key, fragment in {'overall': presentation['overall'], **presentation['families']}.items():
+        if values(home.find(id='ranking-'+key)) != values(BeautifulSoup(fragment, 'lxml').table):
+            raise ValueError('Saved ranking differs: ' + key)
+    def results(page):
+        return [(row['data-provider'], row['data-result'], row['data-failure-stage'],
+                 row['data-failure-category'], row.select_one('a[data-inventory-detail]')['href'])
+                for row in page.select('#filtered-table tbody tr')]
+    analysis = BeautifulSoup((output/'analysis/index.html').read_bytes(), 'lxml')
+    if results(analysis) != results(BeautifulSoup(presentation['analysis'], 'lxml')):
+        raise ValueError('Displayed failure categories or evidence routes differ')
+    for route, page in [('index.html', home), ('analysis/index.html', analysis)]:
+        for link in page.select('a[href]'):
+            url = urlsplit(urljoin('https://report.invalid/' + route, link['href']))
+            if url.netloc == 'report.invalid' and unquote(url.path.lstrip('/')) not in proof['files']:
+                raise ValueError('Broken presentation route: ' + link['href'])
+    return dict(valid=True, files_verified=len(proof['files']), providers=len(proof['providers']),
+                provider_calls_added=0)
+
+
 def check_published_extension(output):
     from bs4 import BeautifulSoup
     proof = _read(output / 'saved-extension.json')
@@ -1041,6 +1155,8 @@ def check_published_extension(output):
             or _hash(output / 'additional/saved-matrix-audit.json') != proof['additional_audit_sha256']
             or _hash(output / 'extension-base-home.txt') != baseline['files']['index.html']):
         raise ValueError('Published extension source binding changed')
+    if 'delivery_revision' in proof:
+        return _check_delivery_revision(output, proof)
     for name, digest in baseline['files'].items():
         retained = ('extension-base-home.txt' if name == 'index.html' else
                     'extension-base-pages/' + name if name in proof.get('presentation_pages', []) else name)

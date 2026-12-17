@@ -480,7 +480,11 @@ def auth_matches(data):
     )
     distinct = []
     for match in matches:
-        if _public_cors_policy(match.group()):
+        if _public_cors_policy(match.group().replace(b'\\"', b'"')):
+            continue
+        # Bibliography titles can start with the same token as a header.
+        if re.match(rb'(?i)\s*cookies: (?:HTTP State Management Mechanism|Stan(?:da|\n\n)rds, Privacy, and(?:\s|\\n)+Politics)\b',
+                    data[match.start():match.end()+60]):
             continue
         if distinct and match.start() < distinct[-1].end():
             continue
@@ -535,7 +539,9 @@ def _scan_plain_publication_risk(data):
                          lambda match: html.unescape(match.group()), text)
     if redact_url_queries(url_surface)[1]:
         return 'sensitive URL query value'
-    if WEB_FETCH_USER_SEGMENT.found(decoded):
+    # The compiler manual uses this literal placeholder in its installation example.
+    paths = re.sub(rb"/home/user/fpc-\d+\.\d+\.\d+(?=/bin/fpc\b|[\\\x22])", b"example", decoded)
+    if WEB_FETCH_USER_SEGMENT.found(paths):
         return 'machine-local user path'
     return None
 

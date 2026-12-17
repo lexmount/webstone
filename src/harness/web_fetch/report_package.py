@@ -1004,6 +1004,16 @@ def _save_wire_manifest(content, manifest):
         (content/'manifest.json').write_bytes(raw)
 
 
+def _nested_pages(source):
+    originals = json.loads((source/'additional/saved-matrix-audit.json').read_bytes())['files']
+    proof = json.loads((source/'saved-extension.json').read_bytes())
+    if 'delivery_revision' in proof:
+        for name in originals:
+            if name.endswith('.html') and name.startswith(('attempts/', 'providers/')):
+                originals[name] = proof['files']['additional/'+name]
+    return originals
+
+
 def _extension_file_bytes(name, path, originals):
     """Namespace packed lazy evidence while preserving standalone source pages."""
     data = path.read_bytes()
@@ -1046,7 +1056,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
     if any(destination.is_relative_to(root.resolve()) for root in (source, baseline)):
         raise ValueError('Extension content must be outside its immutable inputs')
     check_published_extension(source)
-    originals = json.loads((source/'additional/saved-matrix-audit.json').read_bytes())['files']
+    originals = _nested_pages(source)
     original = _wire_manifest(baseline)
     _require(original['schema_version'] == 3, 'Published extension requires a compact baseline')
     retire_packs = frozenset(retire_packs)
@@ -1145,7 +1155,7 @@ def extend_published_content(source, baseline, destination, *, replace_site=None
 
 def check_extended_content(source, baseline, content, *, replace_site=None, rehydrated=(), retire_packs=()):
     """Verify reused ranges and every appended byte against the report tree."""
-    originals = json.loads((source/'additional/saved-matrix-audit.json').read_bytes())['files']
+    originals = _nested_pages(source)
     original = read_packed_manifest(lambda name:(baseline/name).read_bytes())
     current = read_packed_manifest(lambda name:(content/name).read_bytes())
     retire_packs = frozenset(retire_packs)

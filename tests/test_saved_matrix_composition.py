@@ -1789,3 +1789,30 @@ def test_retained_review_preserves_sorting_and_query_links(tmp_path):
     assert links[1]['href'] == '../evidence/source/review/index.html?scope=fail#score-revision-steps'
     assert links[2]['href'] == '#' + table['id']
     assert source.read_text(encoding='utf-8').count('source-review-') == 0
+
+
+@pytest.mark.parametrize('answer,metadata,ok,status,error,detail,expected,empty', [
+    (' \n\t', {}, True, 200, None, '', False, True),
+    ('', {'raw_response_bytes': 702}, True, 200, None, '', False, True),
+    ('', {'file_evaluation': {'files': [{'bytes': 12}]}}, True, None, None, '', True, False),
+    ('', {'file_evaluation': {'files': [{'bytes': 0}]}}, True, None, None, '', False, True),
+    ('unrelated text', {}, True, 200, None, '', True, False),
+    ('', {}, False, 200, 'api_error', '{"result":""}', False, True),
+    ('', {}, False, 502, 'api_error', '{"result":""}', False, False),
+    ('', {}, False, 200, 'empty_content', '', False, True),
+    ('', {'failed_result_errors': ['origin failed']}, False, 200, 'empty_content', '', False, False),
+    ('', {}, False, 200, 'timeout', '', False, False),
+])
+def test_saved_delivery_view(tmp_path, answer, metadata, ok, status, error, detail, expected, empty):
+    from harness.web_fetch.report_saved_composition import _delivery_view
+    path = tmp_path / 'answer.txt'
+    path.write_text(answer)
+    row = dict(ok=ok, status_code=status, artifact_path=path.name, provider_metadata=metadata,
+               error_type=error, diagnosis={'category': 'original', 'evidence': detail},
+               metrics={'content_pass': False}, elapsed_ms=120)
+    _delivery_view(tmp_path, row, 'Empty result')
+    assert row['ok'] is expected
+    assert row['diagnosis']['category'] == ('Empty result' if empty else 'original')
+    assert row['metrics'] == {'content_pass': False}
+    assert row['elapsed_ms'] == 120
+    assert path.read_text() == answer
