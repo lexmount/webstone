@@ -191,61 +191,7 @@ def verified_matrix(home, profile, model):
         matrix["result_reviews"] = model.get("result_reviews", {})
     if model.get("leaderboard_reports"):
         matrix["leaderboard_reports"] = archived_leaderboard_reports(model)
-        bindings = model["leaderboard_reports"]
-        if any("comparison_truth" in b for b in bindings):
-            shared = set(truth)
-            for binding, source in zip(bindings, matrix["leaderboard_reports"], strict=True):
-                selection = binding["comparison_truth"]
-                path = Path(selection["path"])
-                raw = path.read_bytes()
-                if path.is_symlink() or digest(raw) != selection["sha256"]:
-                    raise ValueError("Comparison task definitions changed")
-                if digest(raw) != source["truth_sha256"]:
-                    raise ValueError("Comparison truth differs from archived dataset")
-                other = json.loads(raw)
-                if any(set(other) != set(m["results"]) for m in source["methods"].values()):
-                    raise ValueError("Comparison task population differs from archived results")
-                shared &= shared_queries(truth, other)
-            if not shared:
-                raise ValueError("No shared query tasks")
-            matrix["shared_queries"] = sorted(shared)
-            matrix["comparison_note"] = model["pages"]["index"]["comparison_note"]
     return matrix
-
-
-def shared_queries(left, right):
-    """Compare task inputs, references and grading rules, excluding collection metadata."""
-    def contract(row):
-        task = {k: v for k, v in row["task"].items()
-                if k not in ("catalog_sha256", "live_observation")}
-        return {**row, "task": task}
-
-    return {cid for cid in left.keys() & right.keys()
-            if contract(left[cid]) == contract(right[cid])}
-
-
-def home_comparison(board, labels, prices, full):
-    if "shared_queries" not in board:
-        return full
-    ids = board["shared_queries"]
-    methods = {}
-    for method, item in board["methods"].items():
-        results = {cid: item["results"][cid] for cid in ids}
-        pages = {}
-        for cid, row in results.items():
-            pages.setdefault(board["cases"][cid]["page_id"], []).append(row["accepted"])
-        methods[method] = {
-            **item, "results": results,
-            "page_all_correct": {"accepted": sum(all(v) for v in pages.values()),
-                                 "total": len(pages)},
-        }
-    return (
-        "<p>" + escape(board["comparison_note"]) + "</p>"
-        + f"<h2>共同题目 · {len(ids)} 题</h2>"
-        + metric_table({**board, "methods": methods}, labels, prices)
-        + f"<details><summary>查看各版本完整成绩 · 每组 {len(board['cases'])} 题</summary>"
-        + full + "</details>"
-    )
 
 
 def archived_leaderboard_reports(model):
@@ -275,18 +221,6 @@ def archived_leaderboard_reports(model):
             raise ValueError("Archived leaderboard task population differs")
         source = {"archive": binding["archive"], "manifest_sha256": digest(raw),
                   "methods": {}, "labels": {}, "prices": {}}
-        if "comparison_truth" in binding:
-            truth_path = Path(binding["comparison_truth"]["path"])
-            dataset = truth_path.parent.parent / "manifest.json"
-            if (truth_path.parts[-2:] != ("dataset", "ground-truth.json")
-                    or dataset.is_symlink() or not dataset.is_file()):
-                raise ValueError("Comparison truth requires the archived dataset manifest")
-            dataset_bytes = dataset.read_bytes()
-            if digest(dataset_bytes) != manifest.get("dataset_manifest_sha256"):
-                raise ValueError("Comparison dataset differs from the archived edition")
-            source["truth_sha256"] = json.loads(dataset_bytes)["files"][
-                "dataset/ground-truth.json"
-            ]["sha256"]
         for method, selection in binding["methods"].items():
             participant = selection["participant"]
             value = matrix["methods"][method]
@@ -391,7 +325,10 @@ def metric_table(matrix, labels, prices=None):
             )
         )
     records.sort(key=lambda item: (-item[0], unescape(item[1][0]).strip()))
-    return report.record_comparison(
+    note = ""
+    if len(set(matrix.get("editions", {}).values())) > 1:
+        note = "<p>按各方法完整题集的查询准确率排名。不同版本的题目和评分要求可能有差异。</p>"
+    return note + report.record_comparison(
         [
             "方法",
             "正确 / 全部",
@@ -739,7 +676,7 @@ def pages(evidence, language, write):
     in_protocol = model.get("review_in_protocol") is True
     bodies = {
         "index": "<section data-core-metrics>"
-        + home_comparison(board, board_labels, board_prices, comparison)
+        + comparison
         + "</section>"
         + "<p>同页所有查询都答对才计为全对网页。平均、P50（中位数）和 P95 均含失败请求，"
         "按每题最后一次调用统计。</p>"
@@ -1263,8 +1200,7 @@ def check(output, *, release=False, visual_receipt=None):
     comparison = metric_table(board, board_labels, board_prices)
     check_links(output)
     home_page = BeautifulSoup((output / "zh/index.html").read_text(encoding="utf-8"), "html.parser")
-    expected = home_comparison(board, board_labels, board_prices, comparison)
-    section = BeautifulSoup(f"<section data-core-metrics>{expected}</section>", "html.parser")
+    section = BeautifulSoup(f"<section data-core-metrics>{comparison}</section>", "html.parser")
     if home_page.select("[data-core-metrics]") != [section.section]:
         raise ValueError("Query report comparison differs from the measured results")
     document = BeautifulSoup(

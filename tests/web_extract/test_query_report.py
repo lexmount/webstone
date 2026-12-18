@@ -44,14 +44,6 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
         "results": {"old": {"accepted": False, "structured": False, "http_status": None}},
         "page_all_correct": {"accepted": 0, "total": 1}}}}
     binding = model["leaderboard_reports"][0]
-    truth = tmp_path / "dataset" / "ground-truth.json"
-    truth.parent.mkdir()
-    truth.write_bytes(raw)
-    (tmp_path / "manifest.json").write_bytes(b"{}")
-    binding["comparison_truth"] = {"path": str(truth), "sha256": digest(raw)}
-    with pytest.raises(ValueError, match="archived edition"):
-        query_report.archived_leaderboard_reports(model)
-    del binding["comparison_truth"]
     selection = binding["methods"]["engine"]
     selection["replace_current"] = "false"
     with pytest.raises(ValueError, match="replace_current"):
@@ -244,8 +236,14 @@ def test_release_rejects_hidden_archived_leaderboard_row(synthetic_query_report)
     matrix = read_json(frozen)
     method = next(iter(matrix["methods"]))
     model = read_json(profile.parent / "content.json")
+    matrix["dataset_edition"] = "v2.0"
+    archived = deepcopy(matrix["methods"][method])
+    archived["results"]["old-only"] = archived["results"].pop("case-2")
+    archived["results"]["old-only"]["accepted"] = True
+    archived["page_all_correct"]["accepted"] = 1
     matrix["leaderboard_reports"] = [{
-        "methods": {"another-edition": deepcopy(matrix["methods"][method])},
+        "dataset_edition": "v1.0",
+        "methods": {"another-edition": archived},
         "labels": {"another-edition": "Another edition"},
         "prices": {"another-edition": model["prices"][method]},
     }]
@@ -256,7 +254,15 @@ def test_release_rejects_hidden_archived_leaderboard_row(synthetic_query_report)
     path = output / "zh/index.html"
     document = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     rows = document.select("[data-core-metrics] tbody tr")
-    row = next(row for row in rows if "Another edition" in row.get_text())
+    assert len(document.select("[data-core-metrics] table[data-rank-column]")) == 1
+    assert len(rows) == len(matrix["methods"]) + 1
+    row = rows[0]
+    assert "Another edition" in row.get_text() and "v1.0" in row.get_text()
+    assert [cell.text for cell in row.select("td")[1:5]] == [
+        "2 / 2", "100.00%", "1 / 1", "1.750"
+    ]
+    assert all("v2.0" in other.get_text() for other in rows[1:])
+    assert rows[1].select("td")[1].text == "1 / 2"
     row.decompose()
     path.write_text(str(document), encoding="utf-8")
     manifest = read_json(output / "report-manifest.json")
@@ -459,27 +465,6 @@ def test_task_projection_is_verified_without_changing_original_scores(synthetic_
     save_json(frozen, matrix)
     with pytest.raises(ValueError, match="task public views differ"):
         report.check(output, profile=profile, home=home)
-
-def test_shared_queries_keep_grading_rules_and_recompute_page_scores():
-    left = {"a": {"task": {"catalog_sha256": "old"}}, "b": {"task": {}}}
-    right = {"a": {"task": {"catalog_sha256": "new"}}, "b": {"task": {"equality": "literal"}}}
-    assert query_report.shared_queries(left, right) == {"a"}
-    board = {
-        "cases": {"a": {"page_id": "p"}, "b": {"page_id": "p"}},
-        "shared_queries": ["a"], "comparison_note": "Two editions",
-        "methods": {"m": {"results": {
-            cid: {"accepted": cid == "a", "structured": True, "http_status": 200,
-                  "elapsed_seconds": seconds} for cid, seconds in [("a", 1), ("b", 3)]
-        }, "page_all_correct": {"accepted": 0, "total": 1}}},
-    }
-    labels = {"m": "Method"}
-    full = query_report.metric_table(board, labels)
-    page = BeautifulSoup(query_report.home_comparison(board, labels, {}, full), "html.parser")
-    assert [c.text for c in page.table.tbody.select("td")[1:5]] == [
-        "1 / 1", "100.00%", "1 / 1", "1.000"
-    ]
-    assert page.details.table == BeautifulSoup(full, "html.parser").table
-
 
 def test_query_review_can_be_folded_into_protocol(synthetic_query_report):
     from harness.web_extract import report
