@@ -159,6 +159,37 @@ def _stat(values: list[float]) -> dict[str, float | int | None]:
     }
 
 
+def _with_retry_costs(attempts: list[dict], physical: list[dict], methods: dict) -> list[dict]:
+    """Charge the full elapsed time for methods allowing one retry after failure."""
+    if any(type(m.get("retry_failed_task", False)) is not bool for m in methods.values()):
+        raise ValueError("method retry policy must be boolean")
+    indexed = defaultdict(list)
+    for item in physical:
+        if methods[item["participant_id"]].get("retry_failed_task") is True:
+            indexed[item["participant_id"], item["task_id"]].append(item)
+    billed = []
+    for row in attempts:
+        method = row["participant_id"]
+        if not methods[method].get("retry_failed_task", False):
+            billed.append(row)
+            continue
+        calls = indexed.pop((method, row["task_id"]), [])
+        if (not calls or calls[-1] != row
+                or [call["status"] for call in calls[:-1]] not in ([], ["fail"])
+                or (len(calls) == 1 and row["status"] != "pass")
+                or any(calls[0].get(key) != row.get(key) for key in (
+                    "binary_sha256", "task_contract_sha256", "planned_actions_sha256"
+                ))):
+            raise ValueError(f"invalid retry history for {method}/{row['task_id']}")
+        durations = [call["duration_ms"] for call in calls]
+        if any(ms is None or not math.isfinite(ms) or ms < 0 for ms in durations):
+            raise ValueError("retry cost requires complete elapsed times")
+        billed.append({**row, "duration_ms": sum(durations)})
+    if indexed:
+        raise ValueError("retry history outside the declared task matrix")
+    return billed
+
+
 def _outcome_metrics(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     """Keep the declared population; missing samples never become zero."""
     fields = {"duration": "duration_ms", "cpu": "cpu_ms", "memory": "memory_mean_bytes",
@@ -1148,6 +1179,7 @@ def build_webarena_replay_report(
     results = {**results, "attempts": attempts, "physical_executions": [
         bind_participant(row, methods) for row in results["physical_executions"]
     ]}
+    attempts = _with_retry_costs(attempts, results["physical_executions"], methods)
     if {(item["participant_id"], int(item["task_id"])) for item in attempts} != {
         (engine, task_id) for engine in methods for task_id in tasks
     } or len(attempts) != len(methods) * len(tasks):

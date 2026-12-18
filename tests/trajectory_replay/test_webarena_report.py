@@ -1571,3 +1571,34 @@ def test_source_release_gate_rejects_misleading_inventory(tmp_path, monkeypatch,
     file.write_text(source.replace(old, new), encoding="utf-8")
     with pytest.raises(ValueError, match="trajectory source"):
         _check_trajectory_sources(output, manifest)
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_retry_keeps_one_terminal_result_and_charges_both_calls(tmp_path, monkeypatch, failed):
+    output, _, _, profile, data, attempts, files = build_replay_fixture(
+        tmp_path, monkeypatch, failed=failed)
+    profile["methods"][1]["retry_failed_task"] = True
+    files["profile.json"].write_text(json.dumps(profile), encoding="utf-8")
+    first = dict(attempts[1], status="fail", duration_ms=320, error="Initial failure")
+    data["physical_executions"] = [first, *attempts]
+
+    def render():
+        build_webarena_replay_report(
+            results_path=files["results.json"], dataset_path=files["dataset.json"],
+            review_path=files["review.json"], profile_path=files["profile.json"],
+            output_dir=output, language="en",
+        )
+
+    render()
+    rows = json.loads((output / "data/results.json").read_text(encoding="utf-8"))
+    current, = [row for row in rows if row["participant_id"] == "moli-old"]
+    assert current["duration_ms"] == 420
+    assert current["status"] == ("fail" if failed else "pass")
+    assert rows[0]["duration_ms"] == 100
+    assert "Initial failure" not in json.dumps(rows)
+    assert attempts[1]["duration_ms"] == 100
+    for invalid in ([dict(first, status="pass"), *attempts], [first, first, *attempts],
+                    [dict(first, planned_actions_sha256="x"), *attempts]):
+        data["physical_executions"] = invalid
+        with pytest.raises(ValueError, match="retry"):
+            render()

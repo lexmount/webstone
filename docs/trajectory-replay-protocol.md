@@ -494,6 +494,13 @@ uv run --frozen python examples/trajectory_replay/public_webarena/rebuild_report
 
 Reports keep the dataset separate from measured verdicts. Every task needs a contract-and-qualified-trajectory page; every result needs a same-task all-browser comparison, a reader-facing failure locator, the exact failed-action or evaluator error, reviewed cause, complete expandable tool responses, and on-demand public evidence. The result inventory stays compact, fixed-height, filterable and linked to a diagnosis dialog. The same-task explorer uses a registry-driven baseline, multi-select comparison browsers and explicit outcome relations; group pass/fail links instead of adding one result column per future browser. Keep Chinese and English task/result routes aligned.
 
+For a method with one retry per failed task, set `retry_failed_task` to `true` on
+that method in the report profile. Keep the shared execution default disabled.
+The report expects one call for each first-pass success and a second call for
+every failure. Both calls must use the same binary, task contract and actions.
+Each task contributes one final verdict and the sum of its calls’ elapsed times.
+This setting describes collected evidence and does not start any browser calls.
+
 After a scoped correction, an inherited review cohort may declare `scope` as a
 list of participant and task identities. Its source hash still binds the complete
 original cohort; every selected result must exactly match the current result.
