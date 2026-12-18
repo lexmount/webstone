@@ -103,6 +103,13 @@ Recompute token totals, per-task distributions and directional highlights from t
 Retain each source's review coverage and protocol with source labels, including
 paragraph-only disclosures; matching section titles do not establish shared review scope.
 
+## Public disclosure
+
+Before sharing a report, handing results to a leaderboard or reusing an archive,
+apply the [public disclosure check](references/report-and-release.md#public-disclosure-check).
+Treat link-only access as public for this check. Keep engineering diagnostics in
+restricted evidence. Stop the affected release if a finding remains unresolved.
+
 ## Stop conditions
 
 Do not publish while the exact method matrix is incomplete, references required for the claimed metrics are unverified, an explicitly requested review scope is incomplete, unresolved adjudications remain, output identities cannot be reproduced, or the publication target is ambiguous. Report unreviewed scope honestly; do not imply that failure-only review covered machine passes.

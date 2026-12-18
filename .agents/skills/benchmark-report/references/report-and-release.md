@@ -75,7 +75,7 @@ Common publication gates:
 
 1. rebuild from the current profile and frozen evidence when distributable bytes changed;
 2. verify local links and packaged resources affected by the change;
-3. scan the distributable for secrets, local paths, internal notes, and excluded raw evidence;
+3. apply the [public disclosure check](#public-disclosure-check) to the distributable and its downloads;
 4. confirm the exact destination account, base URL, site ID, and expected current version;
 5. publish atomically or create a new site when explicitly requested;
 6. fetch the unauthenticated share URL and compare the deployed file tree or archive with the submitted package;
@@ -143,3 +143,30 @@ entry; a successful HTTP status is not an error or a quality verdict. A dataset
 page owns task definitions, while result pages own measured outputs. Keep each
 report's examples within its own dataset; related benchmarks belong in research
 references rather than a second unannounced result cohort.
+
+## Public disclosure check
+
+- Establish public names and stable public IDs from the approved product catalog
+  and public documentation. A product name such as Lexmount is appropriate.
+  Keep service aliases, private routes, infrastructure, internal model routing
+  and deployment options out of names, IDs, filenames and links. Keep distinct
+  measured configurations distinguishable. Hold publication if a material
+  difference cannot be described accurately in public.
+- Project public evidence after scoring. Retain case links, field differences,
+  documented errors, measured values and an explicit unknown where needed.
+  Exclude raw commands, traces, private prompts, machine paths, tenant and
+  request identifiers, cookies, signed URLs and credentials from every method.
+  Keep frozen inputs and raw evidence private and unchanged. Bind public
+  projections to them. Never silently remove required evidence or change scores.
+- Inspect the rendered languages and the exact package. Check hidden attributes,
+  scripts, manifests, images, raw responses, downloads and every nested archive,
+  including older reports. Decode escaped values and inspect both names and
+  contents. Compare against a private inventory of internal names and endpoints
+  alongside credential checks. Keep that inventory and matched values out of
+  Git, PRs and logs. An unreadable attachment leaves the review incomplete.
+- Verify with a public product label as a passing control and synthetic private
+  aliases in an ID, a debug field and a nested download as failing controls.
+  Distinguish documentation examples from live credentials. Never try a token.
+  Record the package digest, coverage, unresolved count and safe field locations.
+  Recheck the delivered bytes and prior accessible versions after an authorized
+  correction. Escalate suspected credentials privately for containment and rotation.
