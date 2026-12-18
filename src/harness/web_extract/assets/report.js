@@ -469,11 +469,13 @@ for (const controls of document.querySelectorAll("form[data-query-controls]")) {
       if (!row.hidden) count++;
     }
     const hint = others.length
-      ? base.selectedOptions[0].text + " 对比 " + others.length + " 种方法 · " +
-        relation.selectedOptions[0].text + " · 所选列已前置"
-      : details?.open ? "勾选对照方法后开始筛选，基准列已前置" : "";
-    output.textContent = count + " / " + rows.length + " 题" + (hint ? " · " + hint : "")
-      + (count ? "" : " · 没有符合条件的题目，请更换条件或重置");
+      ? tr("query_comparison_hint", {
+          baseline: base.selectedOptions[0].text, count: others.length,
+          relation: relation.selectedOptions[0].text
+        })
+      : details?.open ? tr("query_comparison_start") : "";
+    output.textContent = tr("query_comparison_count", {count, total: rows.length})
+      + (hint ? " · " + hint : "") + (count ? "" : " · " + tr("query_comparison_empty"));
   };
   controls.addEventListener("submit", event => event.preventDefault());
   search.addEventListener("input", update);
@@ -503,7 +505,7 @@ for (const hint of document.querySelectorAll("[data-failure-definition]")) {
     if (active !== help) close();
     active = help;
     help.setAttribute("aria-expanded", "true");
-    hint.querySelector("strong").textContent = "分类说明 · " + help.dataset.failureHelp;
+    hint.querySelector("strong").textContent = tr("query_definition_title", {name: help.dataset.failureHelp});
     hint.querySelector("span").textContent = help.dataset.definition;
     hint.showPopover();
     const rect = help.getBoundingClientRect();

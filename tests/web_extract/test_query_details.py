@@ -491,6 +491,11 @@ def test_reviewed_selection_replays_complete_bound_calls(detail_report, damage):
     ({"result": {"error": {"code": "ERR::ASP::SHIELD_PROTECTION_FAILED"}}}, "challenge"),
     ({"result": {"error": {"code": "ERR::EXTRACTION::DATA_ERROR"}}}, "extraction"),
     ({"result": {"content": "llm_failed"}}, "provider_response"),
+    ({"code": "SCRAPE_ALL_ENGINES_FAILED"}, "engines_failed"),
+    ({"native": {"error": "Failed on navigating ACS-GOTO"}}, "navigation_failed"),
+    ({"error": {"type": "insufficient_credits"}}, "quota"),
+    ({"message": "Network connection lost"}, "client_transport"),
+    ({"result": {"content": "SCRAPE_ALL_ENGINES_FAILED"}}, "provider_response"),
 ])
 def test_saved_failure_explanation_keeps_original_stage(response, expected):
     value = {"summary": {"accepted": False, "failure_stage": "provider_response"},

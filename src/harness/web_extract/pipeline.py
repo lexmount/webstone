@@ -1893,8 +1893,10 @@ def native_failure_stage(row):
     result = _mapping(payload.get("result"))
     error = _mapping(payload.get("error")) or _mapping(result.get("error"))
     code = error.get("type") or error.get("code")
-    if not isinstance(code, str) or row.get("compatibility") == "structured_output":
+    if row.get("compatibility") == "structured_output":
         return None
+    if not isinstance(code, str):
+        code = ""
     if code == "fetch_provider_config":
         return "fetch_configuration"
     if code == "llm_failed":
@@ -1911,10 +1913,64 @@ def native_failure_stage(row):
         return "quota"
     if code == "timeout":
         return "timeout"
-    if (code.startswith(("fetch_", "ERR::SCRAPE::")) or error.get("stage") == "fetch"
+    if code and (code.startswith(("fetch_", "ERR::SCRAPE::")) or error.get("stage") == "fetch"
             or code == "not_found"):
         return "provider_fetch"
-    return None
+    return _service_diagnostic(payload, str(row.get("errors") or ""))
+
+
+def _service_diagnostic(data, error):
+    """Recognize client logs and provider envelopes without scanning page content."""
+    if "wall-clock deadline exceeded" in error:
+        return "timeout"
+    if "RPCError: [" in error and "structuredContent" in error:
+        return "null_rejected" if "received null" in error else "schema_rejected"
+    if "RPCError: Navigation start timed out" in error:
+        return "timeout"
+    if "Session with given id not found" in error:
+        return "session_lost"
+    if error.startswith("Received HTTP 403 for "):
+        return "access_denied"
+    native = data.get("native")
+    if isinstance(native, dict):
+        if str(native.get("error")).startswith("Blocked by anti-bot protection"):
+            return "bot_block"
+        if "Page.goto: Timeout " in str(native.get("error")):
+            return "timeout"
+        if "Failed on navigating ACS-GOTO" in str(native.get("error")):
+            return "navigation_failed"
+        if native.get("extracted_content") == []:
+            return "empty_records"
+        if isinstance(native.get("response"), dict):
+            data = native["response"]
+    code = str(data.get("code") or data.get("title"))
+    errors = data.get("errors")
+    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
+        data = errors[0]
+    message = str(data.get("message") or data.get("error"))
+    for token, reason in (
+        ("The fetch service is temporarily unavailable", "fetch_unavailable"),
+        ("We apologize for the inconvenience but we do not support this site", "unsupported_site"),
+        ("The page content is too large to process within the AI model", "context_limit"),
+        ("The execution context was destroyed", "context_destroyed"),
+        ("Network connection", "client_transport"),
+        ("A timeout was reached", "timeout"),
+        ("fetch timed out", "timeout"),
+        ("Could not connect to the requested URL", "target_connection"),
+        ("The fetched URL did not return content", "conversion"),
+        ("Failed to scrape after", "navigation_failed"),
+        ("Attempt 1 failed: Page.", "navigation_failed"),
+    ):
+        if message.startswith(token):
+            return reason
+    return {
+        "INVALID_BODY_PROPERTY": "invalid_request",
+        "REQUEST_FAILED_AFTER_TOO_MANY_RETRIES": "retries_exhausted",
+        "RATE_LIMIT_EXCEEDED": "rate_limit",
+        "PARSE_FAILED": "parse_failed",
+        "SCRAPE_ALL_ENGINES_FAILED": "engines_failed",
+        "SCRAPE_UNSUPPORTED_FILE_ERROR": "unsupported_media",
+    }.get(code)
 
 
 def access_blocker(row):

@@ -632,7 +632,7 @@ def diagnostic_stage(value):
         return "fields"
     raw = value.get("raw_response")
     payload = decoded_response(raw) if isinstance(raw, str) else raw
-    reason = native_failure_stage({"response": payload})
+    reason = native_failure_stage({"response": payload, "errors": value.get("errors")})
     if reason:
         return reason
     if isinstance(payload, dict) and payload.get("raw") and payload.get("json") is None:
@@ -642,7 +642,8 @@ def diagnostic_stage(value):
 
 def case_body(cid, case, detail, labels, *, instructions=None):
     """Use native disclosures for long evidence while keeping one result summary."""
-    from harness.web_extract.messages import message
+    from harness.reporting.locales import catalog_section
+    from harness.web_extract.messages import MESSAGES, message
 
     def text(key, **values):
         return message("query_detail_" + key, "zh", **values)
@@ -729,19 +730,15 @@ def case_body(cid, case, detail, labels, *, instructions=None):
         )
         if not value["summary"]["accepted"]:
             stage = diagnostic_stage(value)
-            stage_label = (
-                report.STAGES[stage][0]
-                if stage in report.STAGES
-                else text(
-                    "stage_" + stage
-                    if stage
-                    in {"content_or_runtime", "content_or_schema", "invalid_json", "timeout",
-                        "challenge", "extraction", "generation", "unsupported_media", "quota",
-                        "fetch_configuration", "partial_fields", "invalid_structure",
-                        "empty_values", "target_restricted"}
-                    else "stage_unspecified"
-                )
-            )
+            catalog = catalog_section(MESSAGES, "zh")
+            if stage in report.STAGES:
+                stage_label = report.STAGES[stage][0]
+            elif "query_detail_stage_" + stage in catalog:
+                stage_label = text("stage_" + stage)
+            elif "query_reason_" + stage in catalog:
+                stage_label = message("query_reason_" + stage, "zh")
+            else:
+                stage_label = text("stage_unspecified")
             body += "<p data-failure-diagnosis>" + escape(stage_label) + "</p>"
             logs = (
                 '<pre data-kind="error">'
