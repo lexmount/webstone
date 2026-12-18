@@ -43,7 +43,8 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     current = {"cases": {"old": {}}, "methods": {"current": {
         "results": {"old": {"accepted": False, "structured": False, "http_status": None}},
         "page_all_correct": {"accepted": 0, "total": 1}}}}
-    selection = model["leaderboard_reports"][0]["methods"]["engine"]
+    binding = model["leaderboard_reports"][0]
+    selection = binding["methods"]["engine"]
     selection["replace_current"] = "false"
     with pytest.raises(ValueError, match="replace_current"):
         query_report.archived_leaderboard_reports(model)
@@ -75,9 +76,11 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     source_view["reviews"] = {"other-edition": {
         "reviewed": 0, "total": 2, "scope": "Machine only", "status": "New", "remaining": "All"
     }}
-    model["result_reviews"] = {"current": {"status": "Obsolete"}}
-    review = query_report.home_reviews(model, current, {"current": "Current"})
-    assert "Machine only" in review and "Obsolete" not in review
+    model["result_reviews"] = {"current": {
+        "status": "Historical", "total": 1, "reviewed": 0, "scope": "Old", "remaining": "All"
+    }}
+    review = query_report.audit_reviews(model, current, {"current": "Current"})
+    assert "Machine only" in review and "Historical" in review
     model["leaderboard_reports"][0]["methods"]["engine"]["participant"] = "current"
     with pytest.raises(ValueError, match="participant or population"):
         query_report.archived_leaderboard_reports(model)
@@ -112,20 +115,34 @@ def test_query_comparison_ranks_exact_acceptance_and_keeps_transport_count():
             "accepted": method({"one"}, [200, 200]),
         },
     }
+    matrix["methods"]["no-answer"]["results"]["two"]["elapsed_seconds"] = 2.75
+    matrix["methods"]["accepted"]["results"]["one"]["elapsed_seconds"] = 1
+    matrix["methods"]["accepted"]["results"]["two"]["elapsed_seconds"] = 3
     labels = {"no-answer": "No correct answer", "accepted": "One correct answer"}
-    document = BeautifulSoup(query_report.metric_table(matrix, labels), "html.parser")
+    prices = {"accepted": {"usd_per_1000": "$4"}, "no-answer": {"usd_per_1000": "$9"}}
+    document = BeautifulSoup(query_report.metric_table(matrix, labels, prices), "html.parser")
     check_presentation(document)
     rows = [
         [cell.get_text(strip=True) for cell in row.select("td")]
         for row in document.select("tbody tr")
     ]
     assert rows == [
-        ["One correct answer", "1 / 2", "50.00%", "2", "0 / 1", "0"],
-        ["No correct answer", "0 / 2", "0.00%", "1", "0 / 1", "1"],
+        ["One correct answer", "1 / 2", "50.00%", "0 / 1", "2.000", "2.000", "3.000",
+         "$4", "—", "2 / 2", "2", "0"],
+        ["No correct answer", "0 / 2", "0.00%", "0 / 1", "2.750", "2.750", "2.750",
+         "$9", "—", "1 / 2", "1", "1"],
     ]
     assert [cell.get_text(strip=True) for cell in document.select(".comparison-winner")] == [
         "50.00%"
     ]
+
+    assert "计时 / 全部" in document.thead.get_text()
+    matrix["methods"]["no-answer"]["results"]["one"]["elapsed_seconds"] = 0
+    complete = BeautifulSoup(query_report.metric_table(matrix, labels, prices), "html.parser")
+    assert "计时 / 全部" not in complete.thead.get_text()
+    for row in complete.tbody.select("tr"):
+        assert len(row.select("td")) == len(complete.select("thead th")) == 11
+    assert [cell.text for cell in complete.tbody.tr.select("td")[-2:]] == ["2", "0"]
 
 
 def test_revision_shows_frozen_and_recalculated_acceptance():
@@ -219,8 +236,14 @@ def test_release_rejects_hidden_archived_leaderboard_row(synthetic_query_report)
     matrix = read_json(frozen)
     method = next(iter(matrix["methods"]))
     model = read_json(profile.parent / "content.json")
+    matrix["dataset_edition"] = "v2.0"
+    archived = deepcopy(matrix["methods"][method])
+    archived["results"]["old-only"] = archived["results"].pop("case-2")
+    archived["results"]["old-only"]["accepted"] = True
+    archived["page_all_correct"]["accepted"] = 1
     matrix["leaderboard_reports"] = [{
-        "methods": {"another-edition": deepcopy(matrix["methods"][method])},
+        "dataset_edition": "v1.0",
+        "methods": {"another-edition": archived},
         "labels": {"another-edition": "Another edition"},
         "prices": {"another-edition": model["prices"][method]},
     }]
@@ -231,7 +254,15 @@ def test_release_rejects_hidden_archived_leaderboard_row(synthetic_query_report)
     path = output / "zh/index.html"
     document = BeautifulSoup(path.read_text(encoding="utf-8"), "html.parser")
     rows = document.select("[data-core-metrics] tbody tr")
-    row = next(row for row in rows if "Another edition" in row.get_text())
+    assert len(document.select("[data-core-metrics] table[data-rank-column]")) == 1
+    assert len(rows) == len(matrix["methods"]) + 1
+    row = rows[0]
+    assert "Another edition" in row.get_text() and "v1.0" in row.get_text()
+    assert [cell.text for cell in row.select("td")[1:5]] == [
+        "2 / 2", "100.00%", "1 / 1", "1.750"
+    ]
+    assert all("v2.0" in other.get_text() for other in rows[1:])
+    assert rows[1].select("td")[1].text == "1 / 2"
     row.decompose()
     path.write_text(str(document), encoding="utf-8")
     manifest = read_json(output / "report-manifest.json")
@@ -434,3 +465,216 @@ def test_task_projection_is_verified_without_changing_original_scores(synthetic_
     save_json(frozen, matrix)
     with pytest.raises(ValueError, match="task public views differ"):
         report.check(output, profile=profile, home=home)
+
+def test_query_review_can_be_folded_into_protocol(synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    previous, profile, home = synthetic_query_report
+    assert (previous / "zh/review.html").is_file()
+    content = profile.parent / "content.json"
+    model = read_json(content)
+    model["review_in_protocol"] = True
+    model.setdefault("pages", {}).pop("review", None)
+    model["pages"]["protocol"] = {"body": "<p>Machine scoring only.</p>"}
+    save_json(content, model)
+    instance = read_json(profile)
+    instance["research_report"]["content"]["sha256"] = digest(content.read_bytes())
+    save_json(profile, instance)
+    output = previous.parent / "protocol-report"
+    report.build(output, content, home=home, profile=profile, language="zh")
+    report.check(output, profile=profile, home=home)
+    assert not (output / "zh/review.html").exists()
+    assert "Machine scoring only." in (output / "zh/protocol.html").read_text(encoding="utf-8")
+    assert all(
+        "review.html" not in page.read_text(encoding="utf-8") for page in output.rglob("*.html")
+    )
+    assert (previous / query_report.DATA).read_bytes() == (output / query_report.DATA).read_bytes()
+
+
+def test_rate_card_must_be_bound_and_unavailable_is_not_linked():
+    from harness.web_extract.report import link_quote
+
+    url = "https://example.org/pricing"
+    price = {"sources": [url], "rate_card": url + "#tokens"}
+    link = BeautifulSoup(link_quote(price, "$2 · model"), "html.parser").a
+    assert link["href"] == url + "#tokens" and link.text == "$2 · model"
+    assert link_quote(price, "—") == "—"
+    with pytest.raises(ValueError, match="Rate card"):
+        link_quote({**price, "rate_card": "https://other.example/"}, "$2")
+
+
+def test_failure_counts_partition_only_failures_and_bind_case_targets():
+    from harness.web_extract.query_details import case_route, method_anchor
+
+    rows = {"pass": {"accepted": True}, "miss": {"accepted": False}}
+    matrix = {"cases": {"miss": {"query_id": "question"}}, "methods": {"one": {"results": rows}}}
+    value = {
+        "summary": rows["miss"],
+        "actual_available": True,
+        "actual": {"x": ""},
+        "scoring": {"schema_valid": True},
+        "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"},
+    }
+    details = {"miss": {"methods": {"one": value}}}
+    group = {"label": "Empty", "note": "Checked", "cases": ["miss"]}
+    audit = {"one": {"summary": "Checked", "groups": [group]}}
+    html = query_report.failure_breakdown(matrix, {"one": "One"}, details, audit)
+    soup = BeautifulSoup(html, "html.parser")
+    assert soup.select_one("tbody td:nth-of-type(2)").text == "1"
+    assert len(soup.select(".failure-count")) == 2
+    assert "字段全空" in soup.select_one(".failure-count")["aria-label"]
+    for button in soup.select(".failure-count"):
+        panel = soup.find(id=button["popovertarget"])
+        assert panel.a["href"] == case_route("miss") + ".html#" + method_anchor("one")
+    for invalid in ([], ["pass"], ["miss", "miss"]):
+        group["cases"] = invalid
+        with pytest.raises(ValueError, match="partition"):
+            query_report.failure_breakdown(matrix, {"one": "One"}, details, audit)
+
+
+@pytest.mark.parametrize(
+    "raw,reason",
+    [
+        ('{"error":{"type":"llm_failed"}}', "模型生成报错"),
+        ('{"error":{"type":"fetch_failed"}}', "抓页报错"),
+        ("<h1>502</h1>", "HTTP 502，无结构化答案"),
+    ],
+)
+def test_failed_calls_use_evidence_before_http_status(raw, reason):
+    value = {
+        "summary": {"accepted": False, "failure_stage": "provider_response", "http_status": 502},
+        "actual_available": True,
+        "actual": None,
+        "raw_response": raw,
+    }
+    assert query_report.failure_reason(value) == reason
+    value["actual_available"] = False
+    assert query_report.failure_reason(value) == "缺少可核对的原始答案"
+
+
+def test_query_comparison_interaction():
+    from harness.reporting.visual import browser_executable
+    from harness.web_extract import report
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    try:
+        binary = browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    labels = {"a": "First", "b": "Second", "c": "Third"}
+    cases = {str(i): {"query_id": f"row{i}"} for i in range(3)}
+    methods = {
+        key: {
+            "results": {
+                cid: {
+                    "accepted": cid != str(i),
+                    "elapsed_seconds": 1,
+                    "failure_stage": "fields",
+                    "http_status": 200,
+                }
+                for cid in cases
+            }
+        }
+        for i, key in enumerate(labels)
+    }
+    body = query_report.result_table({"methods": methods, "cases": cases}, labels)
+    with playwright.sync_playwright() as engine:
+        browser = engine.chromium.launch(executable_path=binary, headless=True)
+        page = browser.new_page()
+        page.set_content(body)
+        page.add_script_tag(content=report.JS)
+        page.locator("summary").click()
+        page.locator("[data-comparison-baseline]").select_option("b")
+        page.locator('input[value="a"]').check()
+        assert page.locator("tbody tr:visible").count() == 2
+        assert page.locator("th").nth(2).inner_text().startswith("Second")
+        page.locator('input[value="c"]').check()
+        assert page.locator("tbody tr:visible").count() == 3
+        page.locator("[data-comparison-relation]").select_option("comparison_only")
+        assert page.locator("tbody tr:visible").get_attribute("data-case") == "1"
+        page.locator("button[type=reset]").click()
+        playwright.expect(page.locator("tbody tr:visible")).to_have_count(3)
+        browser.close()
+
+
+@pytest.mark.parametrize(
+    "status,structured,expected",
+    [(403, False, "网页状态异常"), (200, False, "字段全空"), (403, True, "字段全空")],
+)
+def test_page_error_keeps_returned_field_evidence(status, structured, expected):
+    value = {
+        "summary": {
+            "accepted": False,
+            "failure_stage": "provider_response",
+            "structured": structured,
+            "http_status": 200,
+        },
+        "actual_available": True,
+        "actual": {"name": ""},
+        "scoring": {"schema_valid": True},
+        "raw_response": {"headers": {}, "content": {}, "statusCode": status},
+    }
+    reason, label = query_report.failure_signal(value)
+    assert reason == expected
+    assert "字段全空" in label
+
+
+def test_empty_record_list_is_not_a_generation_error():
+    value = {
+        "summary": {"accepted": False, "failure_stage": "provider_response"},
+        "actual_available": True,
+        "actual": None,
+        "raw_response": {"native": {"extracted_content": []}},
+    }
+    matrix = {
+        "cases": {"case": {"query_id": "sample"}},
+        "methods": {"one": {"results": {"case": value["summary"]}}},
+    }
+    html = query_report.failure_breakdown(
+        matrix, {"one": "One"}, {"case": {"methods": {"one": value}}}, {}
+    )
+    soup = BeautifulSoup(html, "html.parser")
+    assert "环节未明" in soup.select_one(".failure-count")["aria-label"]
+    assert "提取记录列表为空" in soup.select_one(".failure-panel").text
+    assert soup.select_one("[data-failure-definition]")["popover"] == "manual"
+    assert all(btn["data-definition"] for btn in soup.select("[data-failure-help]"))
+
+
+@pytest.mark.parametrize("lang, prefix", [("zh", "约 "), ("en", "Est. ")])
+def test_estimated_rate_cards_and_numeric_mixed_price_sorting(lang, prefix):
+    from harness.web_extract import report
+
+    url = "https://example.org/pricing"
+    common = {"sources": [url], "rate_card": url, "verified_at": "2026-01-01",
+              "terms": {lang: "Per thousand"}, "usd_per_1000": "Unavailable"}
+    prices = {
+        "direct": {**common, "usd_per_1000": "$10"},
+        "range": {**common, "usd_per_1000_range": [2, 6], "estimate": True},
+        "converted": {
+            **common, "list_price_conversion": {
+                "calls": 1000, "components": [{"quantity": 1, "usd_per_unit": 4}]
+            },
+            "cost_unavailable": {
+                "population_cases": 1, "missing_cases": 1,
+                "reason": {"zh": "无账单", "en": "No invoice"},
+                "evidence": {"path": "cost.json", "sha256": "a" * 64},
+            },
+        },
+        "missing": common,
+    }
+    accounts = BeautifulSoup(report.price_table(list(prices), prices, lang), "html.parser")
+    links = accounts.select("a.rate-card")
+    assert [a.text for a in links] == ["$10", prefix + "$2–6", "$4"]
+    assert all(a["href"] == url for a in links)
+    method = {
+        "page_all_correct": {"accepted": 1, "total": 1},
+        "results": {"q": {"accepted": True, "structured": True, "http_status": 200}},
+    }
+    matrix = {"methods": dict.fromkeys(prices, method)}
+    html = query_report.metric_table(matrix, {m: m for m in prices}, prices)
+    cells = BeautifulSoup(html, "html.parser").select("tbody td:nth-child(8)")
+    quoted = {cell.text: float(cell["data-sort"]) for cell in cells if cell.a}
+    assert quoted == {"$10": 10, "约 $2–6": 2, "$4": 4}
+    missing = next(cell for cell in cells if cell.text == "Unavailable")
+    assert not missing.a and not missing.get("data-sort")
