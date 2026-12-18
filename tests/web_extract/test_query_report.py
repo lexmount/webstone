@@ -43,7 +43,16 @@ def test_archived_edition_enters_board_without_replacing_current_tasks(tmp_path)
     current = {"cases": {"old": {}}, "methods": {"current": {
         "results": {"old": {"accepted": False, "structured": False, "http_status": None}},
         "page_all_correct": {"accepted": 0, "total": 1}}}}
-    selection = model["leaderboard_reports"][0]["methods"]["engine"]
+    binding = model["leaderboard_reports"][0]
+    truth = tmp_path / "dataset" / "ground-truth.json"
+    truth.parent.mkdir()
+    truth.write_bytes(raw)
+    (tmp_path / "manifest.json").write_bytes(b"{}")
+    binding["comparison_truth"] = {"path": str(truth), "sha256": digest(raw)}
+    with pytest.raises(ValueError, match="archived edition"):
+        query_report.archived_leaderboard_reports(model)
+    del binding["comparison_truth"]
+    selection = binding["methods"]["engine"]
     selection["replace_current"] = "false"
     with pytest.raises(ValueError, match="replace_current"):
         query_report.archived_leaderboard_reports(model)
@@ -491,8 +500,10 @@ def test_query_review_can_be_folded_into_protocol(synthetic_query_report):
     report.build(output, content, home=home, profile=profile, language="zh")
     report.check(output, profile=profile, home=home)
     assert not (output / "zh/review.html").exists()
-    assert "Machine scoring only." in (output / "zh/protocol.html").read_text()
-    assert all("review.html" not in page.read_text() for page in output.rglob("*.html"))
+    assert "Machine scoring only." in (output / "zh/protocol.html").read_text(encoding="utf-8")
+    assert all(
+        "review.html" not in page.read_text(encoding="utf-8") for page in output.rglob("*.html")
+    )
     assert (previous / query_report.DATA).read_bytes() == (output / query_report.DATA).read_bytes()
 
 
@@ -512,11 +523,14 @@ def test_failure_counts_partition_only_failures_and_bind_case_targets():
     from harness.web_extract.query_details import case_route, method_anchor
 
     rows = {"pass": {"accepted": True}, "miss": {"accepted": False}}
-    matrix = {"cases": {"miss": {"query_id": "question"}},
-              "methods": {"one": {"results": rows}}}
-    value = {"summary": rows["miss"], "actual_available": True, "actual": {"x": ""},
-             "scoring": {"schema_valid": True},
-             "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"}}
+    matrix = {"cases": {"miss": {"query_id": "question"}}, "methods": {"one": {"results": rows}}}
+    value = {
+        "summary": rows["miss"],
+        "actual_available": True,
+        "actual": {"x": ""},
+        "scoring": {"schema_valid": True},
+        "raw_response": {"code": "SCRAPE_ALL_ENGINES_FAILED"},
+    }
     details = {"miss": {"methods": {"one": value}}}
     group = {"label": "Empty", "note": "Checked", "cases": ["miss"]}
     audit = {"one": {"summary": "Checked", "groups": [group]}}
@@ -532,3 +546,68 @@ def test_failure_counts_partition_only_failures_and_bind_case_targets():
         group["cases"] = invalid
         with pytest.raises(ValueError, match="partition"):
             query_report.failure_breakdown(matrix, {"one": "One"}, details, audit)
+
+
+@pytest.mark.parametrize(
+    "raw,reason",
+    [
+        ('{"error":{"type":"llm_failed"}}', "模型生成报错"),
+        ('{"error":{"type":"fetch_failed"}}', "抓页报错"),
+        ("<h1>502</h1>", "HTTP 502，无结构化答案"),
+    ],
+)
+def test_failed_calls_use_evidence_before_http_status(raw, reason):
+    value = {
+        "summary": {"accepted": False, "failure_stage": "provider_response", "http_status": 502},
+        "actual_available": True,
+        "actual": None,
+        "raw_response": raw,
+    }
+    assert query_report.failure_reason(value) == reason
+    value["actual_available"] = False
+    assert query_report.failure_reason(value) == "缺少可核对的原始答案"
+
+
+def test_query_comparison_interaction():
+    from harness.reporting.visual import browser_executable
+    from harness.web_extract import report
+
+    playwright = pytest.importorskip("playwright.sync_api")
+    try:
+        binary = browser_executable()
+    except ValueError:
+        pytest.skip("Install Chromium or set WEBSTONE_TEST_BROWSER_BINARY")
+    labels = {"a": "First", "b": "Second", "c": "Third"}
+    cases = {str(i): {"query_id": f"row{i}"} for i in range(3)}
+    methods = {
+        key: {
+            "results": {
+                cid: {
+                    "accepted": cid != str(i),
+                    "elapsed_seconds": 1,
+                    "failure_stage": "fields",
+                    "http_status": 200,
+                }
+                for cid in cases
+            }
+        }
+        for i, key in enumerate(labels)
+    }
+    body = query_report.result_table({"methods": methods, "cases": cases}, labels)
+    with playwright.sync_playwright() as engine:
+        browser = engine.chromium.launch(executable_path=binary, headless=True)
+        page = browser.new_page()
+        page.set_content(body)
+        page.add_script_tag(content=report.JS)
+        page.locator("summary").click()
+        page.locator("[data-comparison-baseline]").select_option("b")
+        page.locator('input[value="a"]').check()
+        assert page.locator("tbody tr:visible").count() == 2
+        assert page.locator("th").nth(2).inner_text().startswith("Second")
+        page.locator('input[value="c"]').check()
+        assert page.locator("tbody tr:visible").count() == 3
+        page.locator("[data-comparison-relation]").select_option("comparison_only")
+        assert page.locator("tbody tr:visible").get_attribute("data-case") == "1"
+        page.locator("button[type=reset]").click()
+        playwright.expect(page.locator("tbody tr:visible")).to_have_count(3)
+        browser.close()

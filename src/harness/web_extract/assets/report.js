@@ -260,7 +260,7 @@ document.addEventListener("click", async (event) => {
   }
 });
 for (const table of document.querySelectorAll("table[data-sortable]")) {
-  for (const [column, th] of [...table.tHead.rows[0].cells].entries()) {
+  for (const th of [...table.tHead.rows[0].cells]) {
     const note = th.querySelector("small");
     const label = note
       ? [...th.childNodes].filter(child => child !== note && child.nodeName !== "BR")
@@ -271,6 +271,7 @@ for (const table of document.querySelectorAll("table[data-sortable]")) {
     button.type = "button";
     th.replaceChildren(button, ...(note ? [note] : []));
     button.addEventListener("click", () => {
+      const column = th.cellIndex;
       const ascending = th.getAttribute("aria-sort") !== "ascending";
       const rows = [...table.tBodies[0].rows].map((row, index) => ({ row, index }));
       rows.sort((a, b) => {
@@ -426,23 +427,74 @@ for (const form of document.querySelectorAll("form[data-dataset-controls]")) {
   filter();
 }
 
-// Query matrices keep all method columns while filtering the shared case rows.
+// Keep every method accessible. Move the comparison beside the query.
 for (const controls of document.querySelectorAll("form[data-query-controls]")) {
-  const inventory = document.querySelector("[data-query-inventory]");
-  if (!inventory) continue;
-  const rows = [...inventory.querySelectorAll("tbody tr")];
-  const cells = [...inventory.querySelectorAll("td[data-method]")];
+  const table = document.querySelector("[data-query-inventory]");
+  const rows = [...table.tBodies[0].rows];
+  const cells = [...table.querySelectorAll("td[data-method]")];
+  const base = controls.querySelector("[data-comparison-baseline]");
+  const boxes = [...controls.querySelectorAll("[data-query-choices] input")];
+  const relation = controls.querySelector("[data-comparison-relation]");
+  const search = controls.querySelector('input[type="search"]');
+  const output = controls.querySelector("output");
+  const original = [...table.rows].map(row => [row, [...row.cells].slice(2)]);
+  const details = controls.querySelector("details");
+  let previous = "";
   const update = () => {
-    const query = controls.querySelector('input[type="search"]').value.toLowerCase().trim();
-    const relation = controls.querySelector("[data-comparison-relation]")?.value || "";
-    const baseline = controls.querySelector("[data-comparison-baseline]")?.value;
-    const methods = [...(controls.querySelector("[data-comparison-methods]")?.selectedOptions || [])].map(option => option.value);
-    const matches = relation ? matchingCaseIds(cells, baseline, methods, relation, "") : null;
-    for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(query) || (matches && !matches.has(row.dataset.case));
-    controls.querySelector("output").textContent = rows.filter(row => !row.hidden).length + " / " + rows.length;
+    const query = search.value.toLowerCase().trim();
+    const baseline = base?.value;
+    for (const box of boxes) {
+      box.disabled = box.value === baseline;
+      if (box.disabled) box.checked = false;
+    }
+    const others = boxes.filter(box => box.checked).map(box => box.value);
+    const selected = [baseline, ...others];
+    const order = boxes.map(box => box.value);
+    const key = JSON.stringify(selected);
+    if (base && key !== previous) {
+      const indices = [...selected, ...order.filter(id => !selected.includes(id))]
+        .map(id => order.indexOf(id));
+      for (const [row, columns] of original) {
+        row.append(...indices.map(index => columns[index]));
+      }
+      table.parentElement.scrollLeft = 0;
+      previous = key;
+    }
+    const matches = others.length && relation.value
+      ? matchingCaseIds(cells, baseline, others, relation.value, "") : null;
+    let count = 0;
+    for (const row of rows) {
+      row.hidden = !!((query && !row.dataset.search.includes(query)) ||
+        (matches && !matches.has(row.dataset.case)));
+      if (!row.hidden) count++;
+    }
+    const hint = others.length
+      ? base.selectedOptions[0].text + " 对比 " + others.length + " 种方法 · " +
+        relation.selectedOptions[0].text + " · 所选列已前置"
+      : details?.open ? "勾选对照方法后开始筛选，基准列已前置" : "";
+    output.textContent = count + " / " + rows.length + " 题" + (hint ? " · " + hint : "")
+      + (count ? "" : " · 没有符合条件的题目，请更换条件或重置");
   };
   controls.addEventListener("submit", event => event.preventDefault());
-  controls.addEventListener("input", update);
+  search.addEventListener("input", update);
   controls.addEventListener("change", update);
+  details?.addEventListener("toggle", update);
+  for (const action of ["all", "clear"]) {
+    controls.querySelector("[data-query-" + action + "]")?.addEventListener("click", () => {
+      for (const box of boxes) box.checked = action === "all" && !box.disabled;
+      update();
+    });
+  }
+  controls.addEventListener("reset", () => setTimeout(update, 0));
   update();
+}
+
+// The same definition is available by hover, keyboard focus and touch.
+for (const help of document.querySelectorAll("[data-failure-help]")) {
+  const header = help.closest("th");
+  const note = document.querySelector("[data-failure-definition]");
+  const show = () => { note.textContent = help.dataset.failureHelp; };
+  header.addEventListener("mouseenter", show);
+  header.addEventListener("focusin", show);
+  help.addEventListener("click", show);
 }
