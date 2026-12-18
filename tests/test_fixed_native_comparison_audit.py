@@ -13,10 +13,11 @@ from lexbench_webfetch.models import EvalCase
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.native_projection import native_answer_projection
 from harness.web_fetch.providers.base import Provider
+from harness.web_fetch.providers.moli import MoliWebFetchProvider
 from harness.web_fetch.runner import run_evaluation
 
 
-class NativeFixture(Provider):
+class NativeFixture(MoliWebFetchProvider):
     def __init__(self, name, config):
         super().__init__(name, config)
         self._implementation_identity = {
@@ -24,17 +25,8 @@ class NativeFixture(Provider):
             "binary_sha256": config["expected_binary_sha256"],
         }
 
-    def _selected_native_route(self, case):
-        from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider._selected_native_route(self, case)
-
-    def native_cli_command(self, case):
-        from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider.native_cli_command(self, case)
-
-    def native_route(self, case):
-        from harness.web_fetch.providers.moli import MoliWebFetchProvider
-        return MoliWebFetchProvider.native_route(self, case)
+    def validate(self):
+        return Provider.validate(self)
 
     def fetch(self, case, timeout, *, native_route_ledger=None):
         command = self.native_cli_command(case)

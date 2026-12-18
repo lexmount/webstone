@@ -18,6 +18,7 @@ from harness.web_fetch.config import (
 from harness.runtime_env import load_runtime_env
 from harness.web_fetch.network_preflight import preflight_guarded_providers
 from harness.web_fetch.providers import build_provider
+from harness.web_fetch.method_profiles import prepare_provider
 from harness.web_fetch.reference_inputs import input_tree
 from harness.web_fetch.report_build import build_report
 from harness.web_fetch.runner import (
@@ -95,7 +96,7 @@ def main(argv=None):
             if name not in config:
                 errors.append(f'{scope}/{name}: unknown provider')
                 continue
-            provider=build_provider(name,config[name]).with_dataset_defaults(dataset, args.dataset)
+            provider,_=prepare_provider(build_provider(name,config[name]), dataset, args.dataset)
             selected_providers.append(provider)
             missing=provider.validate()
             if missing:errors.append(f'{scope}/{name}: missing {", ".join(missing)}')
@@ -127,7 +128,7 @@ def main(argv=None):
             selected_ids = {case.id for case in selected}
             meta={**dataset,'cases':[c for c in dataset['cases'] if c['id'] in selected_ids]}
             folder=args.output/'workers'/name/scope
-            provider=build_provider(name,config[name]).with_dataset_defaults(meta, args.dataset)
+            provider,_=prepare_provider(build_provider(name,config[name]), meta, args.dataset)
             rs,_=run_evaluation(output_dir=folder,dataset_meta=meta,dataset_path=args.dataset,cases=selected,providers=[provider],provider_config_path=path,runs=args.runs,timeout=args.timeout,delay=.5,provider_concurrency=1,max_failure_retries=args.max_failure_retries,execution_context=execution_policy,stop_event=stopped)
             if json.loads((folder/'manifest.json').read_text(encoding='utf-8')).get('quarantined_providers'):
                 stopped.set()

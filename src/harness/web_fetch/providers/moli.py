@@ -217,7 +217,7 @@ class MoliWebFetchProvider(Provider):
         if '--viewport' in options and not re.fullmatch(r'[1-9][0-9]*x[1-9][0-9]*', options['--viewport']):
             raise ValueError('Invalid category viewport')
         for flag in values - {'--dump', '--wait-until', '--viewport', '--log-level'}:
-            if flag in options and not options[flag].isdigit():
+            if flag in options and not re.fullmatch(r'[0-9]+', options[flag]):
                 raise ValueError('Category durations must be nonnegative milliseconds')
         if options.get('--log-level', 'info') not in {'debug', 'info', 'warn', 'error', 'fatal'}:
             raise ValueError('Invalid category log level')

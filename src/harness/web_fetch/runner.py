@@ -50,6 +50,7 @@ from harness.web_fetch.config import DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_FAILU
 from harness.web_fetch.diagnostics import CallDiagnostics
 from harness.record_schema import validate_records
 from harness.web_fetch.models import CALL_RECORD, AttemptRecord, ProviderResult
+from harness.web_fetch.method_profiles import prepare_provider
 from harness.web_fetch.native_projection import (
     require_native_answer_projection,
     require_native_projection_schema,
@@ -525,13 +526,15 @@ def provider_execution_policy(providers, provider_concurrency):
 
 def runtime_source_sha256():
     """Bind the shared collector/scorer source, independently of saved result files."""
+    from harness.web_fetch.method_profiles import PROFILE_PATH
+
     return hashlib.sha256(SCORING_SOURCE_SHA256.encode()+b'\0'+b'\0'.join(
             p.relative_to(Path(__file__).parent).as_posix().encode()+b'\0'+p.read_bytes()
             for p in sorted(Path(__file__).parent.rglob('*.py')))
             + b'\0benchmark_execution.py\0'
             + (Path(__file__).parents[1] / 'benchmark_execution.py').read_bytes()
             + b'\0method-profiles.json\0'
-            + (Path(__file__).parent / 'data/method-profiles.json').read_bytes()).hexdigest()
+            + PROFILE_PATH.read_bytes()).hexdigest()
 
 
 def run_evaluation(
@@ -557,11 +560,12 @@ def run_evaluation(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if benchmark is None:
         benchmark = LiveSuite()
-    providers = [provider.with_dataset_defaults(dataset_meta, dataset_path) for provider in providers]
+    prepared = [prepare_provider(provider, dataset_meta, dataset_path) for provider in providers]
+    providers = [provider for provider, _ in prepared]
     if timeout is None:
         benchmark_timeout = getattr(benchmark, 'default_timeout', DEFAULT_CALL_TIMEOUT_SECONDS)
-        timeout = max((provider.recommended_call_timeout or benchmark_timeout
-                       for provider in providers), default=benchmark_timeout)
+        timeout = max((recommended or benchmark_timeout for _, recommended in prepared),
+                      default=benchmark_timeout)
     output_dir = output_dir.resolve()
     for name, value, minimum in (
         ('runs', runs, 1), ('provider_concurrency', provider_concurrency, 1),

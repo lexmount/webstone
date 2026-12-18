@@ -29,6 +29,7 @@ from harness.web_fetch.config import (
     resolve_provider_selection,
 )
 from harness.web_fetch.providers import build_provider
+from harness.web_fetch.method_profiles import prepare_provider
 from harness.web_fetch.reference_inputs import read_dataset_bytes
 from harness.web_fetch.reference_lifecycle import (
     requires_browser_observation,
@@ -255,12 +256,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.timeout is None:
         paths = ([args.provider_config] if args.provider_config else
                  [ROOT / 'configs/providers.example.json', ROOT / 'configs/providers.resources.json'])
-        selected_names = set(args.providers.split(','))
-        configured = [build_provider(name, config).with_dataset_defaults(dataset, args.dataset)
+        selected_names = {name.strip() for name in args.providers.split(',') if name.strip()}
+        configured = [prepare_provider(build_provider(name, config), dataset, args.dataset)
                       for path in paths for name, config in load_provider_config(path).items()
                       if name in selected_names]
-        args.timeout = max((provider.recommended_call_timeout or DEFAULT_CALL_TIMEOUT_SECONDS
-                            for provider in configured), default=DEFAULT_CALL_TIMEOUT_SECONDS)
+        args.timeout = max((recommended or DEFAULT_CALL_TIMEOUT_SECONDS
+                            for _, recommended in configured), default=DEFAULT_CALL_TIMEOUT_SECONDS)
     population_raw = population_binding = None
     if args.population:
         try:

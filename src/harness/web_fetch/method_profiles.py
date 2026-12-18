@@ -15,6 +15,16 @@ from harness.web_fetch.reference_inputs import read_dataset_bytes
 PROFILE_PATH = Path(__file__).with_name('data') / 'method-profiles.json'
 
 
+def prepare_provider(provider, dataset: dict, dataset_path: Path):
+    """Apply data defaults without invoking an adapter's runtime operations."""
+    config, timeout = resolve_method_profile(provider.type, provider.config, dataset, dataset_path)
+    if config is provider.config:
+        return provider, timeout
+    from harness.web_fetch.providers import build_provider
+
+    return build_provider(provider.name, config), timeout
+
+
 def merge_settings(defaults: dict, overrides: dict) -> dict:
     result = deepcopy(defaults)
     for key, value in overrides.items():
