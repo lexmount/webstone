@@ -63,7 +63,10 @@ def selected_content(profile, content=None):
         raise ValueError("Query report content differs from the selected profile")
     if instance.get("independent_result_review_scope") not in (None, "none"):
         raise ValueError("The query diagnostic has no independent result review")
-    return read_json(path), path
+    model = read_json(path)
+    if "public_method_ids" in model and not isinstance(model["public_method_ids"], dict):
+        raise ValueError("Public query IDs require an explicit mapping")
+    return model, path
 
 
 def verified_matrix(home, profile, model):

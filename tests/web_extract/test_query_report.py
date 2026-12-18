@@ -732,3 +732,19 @@ def test_public_query_download_keeps_scores_and_discards_operational_data(tmp_pa
     assert matrix["cases"]["c"]["reference"] == "private-value"
     with pytest.raises(ValueError, match="uniquely"):
         query_report.public_query_view({**model, "public_method_ids": {}}, matrix, {}, [])
+
+
+def test_null_public_ids_fail_before_writing_query_files(synthetic_query_report):
+    from harness.web_extract import report
+    from harness.web_extract.pipeline import digest, read_json, save_json
+
+    previous, profile, home = synthetic_query_report
+    content = profile.parent / "content.json"
+    save_json(content, {**read_json(content), "public_method_ids": None})
+    instance = read_json(profile)
+    instance["research_report"]["content"]["sha256"] = digest(content.read_bytes())
+    save_json(profile, instance)
+    output = previous.parent / "invalid"
+    with pytest.raises(ValueError, match="explicit mapping"):
+        report.build(output, content, home=home, profile=profile, language="zh")
+    assert not (output / "public-evidence").exists()
