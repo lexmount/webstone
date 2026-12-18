@@ -24,7 +24,7 @@ A report interpretation page must stand alone as the reader's main explanation: 
 
 Show the task ID and run ID on result pages. Put the task requirement, usable reference scope, complete actual output, normalization, individual checks, and verdict rationale together. If the reference is shorter than the output or only covers anchors, state locally that the metric measures required coverage rather than whole-output equality.
 
-Keep environment and reproduction together and deduplicated. Show repository/version, platform, method versions and routes, material runtime settings, credential names and acquisition locations, and current commands. Never expose secret values or machine-local paths.
+Keep environment and reproduction together. Show the public repository and version, platform, documented method versions, material settings, official account instructions and reproducible public commands. Use placeholders for credentials. Apply the [public disclosure check](report-and-release.md#public-disclosure-check) to routes, configuration and examples.
 
 Use reader-facing labels throughout reports. Do not publish unexplained internal terms or shorthand; Chinese copy must be understandable to a general reader without benchmark implementation context. State the population, denominator, and outcome relation where a compact label would otherwise be ambiguous.
 
