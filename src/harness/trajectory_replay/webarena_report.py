@@ -595,7 +595,10 @@ def _interpretation_page(lang: str, title: str, article: str) -> str:
 
 def _winner(value: str, won: bool, *, lang: str) -> str:
     badge = report_text(lang)("metric.best_badge", "Best")
-    return f'<strong class="winner">{value}<span>{badge}</span></strong>' if won else value
+    return (
+        f'<strong class="winner comparison-winner">{value}<span>{badge}</span></strong>'
+        if won else value
+    )
 
 
 def _verdict_label(status: str, semantic_status: str | None, lang: str) -> str:
