@@ -492,6 +492,7 @@ for (const controls of document.querySelectorAll("form[data-query-controls]")) {
 // The same definition is available by hover, keyboard focus and touch.
 for (const help of document.querySelectorAll("[data-failure-help]")) {
   const header = help.closest("th");
+  header.title = help.dataset.failureHelp;
   const note = document.querySelector("[data-failure-definition]");
   const show = () => { note.textContent = help.dataset.failureHelp; };
   header.addEventListener("mouseenter", show);
