@@ -263,6 +263,14 @@ def _check_result_comparison(page, results: list[dict]) -> None:
     page.locator("[data-explorer-relation]").select_option("differs")
 
 
+def _check_interpretation_navigation(page, expected_url: str) -> None:
+    article = page.locator('nav a[href$="interpretation.html"]:not([hreflang])')
+    article.click()
+    page.wait_for_url(expected_url)
+    page.locator("main h1").wait_for()
+    assert article.get_attribute("aria-current") == "page"
+
+
 def check(report: Path, receipt: Path, *, single_process: bool = False) -> None:
     prepare_check(report, receipt)
     from playwright.sync_api import sync_playwright
@@ -355,14 +363,11 @@ def check(report: Path, receipt: Path, *, single_process: bool = False) -> None:
                     assert route_page.locator("#step-dialog[open]").count() == 0
                     assert step_button.evaluate("element => element === document.activeElement")
                     if (report / "interpretation.html").is_file():
-                        route_page.locator('nav a[href$="interpretation.html"]').click()
-                        route_page.wait_for_url(
-                            f"http://127.0.0.1:{server.server_port}/api/preview/replay~fixture/interpretation.html"
+                        _check_interpretation_navigation(
+                            route_page,
+                            f"{hosted_origin}/api/preview/replay~fixture/interpretation.html",
                         )
-                        route_page.locator("main h1").wait_for()
-                        article_nav = route_page.locator('nav a[href$="interpretation.html"]')
-                        assert article_nav.get_attribute("aria-current") == "page"
-                    route_page.locator('nav a[href*="index.html"]').first.click()
+                    route_page.locator('nav a[href*="index.html"]:not([hreflang])').first.click()
                     route_page.wait_for_url(
                         re.compile(
                             re.escape(f"{hosted_origin}/api/preview/replay~fixture/index.html")

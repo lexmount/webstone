@@ -294,6 +294,30 @@ def test_visual_cli_selects_browser_process_mode(monkeypatch, tmp_path, enabled)
     assert calls == [(report, receipt, enabled)]
 
 
+def test_interpretation_keeps_current_language_when_switch_links_to_same_page(tmp_path):
+    import os
+    binary = os.environ.get("BROWSER_USE_VISUAL_BROWSER")
+    if not binary:
+        pytest.skip("Set BROWSER_USE_VISUAL_BROWSER for live report controls")
+    from playwright.sync_api import sync_playwright
+
+    start = tmp_path / "result.html"
+    article = tmp_path / "interpretation.html"
+    nav = '<nav><a hreflang="en" href="en/interpretation.html">English</a>'
+    start.write_text(nav + '<a href="interpretation.html">报告解读</a></nav>')
+    article.write_text(nav + '<a href="interpretation.html" aria-current="page">报告解读</a>'
+                       '</nav><main><h1>报告解读</h1></main>')
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=binary, headless=True)
+        try:
+            page = browser.new_page()
+            page.set_default_timeout(3000)
+            page.goto(start.as_uri())
+            _MODULE._check_interpretation_navigation(page, article.as_uri())
+        finally:
+            browser.close()
+
+
 @pytest.mark.parametrize("broken_filter", [False, True])
 def test_live_comparison_gate_rejects_incorrect_visible_tasks(broken_filter):
     import os
