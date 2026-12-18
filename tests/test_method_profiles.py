@@ -84,6 +84,16 @@ def test_auto_profile_preserves_defaults_for_untested_versions(synthetic_profile
     assert 'native_arguments_by_category' not in original.config
 
 
+@pytest.mark.parametrize('setting', ['uniform_native_parameters', 'retain_complete_diagnostic_log'])
+def test_auto_profile_preserves_explicitly_disabled_execution_settings(synthetic_profile, setting):
+    path, dataset, _ = synthetic_profile
+    original = provider({setting: False})
+    assert method_profiles.prepare_provider(original, dataset, path) == (original, None)
+    assert original.config[setting] is False
+    assert 'native_arguments_by_category' not in original.config
+    assert 'max_diagnostic_bytes' not in original.config
+
+
 @pytest.mark.parametrize('config_name', ['providers.example.json', 'providers.resources.json'])
 def test_repository_moli_configs_keep_their_original_defaults(synthetic_profile, config_name):
     from pathlib import Path
