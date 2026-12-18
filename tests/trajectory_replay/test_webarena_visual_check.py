@@ -304,9 +304,9 @@ def test_interpretation_keeps_current_language_when_switch_links_to_same_page(tm
     start = tmp_path / "result.html"
     article = tmp_path / "interpretation.html"
     nav = '<nav><a hreflang="en" href="en/interpretation.html">English</a>'
-    start.write_text(nav + '<a href="interpretation.html">报告解读</a></nav>')
+    start.write_text(nav + '<a href="interpretation.html">报告解读</a></nav>', encoding="utf-8")
     article.write_text(nav + '<a href="interpretation.html" aria-current="page">报告解读</a>'
-                       '</nav><main><h1>报告解读</h1></main>')
+                       '</nav><main><h1>报告解读</h1></main>', encoding="utf-8")
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=binary, headless=True)
         try:
