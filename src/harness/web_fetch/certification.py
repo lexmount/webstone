@@ -13,6 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from harness.distribution import repository_root
+from harness.runtime_env import load_runtime_env
 from harness.web_fetch import (
     benchmark_runner,
     browser_observations,
@@ -242,6 +243,7 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     check_run_arguments(parser, args)
+    load_runtime_env(args.env_file)
     try:
         args.providers = resolve_provider_selection(args.providers, args.provider_config)
     except ValueError as error:

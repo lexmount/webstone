@@ -1,6 +1,7 @@
 """Recommendations select commands before calls; saved native evidence owns replay."""
 import hashlib
 import json
+import os
 import sys
 
 import pytest
@@ -230,12 +231,19 @@ def test_recommended_retry_reuses_identical_native_arguments(synthetic_profile, 
     assert retry['retries_used'] == 1 and retry['physical_attempts'] == 2
 
 
-def test_explicit_timeout_remains_authoritative(synthetic_profile, tmp_path, monkeypatch):
+@pytest.mark.parametrize('version_source', ['literal', 'dotenv'])
+def test_explicit_timeout_remains_authoritative(synthetic_profile, tmp_path, monkeypatch, version_source):
     from harness.web_fetch import certification
     path, _, _ = synthetic_profile
+    monkeypatch.setattr(os, 'environ', os.environ.copy())
+    variable = 'WEBSTONE_TEST_MOLI_PROFILE_VERSION'
+    monkeypatch.delenv(variable, raising=False)
+    env_file = tmp_path / 'runtime.env'
+    env_file.write_text(variable + '=moli 1.1.31\n' if version_source == 'dotenv' else '', encoding='utf-8')
     config = tmp_path / 'providers.json'
     config.write_text(json.dumps({'providers': {'moli-webfetch': {'type': 'moli_webfetch',
-                                               'expected_reported_version': 'moli 1.1.31'},
+                                               'expected_reported_version': '${' + variable + '}'
+                                               if version_source == 'dotenv' else 'moli 1.1.31'},
                                                'fixture': {'type': 'fixture'}}}), encoding="utf-8")
     commands = []
     parsed = []
@@ -256,6 +264,7 @@ def test_explicit_timeout_remains_authoritative(synthetic_profile, tmp_path, mon
     for value in (None, '12'):
         output, work = tmp_path / ('out-' + str(value)), tmp_path / ('work-' + str(value))
         argv = ['--dataset', str(path), '--providers', 'fixture, moli-webfetch', '--provider-config', str(config),
+                '--env-file', str(env_file),
                 '--case-ids', 'synthetic', '--output', str(output), '--work-root', str(work), '--diagnostic']
         if value is not None:
             argv += ['--timeout', value]
