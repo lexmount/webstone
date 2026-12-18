@@ -1816,3 +1816,20 @@ def test_saved_delivery_view(tmp_path, answer, metadata, ok, status, error, deta
     assert row['metrics'] == {'content_pass': False}
     assert row['elapsed_ms'] == 120
     assert path.read_text() == answer
+
+
+def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import link_ranking_prices
+    page = BeautifulSoup('<table id="ranking-overall"><tbody>' + ''.join(
+        f'<tr><td><a href="additional/providers/{name}.html">Method</a></td>'
+        f'<td><span class="method-price-amount">{value}</span></td></tr>'
+        for name, value in [('b', '$2'), ('local', '—'), ('a', '$1')]) + '</tbody></table>', 'html.parser')
+    urls = {name: f'https://example.org/{name}' for name in ('a', 'b', 'local')}
+    link_ranking_prices(page, urls)
+    links = page.select('a.method-price-amount')
+    assert [(a.text, a['href']) for a in links] == [('$2', urls['b']), ('$1', urls['a'])]
+    assert all(a['target'] == '_blank' for a in links)
+    assert page.select_one('span.method-price-amount').text == '—'
+    with pytest.raises(ValueError, match='Invalid pricing URL'):
+        link_ranking_prices(page, {'a': 'javascript:alert(1)'})

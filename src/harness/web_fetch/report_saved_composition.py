@@ -702,6 +702,26 @@ def _home_method_summary(page, prices=None):
                 'style': 'font-size:10px;margin-left:4px;padding:2px 4px;border-radius:4px;background:#e8efff;color:#1746a2;white-space:nowrap'})
             badge.string = execution
             link.append(badge)
+    link_ranking_prices(page, {name: entry['pricing_url'] for name, entry in prices.items()
+                               if entry.get('pricing_url')})
+
+
+def link_ranking_prices(page, pricing_urls):
+    """Link the displayed quote to an explicitly selected official pricing page."""
+    from urllib.parse import urlsplit
+    for row in page.select('#ranking-overall tbody tr'):
+        provider = row.select_one('a[href*="providers/"]')
+        amount = row.select_one('.method-price-amount')
+        if not provider or not amount or amount.get_text(strip=True) == '—':
+            continue
+        url = pricing_urls.get(Path(provider['href']).stem)
+        if not url:
+            continue
+        target = urlsplit(url)
+        if target.scheme != 'https' or not target.hostname or target.username is not None:
+            raise ValueError('Invalid pricing URL')
+        amount.name = 'a'
+        amount.attrs.update(href=url, target='_blank', rel='noopener noreferrer')
 
 
 def _check_method_presentation(page):
