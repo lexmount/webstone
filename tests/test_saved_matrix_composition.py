@@ -11,7 +11,7 @@ from harness.web_fetch.report_model import RenderContext
 
 
 def reports(tmp_path, *, count=2, different_task=False, duplicate=False, undecidable=False,
-            families=False, public=False, usage=False, mixed_latency=False, two_families=False):
+            families=False, public=False, usage=False, mixed_latency=False, two_families=False, empty_unmeasured=False):
     entries = []
     for i in range(count):
         folder = tmp_path / str(i)
@@ -29,6 +29,10 @@ def reports(tmp_path, *, count=2, different_task=False, duplicate=False, undecid
                 output_tokens=10 * (i + 1), total_tokens=110 * (i + 1))
         if i and undecidable:
             record['metrics']['acceptance_checks'] = {'content': None}
+        if empty_unmeasured and i == 2:
+            (source/'artifacts/answer.txt').write_bytes(b'')
+            record['metrics'].update(content_sha256=hashlib.sha256(b'').hexdigest(),
+                                     acceptance_checks={'content': None})
         records = [record]
         if mixed_latency:
             from copy import deepcopy
@@ -1835,10 +1839,8 @@ def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
         link_ranking_prices(page, {'a': 'javascript:alert(1)'})
 
 
-def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
-    from bs4 import BeautifulSoup
-    from harness.web_fetch.report_saved_composition import check_published_extension
-    _, entries = reports(tmp_path, count=3, families=True)
+def _delivery_spec(tmp_path, *, empty_unmeasured=False):
+    _, entries = reports(tmp_path, count=3, families=True, empty_unmeasured=empty_unmeasured)
     combined = tmp_path/'additional.json'
     write(combined, dict(schema_version=1, title='Earlier comparison', saved_reports=entries[1:]))
     prior = build_saved_matrix(combined, tmp_path/'earlier').parent
@@ -1868,6 +1870,13 @@ def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
         'delivery_revision': {'provider': 'method-1', 'empty_label': 'Empty result',
             'selected': {'root': str(selected), 'audit': {
                 'sha256': hashlib.sha256((selected/'saved-matrix-audit.json').read_bytes()).hexdigest()}}}})
+    return path
+
+
+def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import check_published_extension
+    path = _delivery_spec(tmp_path)
     out = tmp_path/'revised'
     build_saved_matrix(path, out)
     assert check_saved_matrix(out, spec_path=path)['valid']
@@ -1944,3 +1953,48 @@ def test_delivery_replays_bilingual_attempt_and_diagnosis(tmp_path):
         with pytest.raises(ValueError, match='Changed delivery detail'):
             _delivery_details(*args, files=hashes())
         path.write_bytes(original)
+
+
+def test_bilingual_delivery_package(tmp_path, monkeypatch):
+    from harness.web_fetch import report_saved_matrix, report_package
+    from harness.web_fetch.report_i18n import write_english_report
+    (tmp_path/'seed').mkdir()
+    _, baseline, _, _ = _published_extension(tmp_path/'seed')
+    path = _delivery_spec(tmp_path)
+    out = tmp_path/'revised'
+    render = report_saved_matrix.generate_saved_matrix
+
+    def bilingual(root, model, **kwargs):
+        entry = render(root, model, **kwargs)
+        from harness.report_languages import REPORT_PAGE_MARKER
+        write_english_report(root, source_routes=[p.relative_to(root).as_posix()
+            for p in root.rglob('*.html') if 'evidence' not in p.relative_to(root).parts
+            and REPORT_PAGE_MARKER in p.read_text(encoding='utf-8')])
+        return entry
+
+    monkeypatch.setattr(report_saved_matrix, 'generate_saved_matrix', bilingual)
+    build_saved_matrix(path, out)
+    content = tmp_path/'packed'
+    report_package.extend_published_content(out, baseline, content)
+    assert report_package.check_extended_content(out, baseline, content)['valid']
+    for route in ('additional/en/attempts/first--run-001.html', 'additional/en/providers/method.html'):
+        detail = out/route
+        original = detail.read_bytes()
+        detail.write_bytes((out/'delivery-originals'/route).read_bytes())
+        with pytest.raises(ValueError, match='Published extension bytes changed'):
+            report_package.extend_published_content(out, baseline, tmp_path/'forged')
+        detail.write_bytes(original)
+
+
+def test_delivery_keeps_unmeasured_task_outcome(tmp_path):
+    from bs4 import BeautifulSoup
+    path = _delivery_spec(tmp_path, empty_unmeasured=True)
+    out = tmp_path/'revised'
+    build_saved_matrix(path, out)
+    assert check_saved_matrix(out, spec_path=path)['valid']
+    inventory = BeautifulSoup((out/'additional/providers/method-2.html').read_bytes(), 'html.parser')
+    row = inventory.select_one('tr[data-result="unmeasured"]')
+    assert row['data-transport'] == 'fail'
+    detail = out/'additional/providers'/row.a['href']
+    verdict = BeautifulSoup(detail.read_bytes(), 'html.parser').select_one('.attempt-verdict')
+    assert 'failure' not in verdict['class'] and '请求：失败' in verdict.text

@@ -1170,11 +1170,12 @@ def _empty_attempt(original, label):
     from harness.web_fetch.report_i18n import translate_text
     page = BeautifulSoup(original, 'html.parser')
     english = page.select_one('html[lang^="en"]') is not None
-    verdict = page.select_one('.attempt-verdict.failure')
+    verdict = page.select_one('.attempt-verdict')
     if not verdict or not verdict.find('p'):
         raise ValueError('Empty-result verdict template is missing')
     visible = translate_text(label) if english else label
-    verdict.find('p').string = visible
+    if 'failure' in verdict.get('class', []):
+        verdict.find('p').string = visible
     for node in verdict.select('.source-note, [data-verdict-error]'):
         for text in node.find_all(string=True, recursive=False):
             if node.has_attr('data-verdict-error') and text.strip():
@@ -1204,6 +1205,8 @@ def _empty_inventory(original, attempts, label):
         seen.add(link['href'][3:])
         prior = row['data-failure-category']
         row['data-transport'] = 'fail'
+        if row.get('data-result') in ('unmeasured', 'excluded'):
+            continue
         row['data-failure-stage'] = 'request'
         row['data-failure-category'] = label
         button = row.select_one('[data-inventory-diagnosis]')

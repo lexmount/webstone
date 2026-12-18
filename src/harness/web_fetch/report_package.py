@@ -1009,7 +1009,7 @@ def _nested_pages(source):
     proof = json.loads((source/'saved-extension.json').read_bytes())
     if 'delivery_revision' in proof:
         for name in originals:
-            if name.endswith('.html') and name.startswith(('attempts/', 'providers/')):
+            if name.endswith('.html') and name.removeprefix('en/').startswith(('attempts/', 'providers/')):
                 originals[name] = proof['files']['additional/'+name]
     return originals
 
