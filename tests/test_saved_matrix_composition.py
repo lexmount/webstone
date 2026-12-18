@@ -1806,7 +1806,7 @@ def test_retained_review_preserves_sorting_and_query_links(tmp_path):
 def test_saved_delivery_view(tmp_path, answer, metadata, ok, status, error, detail, expected, empty):
     from harness.web_fetch.report_saved_composition import _delivery_view
     path = tmp_path / 'answer.txt'
-    path.write_text(answer)
+    path.write_text(answer, encoding='utf-8')
     row = dict(ok=ok, status_code=status, artifact_path=path.name, provider_metadata=metadata,
                error_type=error, diagnosis={'category': 'original', 'evidence': detail},
                metrics={'content_pass': False}, elapsed_ms=120)
@@ -1815,7 +1815,7 @@ def test_saved_delivery_view(tmp_path, answer, metadata, ok, status, error, deta
     assert row['diagnosis']['category'] == ('Empty result' if empty else 'original')
     assert row['metrics'] == {'content_pass': False}
     assert row['elapsed_ms'] == 120
-    assert path.read_text() == answer
+    assert path.read_text(encoding='utf-8') == answer
 
 
 def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
@@ -1833,3 +1833,45 @@ def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
     assert page.select_one('span.method-price-amount').text == '—'
     with pytest.raises(ValueError, match='Invalid pricing URL'):
         link_ranking_prices(page, {'a': 'javascript:alert(1)'})
+
+
+def test_delivery_revision_rejects_swapped_pages_with_refreshed_hashes(tmp_path):
+    from harness.web_fetch.report_saved_composition import check_published_extension
+    root, *_ = _published_extension(tmp_path)
+    proof = json.loads((root/'saved-extension.json').read_bytes())
+    audit = json.loads((root/'saved-matrix-audit.json').read_bytes())
+    (root/'selected').mkdir()
+    selected = write(root/'selected/saved-matrix-audit.json', {'files': {}})
+    proof['files']['selected/saved-matrix-audit.json'] = selected['sha256']
+    revision = {'audit': selected['sha256'], 'empty_label': 'Empty result'}
+    proof['delivery_revision'] = revision
+    proof['spec_sha256'] = hashlib.sha256(json.dumps(revision, sort_keys=True).encode()).hexdigest()
+    (root/'attempts').mkdir()
+    for case, other in [('one', 'two'), ('two', 'one')]:
+        name = f'attempts/{case}.html'
+        audit['files'][name] = hashlib.sha256(case.encode()).hexdigest()
+        (root/name).write_bytes(other.encode())
+        proof['files'][name] = hashlib.sha256(other.encode()).hexdigest()
+    binding = write(root/'saved-matrix-audit.json', audit)
+    proof['files']['saved-matrix-audit.json'] = proof['base_audit_sha256'] = binding['sha256']
+    write(root/'saved-extension.json', proof)
+    with pytest.raises(ValueError, match='Missing frozen detail: attempts/'):
+        check_published_extension(root)
+
+
+def test_delivery_detail_allows_only_reconstructed_empty_verdict(tmp_path):
+    from harness.web_fetch.report_saved_composition import _check_delivery_details
+    name = 'attempts/one.html'
+    source = tmp_path/'delivery-originals'/name
+    source.parent.mkdir(parents=True)
+    source.write_bytes('请求：成功 · one'.encode())
+    (tmp_path/'answer.txt').write_bytes(b'')
+    row = dict(attempt_id='one', provider='example', ok=True, artifact_path='answer.txt')
+    (tmp_path/'results.jsonl').write_bytes(json.dumps(row).encode())
+    frozen = {name: hashlib.sha256(source.read_bytes()).hexdigest()}
+    files = {name: hashlib.sha256('请求：失败 · one'.encode()).hexdigest()}
+    proof = {'files': files, 'delivery_revision': {'empty_label': 'Empty result'}}
+    _check_delivery_details(tmp_path, proof, '', frozen)
+    files[name] = hashlib.sha256('请求：失败 · two'.encode()).hexdigest()
+    with pytest.raises(ValueError, match='Changed delivery detail'):
+        _check_delivery_details(tmp_path, proof, '', frozen)

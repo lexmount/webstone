@@ -328,6 +328,7 @@ def _delivery_view(root, record, label):
         return
     record['ok'] = False
     record['diagnosis'] = dict(record.get('diagnosis') or {}, category=label, stage=label, evidence=label)
+    return True
 
 
 def _joined_presentation(output, *, ctx, replacement=None):
@@ -1108,6 +1109,81 @@ def build_published_extension(spec_path, output):
     return output / 'index.html'
 
 
+def _check_delivery_details(output, proof, prefix, frozen):
+    """Bind detail routes to the original audit, independently of the page inventory."""
+    import hashlib
+    from harness.record_io import load_jsonl
+    label = proof['delivery_revision']['empty_label']
+    public_prefix = '' if prefix == 'selected/' else prefix
+    changed = {}
+    for name, digest in frozen.items():
+        if not name.startswith(('attempts/', 'providers/', 'datasets/', 'diagnostics/')) or not name.endswith('.html'):
+            continue
+        target = public_prefix + name
+        if proof['files'].get(target) == digest:
+            continue
+        if not name.startswith(('attempts/', 'providers/')):
+            raise ValueError('Changed frozen detail: ' + target)
+        original = contained_path(output, 'delivery-originals/' + prefix + name, reject_symlinks=True)
+        if not original.is_file() or _hash(original) != digest:
+            raise ValueError('Missing frozen detail: ' + target)
+        changed[name] = original.read_text(encoding='utf-8')
+    if not changed:
+        return
+    empty = {}
+    for record in load_jsonl(output / prefix / 'results.jsonl'):
+        if _delivery_view(output / public_prefix, record, label):
+            name = 'attempts/' + record['attempt_id'] + '.html'
+            empty.setdefault('providers/' + record['provider'] + '.html', set()).add(name)
+    attempts = set().union(*empty.values())
+    for name, original in changed.items():
+        target = public_prefix + name
+        if name in attempts:
+            rendered = _empty_attempt(original, label)
+        elif name in empty:
+            rendered = _empty_inventory(original, empty[name], label)
+        else:
+            raise ValueError('Unexpected delivery change: ' + target)
+        if hashlib.sha256(rendered.encode()).hexdigest() != proof['files'].get(target):
+            raise ValueError('Changed delivery detail: ' + target)
+
+
+def _empty_attempt(original, label):
+    from html import escape
+    text = original.replace('请求：成功', '请求：失败').replace('<td>请求</td><td>成功</td>', '<td>请求</td><td>失败</td>')
+    for marker in ('<div class="attempt-verdict failure"><span class="status-line">未通过</span><p>',
+                   '<td>失败分类</td><td>'):
+        text = re.sub(re.escape(marker) + '[^<]*', lambda m: marker + escape(label), text, count=1)
+    return text
+
+
+def _empty_inventory(original, attempts, label):
+    from bs4 import BeautifulSoup
+    page = BeautifulSoup(original, 'html.parser')
+    for row in page.select('tr[data-provider]'):
+        link = row.select_one('a[href^="../attempts/"]')
+        if not link or link['href'][3:] not in attempts:
+            continue
+        prior = row['data-failure-category']
+        row['data-transport'] = 'fail'
+        row['data-failure-stage'] = 'request'
+        row['data-failure-category'] = label
+        for cell in row.select('td'):
+            if prior and cell.get_text(strip=True) == prior:
+                cell.string = label
+    select = page.select_one('select[data-filter="failureCategory"]')
+    if select:
+        categories = {row['data-failure-category'] for row in page.select('tr[data-failure-category]')}
+        for option in select.select('option[value]'):
+            if option['value'] and option['value'] not in categories:
+                option.decompose()
+        if label in categories and not select.find('option', value=label):
+            option = page.new_tag('option', value=label)
+            option.string = label
+            select.append(option)
+    return str(page)
+
+
 def _check_delivery_revision(output, proof):
     """Reconstruct a saved delivery comparison, including every selected result route."""
     from bs4 import BeautifulSoup
@@ -1120,6 +1196,7 @@ def _check_delivery_revision(output, proof):
         raise ValueError('Selected source changed')
     for prefix in ('', 'additional/', 'selected/'):
         frozen = _read(output / prefix / 'saved-matrix-audit.json')['files']
+        _check_delivery_details(output, proof, prefix, frozen)
         for name, digest in frozen.items():
             if name.endswith('.html') and not name.startswith('evidence/'):
                 continue
