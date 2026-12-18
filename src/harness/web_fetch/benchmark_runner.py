@@ -91,16 +91,21 @@ def main(argv=None):
                 scopes.append((scope,path,load_provider_config(path),selected))
     errors=[]
     selected_providers=[]
+    recommended_timeouts=[]
     for scope,path,config,selected in scopes:
         for name in names:
             if name not in config:
                 errors.append(f'{scope}/{name}: unknown provider')
                 continue
-            provider,_=prepare_provider(build_provider(name,config[name]), dataset, args.dataset)
+            provider,recommended=prepare_provider(build_provider(name,config[name]), dataset, args.dataset)
             selected_providers.append(provider)
+            if recommended is not None:
+                recommended_timeouts.append(recommended)
             missing=provider.validate()
             if missing:errors.append(f'{scope}/{name}: missing {", ".join(missing)}')
     if errors:parser.error('\n'.join(errors))
+    if args.timeout is None and recommended_timeouts:
+        args.timeout=max(recommended_timeouts)
     execution_policy, resource_bindings = provider_execution_policy(selected_providers, args.workers)
     try:
         network_audit = preflight_guarded_providers(selected_providers, cases)

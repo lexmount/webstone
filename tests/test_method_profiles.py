@@ -98,11 +98,12 @@ def test_repository_moli_configs_keep_their_original_defaults(synthetic_profile,
 def test_explicit_profile_rejects_incompatible_version_before_execution(synthetic_profile, monkeypatch):
     path, dataset, _ = synthetic_profile
     resolved, timeout = method_profiles.prepare_provider(
-        provider({'parameter_profile': PROFILE_ID, 'expected_reported_version': 'moli 1.1.15'}), dataset, path)
+        provider({'parameter_profile': PROFILE_ID, 'expected_reported_version': 'moli 1.1.15',
+                  'expected_binary_sha256': '0' * 64}), dataset, path)
     assert timeout == 45
     monkeypatch.setattr(resolved, '_resolve_binary', lambda: sys.executable)
     errors = resolved.validate()
-    assert f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.31' in errors
+    assert errors == [f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.31']
     assert not hasattr(resolved, '_reported_version')
 
 
@@ -271,3 +272,44 @@ def test_nonmatching_method_preserves_benchmark_default_timeout(synthetic_profil
     manifest = json.loads((output / 'manifest.json').read_text(encoding="utf-8"))
     assert manifest['parameters']['timeout'] == 7
     assert 'parameter_profile' not in manifest['providers'][0]
+
+
+@pytest.mark.parametrize('order', ['provider', 'case-alternating'])
+@pytest.mark.parametrize('explicit_timeout', [None, 12])
+def test_benchmark_runner_shares_profile_deadline_across_methods(
+        synthetic_profile, tmp_path, monkeypatch, order, explicit_timeout):
+    from harness.web_fetch import benchmark_runner, network_preflight
+
+    path, _, _ = synthetic_profile
+    binary = tmp_path / 'moli'
+    binary.write_text('#!' + sys.executable + '\nimport sys\n'
+        'if sys.argv[1:] == ["--version"]: print("moli 1.1.31"); raise SystemExit(0)\n'
+        'print("<html><body>A complete synthetic body</body></html>")\n', encoding='utf-8')
+    binary.chmod(0o700)
+    reference = tmp_path / 'sources' / 'synthetic'
+    reference.mkdir(parents=True)
+    (reference / 'reference.txt').write_text('A complete synthetic body', encoding='utf-8')
+    config = tmp_path / 'providers.json'
+    config.write_text(json.dumps({'providers': {
+        'moli-webfetch': provider({'binary': str(binary),
+            'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()}).config,
+        'fixture': {'type': 'fixture'},
+    }}), encoding='utf-8')
+    monkeypatch.setattr(benchmark_runner, 'load_runtime_env', lambda *args: None)
+    monkeypatch.setattr(network_preflight, 'inspect_system_dns', lambda urls: {
+        'schema_version': 1, 'hosts': [{'host': 'example.com', 'addresses': ['93.184.215.14'],
+            'synthetic': False, 'non_public': False}],
+        'usable_for_guarded_local_comparison': True,
+    })
+    output = tmp_path / 'mixed-run'
+    argv = ['--dataset', str(path), '--provider-config', str(config),
+            '--providers', 'fixture,moli-webfetch', '--workers', '1',
+            '--call-order', order, '--measure-only', '--output', str(output)]
+    if explicit_timeout is not None:
+        argv += ['--timeout', str(explicit_timeout)]
+    benchmark_runner.main(argv)
+    execution = json.loads((output / 'execution.json').read_text(encoding='utf-8'))
+    assert {batch['parameters']['timeout'] for batch in execution['batches']} == {explicit_timeout or 45}
+    records = [json.loads(line) for line in (output / 'results.jsonl').read_text(encoding='utf-8').splitlines()]
+    assert {record['provider'] for record in records} == {'fixture', 'moli-webfetch'}
+    assert len(records) == 2 and all(record['ok'] for record in records)
