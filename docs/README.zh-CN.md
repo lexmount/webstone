@@ -308,3 +308,16 @@ make ci
   url = {https://github.com/lexmount/webstone}
 }
 ```
+
+使用 LexBench-Web-Fetch 时，也请引用[评测集论文](https://arxiv.org/abs/2612.28703)：
+
+```bibtex
+@preprint{lexbenchwebfetch2026,
+  title = {LexBench-Web-Fetch: A Live-Web Content Acquisition Benchmark for Agent-Oriented Browsers and Web Tools},
+  author = {Siqi Mai and Chao Bian and Baohan Mi and Linkai Liang},
+  year = {2026},
+  eprint = {2612.28703},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2612.28703},
+}
+```
