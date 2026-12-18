@@ -1757,6 +1757,14 @@ methods with complete equal-size coverage.
 
 ## Report method metadata
 
+For a ranked extension, set `delivery_revision.provider` to the method to
+replace in `additional_report`. Bind the single-method replacement with
+`delivery_revision.selected.root` and `delivery_revision.selected.audit.sha256`,
+set `delivery_revision.empty_label` for empty responses, and list the resulting
+additional methods in `method_overview`. Build from the complete specification.
+The checker regenerates the comparison pages and verifies the changed details
+against their preserved originals.
+
 A frozen published report can retain its existing pages while adding another
 saved report through the saved-matrix builder. The external specification binds
 `published_base` and `additional_report` roots and audit hashes, a `method_overview`

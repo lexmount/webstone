@@ -1,5 +1,4 @@
 """Combine validated saved comparisons without changing their measured records."""
-from harness.web_fetch.report_model import RenderContext
 from copy import deepcopy
 import json
 import shutil
@@ -303,7 +302,35 @@ def _uncalled_without_result(row):
             and row.get('record_path') is None)
 
 
-def _joined_presentation(output, *, ctx):
+def _delivery_view(root, record, label):
+    """Project saved answer delivery for display, retaining native errors and file answers."""
+    metadata = record.get('provider_metadata') or {}
+    files = metadata.get('file_evaluation', {}).get('files', [])
+    if any(f.get('bytes', 0) > 0 for f in files):
+        return
+    status = record.get('status_code')
+    if status is not None and not 200 <= status < 300:
+        if record['ok']:
+            raise ValueError('Saved success conflicts with response status')
+        return
+    # An unsuccessful response can carry an HTTP 200 error envelope. Only
+    # classify explicit empty answers, never timeouts or upstream errors.
+    if not record['ok']:
+        if metadata.get('failed_result_errors'):
+            return
+        if record.get('error_type') != 'empty_content':
+            detail = (record.get('diagnosis') or {}).get('evidence', '')
+            if status != 200 or not re.search(r'"result"\s*:\s*""', detail):
+                return
+    path = contained_path(root, record['artifact_path'], reject_symlinks=True)
+    if path.read_text(encoding='utf-8', errors='replace').strip():
+        return
+    record['ok'] = False
+    record['diagnosis'] = dict(record.get('diagnosis') or {}, category=label, stage=label, evidence=label)
+    return True
+
+
+def _joined_presentation(output, *, ctx, replacement=None):
     """Join frozen renderer inputs through a one-to-one task identity mapping."""
     from harness.record_io import load_jsonl
     base = _read(output / 'dataset.json')
@@ -360,6 +387,13 @@ def _joined_presentation(output, *, ctx):
         if (verdict != row['passed']
                 or record['elapsed_ms'] != row['elapsed_ms']):
             raise ValueError('Joined presentation changed saved scores or latency')
+    if replacement:
+        for record in records:
+            case = views[record['provider'], record['case_id']]['case']
+            before = succeeded(record, case, ctx=ctx)
+            _delivery_view(output, record, replacement['empty_label'])
+            if before != succeeded(record, case, ctx=ctx):
+                raise ValueError('Delivery presentation cannot change task acceptance')
     return cases, records, providers, base.get('report_suites', []), views
 
 
@@ -421,18 +455,18 @@ def _apply_presentation_options(page, presentation):
             container.append(details)
 
 
-def _shared_presentations(output, *, options=None):
+def _shared_presentations(output, *, options=None, replacement=None):
     """Render one participant matrix through the existing shared components."""
     from harness.web_fetch import report as renderer
     from harness.web_fetch.report_model import MethodScope, RenderContext, model_render_context
-    cases, records, providers, suites, views = _joined_presentation(output, ctx=RenderContext())
+    cases, records, providers, suites, views = _joined_presentation(output, ctx=RenderContext(), replacement=replacement)
     suites = _presentation_suites(suites, options)
     from harness.web_fetch.report_model import report_model
     model = report_model({'cases': list(cases.values())}, records, participants=providers, suites=suites)
     labels = model.labels
     ctx = model_render_context(model, methods=MethodScope(), descriptive_ranks=True, result_views=views)
     overall = renderer.overall_ranking(records, cases, passing_latency=True, ctx=ctx)
-    return {'options': options or {}, 'family_order': [suite['id'] for suite in suites],
+    return {'records': records, 'providers': providers, 'options': options or {}, 'family_order': [suite['id'] for suite in suites],
             'family_labels': {suite['id']: suite['label'] for suite in suites},
             'overall': overall, 'usage': renderer.token_usage_comparison(records, ctx=ctx),
             'method_prices': _read(output/'extension-prices.json') if (output/'extension-prices.json').is_file() else {},
@@ -638,6 +672,26 @@ def _home_method_summary(page, prices=None):
                 'style': 'font-size:10px;margin-left:4px;padding:2px 4px;border-radius:4px;background:#e8efff;color:#1746a2;white-space:nowrap'})
             badge.string = execution
             link.append(badge)
+    link_ranking_prices(page, {name: entry['pricing_url'] for name, entry in prices.items()
+                               if entry.get('pricing_url')})
+
+
+def link_ranking_prices(page, pricing_urls):
+    """Link the displayed quote to an explicitly selected official pricing page."""
+    from urllib.parse import urlsplit
+    for row in page.select('#ranking-overall tbody tr'):
+        provider = row.select_one('a[href*="providers/"]')
+        amount = row.select_one('.method-price-amount')
+        if not provider or not amount or amount.get_text(strip=True) == '—':
+            continue
+        url = pricing_urls.get(Path(provider['href']).stem)
+        if not url:
+            continue
+        target = urlsplit(url)
+        if target.scheme != 'https' or not target.hostname or target.username is not None:
+            raise ValueError('Invalid pricing URL')
+        amount.name = 'a'
+        amount.attrs.update(href=url, target='_blank', rel='noopener noreferrer')
 
 
 def _check_method_presentation(page):
@@ -909,7 +963,7 @@ def _extension_english_views(output, primary):
             for route, content in primary.items()}
 
 
-def _extension_views(output, base_model, added_model, overview, note, *, ranked=True, options=None):
+def _extension_views(output, base_model, added_model, overview, note, *, ranked=True, options=None, presentation=None):
     """Return deterministic non-home views; source pages remain hash-bound copies."""
     result = {}
     if not ranked:
@@ -925,7 +979,7 @@ def _extension_views(output, base_model, added_model, overview, note, *, ranked=
             result[route] = _extension_page(source.read_text(encoding='utf-8'),
                 addition.read_text(encoding='utf-8'), route, base_model, added_model, overview, note)
     from bs4 import BeautifulSoup
-    presentation = _shared_presentations(output, options=options)
+    presentation = presentation or _shared_presentations(output, options=options)
     added_providers = {p['id'] for p in added_model['providers']}
     for route, key in [('analysis/index.html', 'analysis'), ('guide/index.html', 'guide')]:
         if route not in result:
@@ -968,6 +1022,53 @@ def _selected_method_prices(spec_path, spec):
     return prices
 
 
+def _delivery_addition(spec_path, output, spec, added):
+    """Compose the selected complete method with the other frozen additions."""
+    from harness.web_fetch.report_saved_matrix import _path
+    revision = spec['delivery_revision']
+    if spec.get('presentation') != 'ranked' or not isinstance(revision, dict):
+        raise ValueError('Delivery revisions require a ranked extension')
+    label = revision.get('empty_label')
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError('Delivery revision needs an empty result label')
+    old = revision['provider']
+    ids = [p['id'] for p in added['providers']]
+    if old not in ids:
+        raise ValueError('Delivery revision must replace an added method')
+    source = revision['selected']
+    incoming = _frozen_report(_path(spec_path.parent, source['root']), source['audit'])
+    if len(incoming['providers']) != 1 or incoming['providers'][0]['id'] in ids:
+        raise ValueError('Expected a distinct single replacement method')
+    if any(not row.get('called') or row.get('passed') is None for row in incoming['rows']):
+        raise ValueError('Replacement requires complete measured results')
+    retained = [name for name in ids if name != old]
+    sources = [dict(spec['additional_report'], id='retained', providers=retained)] if retained else []
+    sources.append(dict(root=source['root'], audit=source['audit'], id='selected'))
+    composition = dict(schema_version=1, title=spec['comparison_note'], saved_reports=sources,
+                       align_task_routes=True,
+                       frozen_sources=True, retain_source_task_contracts=True,
+                       report_families=added['report_families'], ranking='saved_task_pass_rate')
+    _build_composition(spec_path, output / 'additional', composition)
+    return _read(output/'additional/matrix.json'), dict(provider=old, empty_label=label,
+        audit=source['audit']['sha256'], previous_audit=spec['additional_report']['audit']['sha256'])
+
+
+def _extension_render(output, overview, settings):
+    """Build and replay the complete public page set from the same frozen inputs."""
+    base, added = _read(output/'matrix.json'), _read(output/'additional/matrix.json')
+    options = settings.get('presentation_options')
+    ranked = settings.get('presentation') == 'ranked'
+    revision = settings.get('delivery_revision')
+    if revision and not ranked:
+        raise ValueError('Delivery revisions require a ranked extension')
+    presentation = _shared_presentations(output, options=options, replacement=revision) if ranked else None
+    note = settings['comparison_note']
+    home = _extended_home((output/'extension-base-home.txt').read_text(encoding='utf-8'),
+        (output/'additional/index.html').read_text(encoding='utf-8'), base, added, overview, note,
+        ranked=ranked, presentation=presentation)
+    return home, presentation
+
+
 def build_published_extension(spec_path, output):
     """Extend a frozen publication while retaining each scoring edition verbatim."""
     from harness.web_fetch.report_saved_matrix import _path, _write
@@ -976,6 +1077,12 @@ def build_published_extension(spec_path, output):
     added_root = _path(spec_path.parent, spec['additional_report']['root'])
     base = _frozen_report(base_root, spec['published_base']['audit'])
     added = _frozen_report(added_root, spec['additional_report']['audit'])
+    shutil.copytree(base_root, output)
+    revision = None
+    if 'delivery_revision' in spec:
+        added, revision = _delivery_addition(spec_path, output, spec, added)
+    else:
+        shutil.copytree(added_root, output / 'additional')
     if {p['id'] for p in base['providers']} & {p['id'] for p in added['providers']}:
         raise ValueError('Report extension has duplicate providers')
     population = None
@@ -992,17 +1099,17 @@ def build_published_extension(spec_path, output):
     overview = _read(overview_path)
     if {p['id'] for p in overview} != {p['id'] for p in added['providers']}:
         raise ValueError('Method overview must cover every added provider')
-    shutil.copytree(base_root, output)
-    shutil.copytree(added_root, output / 'additional')
     shutil.copyfile(base_root / 'index.html', output / 'extension-base-home.txt')
     if 'method_prices' in spec:
         _write(output/'extension-prices.json', _selected_method_prices(spec_path, spec))
-    ranked = spec.get('presentation') == 'ranked'
-    (output / 'index.html').write_text(_extended_home(
-        (base_root / 'index.html').read_text(encoding='utf-8'), (added_root / 'index.html').read_text(encoding='utf-8'),
-        base, added, overview, spec['comparison_note'], ranked=ranked, presentation=_shared_presentations(output, options=spec.get('presentation_options')) if ranked else None), encoding='utf-8')
-    pages = _extension_views(output, base, added, overview, spec['comparison_note'], ranked=ranked,
-                             options=spec.get('presentation_options'))
+    if revision:
+        for prefix in ('', 'additional/'):
+            frozen = _read(output / prefix / 'saved-matrix-audit.json')['files']
+            _delivery_details(output, prefix, frozen, revision['empty_label'], build=True)
+    home, presentation = _extension_render(output, overview, dict(spec, delivery_revision=revision))
+    (output/'index.html').write_text(home, encoding='utf-8')
+    pages = _extension_views(output, base, added, overview, spec['comparison_note'], ranked=presentation is not None,
+                             options=spec.get('presentation_options'), presentation=presentation)
     for route, content in pages.items():
         retained = output / 'extension-base-pages' / route
         if (output/route).is_file():
@@ -1014,7 +1121,8 @@ def build_published_extension(spec_path, output):
     _write(output / 'saved-extension.json', {
         'schema_version': 1, 'spec_sha256': _hash(spec_path),
         'base_audit_sha256': _hash(base_root / 'saved-matrix-audit.json'),
-        'additional_audit_sha256': _hash(added_root / 'saved-matrix-audit.json'),
+        'additional_audit_sha256': _hash(output / 'additional/saved-matrix-audit.json'),
+        **({'delivery_revision': revision} if revision else {}),
         'comparison_note': spec['comparison_note'], 'provider_calls_added': 0,
         'presentation': spec.get('presentation', 'audit'), 'presentation_pages': list(pages),
         'presentation_options': spec.get('presentation_options', {}),
@@ -1022,6 +1130,117 @@ def build_published_extension(spec_path, output):
         'files': {p.relative_to(output).as_posix(): _hash(p) for p in output.rglob('*') if p.is_file()}})
     check_published_extension(output)
     return output / 'index.html'
+
+
+def _delivery_details(output, prefix, frozen, label, *, build=False, files=None):
+    """Retain the exact source of each changed page and replay only delivery edits."""
+    import hashlib
+    from harness.record_io import load_jsonl
+    root = output / prefix
+    empty = {}
+    for record in load_jsonl(root / 'results.jsonl'):
+        if _delivery_view(root, record, label):
+            name = 'attempts/' + record['attempt_id'] + '.html'
+            empty.setdefault('providers/' + record['provider'] + '.html', set()).add(name)
+    attempts = set().union(*empty.values())
+    revised = set()
+    primary = attempts | set(empty)
+    routes = primary | {'en/' + name for name in primary if 'en/' + name in frozen}
+    for name in sorted(routes):
+        path = contained_path(root, name, reject_symlinks=True)
+        original = contained_path(output, 'delivery-originals/' + prefix + name, reject_symlinks=True)
+        if build:
+            original.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, original)
+        if not original.is_file() or _hash(original) != frozen.get(name):
+            raise ValueError('Missing frozen detail: ' + prefix + name)
+        text = original.read_text(encoding='utf-8')
+        route = name.removeprefix('en/')
+        rendered = _empty_attempt(text, label) if route in attempts else _empty_inventory(text, empty[route], label)
+        if build:
+            path.write_text(rendered, encoding='utf-8')
+        elif hashlib.sha256(rendered.encode()).hexdigest() != files.get(prefix + name):
+            raise ValueError('Changed delivery detail: ' + prefix + name)
+        revised.add(prefix + name)
+    return revised
+
+
+def _empty_attempt(original, label):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import translate_text
+    page = BeautifulSoup(original, 'html.parser')
+    english = page.select_one('html[lang^="en"]') is not None
+    verdict = page.select_one('.attempt-verdict')
+    if not verdict or not verdict.find('p'):
+        raise ValueError('Empty-result verdict template is missing')
+    visible = translate_text(label) if english else label
+    if 'failure' in verdict.get('class', []):
+        verdict.find('p').string = visible
+    for node in verdict.select('.source-note, [data-verdict-error]'):
+        for text in node.find_all(string=True, recursive=False):
+            if node.has_attr('data-verdict-error') and text.strip():
+                text.replace_with(' ' + visible)
+            else:
+                text.replace_with(text.replace('请求：成功', '请求：失败').replace('Request: success', 'Request: failure'))
+    for cell in page.select('.technical-details td'):
+        value = cell.find_next_sibling('td')
+        if value and cell.text in ('请求', 'Request'):
+            value.string = 'Failed' if english else '失败'
+        if value and cell.text in ('失败分类', 'Failure category'):
+            value.string = visible
+    return str(page)
+
+
+def _empty_inventory(original, attempts, label):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import translate_text
+    page = BeautifulSoup(original, 'html.parser')
+    english = page.select_one('html[lang^="en"]') is not None
+    visible = translate_text(label) if english else label
+    seen = set()
+    for row in page.select('tr[data-provider]'):
+        link = row.select_one('a[href^="../attempts/"]')
+        if not link or link['href'][3:] not in attempts:
+            continue
+        seen.add(link['href'][3:])
+        prior = row['data-failure-category']
+        row['data-transport'] = 'fail'
+        if row.get('data-result') in ('unmeasured', 'excluded'):
+            continue
+        row['data-failure-stage'] = 'request'
+        row['data-failure-category'] = label
+        button = row.select_one('[data-inventory-diagnosis]')
+        if button:
+            cell = button.find_parent('td')
+            dialog = button.find_next_sibling(attrs={'data-diagnosis-content': True})
+            stage, category = dialog.select('dd > span')
+            stage.string = 'Request failure' if english else '请求失败'
+            category.string = visible
+            error = dialog.select_one('dd pre')
+            if error:
+                if error.text and row.get('data-search', '').endswith(error.text):
+                    row['data-search'] = row['data-search'].removesuffix(error.text) + visible
+                error.string = visible
+        else:
+            cell = next((td for td in row.select('td') if td.get_text(strip=True) in
+                         {prior, translate_text(prior) if english else prior}), None)
+        title = cell.find(string=True, recursive=False) if cell else None
+        if not title:
+            raise ValueError('Missing empty-result category')
+        title.replace_with(visible + (' ' if button else ''))
+    if seen != attempts:
+        raise ValueError('Missing empty-result inventory rows')
+    select = page.select_one('select[data-filter="failureCategory"]')
+    if select:
+        categories = {row['data-failure-category'] for row in page.select('tr[data-failure-category]')}
+        for option in select.select('option[value]'):
+            if option['value'] and option['value'] not in categories:
+                option.decompose()
+        if label in categories and not select.find('option', value=label):
+            option = page.new_tag('option', value=label)
+            option.string = visible
+            select.append(option)
+    return str(page)
 
 
 def check_published_extension(output):
@@ -1041,34 +1260,47 @@ def check_published_extension(output):
             or _hash(output / 'additional/saved-matrix-audit.json') != proof['additional_audit_sha256']
             or _hash(output / 'extension-base-home.txt') != baseline['files']['index.html']):
         raise ValueError('Published extension source binding changed')
+    additional = _read(output / 'additional/saved-matrix-audit.json')
+    revised = set()
+    if 'delivery_revision' in proof:
+        revision = proof['delivery_revision']
+        composition = _read(output/'additional/saved-composition.json')
+        snapshots = composition['snapshots']
+        if (len(snapshots) not in (1, 2)
+                or len(snapshots) == 2 and snapshots[0]['sha256'] != revision['previous_audit']
+                or composition['snapshots'][-1]['sha256'] != revision['audit']
+                or composition['snapshots'][-1]['id'] != 'selected'
+                or any(revision['provider'] == p['id'] for p in proof['providers'])):
+            raise ValueError('Delivery selection changed')
+        check_composition(output/'additional')
+        for prefix, audit in [('', baseline), ('additional/', additional)]:
+            revised.update(_delivery_details(output, prefix, audit['files'], revision['empty_label'],
+                                             files=proof['files']))
     for name, digest in baseline['files'].items():
         retained = ('extension-base-home.txt' if name == 'index.html' else
                     'extension-base-pages/' + name if name in proof.get('presentation_pages', []) else name)
-        if proof['files'].get(retained) != digest:
+        if retained not in revised and proof['files'].get(retained) != digest:
             raise ValueError('Published extension changed original evidence: ' + name)
-    additional = _read(output / 'additional/saved-matrix-audit.json')
     for name, digest in additional['files'].items():
+        if 'additional/' + name in revised:
+            continue
         if proof['files'].get('additional/' + name) != digest:
             import hashlib
             path = output/'additional'/name
             if (not name.endswith('.html') or hashlib.sha256(_restore_extension_evidence(
                     path.read_text(encoding='utf-8')).encode()).hexdigest() != digest):
                 raise ValueError('Published extension changed added evidence: ' + name)
-    expected = _extended_home((output / 'extension-base-home.txt').read_text(encoding='utf-8'),
-        (output / 'additional/index.html').read_text(encoding='utf-8'), _read(output / 'matrix.json'),
-        _read(output / 'additional/matrix.json'), _read(output / 'extension-methods.json'),
-        proof['comparison_note'], ranked=proof.get('presentation') == 'ranked',
-        presentation=_shared_presentations(output, options=proof.get('presentation_options')) if proof.get('presentation') == 'ranked' else None)
-    if (output / 'index.html').read_text(encoding='utf-8') != expected:
+    expected, presentation = _extension_render(output, _read(output/'extension-methods.json'), proof)
+    if (output / 'index.html').read_bytes() != expected.encode('utf-8'):
         raise ValueError('Published extension comparison differs from source metrics')
     views = _extension_views(output, _read(output / 'matrix.json'),
         _read(output / 'additional/matrix.json'), _read(output / 'extension-methods.json'),
         proof['comparison_note'], ranked=proof.get('presentation') == 'ranked',
-        options=proof.get('presentation_options'))
+        options=proof.get('presentation_options'), presentation=presentation)
     if set(views) != set(proof.get('presentation_pages', [])):
         raise ValueError('Published extension omitted comparison pages')
     for route, content in views.items():
-        if (output / route).read_text(encoding='utf-8') != content:
+        if (output / route).read_bytes() != content.encode('utf-8'):
             raise ValueError('Published comparison page differs from its frozen sources: ' + route)
     for route in ('analysis/index.html', 'en/analysis/index.html'):
         if route in views:
@@ -1084,7 +1316,9 @@ def check_published_extension(output):
                 raise ValueError('Unified result inventory omitted saved results')
     if proof.get('presentation') == 'ranked':
         from harness.web_fetch.report_check import check_token_usage_presentation
-        records = _joined_presentation(output, ctx=RenderContext())[1]
+        records = presentation['records']
+        if presentation['providers'] != proof['providers']:
+            raise ValueError('Wrong selected providers')
         check_token_usage_presentation((output/'index.html').read_text(encoding="utf-8"), records)
     home = BeautifulSoup((output / 'index.html').read_text(encoding='utf-8'), 'html.parser')
     count = len(proof['providers'])
@@ -1163,7 +1397,9 @@ def _refresh_published_extension(output, *, spec_path=None):
     ranked = (spec.get('presentation') if spec_path is not None else proof.get('presentation')) == 'ranked'
     note = spec['comparison_note'] if spec_path is not None else proof['comparison_note']
     options = spec.get('presentation_options', {}) if spec_path is not None else proof.get('presentation_options', {})
-    presentation = _shared_presentations(output, options=options) if ranked else None
+    if spec_path is not None and ('delivery_revision' in spec or 'delivery_revision' in proof):
+        raise ValueError('Rebuild delivery revisions from the complete saved-matrix specification')
+    presentation = _shared_presentations(output, options=options, replacement=proof.get('delivery_revision')) if ranked else None
     if presentation is not None:
         presentation['method_prices'] = prices
     home = _extended_home((output / 'extension-base-home.txt').read_text(encoding='utf-8'),
@@ -1182,7 +1418,8 @@ def _refresh_published_extension(output, *, spec_path=None):
         atomic_write(output/'extension-prices.json', json_bytes(prices))
         proof['files']['extension-prices.json'] = _hash(output/'extension-prices.json')
     pages = _extension_views(output, _read(output / 'matrix.json'),
-        _read(output / 'additional/matrix.json'), overview, note, ranked=ranked, options=options)
+        _read(output / 'additional/matrix.json'), overview, note, ranked=ranked, options=options,
+        presentation=presentation)
     for route, content in pages.items():
         retained = output / 'extension-base-pages' / route
         if route in baseline['files'] and not retained.exists():
@@ -1226,7 +1463,7 @@ def _project(value, paths):
 
 
 def _public_spec(spec):
-    result = {k: deepcopy(spec[k]) for k in ('title', 'limitations', 'presentation', 'combined_ranking', 'scope_notes', 'ranking', 'provider_labels', 'report_families', 'retain_source_reviews', 'frozen_sources', 'retain_source_task_contracts') if k in spec}
+    result = {k: deepcopy(spec[k]) for k in ('title', 'limitations', 'presentation', 'combined_ranking', 'align_task_routes', 'scope_notes', 'ranking', 'provider_labels', 'report_families', 'retain_source_reviews', 'frozen_sources', 'retain_source_task_contracts') if k in spec}
     if spec.get('native_policy_registry'):
         result['native_policy_registry'] = True
     return result
@@ -1251,6 +1488,7 @@ def composition_model(output, spec, snapshots):
     providers, rows, cases, suites, families = [], [], {}, None, None
     execution_settings = []
     expected_population = None
+    canonical_cases = None
     for snapshot in snapshots:
         if snapshot['path'] != 'evidence/saved-reports/' + safe_identifier(snapshot['id']):
             raise ValueError('Invalid saved composition snapshot path')
@@ -1280,6 +1518,22 @@ def composition_model(output, spec, snapshots):
         retained = {provider['id'] for provider in model['providers']}
         execution_settings.extend(_project([group for group in model.get('execution_settings', [])
                                             if group['provider'] in retained], paths))
+        # Historical editions can name the same task differently. Project only
+        # the display route, preserving each source case and native record.
+        if spec.get('align_task_routes'):
+            if not spec.get('retain_source_task_contracts'):
+                raise ValueError('Route alignment requires frozen task contracts')
+            source_cases = _read(root/'dataset.json')['cases']
+            if canonical_cases is None:
+                canonical_cases = {case['id']: case for case in source_cases}
+            else:
+                routes = _extension_case_routes(canonical_cases, source_cases)
+                for row in model['rows']:
+                    prefix = row['suite'] + '--'
+                    target = routes[prefix + row['case_id']]
+                    if not target.startswith(prefix):
+                        raise ValueError('Delivery revision cannot move tasks between suites')
+                    row['case_id'] = target[len(prefix):]
         population = set()
         for row in model['rows']:
             key = row['suite'], row['case_id']
@@ -1382,9 +1636,12 @@ def render_source_reviews(output, model):
 
 
 def build_composition(spec_path, output):
+    return _build_composition(spec_path, output, _read(spec_path))
+
+
+def _build_composition(spec_path, output, spec):
     from harness.web_fetch.report_saved_matrix import generate_saved_matrix
     from harness.web_fetch.report_saved_matrix import _path, _write, check_saved_matrix
-    spec = _read(spec_path)
     if spec.get('schema_version') != 1 or not isinstance(spec.get('saved_reports'), list):
         raise ValueError('Unsupported saved composition specification')
     if 'retain_source_reviews' in spec and type(spec['retain_source_reviews']) is not bool:

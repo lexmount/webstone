@@ -10,10 +10,10 @@ from tests.test_saved_matrix_evidence import build, fixture, write
 from harness.web_fetch.report_model import RenderContext
 
 
-def reports(tmp_path, *, different_task=False, duplicate=False, undecidable=False,
-            families=False, public=False, usage=False, mixed_latency=False, two_families=False):
+def reports(tmp_path, *, count=2, different_task=False, duplicate=False, undecidable=False,
+            families=False, public=False, usage=False, mixed_latency=False, two_families=False, empty_unmeasured=False):
     entries = []
-    for i in range(2):
+    for i in range(count):
         folder = tmp_path / str(i)
         spec, source, record, _ = fixture(folder)
         if public:
@@ -29,6 +29,10 @@ def reports(tmp_path, *, different_task=False, duplicate=False, undecidable=Fals
                 output_tokens=10 * (i + 1), total_tokens=110 * (i + 1))
         if i and undecidable:
             record['metrics']['acceptance_checks'] = {'content': None}
+        if empty_unmeasured and i == 2:
+            (source/'artifacts/answer.txt').write_bytes(b'')
+            record['metrics'].update(content_sha256=hashlib.sha256(b'').hexdigest(),
+                                     acceptance_checks={'content': None})
         records = [record]
         if mixed_latency:
             from copy import deepcopy
@@ -1789,3 +1793,208 @@ def test_retained_review_preserves_sorting_and_query_links(tmp_path):
     assert links[1]['href'] == '../evidence/source/review/index.html?scope=fail#score-revision-steps'
     assert links[2]['href'] == '#' + table['id']
     assert source.read_text(encoding='utf-8').count('source-review-') == 0
+
+
+@pytest.mark.parametrize('answer,metadata,ok,status,error,detail,expected,empty', [
+    (' \n\t', {}, True, 200, None, '', False, True),
+    ('', {'raw_response_bytes': 702}, True, 200, None, '', False, True),
+    ('', {'file_evaluation': {'files': [{'bytes': 12}]}}, True, None, None, '', True, False),
+    ('', {'file_evaluation': {'files': [{'bytes': 0}]}}, True, None, None, '', False, True),
+    ('unrelated text', {}, True, 200, None, '', True, False),
+    ('', {}, False, 200, 'api_error', '{"result":""}', False, True),
+    ('', {}, False, 502, 'api_error', '{"result":""}', False, False),
+    ('', {}, False, 200, 'empty_content', '', False, True),
+    ('', {'failed_result_errors': ['origin failed']}, False, 200, 'empty_content', '', False, False),
+    ('', {}, False, 200, 'timeout', '', False, False),
+])
+def test_saved_delivery_view(tmp_path, answer, metadata, ok, status, error, detail, expected, empty):
+    from harness.web_fetch.report_saved_composition import _delivery_view
+    path = tmp_path / 'answer.txt'
+    path.write_text(answer, encoding='utf-8')
+    row = dict(ok=ok, status_code=status, artifact_path=path.name, provider_metadata=metadata,
+               error_type=error, diagnosis={'category': 'original', 'evidence': detail},
+               metrics={'content_pass': False}, elapsed_ms=120)
+    _delivery_view(tmp_path, row, 'Empty result')
+    assert row['ok'] is expected
+    assert row['diagnosis']['category'] == ('Empty result' if empty else 'original')
+    assert row['metrics'] == {'content_pass': False}
+    assert row['elapsed_ms'] == 120
+    assert path.read_text(encoding='utf-8') == answer
+
+
+def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import link_ranking_prices
+    page = BeautifulSoup('<table id="ranking-overall"><tbody>' + ''.join(
+        f'<tr><td><a href="additional/providers/{name}.html">Method</a></td>'
+        f'<td><span class="method-price-amount">{value}</span></td></tr>'
+        for name, value in [('b', '$2'), ('local', '—'), ('a', '$1')]) + '</tbody></table>', 'html.parser')
+    urls = {name: f'https://example.org/{name}' for name in ('a', 'b', 'local')}
+    link_ranking_prices(page, urls)
+    links = page.select('a.method-price-amount')
+    assert [(a.text, a['href']) for a in links] == [('$2', urls['b']), ('$1', urls['a'])]
+    assert all(a['target'] == '_blank' for a in links)
+    assert page.select_one('span.method-price-amount').text == '—'
+    with pytest.raises(ValueError, match='Invalid pricing URL'):
+        link_ranking_prices(page, {'a': 'javascript:alert(1)'})
+
+
+def _delivery_spec(tmp_path, *, empty_unmeasured=False):
+    _, entries = reports(tmp_path, count=3, families=True, empty_unmeasured=empty_unmeasured)
+    combined = tmp_path/'additional.json'
+    write(combined, dict(schema_version=1, title='Earlier comparison', saved_reports=entries[1:]))
+    prior = build_saved_matrix(combined, tmp_path/'earlier').parent
+    additional = {'root': str(prior), 'audit': {
+        'sha256': hashlib.sha256((prior/'saved-matrix-audit.json').read_bytes()).hexdigest()}}
+    source = tmp_path / 'selected-source'
+    spec, root, row, _ = fixture(source)
+    spec['report_families'] = [{'id': 'web', 'label': 'Static websites'}]
+    dataset = json.loads((root/'dataset.json').read_bytes())
+    dataset['cases'][0]['id'] = row['case_id'] = 'renamed'
+    spec['suites'][0]['dataset'] = write(root/'dataset.json', dataset)
+    spec['sources'][0]['case_ids'] = ['renamed']
+    (root/'artifacts/answer.txt').write_bytes(b'')
+    row['metrics'].update(content_pass=False, content_sha256=hashlib.sha256(b'').hexdigest())
+    raw = json.dumps(row).encode() + b'\n'
+    (root/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    selected = build(source, spec).parent
+    methods = [{'id': 'method', 'label': 'Replacement',
+        'execution': 'API', 'configuration': 'Default', 'price': 'Unavailable',
+        'billing': 'Synthetic', 'sources': [{'url': 'https://example.test/', 'label': 'Fixture'}]}]
+    methods.append(dict(methods[0], id='method-2', label='Retained'))
+    overview = write(tmp_path/'methods.json', methods)
+    path = tmp_path/'extension.json'
+    write(path, {'published_base': entries[0], 'additional_report': additional,
+        'method_overview': overview, 'comparison_note': 'Delivery comparison.', 'presentation': 'ranked',
+        'delivery_revision': {'provider': 'method-1', 'empty_label': 'Empty result',
+            'selected': {'root': str(selected), 'audit': {
+                'sha256': hashlib.sha256((selected/'saved-matrix-audit.json').read_bytes()).hexdigest()}}}})
+    return path
+
+
+def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_saved_composition import check_published_extension
+    path = _delivery_spec(tmp_path)
+    out = tmp_path/'revised'
+    build_saved_matrix(path, out)
+    assert check_saved_matrix(out, spec_path=path)['valid']
+    audit = out/'saved-extension.json'
+    proof = json.loads(audit.read_bytes())
+    assert [p['id'] for p in proof['providers']] == ['method-0', 'method-2', 'method']
+    detail, = (out/'additional/attempts').glob('*run-001.html')
+    assert 'Empty result' in detail.read_text(encoding='utf-8')
+    assert (out/'delivery-originals/additional/attempts'/detail.name).is_file()
+    inventory = BeautifulSoup((out/'additional/providers/method.html').read_bytes(), 'html.parser')
+    button = inventory.select_one('tr[data-transport="fail"] [data-inventory-diagnosis]')
+    assert button.previous_sibling.strip() == 'Empty result'
+    dialog = button.find_next_sibling()
+    assert [item.text for item in dialog.select('dd span')] == ['请求失败', 'Empty result']
+    assert dialog.pre.text == 'Empty result'
+    assert dialog.select_one('a')['href'] == '../attempts/' + detail.name
+    home = BeautifulSoup((out/'index.html').read_bytes(), 'html.parser')
+    assert home.select_one('#ranking-overall a[href="additional/providers/method.html"]')
+    for route in ['index.html', 'methodology/index.html', 'changes/index.html', 'guide/index.html',
+                  'analysis/index.html', detail.relative_to(out).as_posix()]:
+        original = (out/route).read_bytes()
+        (out/route).write_bytes(original.replace(b'</main>', b'<p>Forged explanation</p></main>'))
+        assert (out/route).read_bytes() != original
+        proof['files'][route] = hashlib.sha256((out/route).read_bytes()).hexdigest()
+        write(audit, proof)
+        with pytest.raises(ValueError, match='comparison differs|comparison page differs|delivery detail'):
+            check_published_extension(out)
+        (out/route).write_bytes(original)
+        proof['files'][route] = hashlib.sha256(original).hexdigest()
+    first, = (out/'attempts').glob('*.html')
+    a, b = first.read_bytes(), detail.read_bytes()
+    first.write_bytes(b)
+    detail.write_bytes(a)
+    for page in (first, detail):
+        proof['files'][page.relative_to(out).as_posix()] = hashlib.sha256(page.read_bytes()).hexdigest()
+    write(audit, proof)
+    with pytest.raises(ValueError, match='delivery detail|original evidence'):
+        check_saved_matrix(out)
+
+
+def test_delivery_replays_bilingual_attempt_and_diagnosis(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import write_english_report
+    from harness.web_fetch.report_saved_composition import _delivery_details
+    spec, root, row, _ = fixture(tmp_path)
+    (root/'artifacts/answer.txt').write_bytes(b'')
+    row['metrics'].update(content_pass=False, content_sha256=hashlib.sha256(b'').hexdigest())
+    raw = json.dumps(row).encode() + b'\n'
+    (root/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    out = build(tmp_path, spec).parent
+    routes = ['providers/method.html', next((out/'attempts').glob('*.html')).relative_to(out).as_posix()]
+    write_english_report(out, source_routes=routes)
+    def hashes():
+        return {prefix + route: hashlib.sha256((out/(prefix + route)).read_bytes()).hexdigest()
+                for prefix in ('', 'en/') for route in routes}
+    frozen = hashes()
+    args = out, '', frozen, '完全空返回'
+    assert _delivery_details(*args, build=True) == set(frozen)
+    inventory = BeautifulSoup((out/'en'/routes[0]).read_bytes(), 'html.parser')
+    button = inventory.select_one('tr[data-transport="fail"] [data-inventory-diagnosis]')
+    assert button.previous_sibling.strip() == 'Completely empty response'
+    dialog = button.find_next_sibling()
+    assert [item.text for item in dialog.select('dd span')] == ['Request failure', 'Completely empty response']
+    assert dialog.pre.text == 'Completely empty response'
+    page = BeautifulSoup((out/'en'/routes[1]).read_bytes(), 'html.parser')
+    assert 'Request: failure' in page.select_one('.attempt-verdict').text
+    assert any(tr.text.endswith('RequestFailed') for tr in page.select('tr'))
+    assert _delivery_details(*args, files=hashes()) == set(frozen)
+    for name in routes:
+        path = out/'en'/name
+        original = path.read_bytes()
+        path.write_bytes((out/'delivery-originals/en'/name).read_bytes())
+        with pytest.raises(ValueError, match='Changed delivery detail'):
+            _delivery_details(*args, files=hashes())
+        path.write_bytes(original)
+
+
+def test_bilingual_delivery_package(tmp_path, monkeypatch):
+    from harness.web_fetch import report_saved_matrix, report_package
+    from harness.web_fetch.report_i18n import write_english_report
+    (tmp_path/'seed').mkdir()
+    _, baseline, _, _ = _published_extension(tmp_path/'seed')
+    path = _delivery_spec(tmp_path)
+    out = tmp_path/'revised'
+    render = report_saved_matrix.generate_saved_matrix
+
+    def bilingual(root, model, **kwargs):
+        entry = render(root, model, **kwargs)
+        from harness.report_languages import REPORT_PAGE_MARKER
+        write_english_report(root, source_routes=[p.relative_to(root).as_posix()
+            for p in root.rglob('*.html') if 'evidence' not in p.relative_to(root).parts
+            and REPORT_PAGE_MARKER in p.read_text(encoding='utf-8')])
+        return entry
+
+    monkeypatch.setattr(report_saved_matrix, 'generate_saved_matrix', bilingual)
+    build_saved_matrix(path, out)
+    content = tmp_path/'packed'
+    report_package.extend_published_content(out, baseline, content)
+    assert report_package.check_extended_content(out, baseline, content)['valid']
+    for route in ('additional/en/attempts/first--run-001.html', 'additional/en/providers/method.html'):
+        detail = out/route
+        original = detail.read_bytes()
+        detail.write_bytes((out/'delivery-originals'/route).read_bytes())
+        with pytest.raises(ValueError, match='Published extension bytes changed'):
+            report_package.extend_published_content(out, baseline, tmp_path/'forged')
+        detail.write_bytes(original)
+
+
+def test_delivery_keeps_unmeasured_task_outcome(tmp_path):
+    from bs4 import BeautifulSoup
+    path = _delivery_spec(tmp_path, empty_unmeasured=True)
+    out = tmp_path/'revised'
+    build_saved_matrix(path, out)
+    assert check_saved_matrix(out, spec_path=path)['valid']
+    inventory = BeautifulSoup((out/'additional/providers/method-2.html').read_bytes(), 'html.parser')
+    row = inventory.select_one('tr[data-result="unmeasured"]')
+    assert row['data-transport'] == 'fail'
+    detail = out/'additional/providers'/row.a['href']
+    verdict = BeautifulSoup(detail.read_bytes(), 'html.parser').select_one('.attempt-verdict')
+    assert 'failure' not in verdict['class'] and '请求：失败' in verdict.text

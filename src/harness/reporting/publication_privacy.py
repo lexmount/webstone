@@ -254,8 +254,16 @@ JSON_SENSITIVE_VALUE = re.compile(
     rb'(?i)(["\']' + SENSITIVE_KEY + rb'["\']\s*:\s*["\'])(?!<|\[)'
     rb'((?:\\.|[^"\'\r\n])+)(["\'])'
 )
+# Only complete citation lines qualify. Consume the whole cookie field
+# otherwise, including values following spaces and semicolons.
+_COOKIE_TITLE = (
+    rb'(?:HTTP State Management Mechanism|Standards, Privacy, and\s+Politics)'
+    rb'["\x27]?[ \t]*\r?$'
+)
 LINE_SENSITIVE_VALUE = re.compile(
-    rb'(?im)(^|[ \t])(' + SENSITIVE_KEY + rb'[ \t]*[:=])'
+    rb'(?im)(^|[ \t])'
+    rb'(?!cookies:[ \t]*' + _COOKIE_TITLE + rb')'
+    rb'(' + SENSITIVE_KEY + rb'[ \t]*[:=])'
     rb'(?![ \t]*(?:<|\[))[ \t]*[^\s,;]+'
 )
 ENTITY_SENSITIVE_VALUE = re.compile(
@@ -274,7 +282,12 @@ ENTITY_SENSITIVE_TAIL = re.compile(
     rb'((?:(?!\2)[^\r\n<])*)(?=<|$)'
 )
 
+COOKIE_LINE = re.compile(
+    rb'(?im)(^|[ \t])(cookies?[ \t]*[:=])(?![ \t]*' + _COOKIE_TITLE + rb')[^\r\n<]+'
+)
+
 REDACTIONS = (
+    (COOKIE_LINE, 'sensitive_field', rb'\1\2 [REDACTED]'),
     (ENTITY_SENSITIVE_TAIL, 'sensitive_field', rb'\1[REDACTED]'),
     (JSON_SENSITIVE_TAIL, 'sensitive_field', rb'\1[REDACTED]'),
     (ENTITY_SENSITIVE_VALUE, 'sensitive_field', rb'\1[REDACTED]\4'),
@@ -480,7 +493,7 @@ def auth_matches(data):
     )
     distinct = []
     for match in matches:
-        if _public_cors_policy(match.group()):
+        if _public_cors_policy(match.group().replace(b'\\"', b'"')):
             continue
         if distinct and match.start() < distinct[-1].end():
             continue
