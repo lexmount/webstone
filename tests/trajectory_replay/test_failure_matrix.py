@@ -59,6 +59,25 @@ def test_browser_profile_covers_every_reviewed_subtype_with_evidence():
     }
 
 
+@pytest.mark.parametrize("lang", ["zh", "en"])
+def test_chart_opens_each_groups_own_cases_across_methods(lang):
+    methods = {key: {"label": key} for key in ("one", "two")}
+    rows = [_row("one", 7, "a"), _row("one", 3, "a"), _row("one", 9, "b"),
+            _row("two", 3, "a"), _row("two", 7, status="pass")]
+    soup = BeautifulSoup("".join(browser_failure_profile(methods, rows, lang, key)
+                                 for key in methods), "html.parser")
+    for key in methods:
+        profile = soup.find(attrs={"data-browser-failure-profile": key})
+        for bar in profile.select(".failure-bars li"):
+            target = bar.find("a")["href"].removeprefix("#")
+            detail, = soup.find_all(id=target)
+            expected = [row for row in rows if row["participant_id"] == key
+                        and row["cause_code"] == bar["data-cause"]]
+            assert int(bar.strong.text) == len(expected)
+            assert sorted(a["href"] for a in detail.select("a")) == sorted(
+                f'result/{row["key"]}.html' for row in expected)
+
+
 def test_article_embedding_keeps_matrix_without_a_duplicate_section_heading():
     methods = {"one": {"label": "One"}}
     rows = [_row("one", 1, "zero_area_target_geometry")]
