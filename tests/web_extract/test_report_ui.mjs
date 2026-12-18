@@ -49,6 +49,7 @@ datasetForm.querySelector = selector => selector === 'input' ? datasetQuery : da
 const datasetTable = {querySelectorAll: () => datasetRows};
 const count = new Element('output');
 const head = new Element('th', 'Seconds');
+head.cellIndex = 0;
 const populationHeading = new Element('th', produced.qualityHeading.label);
 const populationNote = new Element('small', produced.qualityHeading.note);
 populationNote.dataset.referencePopulation = 'price';
@@ -65,7 +66,7 @@ const sorted = [9, 0.003, null, 0].map(value => {
 const tbody = {rows: [...sorted], append(row) { this.rows.splice(this.rows.indexOf(row), 1); this.rows.push(row); }};
 const table = {tHead: {rows: [{cells: [head]}]}, tBodies: [tbody]};
 const generatedTables = produced.tables.map(spec => {
-  const heads = spec.rows[0].map((_, i) => new Element('th', String(i)));
+  const heads = spec.rows[0].map((_, i) => Object.assign(new Element("th", String(i)), {cellIndex: i}));
   const generatedRows = spec.rows.map(row => ({cells: row.map(cell => {
     const e = new Element('td', cell.text); if (cell.sort !== null) e.dataset.sort = cell.sort; return e;
   })}));
