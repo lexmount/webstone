@@ -60,3 +60,7 @@ code{overflow-wrap:anywhere;word-break:break-word}
 .failure-category-matrix table{width:100%;min-width:1100px;table-layout:fixed}.failure-category-matrix thead th[data-method],.failure-category-matrix tbody th{min-width:0;max-width:none}.failure-category-matrix thead th:first-child{width:220px;white-space:normal}.failure-category-matrix .table-sort{display:block;width:100%;text-align:center;line-height:1.4}.failure-category-matrix th:first-child .table-sort{text-align:left}.failure-category-matrix thead small{white-space:nowrap;font-size:11px}
 
 .failure-category-matrix tbody th{top:auto}
+.browser-failure-profile,.failure-explanations article{scroll-margin-top:6rem}
+.failure-explanations article:target{outline:2px solid var(--accent)}
+.case-links{display:flex;flex-wrap:wrap;gap:4px 10px;font-variant-numeric:tabular-nums}
+.case-links a{padding:3px 0}

@@ -92,7 +92,8 @@ def failure_signature_cards(
             f'<article data-method="{escape(participant)}"><header><div><span>'
             f"{t('failure.signature.official_failures', 'Official failures')}</span>"
             f'<strong>{len(failures)} / {population}</strong></div><b>'
-            f"{escape(methods[participant]['label'])}</b></header>"
+            f'<a href="interpretation.html#failures-{escape(participant)}">'
+            f"{escape(methods[participant]['label'])}</a></b></header>"
             f"<ul>{''.join(items)}</ul></article>"
         )
     total = len(participants)
@@ -143,32 +144,36 @@ def browser_failure_profile(methods: dict, rows: list[dict], lang: str, particip
     bars = []
     explanations = []
     for code, members in groups:
-        sample = min(members, key=lambda row: int(row["task_id"]))
+        ordered = sorted(members, key=lambda row: int(row["task_id"]))
+        sample = ordered[0]
         count = len(members)
         label = sample.get("cause_zh" if zh else "cause_en") or code
         reason = sample.get("reason_zh" if zh else "reason_en") or label
         share = count / len(failures) * 100
         width = count / maximum * 100
+        anchor = f'cases-{escape(str(sample["key"]), quote=True)}'
         bars.append(
-            f'<li data-cause="{escape(code)}"><span>{escape(str(label))}</span>'
+            f'<li data-cause="{escape(code)}"><a href="#{anchor}">{escape(str(label))}</a>'
             f'<div class="failure-bar-track"><i style="width:{width:.2f}%"></i></div>'
             f'<strong>{count}</strong><small>{share:.1f}%</small></li>'
         )
-        detail = f'result/{escape(str(sample["key"]), quote=True)}.html'
+        links = " ".join(
+            f'<a href="result/{escape(str(row["key"]))}.html">#{int(row["task_id"])}</a>'
+            for row in ordered
+        )
         explanations.append(
-            f'<article data-cause-detail="{escape(code)}"><header><h3>{escape(str(label))}</h3>'
+            f'<article id="{anchor}" data-cause-detail="{escape(code)}">'
+            f'<header><h3>{escape(str(label))}</h3>'
             f"<strong>{t('failure.profile.task_count', '{count} {count|task|tasks}', count=count)}"
             "</strong></header><p>"
             f'{escape(str(reason))}</p>'
-            f'<a href="{detail}">'
-            f"{t('failure.profile.representative_task', 'Representative task')} #"
-            f"{int(sample['task_id'])} →</a></article>"
+            f'<div class="case-links">{links}</div></article>'
         )
     passed = sum(row["status"] == "pass" for row in selected)
     label = methods[participant]["label"]
     return (
-        f'<div class="browser-failure-profile" data-browser-failure-profile="'
-        f'{escape(participant)}">'
+        f'<div id="failures-{escape(participant)}" class="browser-failure-profile" '
+        f'data-browser-failure-profile="{escape(participant)}">'
         f'<div class="browser-profile-overview"><div class="browser-score"><span>'
         f'{escape(label)}</span>'
         f'<strong>{passed}/{len(selected)}</strong><small>'
