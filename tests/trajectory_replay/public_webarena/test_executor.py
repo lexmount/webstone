@@ -1176,3 +1176,23 @@ def test_pending_document_load_stops_before_interaction():
                              {"action": "click", "selector": "button"}],
                       default_navigation_wait_until="load")
     assert not any(call[0] == "click" for call in page.calls)
+
+@pytest.mark.parametrize("action", ["get_all_text", "get_all_attribute"])
+@pytest.mark.parametrize("values", [[], ["first", "last"]])
+def test_collection_reads_observe_the_parsed_document(action, values):
+    class NavigatingPage(FakePage):
+        parsed = False
+
+        def wait_for_load_state(self, state, **kwargs):
+            assert 0 < kwargs["timeout"] <= 5000
+            self.parsed = state == "domcontentloaded"
+
+        def locator(self, selector):
+            locator = super().locator(selector)
+            locator.all_text_contents = lambda: values if self.parsed else ["partial"]
+            locator.evaluate_all = lambda *_: values if self.parsed else ["partial"]
+            return locator
+
+    call = {"action": action, "selector": ".item", "name": "title",
+            "timeout_ms": 5000, "save_as": "items"}
+    assert json.loads(execute_steps(NavigatingPage(), [call])["items"]) == values

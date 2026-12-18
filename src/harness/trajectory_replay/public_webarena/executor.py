@@ -263,6 +263,11 @@ def execute_steps(
                 if layout_observer is not None:
                     layout_observer(current_page, action_remaining())
 
+            # Collection locators return immediately, even on a partially parsed page.
+            # A parsed document with no matches is a valid empty observation.
+            if action in {"get_all_text", "get_all_attribute"}:
+                action_page.wait_for_load_state("domcontentloaded", timeout=action_remaining())
+
             hidden_selector = call.get("wait_for_selector_hidden")
             if hidden_selector is not None:
                 if not isinstance(hidden_selector, str) or not hidden_selector:
