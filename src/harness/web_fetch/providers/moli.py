@@ -166,12 +166,74 @@ class MoliWebFetchProvider(Provider):
         'raw_answer_bytes', 'raw_stdout_evidence', 'legacy_markdown_output_label',
         'local_network', 'fixed_native_build_comparison'})
 
-    native_configuration_fields = (*Provider.native_configuration_fields, 'native_output', 'document_output')
+    native_configuration_fields = (*Provider.native_configuration_fields, 'native_output', 'document_output',
+                                   'native_arguments_by_category', 'parameter_profile', 'parameter_profile_sha256')
+
+    @staticmethod
+    def native_category(case):
+        if case.task_kind == 'file':
+            return 'media_file'
+        return 'web_media' if case.track in {'image', 'video'} else case.track
+
+    def _category_arguments(self, case):
+        categories = self.config.get('native_arguments_by_category', {})
+        if not isinstance(categories, dict):
+            raise ValueError('native_arguments_by_category must be an object')
+        arguments = categories.get(self.native_category(case))
+        if arguments is not None:
+            self._validate_category_arguments(arguments)
+        return arguments
+
+    @staticmethod
+    def _validate_category_arguments(arguments):
+        if (not isinstance(arguments, list) or not arguments or arguments[0] != 'fetch'
+                or any(not isinstance(value, str) for value in arguments)):
+            raise ValueError('Category arguments must start with fetch and omit the binary and URL')
+        switches = {'--mock', '--lazy', '--realtime', '--with-frames', '--with-base',
+                    '--disable-css', '--disable-js', '--fail-with-body', '--image', '--font',
+                    '--resource', '--block-private-networks'}
+        values = {'--dump', '--wait-until', '--timeout-ms', '--http-timeout',
+                  '--http-connect-timeout', '--viewport', '--delay-ms', '--redirect-wait-ms', '--log-level'}
+        options = {}
+        index = 1
+        while index < len(arguments):
+            flag = arguments[index]
+            if flag in options:
+                raise ValueError('Duplicate category option: ' + flag)
+            if flag in switches:
+                options[flag] = True
+                index += 1
+            elif flag in values and index + 1 < len(arguments):
+                options[flag] = arguments[index + 1]
+                index += 2
+            else:
+                raise ValueError('Unsupported category option: ' + flag)
+        if options.get('--dump', 'html') not in {'html', 'markdown'}:
+            raise ValueError('Category --dump must be html or markdown')
+        if options.get('--wait-until', 'done') not in _WAIT_UNTIL_VALUES:
+            raise ValueError('Invalid category wait strategy')
+        if sum(flag in options for flag in ('--mock', '--lazy', '--realtime')) > 1:
+            raise ValueError('Category layout modes are mutually exclusive')
+        if '--viewport' in options and not re.fullmatch(r'[1-9][0-9]*x[1-9][0-9]*', options['--viewport']):
+            raise ValueError('Invalid category viewport')
+        for flag in values - {'--dump', '--wait-until', '--viewport', '--log-level'}:
+            if flag in options and not re.fullmatch(r'[0-9]+', options[flag]):
+                raise ValueError('Category durations must be nonnegative milliseconds')
+        if options.get('--log-level', 'info') not in {'debug', 'info', 'warn', 'error', 'fatal'}:
+            raise ValueError('Invalid category log level')
+
+    def _native_output(self, case):
+        arguments = self._category_arguments(case)
+        if arguments is not None:
+            return arguments[arguments.index('--dump') + 1] if '--dump' in arguments else 'auto'
+        return self.config.get('native_output')
 
     def _selected_native_route(self, case):
         route = _route_for_case(case, native_default=True,
                                document_output=self.config.get("document_output", "native"))
-        output = self.config.get("native_output")
+        output = self._native_output(case)
+        if output == 'markdown':
+            return 'raw_file' if case.task_kind == 'file' else 'ordinary_markdown'
         if output == "auto":
             default_route = _route_for_case(case, native_default=True)
             # This interface ID is retained in frozen request receipts. It is
@@ -223,7 +285,9 @@ class MoliWebFetchProvider(Provider):
         return shutil.which(configured)
 
     def _configuration_errors(self, binary: str | None) -> list[str]:
-        errors = []
+        from harness.web_fetch.method_profiles import profile_configuration_errors
+
+        errors = profile_configuration_errors(self.type, self.config)
         try:
             if validate_dns_mode(self.config.get("dns_mode", "system")) == "public_doh":
                 validate_native_dns_library(self.config.get("native_dns_library"))
@@ -243,6 +307,19 @@ class MoliWebFetchProvider(Provider):
             errors.append("expected_binary_sha256")
         if self.config.get("native_output") not in {None, "auto", "html"}:
             errors.append("native_output")
+        categories = self.config.get('native_arguments_by_category', {})
+        if (not isinstance(categories, dict)
+                or set(categories) - {'web', 'dynamic', 'risk_control', 'document', 'web_media',
+                                      'media_file', 'challenge', 'articles'}):
+            errors.append('native_arguments_by_category')
+        else:
+            if categories and not self._native_mode:
+                errors.append('native_arguments_by_category requires uniform_native_parameters')
+            try:
+                for arguments in categories.values():
+                    self._validate_category_arguments(arguments)
+            except ValueError as error:
+                errors.append(str(error))
         if self.config.get("document_output", "native") not in {"native", "markdown"}:
             errors.append("document_output")
         if self.config.get("wait_until", "done") not in _WAIT_UNTIL_VALUES:
@@ -353,6 +430,9 @@ class MoliWebFetchProvider(Provider):
         return errors
 
     def native_cli_command(self, case):
+        arguments = self._category_arguments(case)
+        if arguments is not None:
+            return [str(self.config.get('binary', 'moli')), *arguments, case.url]
         route = self._selected_native_route(case)
         argv = [str(self.config.get('binary', 'moli')), 'fetch']
         native_dynamic = case.track == 'dynamic' and case.retrieval_hints == NATIVE_RETRIEVAL_HINTS
@@ -399,6 +479,14 @@ class MoliWebFetchProvider(Provider):
                         wait_metadata, family_wait, track_waits, native_dynamic_task):
         route = self._selected_native_route(case)
         command = [binary, *self.native_cli_command(case)[1:]]
+        if self._category_arguments(case) is not None:
+            dump = command[command.index('--dump') + 1] if '--dump' in command else None
+            layout = any(flag in command for flag in ('--lazy', '--realtime'))
+            include_subdocuments = '--with-frames' in command
+            wait_metadata = {'wait_until': command[command.index('--wait-until') + 1]
+                             if '--wait-until' in command else None,
+                             'strategy': 'category_native_arguments'}
+            return command, route, dump, layout, include_subdocuments, wait_metadata
         dump = None if self.config.get('native_output') == 'auto' or route in {'raw_file', 'native_document_bytes'} else 'html' if self.config.get('native_output') == 'html' or case.task_kind == 'resource' else 'markdown'
         if not native_dynamic_task or self.config.get('native_output') == 'auto':
             layout = include_subdocuments = False
@@ -584,6 +672,9 @@ class MoliWebFetchProvider(Provider):
         command, route, dump, layout, include_subdocuments, wait_metadata = self._select_command(
             case, binary, command, dump, layout, include_subdocuments, wait_metadata,
             family_wait, track_waits, native_dynamic_task)
+        if self._native_mode and self._category_arguments(case) is not None:
+            block_private_networks = '--block-private-networks' in command
+            log_level = command[command.index('--log-level') + 1] if '--log-level' in command else None
         raw_task = route in {'raw_file', 'native_document_bytes'}
         limit = int(self.config.get("max_bytes", 20_000_000))
         retain_diagnostic = bool(self.config.get("retain_complete_diagnostic_log", False) or self._native_mode)
@@ -625,6 +716,14 @@ class MoliWebFetchProvider(Provider):
                 self.config.get("local_report_complete_diagnostic_links", False)
             ),
         }
+        if self._native_mode and self._category_arguments(case) is not None:
+            for flag, field in {'--timeout-ms': 'native_readiness_timeout_ms',
+                                '--http-connect-timeout': 'http_connect_timeout_ms',
+                                '--http-timeout': 'http_timeout_ms',
+                                '--delay-ms': 'native_post_ready_delay_ms'}.items():
+                if flag in command:
+                    metadata[field] = int(command[command.index(flag) + 1])
+            metadata['internal_timeout_policy'] = 'category_native_arguments'
         if case.task_kind == "resource":
             metadata["output_contract"] = "native_markdown_resource_urls"
             metadata["extractor"] = "moli_native_markdown"
@@ -637,7 +736,7 @@ class MoliWebFetchProvider(Provider):
             metadata['output'] = ('original_bytes' if raw_task else
                                   'html' if route in {'ordinary_html', 'native_resource_html'} else 'markdown')
             metadata['extractor'] = 'moli_native_' + metadata['output']
-            if self.config.get('native_output') == 'auto':
+            if self._native_output(case) == 'auto':
                 metadata['requested_output'] = 'auto'
                 metadata['output'] = 'original_bytes' if raw_task else 'unknown'
                 metadata['output_format_source'] = 'raw_byte_delivery' if raw_task else 'unobserved'
@@ -841,7 +940,7 @@ class MoliWebFetchProvider(Provider):
                 error_message="Moli text output is not UTF-8",
                 metadata=metadata,
             )
-        if self._native_mode and self.config.get('native_output') == 'auto':
+        if self._native_mode and self._native_output(case) == 'auto':
             # Decoding proves text delivery, not whether the CLI selected HTML,
             # Markdown or plain text. Do not infer that from the request route.
             metadata['output'] = 'utf8_text'

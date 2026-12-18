@@ -5,6 +5,14 @@ For native Codex single-fetch and autonomous multiple-fetch collection, see
 subagent dispatch, the retained capture boundary and offline trajectory audits;
 both methods reuse the shared scorer and saved-report pipeline.
 
+For Moli on LexBench-Web-Fetch v5.0.0, see the
+[recommended category parameters](MOLI.md). Registered inputs select the profile
+automatically when the provider configuration declares `moli 1.1.31` and does
+not disable native mode or complete diagnostic logs;
+provider configuration can replace whole-category options or
+disable the recommendation. The selected profile and effective native commands
+are retained with the existing run evidence.
+
 ## Main and full content
 
 The [evaluation skill](../../../.agents/skills/benchmark-report/SKILL.md#web-fetch-scope-selection) asks for Full content (default) or Main content before new collection.

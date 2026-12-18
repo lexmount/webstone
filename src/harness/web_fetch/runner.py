@@ -46,10 +46,11 @@ from harness.web_fetch.artifacts import (
 )
 from harness.web_fetch.benchmarks import LiveSuite
 from harness.web_fetch.call_boundary import fetch_with_deadline, worker_unresolved
-from harness.web_fetch.config import DEFAULT_FAILURE_RETRIES, load_provider_config
+from harness.web_fetch.config import DEFAULT_CALL_TIMEOUT_SECONDS, DEFAULT_FAILURE_RETRIES, load_provider_config
 from harness.web_fetch.diagnostics import CallDiagnostics
 from harness.record_schema import validate_records
 from harness.web_fetch.models import CALL_RECORD, AttemptRecord, ProviderResult
+from harness.web_fetch.method_profiles import prepare_provider
 from harness.web_fetch.native_projection import (
     require_native_answer_projection,
     require_native_projection_schema,
@@ -525,11 +526,15 @@ def provider_execution_policy(providers, provider_concurrency):
 
 def runtime_source_sha256():
     """Bind the shared collector/scorer source, independently of saved result files."""
+    from harness.web_fetch.method_profiles import PROFILE_PATH
+
     return hashlib.sha256(SCORING_SOURCE_SHA256.encode()+b'\0'+b'\0'.join(
             p.relative_to(Path(__file__).parent).as_posix().encode()+b'\0'+p.read_bytes()
             for p in sorted(Path(__file__).parent.rglob('*.py')))
             + b'\0benchmark_execution.py\0'
-            + (Path(__file__).parents[1] / 'benchmark_execution.py').read_bytes()).hexdigest()
+            + (Path(__file__).parents[1] / 'benchmark_execution.py').read_bytes()
+            + b'\0method-profiles.json\0'
+            + PROFILE_PATH.read_bytes()).hexdigest()
 
 
 def run_evaluation(
@@ -541,7 +546,7 @@ def run_evaluation(
     providers: list[Provider],
     provider_config_path: Path,
     runs: int,
-    timeout: float,
+    timeout: float | None,
     delay: float,
     provider_concurrency: int = 1,
     max_failure_retries: int = DEFAULT_FAILURE_RETRIES,
@@ -555,6 +560,12 @@ def run_evaluation(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     if benchmark is None:
         benchmark = LiveSuite()
+    prepared = [prepare_provider(provider, dataset_meta, dataset_path) for provider in providers]
+    providers = [provider for provider, _ in prepared]
+    if timeout is None:
+        benchmark_timeout = getattr(benchmark, 'default_timeout', DEFAULT_CALL_TIMEOUT_SECONDS)
+        timeout = max((recommended or benchmark_timeout for _, recommended in prepared),
+                      default=benchmark_timeout)
     output_dir = output_dir.resolve()
     for name, value, minimum in (
         ('runs', runs, 1), ('provider_concurrency', provider_concurrency, 1),
@@ -666,6 +677,9 @@ def run_evaluation(
                 "type": provider.type,
                 "min_interval_seconds": provider.min_interval_seconds,
                 "fixed_native_parameters": bool(provider.config.get("uniform_native_parameters")),
+                **({"parameter_profile": provider.config['parameter_profile'],
+                    "parameter_profile_sha256": provider.config['parameter_profile_sha256']}
+                   if provider.config.get('parameter_profile_sha256') else {}),
                 **({"implementation_identity": identity}
                    if isinstance(identity := provider.recorded_implementation_identity(), dict) else {}),
             }

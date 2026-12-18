@@ -26,6 +26,7 @@ from harness.web_fetch.config import (
     select_diagnostic_scope,
 )
 from harness.web_fetch.providers import build_provider
+from harness.web_fetch.method_profiles import prepare_provider
 from harness.web_fetch.report_build import build_report
 from harness.web_fetch.runner import rescore_evaluation, run_evaluation, run_frozen_cohort
 from lexbench_webfetch.metrics import task_passed
@@ -185,9 +186,9 @@ def command_run(args: argparse.Namespace) -> int:
         raise SystemExit(f"{names} does not apply to the {args.benchmark} benchmark")
     if args.provider_config is None:
         args.provider_config = benchmark.default_provider_config
-    if args.timeout is None:
-        args.timeout = benchmark.default_timeout
     if frozen:
+        if args.timeout is None:
+            args.timeout = benchmark.default_timeout
         return command_run_frozen(benchmark, args)
     if args.dataset is None:
         args.dataset = benchmark.default_dataset
@@ -233,7 +234,12 @@ def command_run_live(benchmark, args: argparse.Namespace) -> int:
             dataset_meta, cases, names, case_ids=args.case_ids, task_kind=args.task_kind)
     except ValueError as error:
         raise SystemExit(str(error)) from error
-    providers = [build_provider(name, provider_configs[name]) for name in names]
+    prepared = [prepare_provider(build_provider(name, provider_configs[name]), dataset_meta, args.dataset)
+                for name in names]
+    providers = [provider for provider, _ in prepared]
+    if args.timeout is None:
+        args.timeout = max((recommended or benchmark.default_timeout for _, recommended in prepared),
+                           default=benchmark.default_timeout)
     records, _ = run_evaluation(
         output_dir=args.output,
         dataset_meta=dataset_meta,
