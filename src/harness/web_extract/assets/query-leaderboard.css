@@ -298,3 +298,6 @@ form[data-query-controls] { align-items: center; }
 [data-diagnosis-actions] td:nth-child(4) { width: 27%; }
 [data-diagnosis-actions] small { color: var(--muted); display: block; }
 #diagnosis { scroll-margin-top: 1rem; }
+
+[data-diagnosis-actions] :is(th, td):nth-child(2) { min-width: 68px; white-space: nowrap; }
+.failure-count { white-space: nowrap; }

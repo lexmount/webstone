@@ -492,7 +492,7 @@ for (const controls of document.querySelectorAll("form[data-query-controls]")) {
 // Keep the explanation beside its header, outside the scrolling table.
 for (const hint of document.querySelectorAll("[data-failure-definition]")) {
   const section = hint.closest("[data-query-failures]");
-  let active;
+  let active, anchor;
   const close = () => {
     if (!active) return;
     active.setAttribute("aria-expanded", "false");
@@ -503,10 +503,11 @@ for (const hint of document.querySelectorAll("[data-failure-definition]")) {
     if (active !== help) close();
     active = help;
     help.setAttribute("aria-expanded", "true");
-    hint.querySelector("strong").textContent = help.dataset.failureHelp;
+    hint.querySelector("strong").textContent = "分类说明 · " + help.dataset.failureHelp;
     hint.querySelector("span").textContent = help.dataset.definition;
     hint.showPopover();
     const rect = help.getBoundingClientRect();
+    anchor = rect;
     const left = Math.max(8, Math.min(rect.right - hint.offsetWidth / 2,
       document.documentElement.clientWidth - hint.offsetWidth - 8));
     const below = rect.bottom + 9;
@@ -522,6 +523,9 @@ for (const hint of document.querySelectorAll("[data-failure-definition]")) {
     header.addEventListener("pointerleave", e => {
       if (e.pointerType === "mouse" && active === help && !header.matches(":focus-within")) close();
     });
+    help.addEventListener("pointerenter", e => {
+      if (e.pointerType === "mouse" && active !== help) show(help);
+    });
     header.addEventListener("focusin", () => show(help));
     header.addEventListener("focusout", close);
     help.addEventListener("click", () => show(help));
@@ -530,6 +534,11 @@ for (const hint of document.querySelectorAll("[data-failure-definition]")) {
     if (active && !active.closest("th").contains(e.target) && !hint.contains(e.target)) close();
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
-  window.addEventListener("scroll", close, true);
+  window.addEventListener("scroll", () => {
+    if (!active) return;
+    // Scrolling a clipped header into view can deliver its scroll event after pointerenter.
+    const rect = active.getBoundingClientRect();
+    if (rect.left !== anchor.left || rect.top !== anchor.top) close();
+  }, true);
   window.addEventListener("resize", close);
 }
