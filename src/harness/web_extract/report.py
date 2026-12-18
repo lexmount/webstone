@@ -1751,10 +1751,16 @@ def cohort_metrics(methods, rows, bindings, count, lang, labels=None, *, truth=N
     return str(result) + "<p>" + note + "</p>", str(timing)
 
 
+def quote_lower_bound(amount):
+    """Read the leading USD amount from a direct or localized estimate label."""
+    match = re.match(r"(?:约 |Est\. )?\$([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)", amount)
+    return float(match[1].replace(",", "")) if match else None
+
+
 def link_quote(price, amount):
     """Only attach a rate card explicitly selected from the verified price sources."""
     url = price.get("rate_card")
-    if not url or amount == "—" or not amount.startswith("$"):
+    if not url or quote_lower_bound(amount) is None:
         return esc(amount)
     parsed = urlsplit(url)
     if (parsed.scheme != "https" or not parsed.hostname

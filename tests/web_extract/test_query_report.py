@@ -639,3 +639,42 @@ def test_empty_record_list_is_not_a_generation_error():
     assert "提取记录列表为空" in soup.select_one(".failure-panel").text
     assert soup.select_one("[data-failure-definition]")["popover"] == "manual"
     assert all(btn["data-definition"] for btn in soup.select("[data-failure-help]"))
+
+
+@pytest.mark.parametrize("lang, prefix", [("zh", "约 "), ("en", "Est. ")])
+def test_estimated_rate_cards_and_numeric_mixed_price_sorting(lang, prefix):
+    from harness.web_extract import report
+
+    url = "https://example.org/pricing"
+    common = {"sources": [url], "rate_card": url, "verified_at": "2026-01-01",
+              "terms": {lang: "Per thousand"}, "usd_per_1000": "Unavailable"}
+    prices = {
+        "direct": {**common, "usd_per_1000": "$10"},
+        "range": {**common, "usd_per_1000_range": [2, 6], "estimate": True},
+        "converted": {
+            **common, "list_price_conversion": {
+                "calls": 1000, "components": [{"quantity": 1, "usd_per_unit": 4}]
+            },
+            "cost_unavailable": {
+                "population_cases": 1, "missing_cases": 1,
+                "reason": {"zh": "无账单", "en": "No invoice"},
+                "evidence": {"path": "cost.json", "sha256": "a" * 64},
+            },
+        },
+        "missing": common,
+    }
+    accounts = BeautifulSoup(report.price_table(list(prices), prices, lang), "html.parser")
+    links = accounts.select("a.rate-card")
+    assert [a.text for a in links] == ["$10", prefix + "$2–6", "$4"]
+    assert all(a["href"] == url for a in links)
+    method = {
+        "page_all_correct": {"accepted": 1, "total": 1},
+        "results": {"q": {"accepted": True, "structured": True, "http_status": 200}},
+    }
+    matrix = {"methods": dict.fromkeys(prices, method)}
+    html = query_report.metric_table(matrix, {m: m for m in prices}, prices)
+    cells = BeautifulSoup(html, "html.parser").select("tbody td:nth-child(8)")
+    quoted = {cell.text: float(cell["data-sort"]) for cell in cells if cell.a}
+    assert quoted == {"$10": 10, "约 $2–6": 2, "$4": 4}
+    missing = next(cell for cell in cells if cell.text == "Unavailable")
+    assert not missing.a and not missing.get("data-sort")

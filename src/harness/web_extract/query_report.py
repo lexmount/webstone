@@ -298,11 +298,16 @@ def metric_table(matrix, labels, prices=None):
                        if r.get("elapsed_seconds") is not None)
         stats = report.latency_stats(times)
         price = prices[method] if prices else {}
-        conversion = price.get("list_price_conversion")
-        amount = usd_per_thousand(**conversion)[0] if conversion else None
         quote = report.price_quote(price, "zh") if price else "—"
-        if price.get("cost_unavailable") and not conversion:
-            quote = "—"
+        if price.get("cost_unavailable"):
+            conversion = price.get("list_price_conversion")
+            amount = usd_per_thousand(**conversion)[0] if conversion else None
+            if amount is None:
+                quote = "—"
+        elif price.get("usd_per_1000_range") is not None:
+            amount = price["usd_per_1000_range"][0]
+        else:
+            amount = report.quote_lower_bound(quote)
         partial, partial_amount = report.component_quote(price, "zh")
         records.append(
             (
@@ -352,7 +357,8 @@ def metric_table(matrix, labels, prices=None):
             },
         },
         pin_method=True,
-        sort_values={i + 4: [stats[i] for _, _, stats in records] for i in (3, 4)},
+        sort_values={i + 4: [stats[i] if stats[i] is not None else ""
+                             for _, _, stats in records] for i in (3, 4)},
         rank_column=2,
     )
 
