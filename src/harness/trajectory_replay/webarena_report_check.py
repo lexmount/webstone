@@ -374,7 +374,7 @@ def _check_core_comparison(
                 or f"{scores[participant]}/{denominator}" not in match.group(2)
             ):
                 raise ValueError("core score differs from measured results")
-            marked = 'class="winner"' in match.group(2)
+            marked = BeautifulSoup(match.group(2), "html.parser").select_one(".winner") is not None
             if marked != (participant == winner):
                 raise ValueError("core score highlight disagrees with unique winner or tie")
             if (
@@ -397,7 +397,8 @@ def _check_core_comparison(
                 or f"{valid_scores[participant]}/{valid_total}" not in valid_match.group(2)
             ):
                 raise ValueError("verifiable-task score differs from measured results")
-            if ('class="winner"' in valid_match.group(2)) != (participant == valid_winner):
+            valid_mark = BeautifulSoup(valid_match.group(2), "html.parser").select_one(".winner")
+            if (valid_mark is not None) != (participant == valid_winner):
                 raise ValueError("verifiable-task highlight disagrees with unique winner or tie")
 
 

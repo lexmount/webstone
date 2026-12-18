@@ -580,6 +580,8 @@ def _method(name: str, pass_rate: float, base: float) -> dict:
 
 
 def test_core_metrics_are_registry_driven_and_mark_only_unique_winners() -> None:
+    from harness.reporting.presentation import check_presentation
+
     rendered = _metrics_table(
         [
             _method("Browser A", 1.0, 3.0),
@@ -589,6 +591,7 @@ def test_core_metrics_are_registry_driven_and_mark_only_unique_winners() -> None
         "en",
     )
     assert all(name in rendered for name in ("Browser A", "Browser B", "Browser C"))
+    check_presentation(rendered)
     # Pass rate/count and per-action latency only; early exits can reduce
     # all-task duration/resources without doing comparable work.
     assert rendered.count(">Best</span>") == 6
@@ -759,7 +762,7 @@ def test_own_success_distributions_do_not_select_shared_pass_tasks() -> None:
         assert "n=1/2" in rendered and "n=1/1" in rendered
         assert "CPU" not in rendered
         assert ("接收数据" if lang == "zh" else "Network received") not in rendered
-        assert 'class="winner"' not in rendered
+        assert not BeautifulSoup(rendered, "html.parser").select(".winner, .comparison-winner")
 
 
 def test_winners_require_complete_finite_participant_values_and_unique_best() -> None:
