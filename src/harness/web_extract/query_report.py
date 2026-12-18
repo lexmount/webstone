@@ -401,21 +401,33 @@ def revision_table(matrix, labels):
     )
 
 
+def validate_disclosure(model, matrix):
+    """Reject invalid public settings before any files enter the report tree."""
+    ids = model.get("public_method_ids")
+    cases = model.get("restricted_case_ids", [])
+    if not isinstance(cases, list) or not all(isinstance(cid, str) for cid in cases):
+        raise ValueError("Restricted cases must be a list of case IDs")
+    protected = set(cases)
+    if protected - set(matrix["cases"]) or (protected and ids is None):
+        raise ValueError("Restricted cases require public IDs and known cases")
+    if ids is None:
+        return
+    if (not isinstance(ids, dict) or set(ids) != set(matrix["methods"])
+            or any(not isinstance(k, str) or not k.strip() for k in ids.values())
+            or len(set(ids.values())) != len(ids) or matrix.get("leaderboard_reports")):
+        raise ValueError("Public query IDs must uniquely cover one measured cohort")
+
+
 def public_query_view(model, matrix, details, receipts, output=None):
     """Bind a public method namespace and only the evidence needed to explain scores."""
     from harness.record_io import json_bytes
     from harness.web_extract.query_details import case_route, diagnostic_stage
 
+    validate_disclosure(model, matrix)
     ids = model.get("public_method_ids")
-    protected = set(model.get("restricted_case_ids", []))
-    if protected - set(matrix["cases"]) or (protected and ids is None):
-        raise ValueError("Restricted cases require public IDs and known cases")
     if ids is None:
         return model, matrix
-    if (not isinstance(ids, dict) or set(ids) != set(matrix["methods"])
-            or any(not isinstance(k, str) or not k.strip() for k in ids.values())
-            or len(set(ids.values())) != len(ids) or matrix.get("leaderboard_reports")):
-        raise ValueError("Public query IDs must uniquely cover one measured cohort")
+    protected = set(model.get("restricted_case_ids", []))
 
     def rename(values):
         return {ids[k]: v for k, v in values.items()}
@@ -484,6 +496,7 @@ def assemble(output, content, *, home, run, language, profile):
         raise ValueError("The query diagnostic needs an empty output directory and Chinese edition")
     model, content = selected_content(profile, content)
     matrix = verified_matrix(home, profile, model)
+    validate_disclosure(model, matrix)
     output.mkdir(parents=True, exist_ok=True)
     (output / "style.css").write_text(
         report.CSS + "\n" + STYLE.read_text(encoding="utf-8"), encoding="utf-8"
