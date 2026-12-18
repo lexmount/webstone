@@ -306,6 +306,7 @@ def audit(
     excluded_seen: set[int] = set()
     excluded_attempts = []
     ordered_ids: list[int] = []
+    sweep_receipts: list[str] = []
     bindings = []
     schemas = set()
     sweep_contract = None
@@ -385,7 +386,7 @@ def audit(
             segment_contract = (
                 binding.get("catalog_sha256"),
                 binding.get("portable_suite_sha256"),
-                binding.get("site_reset_receipt_sha256"),
+                binding.get("reset_before_task_ids", []),
                 runtime_identity_key,
                 binding.get("runner_revision"),
                 binding.get("cowagent_revision"),
@@ -394,11 +395,28 @@ def audit(
                 binding.get("webarena_revision") or binding.get("evaluator_fixes_sha256"),
                 binding.get("action_overrides_sha256"),
                 request_bridge,
+                binding.get("task_timeout_ms"),
+                binding.get("navigation_wait_until"),
+                binding.get("environment_profile_sha256"),
+                binding.get("browser_environment"),
             )
             if kind == "segment":
                 if sweep_contract is None:
                     sweep_contract = segment_contract
                 elif segment_contract != sweep_contract:
+                    raise ValueError("ordered sweep changed its execution contract")
+                resets = segment_contract[2]
+                segment_ids = [row["task_id"] for row in rows]
+                if (not isinstance(resets, list) or any(type(i) is not int for i in resets)
+                        or resets != [i for i in ids[1:] if i in resets]
+                        or not segment_ids or set(resets).intersection(segment_ids[1:])):
+                    raise ValueError("invalid site reset boundaries")
+                receipt = binding["site_reset_receipt_sha256"]
+                if not sweep_receipts or segment_ids[0] in resets:
+                    if receipt in sweep_receipts:
+                        raise ValueError("declared site reset needs a fresh receipt")
+                    sweep_receipts.append(receipt)
+                elif receipt != sweep_receipts[-1]:
                     raise ValueError("ordered sweep changed its execution contract")
             preparation_sha256s.add(binding["site_reset_receipt_sha256"])
             run_record = {
@@ -655,7 +673,7 @@ def audit(
     result = {
         "schema": ACCEPTANCE_SCHEMA,
         "scope_sha256": file_sha256(scope_path),
-        "site_reset_receipt_sha256": sweep_contract[2],
+        "site_reset_receipt_sha256": sweep_receipts[0],
         "site_preparation_receipt_sha256s": sorted(preparation_sha256s),
         "binary_sha256s": sorted(binary_sha256s),
         "runs": bindings,

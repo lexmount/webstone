@@ -313,7 +313,6 @@
     "failure.matrix.title": "失败分布：大类与子类",
     "failure.profile.failures_reviewed": "条失败，全部已复核",
     "failure.profile.official_passes": "官方通过",
-    "failure.profile.representative_task": "代表题",
     "failure.profile.task_count": "{count} 题",
     "failure.signature.heading.one": "{count} 种方法的主要失败",
     "failure.signature.heading.other": "{count} 种方法的主要失败",

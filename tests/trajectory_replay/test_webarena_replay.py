@@ -828,6 +828,8 @@ def test_compiled_snapshot_ref_fill_and_select_preserve_dom_semantics(
             events.append(("evaluate", script, args))
             if "navigator.platform" in script:
                 return platform
+            if not args:
+                return False
             return {"before": "closed", "after": args[0], "selectedText": "Open"}
 
     class Keyboard:

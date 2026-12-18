@@ -18,7 +18,7 @@ from harness.environments.webarena.runtime import (
     prepare_browser_viewport,
 )
 from harness.trajectory_replay.public_webarena.executor import execute_steps
-from harness.trajectory_replay.remote_execution import start_local_browser
+from harness.trajectory_replay.remote_execution import start_local_browser, stop_browser
 from harness.trajectory_replay.webarena_replay import _execute_replay_call
 
 
@@ -1983,3 +1983,40 @@ def test_request_bridge_respects_native_body_capture_capability(
         with pytest.raises(RuntimeError, match="observed forwarding"):
             tool._context.handler(Route())
         assert events == [("forward", body), ("abort", "failed")]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="uses the pinned macOS Chromium")
+def test_editor_fill_checks_full_document_and_rejects_truncation(tmp_path: Path) -> None:
+    binary = Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+    if not binary.is_file():
+        pytest.skip("Chrome is unavailable")
+    process, endpoint = start_local_browser(
+        argparse.Namespace(engine="chromium", binary=binary), str(tmp_path / "profile")
+    )
+    from harness.trajectory_replay.playwright_tool import PlaywrightReplayTool
+
+    tool = PlaywrightReplayTool(endpoint, engine="chromium")
+    try:
+        tool._submit(lambda: tool._page.set_content(r"""
+            <div class="monaco-editor"><textarea></textarea></div>
+            <script>
+            const field = document.querySelector('textarea');
+            let doc = '';
+            field.oninput = e => {
+              if (field.value !== doc.slice(-3)) doc = field.value;
+              field.value = doc.slice(-3);
+            };
+            field.oncopy = e => {
+              e.preventDefault();
+              e.clipboardData.setData('text/plain',
+                (window.truncate ? doc.slice(1) : doc).replaceAll('\n', '\r\n'));
+            };
+            </script>"""))
+        call = {"action": "fill", "selector": "textarea", "text": "First\nLast",
+                "replay_mode": "snapshot_ref_semantics"}
+        assert _execute_replay_call(tool, call)[0] == "success"
+        tool._submit(lambda: tool._page.evaluate("window.truncate = true"))
+        assert _execute_replay_call(tool, call)[0] == "error"
+    finally:
+        tool.close()
+        stop_browser(process)

@@ -494,6 +494,13 @@ uv run --frozen python examples/trajectory_replay/public_webarena/rebuild_report
 
 Reports keep the dataset separate from measured verdicts. Every task needs a contract-and-qualified-trajectory page; every result needs a same-task all-browser comparison, a reader-facing failure locator, the exact failed-action or evaluator error, reviewed cause, complete expandable tool responses, and on-demand public evidence. The result inventory stays compact, fixed-height, filterable and linked to a diagnosis dialog. The same-task explorer uses a registry-driven baseline, multi-select comparison browsers and explicit outcome relations; group pass/fail links instead of adding one result column per future browser. Keep Chinese and English task/result routes aligned.
 
+For a method with one retry per failed task, set `retry_failed_task` to `true` on
+that method in the report profile. Keep the shared execution default disabled.
+The report expects one call for each first-pass success and a second call for
+every failure. Both calls must use the same binary, task contract and actions.
+Each task contributes one final verdict and the sum of its calls’ elapsed times.
+This setting describes collected evidence and does not start any browser calls.
+
 After a scoped correction, an inherited review cohort may declare `scope` as a
 list of participant and task identities. Its source hash still binds the complete
 original cohort; every selected result must exactly match the current result.
@@ -603,7 +610,26 @@ Use `catalog-comparison-inputs --resume` when a workflow builds comparison input
 }
 ```
 
-The default action budget is 45 seconds; explicit per-action budgets take priority. The external watchdog enforces the selected action budget even when protocol calls stop responding. A committed task result is hash-verified and recovered after a worker delivery failure. A worker crash before committing a result is recorded as an infrastructure failure, with partial evidence retained, and recovery precedes the next task. Actions already dispatched are not replayed automatically.
+The default action budget is 45 seconds. Explicit per-action budgets take priority. The external watchdog enforces the selected action budget even when protocol calls stop responding. A committed task result is hash-verified and recovered after a worker delivery failure. A worker crash before committing a result is recorded as an infrastructure failure, with partial evidence retained, and recovery precedes the next task. Actions already dispatched are not replayed automatically.
+
+For matched catalog runs, export the same `WEBSTONE_REPLAY_TASK_TIMEOUT_MS` and
+`WEBSTONE_REPLAY_ACTION_TIMEOUT_MS` for every participant. Use `task` for the latter to let
+actions without a declared limit use the remaining task time. The task default is 600000 ms.
+Command-line options override exported values, which override the selected environment file.
+The run records both resolved limits in milliseconds. Changing either prevents a resume.
+Page scripts and browser operations can still have their own limits.
+
+Local Moli launches inherit `MOLI_REALTIME`. Export `WEBSTONE_MOLI_HTTP_TIMEOUT_MS=0`
+in the shell to disable the binary's HTTP transfer deadline on releases that support
+`--http-timeout`. Leaving it unset preserves the release default. The catalog records
+these two public launch settings in the run inputs and checks them on resume.
+
+When a write changes the initial state required by a later task, declare the later batch
+starts in the environment profile's `reset_before_task_ids` array before collection.
+Keep the catalog order and split the run at each boundary. Restore the writable sites from
+their pinned images, verify initialization and login, and pass a fresh site reset receipt
+to the next segment. Submit the segments in order to the acceptance audit. All participants
+use the same boundaries. The audit rejects missing, repeated or undeclared resets.
 
 The restart program must be non-interactive, bounded and restricted to the measured browser service. It must preserve the image, host, quotas and website state. Its nonzero exit stops collection. The runner waits for HTTP readiness within the same deadline, then verifies the bound CDP runtime identity. Authorization failures stop immediately. The durable recovery counter survives process restarts; changing the recovery profile requires a new run.
 

@@ -1696,3 +1696,21 @@ def test_interrupted_action_does_not_inherit_whole_task_duration(tmp_path, worke
     assert saved[0] == trace[0]
     assert saved[1]['duration_ms'] is None
     assert result['duration_ms'] == 61000
+
+
+@pytest.mark.parametrize("flags,expected", [
+    ([], (92000, 92000)),
+    (["--task-timeout-ms", "71000"], (71000, 71000)),
+    (["--action-timeout-ms", "12000"], (12000, 92000)),
+])
+def test_catalog_run_uses_shared_timeout_settings(monkeypatch, flags, expected):
+    monkeypatch.setenv("WEBSTONE_REPLAY_ACTION_TIMEOUT_MS", "task")
+    monkeypatch.setenv("WEBSTONE_REPLAY_TASK_TIMEOUT_MS", "92000")
+    monkeypatch.setattr("sys.argv", ["catalog-run", "--site-map", "sites",
+        "--environment-profile", "environment", "--site-reset-receipt", "reset",
+        "--output", "unused", *flags])
+    captured = []
+    monkeypatch.setattr(catalog_runner, "_execute_catalog", captured.append)
+    monkeypatch.setattr(catalog_runner, "_require_complete_catalog", lambda _: None)
+    catalog_runner.main()
+    assert (captured[0].action_timeout_ms, captured[0].task_timeout_ms) == expected

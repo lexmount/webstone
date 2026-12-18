@@ -190,7 +190,7 @@ def _pool_config(tmp_path: Path, *, reset_strategy: str | None = None) -> Path:
 
 def _pool(tmp_path: Path, api: FakeAPI) -> RainbondSlicePool:
     pool = RainbondSlicePool(_pool_config(tmp_path), api=api, sleep=lambda _: None)
-    pool._wait_site = lambda _url: None
+    pool._wait_site = lambda _url, **kwargs: None
     return pool
 
 
@@ -474,7 +474,7 @@ def test_capacity_safe_reset_stops_old_app_before_creating_replacement(tmp_path)
         api=api,
         sleep=lambda _: None,
     )
-    pool._wait_site = lambda _url: None
+    pool._wait_site = lambda _url, **kwargs: None
     pool._wait_app_stopped = lambda _receipt: None
     receipt_path = tmp_path / "slice-receipt.json"
     first = pool.provision("run-capacity", 1, receipt_path)
@@ -509,7 +509,7 @@ def test_stop_before_replace_keeps_old_app_stopped_and_receipt_on_failure(tmp_pa
         api=api,
         sleep=lambda _: None,
     )
-    pool._wait_site = lambda _url: None
+    pool._wait_site = lambda _url, **kwargs: None
     pool._wait_app_stopped = lambda _receipt: None
     receipt_path = tmp_path / "slice-receipt.json"
     first = pool.provision("run-recovery", 1, receipt_path)
@@ -1112,3 +1112,95 @@ def test_wait_site_treats_client_error_responses_as_ready(tmp_path, monkeypatch,
         with pytest.raises(TimeoutError, match=f"HTTP {status}"):
             pool._wait_site("http://site.test/")
         assert len(calls) == 2
+
+
+@pytest.mark.parametrize("response", ["broken", "unhealthy", "ready"])
+def test_initializer_requires_positive_health_from_both_services(tmp_path, response):
+    import os
+    import subprocess
+
+    script = Path(__file__).resolve().parents[2] / "deploy/webarena-rainbond/initializer.sh"
+    wget = tmp_path / "wget"
+    wget.write_text("""#!/bin/sh
+case "$*" in
+  *--post-data*) echo 'Connection reset' >&2; exit 1 ;;
+  *reddit/status) echo '{"success":true}' ;;
+  *gitlab/status)
+    case "$HEALTH" in
+      broken) echo 'Connection reset' >&2; exit 1 ;;
+      unhealthy) echo '{"success":false,"details":{"success":true}}' ;;
+      ready) echo '{"success":true}' ;;
+    esac ;;
+  *) exit 2 ;;
+esac
+""", encoding="utf-8")
+    wget.chmod(0o755)
+    busybox = tmp_path / "busybox"
+    busybox.write_text("""#!/bin/sh
+case "$1" in
+  --list) echo httpd ;;
+  httpd) cat "$6/index.html" ;;
+  *) exit 1 ;;
+esac
+""", encoding="utf-8")
+    busybox.chmod(0o755)
+    result = subprocess.run(
+        ["sh", str(script)], text=True,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+             "TMPDIR": str(tmp_path), "HEALTH": response, "REDDIT_CTRL_URL": "http://reddit",
+             "GITLAB_CTRL_URL": "http://gitlab", "ENV_CTRL_MAX_ATTEMPTS": "1"},
+        capture_output=True, timeout=5,
+    )
+    assert (result.returncode == 0) is (response == "ready"), result.stderr
+    if response == "ready":
+        assert result.stdout.strip() == "ready"
+
+
+def test_initializer_rejects_gateway_errors_redirects_and_placeholder_pages(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+
+    url = "http://initializer.test/"
+    probes = iter([(404, url, b""), (200, url, b"loading"),
+                   (200, "http://elsewhere.test/", b"ready\n"), (200, url, b"ready\n")])
+    pool = RainbondSlicePool(_pool_config(tmp_path), api=FakeAPI(), sleep=lambda _: None)
+
+    def urlopen(request, timeout):
+        status, final, data = next(probes)
+        if status != 200:
+            raise urllib.error.HTTPError(url, status, "status", {}, None)
+        return nullcontext(SimpleNamespace(
+            status=status, geturl=lambda: final, read=lambda size: data[:size]
+        ))
+
+    monkeypatch.setattr("urllib.request.urlopen", urlopen)
+    pool._wait_site(url, readiness_marker=True)
+    assert list(probes) == []
+
+
+@pytest.mark.parametrize("result", [0, 1])
+def test_reddit_control_port_waits_for_explicit_url_initialization(tmp_path, result):
+    import configparser
+    import os
+    import shlex
+    import subprocess
+
+    deploy = Path(__file__).resolve().parents[2] / "deploy/webarena-rainbond"
+    config = configparser.ConfigParser(defaults={"ENV_WA_ENV_CTRL_PORT": "8877"})
+    config.read(deploy / "reddit-env-ctrl.ini")
+    command = shlex.split(config["program:env-ctrl"]["command"])
+    cli = tmp_path / "env-ctrl"
+    cli.write_text("""#!/bin/sh
+echo "$*"
+if [ "$1" = init ]; then exit "$RESULT"; fi
+""", encoding="utf-8")
+    cli.chmod(0o755)
+    run = subprocess.run(
+        command, text=True, capture_output=True, timeout=5,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}",
+             "WA_ENV_CTRL_ENABLE": "true", "RESULT": str(result),
+             "WA_ENV_CTRL_EXTERNAL_SITE_URL": "http://forum.test:8080"},
+    )
+    assert run.returncode == result
+    assert run.stdout.splitlines() == ["init --base-url http://forum.test:8080"] + (
+        ["serve --port 8877"] if result == 0 else []
+    )
