@@ -15,6 +15,24 @@ from harness.web_fetch.reference_inputs import read_dataset_bytes
 PROFILE_PATH = Path(__file__).with_name('data') / 'method-profiles.json'
 
 
+def _identity_errors(profile: dict, config: dict) -> list[str]:
+    return [f"parameter_profile {profile['id']} requires {key}={value}"
+            for key, value in profile.get('provider_identity', {}).items()
+            if config.get(key) != value]
+
+
+def profile_configuration_errors(provider_type: str, config: dict) -> list[str]:
+    """Reject an explicitly selected recommendation for another binary identity."""
+    selected = config.get('parameter_profile', 'auto')
+    if selected in {'auto', 'none'}:
+        return []
+    profiles = json.loads(PROFILE_PATH.read_bytes())['profiles']
+    for profile in profiles:
+        if profile['id'] == selected and profile['provider_type'] == provider_type:
+            return _identity_errors(profile, config)
+    return ['Unknown parameter_profile for provider type: ' + str(selected)]
+
+
 def prepare_provider(provider, dataset: dict, dataset_path: Path):
     """Apply data defaults without invoking an adapter's runtime operations."""
     config, timeout = resolve_method_profile(provider.type, provider.config, dataset, dataset_path)
@@ -45,7 +63,8 @@ def resolve_method_profile(provider_type: str, config: dict, dataset: dict,
         if not candidates:
             raise ValueError('Unknown parameter_profile for provider type: ' + str(selected))
     else:
-        candidates = [p for p in profiles if p['provider_type'] == provider_type]
+        candidates = [p for p in profiles if p['provider_type'] == provider_type
+                      and not _identity_errors(p, config)]
         if not candidates:
             return config, None
         # A certifier retains the original source identity while freezing its

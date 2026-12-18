@@ -285,7 +285,9 @@ class MoliWebFetchProvider(Provider):
         return shutil.which(configured)
 
     def _configuration_errors(self, binary: str | None) -> list[str]:
-        errors = []
+        from harness.web_fetch.method_profiles import profile_configuration_errors
+
+        errors = profile_configuration_errors(self.type, self.config)
         try:
             if validate_dns_mode(self.config.get("dns_mode", "system")) == "public_doh":
                 validate_native_dns_library(self.config.get("native_dns_library"))

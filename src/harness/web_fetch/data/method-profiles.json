@@ -4,6 +4,9 @@
     {
       "id": "lexbench-web-fetch-v5.0.0-moli",
       "provider_type": "moli_webfetch",
+      "provider_identity": {
+        "expected_reported_version": "moli 1.1.31"
+      },
       "dataset_sha256": [
         "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
         "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",

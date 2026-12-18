@@ -2,11 +2,15 @@
 
 `webstone webfetch run` automatically selects the recommended
 `lexbench-web-fetch-v5.0.0-moli` parameter profile when its Moli adapter reads a
-registered v5.0.0 category-balanced input. The registry binds exact dataset
+registered v5.0.0 category-balanced input and the provider configuration declares
+`expected_reported_version: "moli 1.1.31"`. The registry binds exact dataset
 hashes, including the original input and its historical Main-content execution
 copy, rather than a filename or dataset display name. Certified runs retain the
-original source identity through preparation. Other dataset editions and other
-methods keep their defaults.
+original source identity through preparation. Other dataset editions and Moli
+versions keep their defaults. Other methods retain their native parameters;
+when selected alongside this profile they share its caller deadline, as described
+below. The repository's example configurations remain pinned to Moli 1.1.15 and
+do not automatically receive this recommendation.
 
 This recommendation reproduces the eight native command sets selected in the
 Moli v1.1.31 conservative reliability experiment. It was tuned on this benchmark;
@@ -29,7 +33,8 @@ and target sites.
 All commands set `--timeout-ms 45000`, `--block-private-networks` and
 `--log-level info`. All non-file categories also set `--fail-with-body`.
 HTTP connect/transfer timers retain Moli defaults. When `--timeout` is omitted,
-the shared caller deadline is 45 seconds for this profile. The existing retry
+the shared caller deadline is 45 seconds for this profile, including other
+methods selected in the same run. The existing retry
 owner allows one failed-task retry by default, uses the same parameters and makes
 the final physical call authoritative. Use `--timeout 45 --max-failure-retries 1`
 to state the original protocol explicitly. Explicit caller options are retained
@@ -84,7 +89,7 @@ In particular, public v5.0.0 inputs omit `input_media_kind` for
 independently declared media metadata for those tasks. The source experiment's
 prepared Main input supplies it. Keep that execution copy and its hash for exact
 reproduction. The public historical
-[`prepare_dataset` implementation](https://github.com/mibh2026/moli/blob/a0f6a509211b7fef4c3343c97ba401160d58f1a8/moli-benchmark/moli_benchmark/lexbench_web_fetch.py)
+[`prepare_dataset` implementation](https://github.com/lexmount/moli/blob/a0f6a509211b7fef4c3343c97ba401160d58f1a8/moli-benchmark/moli_benchmark/lexbench_web_fetch.py)
 reconstructs that execution copy from the
 [original input commit](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch/tree/31fd629749024d2c44d10c00c45d56146af2a1d6).
 Serialize its return value with `json.dumps(value, ensure_ascii=False, indent=2)`
@@ -125,7 +130,10 @@ Choose parameters before collection and keep each category uniform.
 
 Set `parameter_profile` to `none` to disable automatic recommendations, or to
 `lexbench-web-fetch-v5.0.0-moli` to explicitly select the profile for an execution
-copy whose byte hash differs after local preparation. Explicit provider fields
+copy whose byte hash differs after local preparation. Explicit selection still
+requires the declared Moli 1.1.31 identity; validation rejects another version
+before collection. The adapter also verifies the actual binary version and
+SHA-256 against the configuration. Explicit provider fields
 win over profile defaults; category dictionaries merge and argument arrays
 replace as a unit. The selected profile ID/hash is saved in the run manifest;
 effective category arguments, configuration hashes and physical command receipts
