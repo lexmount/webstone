@@ -236,7 +236,7 @@ body:has(.query-sidebar) {
 
 form[data-query-controls] { align-items: center; }
 [data-query-controls] details, [data-query-controls] output { flex-basis: 100%; min-width: 0; }
-[data-query-controls] output, [data-failure-definition] {
+[data-query-controls] output {
     background: var(--accent-soft);
     padding: 10px 14px;
     border-radius: 8px;
@@ -274,3 +274,27 @@ form[data-query-controls] { align-items: center; }
     [data-query-choices] { max-height: 35vh; overflow-y: auto; }
     [data-query-controls] output { font-size: 13px; }
 }
+
+[data-failure-definition] {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(320px, calc(100vw - 24px));
+    padding: 14px 16px;
+    background: var(--panel);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--accent);
+    border-radius: 10px;
+    box-shadow: 0 6px 24px #13251b33;
+    font-size: 14px;
+    line-height: 1.6;
+}
+[data-failure-definition] strong { display: block; margin-bottom: 4px; color: var(--accent); }
+[data-failure-help][aria-expanded="true"] { color: var(--panel); background: var(--accent); }
+[data-diagnosis-actions] { min-width: 850px; }
+[data-diagnosis-actions] td:first-child { width: 20%; }
+[data-diagnosis-actions] td:nth-child(3) { width: 16%; }
+[data-diagnosis-actions] td:nth-child(4) { width: 27%; }
+[data-diagnosis-actions] small { color: var(--muted); display: block; }
+#diagnosis { scroll-margin-top: 1rem; }

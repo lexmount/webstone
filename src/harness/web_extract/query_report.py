@@ -894,6 +894,26 @@ def failure_reason(value):
     }.get(code, f"HTTP {status}，无结构化答案" if status else "未记录 HTTP 状态和答案")
 
 
+def failure_signal(value):
+    """Keep explicit page failures alongside any fields retained for scoring."""
+    from harness.web_extract.pipeline import decoded_response
+
+    reason = failure_reason(value)
+    summary = value["summary"]
+    if (
+        summary.get("failure_stage") == "provider_response"
+        and summary.get("structured") is False
+        and value.get("actual") is not None
+    ):
+        raw = value.get("raw_response")
+        payload = decoded_response(raw) if isinstance(raw, str) else raw
+        if isinstance(payload, dict) and {"content", "headers"} <= payload.keys():
+            status = payload.get("statusCode")
+            if type(status) is int and 400 <= status < 600:
+                return "网页状态异常", f"网页状态 {status} · {reason}"
+    return reason, reason
+
+
 def failure_breakdown(matrix, labels, details, audits):
     from harness.web_extract.query_details import case_route, method_anchor
 
@@ -907,8 +927,9 @@ def failure_breakdown(matrix, labels, details, audits):
             {"连接中断或无响应", "超时"},
         ),
         "抓页或访问": (
-            "工具明确报告访问限制、页面加载失败、验证失败或浏览器会话异常。",
+            "回包记录网页状态为 4xx 或 5xx，或工具报告访问、加载、验证、浏览器会话异常。",
             {
+                "网页状态异常",
                 "抓页报错",
                 "验证未通过",
                 "域名受限",
@@ -927,7 +948,7 @@ def failure_breakdown(matrix, labels, details, audits):
             {"请求参数被拒", "请求限流", "抓取配置被拒", "文件类型不支持", "服务不支持该站点"},
         ),
         "提取或生成": (
-            "工具报告解析、格式转换或生成错误，内容超限，或提取记录列表为空。",
+            "工具明确报告解析、格式转换、模型生成错误或内容超限。空列表不计入。",
             {
                 "模型生成报错",
                 "提取服务报错",
@@ -935,7 +956,6 @@ def failure_breakdown(matrix, labels, details, audits):
                 "网页内容无法转换",
                 "超出模型上下文",
                 "内容超过提取上限",
-                "提取记录列表为空",
             },
         ),
         "格式错误": (
@@ -958,23 +978,29 @@ def failure_breakdown(matrix, labels, details, audits):
             "记录明确标为来源核验失败。即使内容相同，也不能由其他网页或视图代答。",
             {"来源核验未通过"},
         ),
-        "环节未明": ("记录只显示错误页、重试耗尽或证据不足，无法定位出错环节。", set()),
+        "环节未明": (
+            "只有错误页、空记录列表、重试耗尽或缺少关键证据。需查上游响应和分阶段日志。",
+            set(),
+        ),
     }
     by_reason = {reason: name for name, (_, reasons) in groups.items() for reason in reasons}
     headers = [
         escape(name)
         + '<small><button type="button" data-failure-help="'
-        + escape(name + " · " + note)
+        + escape(name)
+        + '" data-definition="'
+        + escape(note)
+        + '" aria-expanded="false" aria-controls="failure-definition'
         + '" aria-label="解释'
         + escape(name)
-        + '" aria-describedby="failure-definition">?</button></small>'
+        + '">?</button></small>'
         for name, (note, _) in groups.items()
     ]
     rows, panels, sections = [], [], []
     total = 0
     numbers = []
 
-    def drill(method, title, buckets):
+    def drill(method, title, buckets, note=""):
         count = sum(map(len, buckets.values()))
         if not count:
             return 0
@@ -992,7 +1018,7 @@ def failure_breakdown(matrix, labels, details, audits):
         panels.append(
             f'<aside popover="auto" id="{key}" aria-label="{heading}" class="failure-panel">'
             f'<button popovertarget="{key}" popovertargetaction="hide">关闭</button>'
-            f"<h3>{heading}（{count}）</h3>{body}</aside>"
+            f"<h3>{heading}（{count}）</h3>{note}{body}</aside>"
         )
         return (
             f'<button class="failure-count" popovertarget="{key}" '
@@ -1003,43 +1029,73 @@ def failure_breakdown(matrix, labels, details, audits):
         failed = {cid for cid, row in item["results"].items() if not row["accepted"]}
         total += len(failed)
         counts = {name: {} for name in groups}
+        audit = audits.get(method)
+        findings = {}
+        if audit:
+            for g in audit["groups"]:
+                for cid in g["cases"]:
+                    if cid in findings:
+                        raise ValueError("Failure audit must partition the measured failures")
+                    findings[cid] = g["label"]
+            if set(findings) != failed:
+                raise ValueError("Failure audit must partition the measured failures")
         for cid in sorted(failed):
-            reason = failure_reason(details[cid]["methods"][method])
+            reason, detail = failure_signal(details[cid]["methods"][method])
             group = by_reason.get(reason, "环节未明")
-            counts[group].setdefault(reason, []).append(cid)
+            if audit:
+                detail += " · 专项排查中归为" + findings[cid]
+            counts[group].setdefault(detail, []).append(cid)
         numbers.append([len(failed), *(sum(map(len, v.values())) for v in counts.values())])
         rows.append(
             [escape(labels[method]), len(failed), *(drill(method, k, v) for k, v in counts.items())]
         )
-        if method in audits:
-            audit = audits[method]
-            ids = [cid for group in audit["groups"] for cid in group["cases"]]
-            if len(ids) != len(failed) or set(ids) != failed:
-                raise ValueError("Failure audit must partition the measured failures")
-            sections.append(
-                f"<h2>{escape(labels[method])} · {len(ids)} 题排查结果</h2>"
-                f"<p>{escape(audit['summary'])}</p>"
-                + report.table(
-                    ["主要问题", "题数", "判断依据"],
+        if audit:
+            actions = any("action" in g for g in audit["groups"])
+            findings_rows = []
+            for g in audit["groups"]:
+                note = escape(g["note"])
+                action = escape(g["action"]) if actions else ""
+                context = f"<p>{note}</p>" + (f"<p>{action}</p>" if action else "")
+                findings_rows.append(
                     [
-                        [
-                            escape(g["label"]),
-                            drill(method, g["label"], {g["label"]: g["cases"]}),
-                            escape(g["note"]),
-                        ]
-                        for g in audit["groups"]
-                    ],
+                        escape(g["label"]),
+                        drill(method, g["label"], {g["label"]: g["cases"]}, context),
+                        *(
+                            [
+                                escape(g["basis"])
+                                + "<small>建议跟进 · "
+                                + escape(g["owner"])
+                                + "</small>"
+                            ]
+                            if actions
+                            else []
+                        ),
+                        note,
+                        *([action] if actions else []),
+                    ]
+                )
+            anchor = ' id="diagnosis"' if not sections else ""
+            sections.append(
+                f"<h2{anchor}>{escape(labels[method])} · {len(failed)} 题排查结果</h2>"
+                f"<p>{escape(audit['summary'])}</p>"
+                + (f"<p>{escape(audit['evidence'])}</p>" if audit.get("evidence") else "")
+                + report.table(
+                    ["主要问题", "题数", "定位依据", "具体发现", "下一步与验收方法"]
+                    if actions
+                    else ["主要问题", "题数", "判断依据"],
+                    findings_rows,
+                    attrs="data-diagnosis-actions" if actions else "",
                 )
             )
     if set(audits) - set(labels):
         raise ValueError("Unknown failure audit participant")
     return (
-        '<section data-query-failures id="failures"><h2>未通过的题目，记录能说明什么？</h2>'
-        f"<p>共 {total:,} 条未通过。每种方法每题只计一次。"
-        "点击数字查看具体错误或字段差异，再点题目核对原始记录。"
-        "同一题先看来源核验，再看返回结构和字段。没有答案时查调用错误。</p>"
-        '<p data-failure-definition id="failure-definition" aria-live="polite">'
-        "悬停在列名上或点击问号查看定义。字段差异说明为什么没得分，不能据此判断抓页或模型出了问题。</p>"
+        '<section data-query-failures id="failures"><h2>未通过的题目按什么归类？</h2>'
+        f"<p>共 {total:,} 条，每种方法每题只计一次。先看来源核验和网页错误，再查调用报错、"
+        "结构与字段。字段全空、部分匹配和无字段匹配只说明答案差异，不能单凭它们判断根因。</p>"
+        "<p>悬停列名或点问号看定义。点题数查看细分记录和逐题证据。</p>"
+        '<aside popover="manual" role="tooltip" id="failure-definition" data-failure-definition>'
+        "<strong></strong><span></span></aside>"
         + report.table(
             ["方法", "未通过", *headers],
             rows,

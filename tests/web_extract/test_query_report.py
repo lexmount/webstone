@@ -611,3 +611,46 @@ def test_query_comparison_interaction():
         page.locator("button[type=reset]").click()
         playwright.expect(page.locator("tbody tr:visible")).to_have_count(3)
         browser.close()
+
+
+@pytest.mark.parametrize(
+    "status,structured,expected",
+    [(403, False, "网页状态异常"), (200, False, "字段全空"), (403, True, "字段全空")],
+)
+def test_page_error_keeps_returned_field_evidence(status, structured, expected):
+    value = {
+        "summary": {
+            "accepted": False,
+            "failure_stage": "provider_response",
+            "structured": structured,
+            "http_status": 200,
+        },
+        "actual_available": True,
+        "actual": {"name": ""},
+        "scoring": {"schema_valid": True},
+        "raw_response": {"headers": {}, "content": {}, "statusCode": status},
+    }
+    reason, label = query_report.failure_signal(value)
+    assert reason == expected
+    assert "字段全空" in label
+
+
+def test_empty_record_list_is_not_a_generation_error():
+    value = {
+        "summary": {"accepted": False, "failure_stage": "provider_response"},
+        "actual_available": True,
+        "actual": None,
+        "raw_response": {"native": {"extracted_content": []}},
+    }
+    matrix = {
+        "cases": {"case": {"query_id": "sample"}},
+        "methods": {"one": {"results": {"case": value["summary"]}}},
+    }
+    html = query_report.failure_breakdown(
+        matrix, {"one": "One"}, {"case": {"methods": {"one": value}}}, {}
+    )
+    soup = BeautifulSoup(html, "html.parser")
+    assert "环节未明" in soup.select_one(".failure-count")["aria-label"]
+    assert "提取记录列表为空" in soup.select_one(".failure-panel").text
+    assert soup.select_one("[data-failure-definition]")["popover"] == "manual"
+    assert all(btn["data-definition"] for btn in soup.select("[data-failure-help]"))
