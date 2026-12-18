@@ -10,10 +10,10 @@ from tests.test_saved_matrix_evidence import build, fixture, write
 from harness.web_fetch.report_model import RenderContext
 
 
-def reports(tmp_path, *, different_task=False, duplicate=False, undecidable=False,
+def reports(tmp_path, *, count=2, different_task=False, duplicate=False, undecidable=False,
             families=False, public=False, usage=False, mixed_latency=False, two_families=False):
     entries = []
-    for i in range(2):
+    for i in range(count):
         folder = tmp_path / str(i)
         spec, source, record, _ = fixture(folder)
         if public:
@@ -1835,43 +1835,67 @@ def test_price_links_follow_provider_identity_and_preserve_local_placeholders():
         link_ranking_prices(page, {'a': 'javascript:alert(1)'})
 
 
-def test_delivery_revision_rejects_swapped_pages_with_refreshed_hashes(tmp_path):
+def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
+    from bs4 import BeautifulSoup
     from harness.web_fetch.report_saved_composition import check_published_extension
-    root, *_ = _published_extension(tmp_path)
-    proof = json.loads((root/'saved-extension.json').read_bytes())
-    audit = json.loads((root/'saved-matrix-audit.json').read_bytes())
-    (root/'selected').mkdir()
-    selected = write(root/'selected/saved-matrix-audit.json', {'files': {}})
-    proof['files']['selected/saved-matrix-audit.json'] = selected['sha256']
-    revision = {'audit': selected['sha256'], 'empty_label': 'Empty result'}
-    proof['delivery_revision'] = revision
-    proof['spec_sha256'] = hashlib.sha256(json.dumps(revision, sort_keys=True).encode()).hexdigest()
-    (root/'attempts').mkdir()
-    for case, other in [('one', 'two'), ('two', 'one')]:
-        name = f'attempts/{case}.html'
-        audit['files'][name] = hashlib.sha256(case.encode()).hexdigest()
-        (root/name).write_bytes(other.encode())
-        proof['files'][name] = hashlib.sha256(other.encode()).hexdigest()
-    binding = write(root/'saved-matrix-audit.json', audit)
-    proof['files']['saved-matrix-audit.json'] = proof['base_audit_sha256'] = binding['sha256']
-    write(root/'saved-extension.json', proof)
-    with pytest.raises(ValueError, match='Missing frozen detail: attempts/'):
-        check_published_extension(root)
-
-
-def test_delivery_detail_allows_only_reconstructed_empty_verdict(tmp_path):
-    from harness.web_fetch.report_saved_composition import _check_delivery_details
-    name = 'attempts/one.html'
-    source = tmp_path/'delivery-originals'/name
-    source.parent.mkdir(parents=True)
-    source.write_bytes('请求：成功 · one'.encode())
-    (tmp_path/'answer.txt').write_bytes(b'')
-    row = dict(attempt_id='one', provider='example', ok=True, artifact_path='answer.txt')
-    (tmp_path/'results.jsonl').write_bytes(json.dumps(row).encode())
-    frozen = {name: hashlib.sha256(source.read_bytes()).hexdigest()}
-    files = {name: hashlib.sha256('请求：失败 · one'.encode()).hexdigest()}
-    proof = {'files': files, 'delivery_revision': {'empty_label': 'Empty result'}}
-    _check_delivery_details(tmp_path, proof, '', frozen)
-    files[name] = hashlib.sha256('请求：失败 · two'.encode()).hexdigest()
-    with pytest.raises(ValueError, match='Changed delivery detail'):
-        _check_delivery_details(tmp_path, proof, '', frozen)
+    _, entries = reports(tmp_path, count=3, families=True)
+    combined = tmp_path/'additional.json'
+    write(combined, dict(schema_version=1, title='Earlier comparison', saved_reports=entries[1:]))
+    prior = build_saved_matrix(combined, tmp_path/'earlier').parent
+    additional = {'root': str(prior), 'audit': {
+        'sha256': hashlib.sha256((prior/'saved-matrix-audit.json').read_bytes()).hexdigest()}}
+    source = tmp_path / 'selected-source'
+    spec, root, row, _ = fixture(source)
+    spec['report_families'] = [{'id': 'web', 'label': 'Static websites'}]
+    dataset = json.loads((root/'dataset.json').read_bytes())
+    dataset['cases'][0]['id'] = row['case_id'] = 'renamed'
+    spec['suites'][0]['dataset'] = write(root/'dataset.json', dataset)
+    spec['sources'][0]['case_ids'] = ['renamed']
+    (root/'artifacts/answer.txt').write_bytes(b'')
+    row['metrics'].update(content_pass=False, content_sha256=hashlib.sha256(b'').hexdigest())
+    raw = json.dumps(row).encode() + b'\n'
+    (root/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    selected = build(source, spec).parent
+    methods = [{'id': 'method', 'label': 'Replacement',
+        'execution': 'API', 'configuration': 'Default', 'price': 'Unavailable',
+        'billing': 'Synthetic', 'sources': [{'url': 'https://example.test/', 'label': 'Fixture'}]}]
+    methods.append(dict(methods[0], id='method-2', label='Retained'))
+    overview = write(tmp_path/'methods.json', methods)
+    path = tmp_path/'extension.json'
+    write(path, {'published_base': entries[0], 'additional_report': additional,
+        'method_overview': overview, 'comparison_note': 'Delivery comparison.', 'presentation': 'ranked',
+        'delivery_revision': {'provider': 'method-1', 'empty_label': 'Empty result',
+            'selected': {'root': str(selected), 'audit': {
+                'sha256': hashlib.sha256((selected/'saved-matrix-audit.json').read_bytes()).hexdigest()}}}})
+    out = tmp_path/'revised'
+    build_saved_matrix(path, out)
+    assert check_saved_matrix(out, spec_path=path)['valid']
+    audit = out/'saved-extension.json'
+    proof = json.loads(audit.read_bytes())
+    assert [p['id'] for p in proof['providers']] == ['method-0', 'method-2', 'method']
+    detail, = (out/'additional/attempts').glob('*run-001.html')
+    assert 'Empty result' in detail.read_text(encoding='utf-8')
+    assert (out/'delivery-originals/additional/attempts'/detail.name).is_file()
+    home = BeautifulSoup((out/'index.html').read_bytes(), 'html.parser')
+    assert home.select_one('#ranking-overall a[href="additional/providers/method.html"]')
+    for route in ['index.html', 'methodology/index.html', 'changes/index.html', 'guide/index.html',
+                  'analysis/index.html', detail.relative_to(out).as_posix()]:
+        original = (out/route).read_bytes()
+        (out/route).write_bytes(original.replace(b'</main>', b'<p>Forged explanation</p></main>'))
+        assert (out/route).read_bytes() != original
+        proof['files'][route] = hashlib.sha256((out/route).read_bytes()).hexdigest()
+        write(audit, proof)
+        with pytest.raises(ValueError, match='comparison differs|comparison page differs|delivery detail'):
+            check_published_extension(out)
+        (out/route).write_bytes(original)
+        proof['files'][route] = hashlib.sha256(original).hexdigest()
+    first, = (out/'attempts').glob('*.html')
+    a, b = first.read_bytes(), detail.read_bytes()
+    first.write_bytes(b)
+    detail.write_bytes(a)
+    for page in (first, detail):
+        proof['files'][page.relative_to(out).as_posix()] = hashlib.sha256(page.read_bytes()).hexdigest()
+    write(audit, proof)
+    with pytest.raises(ValueError, match='delivery detail|original evidence'):
+        check_saved_matrix(out)
