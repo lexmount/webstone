@@ -22,10 +22,13 @@ from harness.web_fetch import (
 )
 from harness.web_fetch.benchmarks import BENCHMARKS, FROZEN_INPUTS, LiveSuite
 from harness.web_fetch.config import (
+    DEFAULT_CALL_TIMEOUT_SECONDS,
     add_run_arguments,
     check_run_arguments,
+    load_provider_config,
     resolve_provider_selection,
 )
+from harness.web_fetch.providers import build_provider
 from harness.web_fetch.reference_inputs import read_dataset_bytes
 from harness.web_fetch.reference_lifecycle import (
     requires_browser_observation,
@@ -208,6 +211,7 @@ def main(argv: list[str] | None = None) -> None:
         providers={"required": True},
         workers={"help": "Bounded independent provider concurrency; paired latency needs 1"},
         provider_config={"help": "Instance-specific provider settings passed unchanged to the shared runner"},
+        timeout={"default": None},
     )
     parser.add_argument("--benchmark-release", type=Path,
                         help="Frozen benchmark edition; checked before any external calls")
@@ -248,6 +252,15 @@ def main(argv: list[str] | None = None) -> None:
 
     input_raw = read_dataset_bytes(args.dataset)
     dataset = json.loads(input_raw)
+    if args.timeout is None:
+        paths = ([args.provider_config] if args.provider_config else
+                 [ROOT / 'configs/providers.example.json', ROOT / 'configs/providers.resources.json'])
+        selected_names = set(args.providers.split(','))
+        configured = [build_provider(name, config).with_dataset_defaults(dataset, args.dataset)
+                      for path in paths for name, config in load_provider_config(path).items()
+                      if name in selected_names]
+        args.timeout = max((provider.recommended_call_timeout or DEFAULT_CALL_TIMEOUT_SECONDS
+                            for provider in configured), default=DEFAULT_CALL_TIMEOUT_SECONDS)
     population_raw = population_binding = None
     if args.population:
         try:
@@ -279,10 +292,10 @@ def main(argv: list[str] | None = None) -> None:
     unqualified = []
 
 
+    original_sha = hashlib.sha256(input_raw).hexdigest()
+    dataset.setdefault('comparison', {})['input_dataset_sha256'] = original_sha
     if args.retrieval_mode == "native":
-        original_sha = hashlib.sha256(read_dataset_bytes(args.dataset)).hexdigest()
         dataset = native_fetch_dataset(dataset)
-        dataset["comparison"]["input_dataset_sha256"] = original_sha
     if args.diagnostic:
         dataset.setdefault("comparison", {}).update(
             evidence_state="diagnostic",

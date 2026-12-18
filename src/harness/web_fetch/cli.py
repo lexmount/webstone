@@ -185,9 +185,9 @@ def command_run(args: argparse.Namespace) -> int:
         raise SystemExit(f"{names} does not apply to the {args.benchmark} benchmark")
     if args.provider_config is None:
         args.provider_config = benchmark.default_provider_config
-    if args.timeout is None:
-        args.timeout = benchmark.default_timeout
     if frozen:
+        if args.timeout is None:
+            args.timeout = benchmark.default_timeout
         return command_run_frozen(benchmark, args)
     if args.dataset is None:
         args.dataset = benchmark.default_dataset

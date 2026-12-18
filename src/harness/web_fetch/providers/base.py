@@ -153,6 +153,19 @@ class Provider(ABC):
         return {key: deepcopy(self.config[key])
                 for key in self.native_configuration_fields if key in self.config}
 
+    def with_dataset_defaults(self, dataset, dataset_path):
+        """Resolve recommendations before validation and the immutable call ledger."""
+        from harness.web_fetch.method_profiles import resolve_method_profile
+
+        config, timeout = resolve_method_profile(self.type, self.config, dataset, dataset_path)
+        if config is self.config:
+            return self
+        provider = build_provider(self.name, config)
+        provider.recommended_call_timeout = timeout
+        return provider
+
+    recommended_call_timeout = None
+
     def native_route(self, case):
         """Declare native transport, interface and candidate answer fields."""
         raise ValueError('Unsupported fixed-native interface: ' + self.type)

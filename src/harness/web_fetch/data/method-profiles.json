@@ -1,0 +1,163 @@
+{
+  "schema_version": 1,
+  "profiles": [
+    {
+      "id": "lexbench-web-fetch-v5.0.0-moli",
+      "provider_type": "moli_webfetch",
+      "dataset_sha256": [
+        "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
+        "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+      ],
+      "source": {
+        "dataset_repository": "Lexmount/LexBench-Web-Fetch",
+        "original_input_revision": "31fd629749024d2c44d10c00c45d56146af2a1d6",
+        "tested_moli_version": "1.1.31",
+        "parameter_file_sha256": "8c420b459715751e490786500352de964a20797ebc29167fd17d0ec45544da67"
+      },
+      "timeout_seconds": 45,
+      "provider_defaults": {
+        "uniform_native_parameters": true,
+        "block_private_networks": true,
+        "log_level": "info",
+        "retain_complete_diagnostic_log": true,
+        "max_bytes": 100000000,
+        "max_diagnostic_bytes": 100000000,
+        "native_arguments_by_category": {
+          "web": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "done",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--mock",
+            "--disable-css",
+            "--disable-js",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "dynamic": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "domstable",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--realtime",
+            "--viewport",
+            "1920x6000",
+            "--with-frames",
+            "--with-base",
+            "--delay-ms",
+            "1500",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "risk_control": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "domstable",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--realtime",
+            "--viewport",
+            "1920x12000",
+            "--disable-css",
+            "--with-frames",
+            "--with-base",
+            "--delay-ms",
+            "5000",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "document": [
+            "fetch",
+            "--wait-until",
+            "done",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "web_media": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "done",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--mock",
+            "--with-frames",
+            "--with-base",
+            "--delay-ms",
+            "1500",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "media_file": [
+            "fetch",
+            "--timeout-ms",
+            "45000",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "challenge": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "domcontentloaded",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--mock",
+            "--disable-css",
+            "--with-frames",
+            "--with-base",
+            "--delay-ms",
+            "5000",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ],
+          "articles": [
+            "fetch",
+            "--dump",
+            "html",
+            "--wait-until",
+            "domcontentloaded",
+            "--timeout-ms",
+            "45000",
+            "--fail-with-body",
+            "--mock",
+            "--disable-css",
+            "--with-frames",
+            "--with-base",
+            "--delay-ms",
+            "1500",
+            "--block-private-networks",
+            "--log-level",
+            "info"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -25,6 +25,13 @@ Webstone is agent-oriented evaluation software. This skill plans the work; CLI c
 
 Use the [CLI entry points](https://github.com/lexmount/webstone/blob/main/docs/agent-workflows.md#supported-entry-points) and each command’s `--help` for flags and extras.
 
+For Moli on LexBench-Web-Fetch v5.0.0, use the [recommended category parameters](https://github.com/lexmount/webstone/blob/main/src/harness/web_fetch/MOLI.md).
+The existing run stage selects them for registered inputs. Users may override
+whole categories in the provider configuration; freeze the effective settings
+before calls and retain the native route receipts. Reproducing the original
+Main-content experiment uses a 45-second caller deadline and at most one failure
+retry. Keep input-media declarations and certification gates intact.
+
 A changed scorer or reference reuses saved calls where possible. Never select retries for higher scores, overwrite historical verdicts or merge incomplete populations into a certified result. Retain denominator and source hashes. Keep all-call latency separate from success-only latency; retain actual charges, quoted intervals and missing cost separately.
 
 ## Benchmark contributions

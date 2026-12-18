@@ -41,6 +41,7 @@ def main(argv=None):
         providers={'help': 'Comma-separated names or configured; default: dataset coverage plan'},
         case_ids={'help': 'Comma-separated case IDs; default: every case in the selected task group'},
         workers={'default': 11},
+        timeout={'default': None},
     )
     parser.add_argument('--track',help='Run only this task group, such as dynamic; default: all groups')
     parser.add_argument('--validate-only',action='store_true',help='Check selected configuration without creating files or calling providers')
@@ -94,7 +95,7 @@ def main(argv=None):
             if name not in config:
                 errors.append(f'{scope}/{name}: unknown provider')
                 continue
-            provider=build_provider(name,config[name])
+            provider=build_provider(name,config[name]).with_dataset_defaults(dataset, args.dataset)
             selected_providers.append(provider)
             missing=provider.validate()
             if missing:errors.append(f'{scope}/{name}: missing {", ".join(missing)}')
@@ -126,7 +127,7 @@ def main(argv=None):
             selected_ids = {case.id for case in selected}
             meta={**dataset,'cases':[c for c in dataset['cases'] if c['id'] in selected_ids]}
             folder=args.output/'workers'/name/scope
-            provider=build_provider(name,config[name])
+            provider=build_provider(name,config[name]).with_dataset_defaults(meta, args.dataset)
             rs,_=run_evaluation(output_dir=folder,dataset_meta=meta,dataset_path=args.dataset,cases=selected,providers=[provider],provider_config_path=path,runs=args.runs,timeout=args.timeout,delay=.5,provider_concurrency=1,max_failure_retries=args.max_failure_retries,execution_context=execution_policy,stop_event=stopped)
             if json.loads((folder/'manifest.json').read_text(encoding='utf-8')).get('quarantined_providers'):
                 stopped.set()

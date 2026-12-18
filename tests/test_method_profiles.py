@@ -1,0 +1,236 @@
+"""Recommendations select commands before calls; saved native evidence owns replay."""
+import hashlib
+import json
+import sys
+
+import pytest
+
+from harness.web_fetch import method_profiles
+from harness.web_fetch.config import load_dataset
+from harness.web_fetch.providers import build_provider
+from harness.web_fetch.providers.moli import MoliWebFetchProvider
+from harness.web_fetch.runner import run_evaluation
+from lexbench_webfetch.models import EvalCase
+
+PROFILE_ID = 'lexbench-web-fetch-v5.0.0-moli'
+
+
+def recommendation():
+    return json.loads(method_profiles.PROFILE_PATH.read_bytes())['profiles'][0]
+
+
+@pytest.fixture
+def synthetic_profile(tmp_path, monkeypatch):
+    path = tmp_path / 'dataset.json'
+    case = {'id': 'synthetic', 'name': 'Synthetic body', 'url': 'https://example.com/body',
+            'category': 'static_html', 'track': 'web', 'task_kind': 'body',
+            'source_benchmark': {'input_media_kind': 'html_page'},
+            'expected_any': ['A complete synthetic body'], 'min_content_chars': 1}
+    dataset = {'tool': 'web_fetch', 'id': 'synthetic', 'cases': [case],
+               'comparison': {'kind': 'web_fetch_diagnostic', 'evidence_state': 'diagnostic'}}
+    path.write_text(json.dumps(dataset))
+    profile = recommendation()
+    profile['dataset_sha256'] = [hashlib.sha256(path.read_bytes()).hexdigest()]
+    registry = tmp_path / 'profiles.json'
+    registry.write_text(json.dumps({'schema_version': 1, 'profiles': [profile]}))
+    monkeypatch.setattr(method_profiles, 'PROFILE_PATH', registry)
+    return path, dataset, profile
+
+
+def provider(config=None):
+    return build_provider('moli-webfetch', {'type': 'moli_webfetch', **(config or {})})
+
+
+def test_recommended_commands_match_the_eight_source_families():
+    args = recommendation()['provider_defaults']['native_arguments_by_category']
+    extras = {
+        'web': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --disable-css --disable-js',
+        'dynamic': '--dump html --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x6000 --with-frames --with-base --delay-ms 1500',
+        'risk_control': '--dump html --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x12000 --disable-css --with-frames --with-base --delay-ms 5000',
+        'document': '--wait-until done --timeout-ms 45000 --fail-with-body',
+        'web_media': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 1500',
+        'media_file': '--timeout-ms 45000',
+        'challenge': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 5000',
+        'articles': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 1500',
+    }
+    assert args == {key: ['fetch', *value.split(), '--block-private-networks', '--log-level', 'info']
+                    for key, value in extras.items()}
+    for argv in args.values():
+        assert '--http-timeout' not in argv and '--http-connect-timeout' not in argv
+
+
+def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, tmp_path):
+    path, dataset, _ = synthetic_profile
+    original = provider()
+    resolved = original.with_dataset_defaults(dataset, path)
+    assert resolved.config['parameter_profile'] == PROFILE_ID
+    assert resolved.recommended_call_timeout == 45
+    assert original.config == {'type': 'moli_webfetch'}
+    changed = tmp_path / 'different.json'
+    changed.write_text(json.dumps({**dataset, 'id': 'webfetch-category-balanced'}) + ' ')
+    assert original.with_dataset_defaults(dataset, changed) is original
+    assert build_provider('fixture', {'type': 'fixture'}).with_dataset_defaults(dataset, path).config == {'type': 'fixture'}
+
+
+def test_frozen_source_identity_keeps_profile_through_certification(synthetic_profile, tmp_path):
+    path, dataset, profile = synthetic_profile
+    changed = tmp_path / 'frozen.json'
+    changed.write_text('{}')
+    dataset['comparison']['input_dataset_sha256'] = profile['dataset_sha256'][0]
+    resolved = provider().with_dataset_defaults(dataset, changed)
+    assert resolved.config['parameter_profile'] == PROFILE_ID
+
+
+def test_explicit_category_replacement_keeps_other_defaults(synthetic_profile):
+    path, dataset, profile = synthetic_profile
+    replacement = list(profile['provider_defaults']['native_arguments_by_category']['articles'])
+    replacement[replacement.index('--delay-ms') + 1] = '2500'
+    config = {'binary': '/explicit/moli', 'native_arguments_by_category': {'articles': replacement}}
+    resolved = provider(config).with_dataset_defaults(dataset, path)
+    assert resolved.config['binary'] == '/explicit/moli'
+    assert resolved.config['native_arguments_by_category']['articles'] == replacement
+    for family in set(profile['provider_defaults']['native_arguments_by_category']) - {'articles'}:
+        assert resolved.config['native_arguments_by_category'][family] == profile['provider_defaults']['native_arguments_by_category'][family]
+    assert config['native_arguments_by_category'] == {'articles': replacement}
+    original = provider({'parameter_profile': 'none'})
+    assert original.with_dataset_defaults(dataset, path) is original
+
+
+def test_unknown_explicit_profile_is_rejected(synthetic_profile):
+    path, dataset, _ = synthetic_profile
+    with pytest.raises(ValueError, match='Unknown parameter_profile'):
+        provider({'parameter_profile': 'typo'}).with_dataset_defaults(dataset, path)
+
+
+@pytest.mark.parametrize('track,kind,family', [
+    ('web', 'body', 'web'), ('dynamic', 'body', 'dynamic'),
+    ('risk_control', 'body', 'risk_control'), ('document', 'body', 'document'),
+    ('image', 'resource', 'web_media'), ('video', 'resource', 'web_media'),
+    ('image', 'file', 'media_file'), ('video', 'file', 'media_file'),
+    ('challenge', 'structure', 'challenge'), ('articles', 'body', 'articles'),
+])
+def test_only_declared_types_select_category_arguments(synthetic_profile, track, kind, family):
+    path, dataset, profile = synthetic_profile
+    resolved = provider().with_dataset_defaults(dataset, path)
+    for url in ['https://example.com/a', 'https://unrelated.example/other?query=x']:
+        case = EvalCase('case', 'Case', url, 'synthetic', [], track=track, task_kind=kind,
+                        source_benchmark={'input_media_kind': 'html_page'})
+        assert resolved.native_cli_command(case) == ['moli', *profile['provider_defaults']['native_arguments_by_category'][family], url]
+
+
+@pytest.mark.parametrize('argv', [
+    ['fetch', '--eval', 'document.body.innerText'], ['fetch', 'https://example.com'],
+    ['fetch', '--timeout-ms', '45000', '--timeout-ms', '90000'],
+    ['fetch', '--mock', '--realtime'], ['fetch', '--wait-until', 'unknown'],
+    ['fetch', '--viewport', 'wide'], ['fetch', '--delay-ms', '-1'],
+    ['fetch', '--log-level', 'secret'], ['fetch', '--dump', 'json'],
+])
+def test_case_assistance_and_invalid_options_are_rejected(argv):
+    with pytest.raises(ValueError):
+        MoliWebFetchProvider._validate_category_arguments(argv)
+
+
+def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_profile, tmp_path):
+    path, dataset, profile = synthetic_profile
+    binary = tmp_path / 'moli'
+    binary.write_text('#!' + sys.executable + '\nimport sys\n'
+                      'if sys.argv[1:] == ["--version"]: print("moli fixture"); raise SystemExit(0)\n'
+                      'assert "--timeout-ms" in sys.argv and "--http-timeout" not in sys.argv\n'
+                      'print("<html><body>A complete synthetic body</body></html>")\n')
+    binary.chmod(0o700)
+    configured = provider({'binary': str(binary), 'expected_reported_version': 'moli fixture',
+                           'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()})
+    meta, cases = load_dataset(path)
+    output = tmp_path / 'run'
+    config_path = tmp_path / 'providers.json'
+    config_path.write_text(json.dumps({'providers': {configured.name: configured.config}}))
+    records, _ = run_evaluation(output_dir=output, dataset_meta=meta, dataset_path=path,
+        cases=cases, providers=[configured], provider_config_path=config_path, runs=1,
+        timeout=None, delay=0, reference_policy='frozen_existing')
+    manifest = json.loads((output / 'manifest.json').read_text())
+    assert manifest['parameters']['timeout'] == 45
+    assert manifest['parameters']['max_failure_retries'] == 1
+    assert manifest['providers'][0]['parameter_profile'] == PROFILE_ID
+    assert len(manifest['providers'][0]['parameter_profile_sha256']) == 64
+    assert len(records) == 1 and records[0]['ok']
+    assert records[0]['provider_metadata']['native_readiness_timeout_ms'] == 45000
+    assert records[0]['provider_metadata']['log_level'] == 'info'
+    saved = json.loads((output / 'native-route-contract.json').read_text())
+    assert PROFILE_ID in json.dumps(saved)
+
+
+def test_recommended_retry_reuses_identical_native_arguments(synthetic_profile, tmp_path):
+    path, _, _ = synthetic_profile
+    binary = tmp_path / 'moli-retry'
+    state = tmp_path / 'calls.json'
+    binary.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
+        'if sys.argv[1:] == ["--version"]: print("moli fixture"); raise SystemExit(0)\n'
+        f'p=Path({str(state)!r})\n'
+        'calls=json.loads(p.read_text()) if p.exists() else []\n'
+        'calls.append(sys.argv[1:]); p.write_text(json.dumps(calls))\n'
+        'if len(calls)==1: raise SystemExit(1)\n'
+        'print("<html><body>A complete synthetic body</body></html>")\n')
+    binary.chmod(0o700)
+    configured = provider({'binary': str(binary), 'expected_reported_version': 'moli fixture',
+                           'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()})
+    meta, cases = load_dataset(path)
+    records, _ = run_evaluation(output_dir=tmp_path / 'retry-run', dataset_meta=meta,
+        dataset_path=path, cases=cases, providers=[configured], provider_config_path=tmp_path / 'providers.json',
+        runs=1, timeout=None, delay=0, reference_policy='frozen_existing')
+    calls = json.loads(state.read_text())
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(records) == 1 and records[0]['ok']
+    retry = records[0]['provider_metadata']['retry']
+    assert retry['retries_used'] == 1 and retry['physical_attempts'] == 2
+
+
+def test_explicit_timeout_remains_authoritative(synthetic_profile, tmp_path, monkeypatch):
+    from harness.web_fetch import certification
+    path, _, _ = synthetic_profile
+    config = tmp_path / 'providers.json'
+    config.write_text(json.dumps({'providers': {'moli-webfetch': {'type': 'moli_webfetch'}}}))
+    commands = []
+    parsed = []
+    original_parse = certification.argparse.ArgumentParser.parse_args
+    def remember(parser, *args, **kwargs):
+        result = original_parse(parser, *args, **kwargs)
+        parsed.append(result)
+        return result
+    monkeypatch.setattr(certification.argparse.ArgumentParser, 'parse_args', remember)
+    class StopAfterFreeze(Exception):
+        pass
+    def stop(stage, arguments):
+        commands.append(arguments)
+        raise StopAfterFreeze
+    monkeypatch.setattr(certification, 'run', stop)
+    # Intercept before independent observation or provider execution. The
+    # certifier must resolve defaults and preserve explicit caller budgets.
+    for value in (None, '12'):
+        output, work = tmp_path / ('out-' + str(value)), tmp_path / ('work-' + str(value))
+        argv = ['--dataset', str(path), '--providers', 'moli-webfetch', '--provider-config', str(config),
+                '--case-ids', 'synthetic', '--output', str(output), '--work-root', str(work), '--diagnostic']
+        if value is not None:
+            argv += ['--timeout', value]
+        with pytest.raises(StopAfterFreeze):
+            certification.main(argv)
+        assert parsed[-1].timeout == (45 if value is None else 12)
+        # The selected input is still immutable and its original identity is
+        # retained for worker profile resolution after reference preparation.
+        saved = json.loads((work / 'input-dataset.json').read_text())
+        assert saved['comparison']['input_dataset_sha256'] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_nonmatching_method_preserves_benchmark_default_timeout(synthetic_profile, tmp_path):
+    from harness.web_fetch.benchmarks import LiveSuite
+    class CustomSuite(LiveSuite):
+        default_timeout = 7
+    path, _, _ = synthetic_profile
+    meta, cases = load_dataset(path)
+    output = tmp_path / 'fixture-run'
+    run_evaluation(output_dir=output, dataset_meta=meta, dataset_path=path, cases=cases,
+        providers=[build_provider('fixture', {'type': 'fixture'})],
+        provider_config_path=tmp_path / 'providers.json', runs=1, timeout=None,
+        delay=0, reference_policy='frozen_existing', benchmark=CustomSuite())
+    manifest = json.loads((output / 'manifest.json').read_text())
+    assert manifest['parameters']['timeout'] == 7
+    assert 'parameter_profile' not in manifest['providers'][0]
