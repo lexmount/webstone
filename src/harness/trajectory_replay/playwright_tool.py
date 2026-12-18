@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import requests
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 from requests.adapters import HTTPAdapter
 
@@ -1280,6 +1281,10 @@ class PlaywrightReplayTool:
                         "domcontentloaded",
                         timeout=min(remaining(maximum), SNAPSHOT_NAVIGATION_SETTLE_TIMEOUT_MS),
                     )
+                except PlaywrightTimeoutError:
+                    # A poll expired while the document was still loading. Keep
+                    # the action deadline and wait before requesting geometry.
+                    continue
                 except Exception:
                     pass
                 self._publish_page_layout(self._page, remaining())
