@@ -1399,7 +1399,10 @@ def test_snapshot_retries_native_observation_after_navigation_settles():
 
 
 @pytest.mark.parametrize("settles_at", [3.5, None])
-def test_snapshot_waits_for_navigation_within_the_action_budget(monkeypatch, settles_at):
+@pytest.mark.parametrize("pending", ["document", "locator"])
+def test_snapshot_waits_for_navigation_within_the_action_budget(monkeypatch, settles_at, pending):
+    from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+
     from harness.trajectory_replay import playwright_tool
 
     elapsed = [0.0]
@@ -1422,12 +1425,14 @@ def test_snapshot_waits_for_navigation_within_the_action_budget(monkeypatch, set
 
     class Page:
         def locator(self, selector):
+            if pending == "document":
+                assert settles_at is not None and elapsed[0] >= settles_at, "document still loading"
             return Locator()
 
         def wait_for_load_state(self, state, **kwargs):
-            if settles_at is None or elapsed[0] < settles_at:
+            if pending == "document" and (settles_at is None or elapsed[0] < settles_at):
                 elapsed[0] += min(kwargs["timeout"] / 1_000, 0.5)
-                raise TimeoutError("new document did not reach DOMContentLoaded")
+                raise PlaywrightTimeoutError("new document did not reach DOMContentLoaded")
 
         def wait_for_timeout(self, milliseconds):
             elapsed[0] += milliseconds / 1_000
