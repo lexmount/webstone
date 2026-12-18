@@ -83,7 +83,14 @@ In particular, public v5.0.0 inputs omit `input_media_kind` for
 `dynamic-content--quotes-js-page-2`. A complete fixed-native cohort still needs
 independently declared media metadata for those tasks. The source experiment's
 prepared Main input supplies it. Keep that execution copy and its hash for exact
-reproduction; corrections to public task declarations must use the
+reproduction. The public historical
+[`prepare_dataset` implementation](https://github.com/mibh2026/moli/blob/a0f6a509211b7fef4c3343c97ba401160d58f1a8/moli-benchmark/moli_benchmark/lexbench_web_fetch.py)
+reconstructs that execution copy from the
+[original input commit](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch/tree/31fd629749024d2c44d10c00c45d56146af2a1d6).
+Serialize its return value with `json.dumps(value, ensure_ascii=False, indent=2)`
+and a trailing newline to reproduce the registered prepared-input hash. That
+frozen helper is historical preparation code from the separate Moli proposal;
+the Webstone run stage owns collection. Corrections to public task declarations must use the
 [dataset proposal workflow](../../../docs/benchmarks.md#historical-bindings-and-new-revisions).
 This profile does not infer missing input types or relax that gate.
 
