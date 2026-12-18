@@ -1144,7 +1144,9 @@ def _delivery_details(output, prefix, frozen, label, *, build=False, files=None)
             empty.setdefault('providers/' + record['provider'] + '.html', set()).add(name)
     attempts = set().union(*empty.values())
     revised = set()
-    for name in sorted(attempts | set(empty)):
+    primary = attempts | set(empty)
+    routes = primary | {'en/' + name for name in primary if 'en/' + name in frozen}
+    for name in sorted(routes):
         path = contained_path(root, name, reject_symlinks=True)
         original = contained_path(output, 'delivery-originals/' + prefix + name, reject_symlinks=True)
         if build:
@@ -1153,7 +1155,8 @@ def _delivery_details(output, prefix, frozen, label, *, build=False, files=None)
         if not original.is_file() or _hash(original) != frozen.get(name):
             raise ValueError('Missing frozen detail: ' + prefix + name)
         text = original.read_text(encoding='utf-8')
-        rendered = _empty_attempt(text, label) if name in attempts else _empty_inventory(text, empty[name], label)
+        route = name.removeprefix('en/')
+        rendered = _empty_attempt(text, label) if route in attempts else _empty_inventory(text, empty[route], label)
         if build:
             path.write_text(rendered, encoding='utf-8')
         elif hashlib.sha256(rendered.encode()).hexdigest() != files.get(prefix + name):
@@ -1163,19 +1166,36 @@ def _delivery_details(output, prefix, frozen, label, *, build=False, files=None)
 
 
 def _empty_attempt(original, label):
-    from html import escape
-    text = original.replace('请求：成功', '请求：失败').replace('<td>请求</td><td>成功</td>', '<td>请求</td><td>失败</td>')
-    for marker in ('<div class="attempt-verdict failure"><span class="status-line">未通过</span><p>',
-                   '<td>失败分类</td><td>'):
-        text = re.sub(re.escape(marker) + '[^<]*', lambda m, prefix=marker: prefix + escape(label), text, count=1)
-    if escape(label) not in text:
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import translate_text
+    page = BeautifulSoup(original, 'html.parser')
+    english = page.select_one('html[lang^="en"]') is not None
+    verdict = page.select_one('.attempt-verdict.failure')
+    if not verdict or not verdict.find('p'):
         raise ValueError('Empty-result verdict template is missing')
-    return text
+    visible = translate_text(label) if english else label
+    verdict.find('p').string = visible
+    for node in verdict.select('.source-note, [data-verdict-error]'):
+        for text in node.find_all(string=True, recursive=False):
+            if node.has_attr('data-verdict-error') and text.strip():
+                text.replace_with(' ' + visible)
+            else:
+                text.replace_with(text.replace('请求：成功', '请求：失败').replace('Request: success', 'Request: failure'))
+    for cell in page.select('.technical-details td'):
+        value = cell.find_next_sibling('td')
+        if value and cell.text in ('请求', 'Request'):
+            value.string = 'Failed' if english else '失败'
+        if value and cell.text in ('失败分类', 'Failure category'):
+            value.string = visible
+    return str(page)
 
 
 def _empty_inventory(original, attempts, label):
     from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import translate_text
     page = BeautifulSoup(original, 'html.parser')
+    english = page.select_one('html[lang^="en"]') is not None
+    visible = translate_text(label) if english else label
     seen = set()
     for row in page.select('tr[data-provider]'):
         link = row.select_one('a[href^="../attempts/"]')
@@ -1186,9 +1206,25 @@ def _empty_inventory(original, attempts, label):
         row['data-transport'] = 'fail'
         row['data-failure-stage'] = 'request'
         row['data-failure-category'] = label
-        for cell in row.select('td'):
-            if prior and cell.get_text(strip=True) == prior:
-                cell.string = label
+        button = row.select_one('[data-inventory-diagnosis]')
+        if button:
+            cell = button.find_parent('td')
+            dialog = button.find_next_sibling(attrs={'data-diagnosis-content': True})
+            stage, category = dialog.select('dd > span')
+            stage.string = 'Request failure' if english else '请求失败'
+            category.string = visible
+            error = dialog.select_one('dd pre')
+            if error:
+                if error.text and row.get('data-search', '').endswith(error.text):
+                    row['data-search'] = row['data-search'].removesuffix(error.text) + visible
+                error.string = visible
+        else:
+            cell = next((td for td in row.select('td') if td.get_text(strip=True) in
+                         {prior, translate_text(prior) if english else prior}), None)
+        title = cell.find(string=True, recursive=False) if cell else None
+        if not title:
+            raise ValueError('Missing empty-result category')
+        title.replace_with(visible + (' ' if button else ''))
     if seen != attempts:
         raise ValueError('Missing empty-result inventory rows')
     select = page.select_one('select[data-filter="failureCategory"]')
@@ -1199,7 +1235,7 @@ def _empty_inventory(original, attempts, label):
                 option.decompose()
         if label in categories and not select.find('option', value=label):
             option = page.new_tag('option', value=label)
-            option.string = label
+            option.string = visible
             select.append(option)
     return str(page)
 

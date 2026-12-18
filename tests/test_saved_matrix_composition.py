@@ -1877,6 +1877,13 @@ def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
     detail, = (out/'additional/attempts').glob('*run-001.html')
     assert 'Empty result' in detail.read_text(encoding='utf-8')
     assert (out/'delivery-originals/additional/attempts'/detail.name).is_file()
+    inventory = BeautifulSoup((out/'additional/providers/method.html').read_bytes(), 'html.parser')
+    button = inventory.select_one('tr[data-transport="fail"] [data-inventory-diagnosis]')
+    assert button.previous_sibling.strip() == 'Empty result'
+    dialog = button.find_next_sibling()
+    assert [item.text for item in dialog.select('dd span')] == ['请求失败', 'Empty result']
+    assert dialog.pre.text == 'Empty result'
+    assert dialog.select_one('a')['href'] == '../attempts/' + detail.name
     home = BeautifulSoup((out/'index.html').read_bytes(), 'html.parser')
     assert home.select_one('#ranking-overall a[href="additional/providers/method.html"]')
     for route in ['index.html', 'methodology/index.html', 'changes/index.html', 'guide/index.html',
@@ -1899,3 +1906,41 @@ def test_delivery_revision_replays_all_pages_from_frozen_inputs(tmp_path):
     write(audit, proof)
     with pytest.raises(ValueError, match='delivery detail|original evidence'):
         check_saved_matrix(out)
+
+
+def test_delivery_replays_bilingual_attempt_and_diagnosis(tmp_path):
+    from bs4 import BeautifulSoup
+    from harness.web_fetch.report_i18n import write_english_report
+    from harness.web_fetch.report_saved_composition import _delivery_details
+    spec, root, row, _ = fixture(tmp_path)
+    (root/'artifacts/answer.txt').write_bytes(b'')
+    row['metrics'].update(content_pass=False, content_sha256=hashlib.sha256(b'').hexdigest())
+    raw = json.dumps(row).encode() + b'\n'
+    (root/'results.jsonl').write_bytes(raw)
+    spec['sources'][0]['results']['sha256'] = hashlib.sha256(raw).hexdigest()
+    out = build(tmp_path, spec).parent
+    routes = ['providers/method.html', next((out/'attempts').glob('*.html')).relative_to(out).as_posix()]
+    write_english_report(out, source_routes=routes)
+    def hashes():
+        return {prefix + route: hashlib.sha256((out/(prefix + route)).read_bytes()).hexdigest()
+                for prefix in ('', 'en/') for route in routes}
+    frozen = hashes()
+    args = out, '', frozen, '完全空返回'
+    assert _delivery_details(*args, build=True) == set(frozen)
+    inventory = BeautifulSoup((out/'en'/routes[0]).read_bytes(), 'html.parser')
+    button = inventory.select_one('tr[data-transport="fail"] [data-inventory-diagnosis]')
+    assert button.previous_sibling.strip() == 'Completely empty response'
+    dialog = button.find_next_sibling()
+    assert [item.text for item in dialog.select('dd span')] == ['Request failure', 'Completely empty response']
+    assert dialog.pre.text == 'Completely empty response'
+    page = BeautifulSoup((out/'en'/routes[1]).read_bytes(), 'html.parser')
+    assert 'Request: failure' in page.select_one('.attempt-verdict').text
+    assert any(tr.text.endswith('RequestFailed') for tr in page.select('tr'))
+    assert _delivery_details(*args, files=hashes()) == set(frozen)
+    for name in routes:
+        path = out/'en'/name
+        original = path.read_bytes()
+        path.write_bytes((out/'delivery-originals/en'/name).read_bytes())
+        with pytest.raises(ValueError, match='Changed delivery detail'):
+            _delivery_details(*args, files=hashes())
+        path.write_bytes(original)
