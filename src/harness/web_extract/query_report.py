@@ -398,13 +398,89 @@ def revision_table(matrix, labels):
     )
 
 
+def public_query_view(model, matrix, details, receipts, output=None):
+    """Bind a public method namespace and only the evidence needed to explain scores."""
+    from harness.record_io import json_bytes
+    from harness.web_extract.query_details import case_route, diagnostic_stage
+
+    ids = model.get("public_method_ids")
+    protected = set(model.get("restricted_case_ids", []))
+    if protected - set(matrix["cases"]) or (protected and ids is None):
+        raise ValueError("Restricted cases require public IDs and known cases")
+    if ids is None:
+        return model, matrix
+    if (not isinstance(ids, dict) or set(ids) != set(matrix["methods"])
+            or any(not isinstance(k, str) or not k.strip() for k in ids.values())
+            or len(set(ids.values())) != len(ids) or matrix.get("leaderboard_reports")):
+        raise ValueError("Public query IDs must uniquely cover one measured cohort")
+
+    def rename(values):
+        return {ids[k]: v for k, v in values.items()}
+
+    model = dict(model)
+    for key in ("participants", "prices", "result_reviews", "failure_audits"):
+        if key in model:
+            model[key] = rename(model[key])
+    matrix = dict(matrix)
+    if "result_reviews" in matrix:
+        matrix["result_reviews"] = rename(matrix["result_reviews"])
+    matrix["methods"] = rename({
+        k: {**v, "execution_policy": {"max_in_flight": v["execution_policy"]["max_in_flight"]}}
+        for k, v in matrix["methods"].items()
+    })
+    matrix["cases"] = dict(matrix["cases"])
+    for cid in protected:
+        case = matrix["cases"][cid]
+        matrix["cases"][cid] = {
+            **case, "reference": "[withheld]", "restricted": True,
+            "reference_sha256": digest(json_bytes(case["reference"])),
+        }
+    by_path = {receipt["path"]: receipt for receipt in receipts}
+    for cid, record in (details or {}).items():
+        projected = {}
+        for key, row in record["methods"].items():
+            item = {field: row[field] for field in (
+                "actual_available", "actual", "field_checks", "summary", "scoring",
+                "equality", "scorer_sha256", "request_status", "replay_matches_saved",
+                "evidence_unavailable",
+            ) if field in row}
+            item["review"] = {field: row["review"][field] for field in ("protocol", "coverage")}
+            item["sources"] = [{"sha256": src["sha256"]} for src in row["sources"]]
+            item["public_stage"] = diagnostic_stage(row)
+            if (status := page_error_status(row)) is not None:
+                item["page_status"] = status
+            if cid in protected:
+                if item.get("actual") is not None:
+                    item["actual"] = "[withheld]"
+                item["field_checks"] = [
+                    {"path": f["path"], "state": f["state"],
+                     "expected": "[withheld]", "actual": "[withheld]"}
+                    for f in row.get("field_checks", [])
+                ]
+                item["scoring"] = {k: v for k, v in row["scoring"].items() if k != "schema_errors"}
+            projected[ids[key]] = item
+        if cid in protected:
+            record.pop("reference_review", None)
+        record["methods"] = projected
+        name = "public-evidence/query-details/" + case_route(cid) + ".json"
+        raw = json_bytes(record)
+        receipt = by_path[name]
+        receipt["published_sha256"] = digest(raw)
+        receipt["published_bytes"] = len(raw)
+        receipt["redactions"] = {**receipt["redactions"], "restricted_records": len(projected)}
+        if output is not None:
+            path = output / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(raw)
+    return model, matrix
+
+
 def assemble(output, content, *, home, run, language, profile):
     report.require_external_output(output)
     if language != "zh" or (output.exists() and any(output.iterdir())):
         raise ValueError("The query diagnostic needs an empty output directory and Chinese edition")
     model, content = selected_content(profile, content)
     matrix = verified_matrix(home, profile, model)
-    labels = {m: item["label"] for m, item in model["participants"].items()}
     output.mkdir(parents=True, exist_ok=True)
     (output / "style.css").write_text(
         report.CSS + "\n" + STYLE.read_text(encoding="utf-8"), encoding="utf-8"
@@ -415,8 +491,10 @@ def assemble(output, content, *, home, run, language, profile):
     from harness.web_extract import query_details
 
     detail_pages, detail_receipts = query_details.assemble(
-        matrix, model, content, home, output=output
+        matrix, model, content, home, output=None if "public_method_ids" in model else output
     )
+    model, matrix = public_query_view(model, matrix, detail_pages, detail_receipts, output)
+    labels = {m: item["label"] for m, item in model["participants"].items()}
     matrix, task_receipts = query_details.public_tasks(matrix, output=output)
     save_json(output / DATA, matrix)
 
@@ -774,8 +852,6 @@ def failure_reason(value):
 
 def failure_signal(value):
     """Keep explicit page failures alongside any fields retained for scoring."""
-    from harness.web_extract.pipeline import decoded_response
-
     stage = failure_reason(value)
     summary = value["summary"]
     status = summary.get("http_status")
@@ -783,6 +859,17 @@ def failure_signal(value):
         reason = text("reason_" + stage)
     else:
         reason = text("http_missing_answer", status=status) if status else text("no_response_data")
+    if (status := page_error_status(value)) is not None:
+        return "page_status", text("page_error", status=status, reason=reason)
+    return stage, reason
+
+
+def page_error_status(value):
+    from harness.web_extract.pipeline import decoded_response
+
+    if "public_stage" in value:
+        return value.get("page_status")
+    summary = value["summary"]
     if (
         summary.get("failure_stage") == "provider_response"
         and summary.get("structured") is False
@@ -793,8 +880,8 @@ def failure_signal(value):
         if isinstance(payload, dict) and {"content", "headers"} <= payload.keys():
             status = payload.get("statusCode")
             if type(status) is int and 400 <= status < 600:
-                return "page_status", text("page_error", status=status, reason=reason)
-    return stage, reason
+                return status
+    return None
 
 
 def failure_breakdown(matrix, labels, details, audits):
@@ -1006,13 +1093,15 @@ def verify_authority(output, profile, home):
     if home is None:
         raise ValueError("Query report verification requires the benchmark home")
     model, content = selected_content(profile)
+    from harness.web_extract import query_details
+
+    original = verified_matrix(home, profile, model)
+    details, receipts = query_details.assemble(original, model, content, home)
+    model, original = public_query_view(model, original, details, receipts)
     if manifest["method_labels"] != {
         method: item["label"] for method, item in model["participants"].items()
     }:
         raise ValueError("Query report method labels differ from the selected profile")
-    from harness.web_extract import query_details
-
-    original = verified_matrix(home, profile, model)
     matrix, task_receipts = query_details.public_tasks(original)
     declared_tasks = [
         r for r in manifest["public_evidence_views"]
@@ -1045,7 +1134,6 @@ def verify_authority(output, profile, home):
         )
         if document.select("[data-query-reviews]") != expected.select("[data-query-reviews]"):
             raise ValueError("Query review status differs from bound review evidence")
-    details, receipts = query_details.assemble(original, model, content, home)
     if manifest["prices"] != model["prices"]:
         raise ValueError("Query pricing differs from the bound sources")
     section = failure_breakdown(

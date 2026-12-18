@@ -692,3 +692,43 @@ def test_estimated_rate_cards_and_numeric_mixed_price_sorting(lang, prefix):
     assert quoted == {"$10": 10, "约 $2–6": 2, "$4": 4}
     missing = next(cell for cell in cells if cell.text == "Unavailable")
     assert not missing.a and not missing.get("data-sort")
+
+
+def test_public_query_download_keeps_scores_and_discards_operational_data(tmp_path):
+    import json
+
+    from harness.web_extract.pipeline import digest
+    from harness.web_extract.query_details import case_route
+
+    name = f"public-evidence/query-details/{case_route('c')}.json"
+    receipts = [{"path": name, "redactions": {}}]
+    model = {"public_method_ids": {"private-service": "public"}, "restricted_case_ids": ["c"]}
+    score = {"accepted": False, "elapsed_seconds": 1.25, "failure_stage": "provider_response"}
+    matrix = {
+        "cases": {"c": {"reference": "private-value"}},
+        "methods": {"private-service": {
+            "execution_policy": {"max_in_flight": 2, "backend": "private-service"},
+            "results": {"c": score},
+        }},
+    }
+    row = {
+        "summary": score,
+        "actual_available": True,
+        "actual": None,
+        "raw_response": {"error": {"type": "insufficient_credits", "debug": "private-log"}},
+        "settings": {"endpoint": "private-host"},
+        "scoring": {"accepted": False, "schema_errors": ["private-value"]},
+        "review": {"protocol": "none", "coverage": {}, "diagnosis": "private-log"},
+        "sources": [],
+    }
+    details = {"c": {"methods": {"private-service": row}}}
+    _, board = query_report.public_query_view(model, matrix, details, receipts, tmp_path)
+    raw = (tmp_path / name).read_bytes()
+    public = json.loads(raw)["methods"]["public"]
+    assert receipts[0]["published_sha256"] == digest(raw)
+    assert public["summary"] == board["methods"]["public"]["results"]["c"] == score
+    assert public["public_stage"] == "quota"
+    assert "private-" not in json.dumps(board) and b"private-" not in raw
+    assert matrix["cases"]["c"]["reference"] == "private-value"
+    with pytest.raises(ValueError, match="uniquely"):
+        query_report.public_query_view({**model, "public_method_ids": {}}, matrix, {}, [])

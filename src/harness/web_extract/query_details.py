@@ -618,6 +618,8 @@ def diagnostic_stage(value):
     summary = value["summary"]
     if summary["accepted"]:
         return ""
+    if "public_stage" in value:
+        return value["public_stage"]
     if not value["actual_available"]:
         return "unspecified"
     if value["actual"] is not None:
@@ -666,6 +668,8 @@ def case_body(cid, case, detail, labels, *, instructions=None):
         + _disclosure(text("reference"), _json(case["reference"]), attrs="data-task-reference")
         + "</section>"
     )
+    if case.get("restricted"):
+        task += "<p>" + text("restricted_values") + "</p>"
     reference_review = detail.get("reference_review") or {}
     task += _disclosure(
         text("reference_review"),
@@ -711,7 +715,8 @@ def case_body(cid, case, detail, labels, *, instructions=None):
     )
     for method, label in labels.items():
         value = detail["methods"][method]
-        body = (
+        limited = "public_stage" in value
+        body = "" if limited else (
             "<p data-query-run>"
             + text("run")
             + ": <code>"
@@ -747,7 +752,11 @@ def case_body(cid, case, detail, labels, *, instructions=None):
                 if value.get("errors")
                 else "<p data-log-unavailable>" + text("logs_unavailable") + "</p>"
             )
-            body += _disclosure(text("errors"), logs, attrs="data-result-logs")
+            if limited:
+                logs = "<p data-log-unavailable>" + text("restricted_logs") + "</p>"
+            body += _disclosure(
+                text("log_scope" if limited else "errors"), logs, attrs="data-result-logs"
+            )
         if value["actual_available"] and value["actual"] is None:
             body += "<p data-query-null-answer>" + text("null_answer") + "</p>"
         if value["actual_available"]:
@@ -792,22 +801,23 @@ def case_body(cid, case, detail, labels, *, instructions=None):
                     body += "<p data-query-receipt-verified>" + text("receipt_verified") + "</p>"
             if status and status != "match":
                 body += "<p data-query-request-warning>" + text("request_" + status) + "</p>"
-            if value.get("stored_projection") != value["actual"]:
+            if not limited:
+                if value.get("stored_projection") != value["actual"]:
+                    body += _disclosure(
+                        text("stored_projection"), _json(value.get("stored_projection"))
+                    )
                 body += _disclosure(
-                    text("stored_projection"), _json(value.get("stored_projection"))
+                    text("call_settings"),
+                    _json(value.get("settings", {})) + _json(value.get("call", {})),
+                    attrs="data-query-call",
                 )
-            body += _disclosure(
-                text("call_settings"),
-                _json(value.get("settings", {})) + _json(value.get("call", {})),
-                attrs="data-query-call",
-            )
-            raw_response = value.get("raw_response")
-            raw_html = (
-                "<pre>" + escape(raw_response) + "</pre>"
-                if isinstance(raw_response, str)
-                else _json(raw_response)
-            )
-            body += _disclosure(text("raw_response"), raw_html, attrs="data-query-response")
+                raw_response = value.get("raw_response")
+                raw_html = (
+                    "<pre>" + escape(raw_response) + "</pre>"
+                    if isinstance(raw_response, str)
+                    else _json(raw_response)
+                )
+                body += _disclosure(text("raw_response"), raw_html, attrs="data-query-response")
             if not value["replay_matches_saved"]:
                 body += "<p data-query-replay-warning>" + text("replay_warning") + "</p>"
         else:
