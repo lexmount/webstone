@@ -510,10 +510,12 @@ for (const hint of document.querySelectorAll("[data-failure-definition]")) {
     anchor = rect;
     const left = Math.max(8, Math.min(rect.right - hint.offsetWidth / 2,
       document.documentElement.clientWidth - hint.offsetWidth - 8));
-    const below = rect.bottom + 9;
+    const header = help.closest("th").getBoundingClientRect();
+    const above = header.top - hint.offsetHeight - 9;
+    const below = header.bottom + 9;
+    const maxTop = window.innerHeight - hint.offsetHeight - 8;
     hint.style.left = left + "px";
-    hint.style.top = (below + hint.offsetHeight < window.innerHeight
-      ? below : Math.max(8, rect.top - hint.offsetHeight - 9)) + "px";
+    hint.style.top = (above >= 8 ? above : Math.max(8, Math.min(below, maxTop))) + "px";
   };
   for (const help of section.querySelectorAll("[data-failure-help]")) {
     const header = help.closest("th");
