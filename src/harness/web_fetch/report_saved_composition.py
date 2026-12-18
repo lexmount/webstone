@@ -1153,7 +1153,7 @@ def _empty_attempt(original, label):
     text = original.replace('请求：成功', '请求：失败').replace('<td>请求</td><td>成功</td>', '<td>请求</td><td>失败</td>')
     for marker in ('<div class="attempt-verdict failure"><span class="status-line">未通过</span><p>',
                    '<td>失败分类</td><td>'):
-        text = re.sub(re.escape(marker) + '[^<]*', lambda m: marker + escape(label), text, count=1)
+        text = re.sub(re.escape(marker) + '[^<]*', lambda m, prefix=marker: prefix + escape(label), text, count=1)
     return text
 
 
