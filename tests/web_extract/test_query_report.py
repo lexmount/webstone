@@ -548,9 +548,9 @@ def test_failed_calls_use_evidence_before_http_status(raw, reason):
         "actual": None,
         "raw_response": raw,
     }
-    assert query_report.failure_reason(value) == reason
+    assert query_report.failure_signal(value)[1] == reason
     value["actual_available"] = False
-    assert query_report.failure_reason(value) == "缺少可核对的原始答案"
+    assert query_report.failure_signal(value)[1] == "缺少可核对的原始答案"
 
 
 def test_query_comparison_interaction():
@@ -588,6 +588,7 @@ def test_query_comparison_interaction():
         page.locator("[data-comparison-baseline]").select_option("b")
         page.locator('input[value="a"]').check()
         assert page.locator("tbody tr:visible").count() == 2
+        assert "2 / 3 题 · Second 对比 1 种方法" in page.locator("output").inner_text()
         assert page.locator("th").nth(2).inner_text().startswith("Second")
         page.locator('input[value="c"]').check()
         assert page.locator("tbody tr:visible").count() == 3
@@ -600,7 +601,7 @@ def test_query_comparison_interaction():
 
 @pytest.mark.parametrize(
     "status,structured,expected",
-    [(403, False, "网页状态异常"), (200, False, "字段全空"), (403, True, "字段全空")],
+    [(403, False, "page_status"), (200, False, "empty_values"), (403, True, "empty_values")],
 )
 def test_page_error_keeps_returned_field_evidence(status, structured, expected):
     value = {
@@ -620,12 +621,25 @@ def test_page_error_keeps_returned_field_evidence(status, structured, expected):
     assert "字段全空" in label
 
 
-def test_empty_record_list_is_not_a_generation_error():
+@pytest.mark.parametrize(
+    "response,group,reason",
+    [
+        ({"error": {"type": "insufficient_credits"}}, "请求受限", "账户额度不足"),
+        (
+            {"result": {"error": {"code": "ERR::SCRAPE::QUOTA_LIMIT_REACHED"}}},
+            "请求受限",
+            "账户额度不足",
+        ),
+        ({"code": "RATE_LIMIT_EXCEEDED"}, "请求受限", "请求限流"),
+        ({"native": {"extracted_content": []}}, "环节未明", "提取记录列表为空"),
+    ],
+)
+def test_failure_panel_groups_explicit_errors_and_retains_unknowns(response, group, reason):
     value = {
         "summary": {"accepted": False, "failure_stage": "provider_response"},
         "actual_available": True,
         "actual": None,
-        "raw_response": {"native": {"extracted_content": []}},
+        "raw_response": response,
     }
     matrix = {
         "cases": {"case": {"query_id": "sample"}},
@@ -635,8 +649,8 @@ def test_empty_record_list_is_not_a_generation_error():
         matrix, {"one": "One"}, {"case": {"methods": {"one": value}}}, {}
     )
     soup = BeautifulSoup(html, "html.parser")
-    assert "环节未明" in soup.select_one(".failure-count")["aria-label"]
-    assert "提取记录列表为空" in soup.select_one(".failure-panel").text
+    assert group in soup.select_one(".failure-count")["aria-label"]
+    assert reason in soup.select_one(".failure-panel").text
     assert soup.select_one("[data-failure-definition]")["popover"] == "manual"
     assert all(btn["data-definition"] for btn in soup.select("[data-failure-help]"))
 

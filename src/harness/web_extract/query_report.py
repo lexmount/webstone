@@ -10,12 +10,19 @@ from bs4 import BeautifulSoup
 
 from harness.record_io import json_dumps
 from harness.reporting.links import check as check_links
+from harness.reporting.locales import catalog_section
 from harness.reporting.presentation import check_presentation
 from harness.reporting.pricing import usd_per_thousand
 from harness.reporting.release_check import check_report_identity
 from harness.web_extract import report
 from harness.web_extract.dataset import benchmark_config, case_input_relative
+from harness.web_extract.messages import MESSAGES, message
 from harness.web_extract.pipeline import digest, read_json, save_json, validate_dataset
+
+
+def text(key, **values):
+    return message("query_" + key, "zh", **values)
+
 
 MODE = "query-diagnostic"
 DATA = "data/query-results.json"
@@ -25,13 +32,10 @@ SIDEBAR = (
     '<a class="query-brand" href="https://webstone.lexmount.io/">Webstone</a>'
     '<p>Web Tools</p><a class="query-track" href="index.html">Web Extract</a>'
     '<a class="query-leaderboard" '
-    'href="https://webstone.lexmount.io/?track=webextract">官方总榜 ↗</a>'
+    f'href="https://webstone.lexmount.io/?track=webextract">{text("leaderboard")} ↗</a>'
     "</aside>"
 )
-NOTICE = {
-    "en": "Live diagnostic · frozen references · machine scoring",
-    "zh": "线上诊断实测 · 冻结参考答案 · 机器评分",
-}
+NOTICE = {lang: message("query_notice", lang) for lang in ("en", "zh")}
 PRIMARY_ROUTES = ("index", "results", "dataset", "protocol", "interpretation", "review")
 
 
@@ -41,7 +45,7 @@ def reader_routes(in_protocol):
 
 
 def page_label(route):
-    return "审计与修正" if route == "review" else report.page_label(route, "zh")
+    return text("review") if route == "review" else report.page_label(route, "zh")
 
 
 def selected_content(profile, content=None):
@@ -292,10 +296,12 @@ def metric_table(matrix, labels, prices=None):
         if edition:
             label = (
                 f'<span class="edition-label"><span>{label}</span> '
-                f'<sup class="dataset-edition" title="题集版本">{escape(edition)}</sup></span>'
+                f'<sup class="dataset-edition" title="{text("edition")}">'
+                f'{escape(edition)}</sup></span>'
             )
-        times = sorted(r["elapsed_seconds"] for r in results
-                       if r.get("elapsed_seconds") is not None)
+        times = sorted(
+            r["elapsed_seconds"] for r in results if r.get("elapsed_seconds") is not None
+        )
         stats = report.latency_stats(times)
         price = prices[method] if prices else {}
         quote = report.price_quote(price, "zh") if price else "—"
@@ -332,21 +338,21 @@ def metric_table(matrix, labels, prices=None):
     records.sort(key=lambda item: (-item[0], unescape(item[1][0]).strip()))
     note = ""
     if len(set(matrix.get("editions", {}).values())) > 1:
-        note = "<p>按各方法完整题集的查询准确率排名。不同版本的题目和评分要求可能有差异。</p>"
+        note = f"<p>{text('rank_note')}</p>"
     return note + report.record_comparison(
         [
-            "方法",
-            "正确 / 全部",
-            "查询准确率 ↑",
-            "全对网页 / 全部",
-            "平均（秒）",
-            "P50（秒）",
-            "P95（秒）",
-            "提取参考价<br><small>美元／1,000 次</small>",
-            "仅分项估价<br><small>美元／1,000 次</small>",
-            *(["计时 / 全部"] if show_coverage else []),
-            "结构化回包",
-            "无 HTTP 回应",
+            text("method"),
+            text("correct_total"),
+            text("accuracy"),
+            text("pages_all"),
+            text("mean"),
+            text("p50"),
+            text("p95"),
+            f"{text('rate')}<br><small>{text('units')}</small>",
+            f"{text('component')}<br><small>{text('units')}</small>",
+            *([text("timed")] if show_coverage else []),
+            text("structured"),
+            text("no_http"),
         ],
         [row for _, row, _ in records],
         {
@@ -357,8 +363,10 @@ def metric_table(matrix, labels, prices=None):
             },
         },
         pin_method=True,
-        sort_values={i + 4: [stats[i] if stats[i] is not None else ""
-                             for _, _, stats in records] for i in (3, 4)},
+        sort_values={
+            i + 4: [stats[i] if stats[i] is not None else "" for _, _, stats in records]
+            for i in (3, 4)
+        },
         rank_column=2,
     )
 
@@ -378,13 +386,15 @@ def revision_table(matrix, labels):
                 f"{before} / {total} ({before / total:.2%})",
                 f"{after} / {total} ({after / total:.2%})",
                 "、".join(f"<code>{escape(cid)}</code>" for cid in revision["changed_cases"])
-                or "无",
+                or text("none"),
             ]
         )
     if not rows:
         return ""
-    return "<h2>评分修正</h2>" + report.table(
-        ["方法", "原评分", "修正后", "判定变化的案例"], rows, attrs="data-query-revision"
+    return f"<h2>{text('corrections')}</h2>" + report.table(
+        [text("method"), text("original"), text("corrected"), text("changed")],
+        rows,
+        attrs="data-query-revision",
     )
 
 
@@ -570,17 +580,19 @@ def review_table(model, labels, methods):
             ]
         )
     return (
-        "<section data-query-reviews><h2>结果审核状态</h2>"
+        f"<section data-query-reviews><h2>{text('reviews')}</h2>"
         + report.table(report.message("query_review_headers", "zh"), rows)
         + "</section>"
     )
 
 
 def result_cell(result, *, http_status_applicable=True):
-    verdict = "正确" if result["accepted"] else "未通过"
-    http = (result["http_status"] or "无回应") if http_status_applicable else "原生子任务"
+    verdict = text("pass") if result["accepted"] else text("fail")
+    http = (
+        (result["http_status"] or text("no_response")) if http_status_applicable else text("native")
+    )
     seconds = result["elapsed_seconds"]
-    timer = f"{seconds:.2f} 秒" if seconds is not None else "—"
+    timer = text("time", seconds=f"{seconds:.2f}") if seconds is not None else "—"
     stage = result["failure_stage"] if not result["accepted"] else ""
     return f"{verdict} · {http} · {timer}" + (f" · {escape(stage)}" if stage else "")
 
@@ -596,20 +608,20 @@ def query_controls(labels):
         for key, label in labels.items()
     )
     return (
-        "<details data-case-comparison><summary>对比同一道题的结果</summary>"
-        '<div class="query-pair"><label>基准方法<select data-comparison-baseline>'
+        f"<details data-case-comparison><summary>{text('compare')}</summary>"
+        f'<div class="query-pair"><label>{text("baseline")}<select data-comparison-baseline>'
         + options
-        + "</select></label><label>筛选条件<select data-comparison-relation>"
-        '<option value="different">通过结果有分歧</option>'
-        '<option value="baseline_only">基准通过，至少一个对照未通过</option>'
-        '<option value="comparison_only">基准未通过，至少一个对照通过</option>'
-        '<option value="all_pass">所选方法全部通过</option>'
-        '<option value="all_fail">所选方法全部未通过</option>'
-        '<option value="">查看全部题目</option></select></label></div>'
-        "<fieldset data-query-choices><legend>对照方法（可多选）</legend>"
+        + f"</select></label><label>{text('filter')}<select data-comparison-relation>"
+        f'<option value="different">{text("different")}</option>'
+        f'<option value="baseline_only">{text("baseline_only")}</option>'
+        f'<option value="comparison_only">{text("comparison_only")}</option>'
+        f'<option value="all_pass">{text("all_pass")}</option>'
+        f'<option value="all_fail">{text("all_fail")}</option>'
+        f'<option value="">{text("all_rows")}</option></select></label></div>'
+        f"<fieldset data-query-choices><legend>{text('choices')}</legend>"
         + choices
-        + '</fieldset><button type="button" data-query-all>全选对照</button> '
-        '<button type="button" data-query-clear>清空对照</button></details>'
+        + f'</fieldset><button type="button" data-query-all>{text("select_all")}</button> '
+        f'<button type="button" data-query-clear>{text("clear")}</button></details>'
     )
 
 
@@ -618,7 +630,7 @@ def result_table(matrix, labels, detail_pages=()):
 
     table = BeautifulSoup(
         report.table(
-            ["案例 ID", "查询", *map(escape, labels.values())],
+            [text("case_id"), text("query"), *map(escape, labels.values())],
             [
                 [
                     f"<code>{escape(cid)}</code>",
@@ -663,8 +675,8 @@ def result_table(matrix, labels, detail_pages=()):
             )
     return (
         '<form data-query-controls class="controls"><label>'
-        + '搜索题目、网址或案例 ID<input type="search"></label>'
-        + '<button type="reset">重置筛选</button>'
+        + f'{text("search")}<input type="search"></label>'
+        + f'<button type="reset">{text("reset")}</button>'
         + query_controls(labels)
         + '<output aria-live="polite"></output></form>'
         + str(table)
@@ -684,21 +696,18 @@ def pages(evidence, language, write):
         "index": "<section data-core-metrics>"
         + comparison
         + "</section>"
-        + "<p>同页所有查询都答对才计为全对网页。平均、P50（中位数）和 P95 均含失败请求，"
-        "按每题最后一次调用统计。</p>"
-        "<p>提取参考价按每千次网页提取折算，区间来自不同月付套餐用满额度后的单价，按下限排序。"
-        "分项只算标注的费用，无法换算的项目用破折号表示。"
-        '<a href="accounts.html">查看各档月费、用量和官网来源</a>。</p>'
+        + f"<p>{text('time_note')}</p>"
+        f"<p>{text('price_note')}"
+        f'<a href="accounts.html">{text("price_link")}</a>。</p>'
         + (
-            "<p>成绩采用机器评分，各方法的复核范围不同。"
-            '<a href="review.html">查看审计与修正</a>。</p>'
+            f'<p>{text("review_note")}<a href="review.html">{text("review_link")}</a>。</p>'
             if model.get("result_reviews") and not in_protocol
             else ""
         ),
         "dataset": dataset_page(cases, detail_pages),
         "results": result_table(matrix, labels, detail_pages),
         "protocol": report.table(
-            ["方法", "并发", "实际调用", "恢复重试耗时（秒）"],
+            [text("method"), text("concurrency"), text("calls"), text("retry")],
             [
                 [
                     escape(labels[m]),
@@ -712,21 +721,21 @@ def pages(evidence, language, write):
         "candidates": "<ul>"
         + "".join(f"<li>{escape(name)}</li>" for name in labels.values())
         + "</ul>",
-        "research": "<p>HTTP 状态、Schema 合法性和评分结果可在逐条数据中查询。</p>"
-        '<p><a href="interpretation.html">查看结果解读</a> · '
+        "research": f"<p>{text('records')}</p>"
+        f'<p><a href="interpretation.html">{text("interpretation_link")}</a> · '
         + (
-            '<a href="protocol.html">查看评测方法</a></p>'
+            f'<a href="protocol.html">{text("protocol_link")}</a></p>'
             if in_protocol
-            else '<a href="review.html">查看审计与评分修正</a></p>'
+            else f'<a href="review.html">{text("audit_link")}</a></p>'
         ),
         "accounts": report.price_table(list(labels), evidence.prices, language, labels),
-        "review": f"<p>机器评分 {evidence.observations:,} 条。</p>"
+        "review": f"<p>{text('graded', count=f'{evidence.observations:,}')}</p>"
         + audit_reviews(model, matrix, labels)
         + revision_table(matrix, labels),
         "interpretation": failure_breakdown(
             matrix, labels, matrix.get("detail_pages"), model.get("failure_audits", {})
         )
-        + "<details><summary>查看 HTTP 状态分布（含通过的请求）</summary>"
+        + f"<details><summary>{text('http_all')}</summary>"
         + failure_table(matrix, labels)
         + "</details>",
     }
@@ -749,100 +758,31 @@ def pages(evidence, language, write):
 
 def failure_reason(value):
     """Use the scored answer first, then explicit diagnostics from failed calls."""
-    from harness.web_extract.pipeline import decoded_response
     from harness.web_extract.query_details import diagnostic_stage
 
-    summary = value["summary"]
-    if summary.get("failure_stage") == "source":
-        return "来源核验未通过"
+    if value["summary"].get("failure_stage") == "source":
+        return "source"
     if not value["actual_available"]:
-        return "缺少可核对的原始答案"
+        return "missing_answer"
     stage = diagnostic_stage(value)
     if stage in {"partial_fields", "fields"}:
         states = {field["state"] for field in value.get("field_checks", [])}
         if not states.intersection({"different", "missing", "extra"}):
-            return "缺少字段差异证据"
-    error = str(value.get("errors") or "")
-    if value.get("actual") is None and "wall-clock deadline exceeded" in error:
-        return "超时"
-    if stage not in {"provider_response", "content_or_runtime", "unspecified"}:
-        return {
-            "fields": "字段值与参考不符",
-            "empty_values": "字段全空",
-            "partial_fields": "部分字段匹配",
-            "invalid_structure": "结构不符",
-            "invalid_json": "JSON 无法解析",
-            "client_transport": "连接中断或无响应",
-            "timeout": "超时",
-            "provider_fetch": "抓页报错",
-            "challenge": "验证未通过",
-            "target_restricted": "域名受限",
-            "unsupported_media": "文件类型不支持",
-            "fetch_configuration": "抓取配置被拒",
-            "generation": "模型生成报错",
-            "extraction": "提取服务报错",
-            "model_capacity": "内容超过提取上限",
-        }.get(stage, stage)
-    raw = value.get("raw_response")
-    payload = decoded_response(raw) if isinstance(raw, str) else raw
-    data = payload if isinstance(payload, dict) else {}
-    if "RPCError: [" in error and "structuredContent" in error:
-        return "服务校验拒绝空值" if "received null" in error else "服务端结构校验失败"
-    if "RPCError: Navigation start timed out" in error:
-        return "超时"
-    if "Session with given id not found" in error:
-        return "浏览器会话丢失"
-    if error.startswith("Received HTTP 403 for "):
-        return "目标页拒绝访问"
-    native = data.get("native")
-    if isinstance(native, dict):
-        if str(native.get("error")).startswith("Blocked by anti-bot protection"):
-            return "工具报告反爬拦截"
-        if "Page.goto: Timeout " in str(native.get("error")):
-            return "超时"
-        if "Failed on navigating ACS-GOTO" in str(native.get("error")):
-            return "浏览器加载或读页失败"
-        if native.get("extracted_content") == []:
-            return "提取记录列表为空"
-        if isinstance(native.get("response"), dict):
-            data = native["response"]
-    code = str(data.get("code") or data.get("title"))
-    errors = data.get("errors")
-    if isinstance(errors, list) and errors and isinstance(errors[0], dict):
-        data = errors[0]
-    message = str(data.get("message") or data.get("error"))
-    for token, reason in (
-        ("The fetch service is temporarily unavailable", "抓取服务暂不可用"),
-        ("We apologize for the inconvenience but we do not support this site", "服务不支持该站点"),
-        ("The page content is too large to process within the AI model", "超出模型上下文"),
-        ("The execution context was destroyed", "浏览器执行环境已销毁"),
-        ("Network connection", "连接中断或无响应"),
-        ("A timeout was reached", "超时"),
-        ("fetch timed out", "超时"),
-        ("Could not connect to the requested URL", "目标网址连接失败"),
-        ("The fetched URL did not return content", "网页内容无法转换"),
-        ("Failed to scrape after", "浏览器加载或读页失败"),
-        ("Attempt 1 failed: Page.", "浏览器加载或读页失败"),
-    ):
-        if message.startswith(token):
-            return reason
-    status = summary.get("http_status")
-    return {
-        "INVALID_BODY_PROPERTY": "请求参数被拒",
-        "REQUEST_FAILED_AFTER_TOO_MANY_RETRIES": "重试耗尽",
-        "RATE_LIMIT_EXCEEDED": "请求限流",
-        "PARSE_FAILED": "解析失败",
-        "SCRAPE_ALL_ENGINES_FAILED": "所有抓取引擎失败",
-        "SCRAPE_UNSUPPORTED_FILE_ERROR": "文件类型不支持",
-    }.get(code, f"HTTP {status}，无结构化答案" if status else "未记录 HTTP 状态和答案")
+            return "missing_diff"
+    return stage
 
 
 def failure_signal(value):
     """Keep explicit page failures alongside any fields retained for scoring."""
     from harness.web_extract.pipeline import decoded_response
 
-    reason = failure_reason(value)
+    stage = failure_reason(value)
     summary = value["summary"]
+    status = summary.get("http_status")
+    if "query_reason_" + stage in catalog_section(MESSAGES, "zh"):
+        reason = text("reason_" + stage)
+    else:
+        reason = text("http_missing_answer", status=status) if status else text("no_response_data")
     if (
         summary.get("failure_stage") == "provider_response"
         and summary.get("structured") is False
@@ -853,8 +793,8 @@ def failure_signal(value):
         if isinstance(payload, dict) and {"content", "headers"} <= payload.keys():
             status = payload.get("statusCode")
             if type(status) is int and 400 <= status < 600:
-                return "网页状态异常", f"网页状态 {status} · {reason}"
-    return reason, reason
+                return "page_status", text("page_error", status=status, reason=reason)
+    return stage, reason
 
 
 def failure_breakdown(matrix, labels, details, audits):
@@ -865,79 +805,55 @@ def failure_breakdown(matrix, labels, details, audits):
             raise ValueError("Failure audit requires case evidence")
         return ""
     groups = {
-        "连接或超时": (
-            "客户端连接中断，或调用、导航、提取超过时限。断开方可能未知。",
-            {"连接中断或无响应", "超时"},
+        "connection": ("client_transport", "timeout"),
+        "access": (
+            "access_denied",
+            "bot_block",
+            "challenge",
+            "context_destroyed",
+            "engines_failed",
+            "fetch_unavailable",
+            "navigation_failed",
+            "page_status",
+            "provider_fetch",
+            "session_lost",
+            "target_connection",
+            "target_restricted",
         ),
-        "抓页或访问": (
-            "回包记录网页状态为 4xx 或 5xx，或工具报告访问、加载、验证、浏览器会话异常。",
-            {
-                "网页状态异常",
-                "抓页报错",
-                "验证未通过",
-                "域名受限",
-                "工具报告反爬拦截",
-                "目标网址连接失败",
-                "浏览器加载或读页失败",
-                "所有抓取引擎失败",
-                "浏览器执行环境已销毁",
-                "浏览器会话丢失",
-                "目标页拒绝访问",
-                "抓取服务暂不可用",
-            },
+        "restricted": (
+            "fetch_configuration",
+            "invalid_request",
+            "quota",
+            "rate_limit",
+            "unsupported_media",
+            "unsupported_site",
         ),
-        "请求受限": (
-            "接口拒绝参数、抓取设置、站点或文件类型，或触发限流。",
-            {"请求参数被拒", "请求限流", "抓取配置被拒", "文件类型不支持", "服务不支持该站点"},
+        "extract": (
+            "context_limit",
+            "conversion",
+            "extraction",
+            "generation",
+            "model_capacity",
+            "parse_failed",
         ),
-        "提取或生成": (
-            "工具明确报告解析、格式转换、模型生成错误或内容超限。空列表不计入。",
-            {
-                "模型生成报错",
-                "提取服务报错",
-                "解析失败",
-                "网页内容无法转换",
-                "超出模型上下文",
-                "内容超过提取上限",
-            },
-        ),
-        "格式错误": (
-            "无法解析 JSON，或返回值未通过服务端或题目规定的结构校验。",
-            {"结构不符", "JSON 无法解析", "服务校验拒绝空值", "服务端结构校验失败"},
-        ),
-        "字段全空": (
-            "结构合规，但对象为空或顶层字段均为 null、空字符串、空数组或空对象。",
-            {"字段全空"},
-        ),
-        "部分匹配": (
-            "结构校验通过，至少一个顶层字段匹配参考答案，也有字段不同、缺失或多出。",
-            {"部分字段匹配"},
-        ),
-        "无字段匹配": (
-            "结构校验通过且字段不全为空，但逐字段核对时没有匹配项。",
-            {"字段值与参考不符"},
-        ),
-        "来源不符": (
-            "记录明确标为来源核验失败。即使内容相同，也不能由其他网页或视图代答。",
-            {"来源核验未通过"},
-        ),
-        "环节未明": (
-            "只有错误页、空记录列表、重试耗尽或缺少关键证据。需查上游响应和分阶段日志。",
-            set(),
-        ),
+        "format": ("invalid_json", "invalid_structure", "null_rejected", "schema_rejected"),
+        "empty": ("empty_values",),
+        "partial": ("partial_fields",),
+        "mismatch": ("fields",),
+        "source": ("source",),
+        "unknown": (),
     }
-    by_reason = {reason: name for name, (_, reasons) in groups.items() for reason in reasons}
+    by_reason = {reason: key for key, reasons in groups.items() for reason in reasons}
     headers = [
-        escape(name)
+        escape(text("group_" + key))
         + '<small><button type="button" data-failure-help="'
-        + escape(name)
+        + escape(text("group_" + key))
         + '" data-definition="'
-        + escape(note)
-        + '" aria-expanded="false" aria-controls="failure-definition'
-        + '" aria-label="解释'
-        + escape(name)
+        + escape(text("definition_" + key))
+        + '" aria-expanded="false" aria-controls="failure-definition" aria-label="'
+        + escape(text("explain", name=text("group_" + key)))
         + '">?</button></small>'
-        for name, (note, _) in groups.items()
+        for key in groups
     ]
     rows, panels, sections = [], [], []
     total = 0
@@ -960,12 +876,12 @@ def failure_breakdown(matrix, labels, details, audits):
             body += f"<h4>{escape(reason)}（{len(ids)}）</h4><p>{links}</p>"
         panels.append(
             f'<aside popover="auto" id="{key}" aria-label="{heading}" class="failure-panel">'
-            f'<button popovertarget="{key}" popovertargetaction="hide">关闭</button>'
+            f'<button popovertarget="{key}" popovertargetaction="hide">{text("close")}</button>'
             f"<h3>{heading}（{count}）</h3>{note}{body}</aside>"
         )
         return (
             f'<button class="failure-count" popovertarget="{key}" '
-            f'aria-label="{heading}，{count} 题">{count}</button>'
+            f'aria-label="{text("count_label", heading=heading, count=count)}">{count}</button>'
         )
 
     for method, item in matrix["methods"].items():
@@ -984,13 +900,17 @@ def failure_breakdown(matrix, labels, details, audits):
                 raise ValueError("Failure audit must partition the measured failures")
         for cid in sorted(failed):
             reason, detail = failure_signal(details[cid]["methods"][method])
-            group = by_reason.get(reason, "环节未明")
+            group = by_reason.get(reason, "unknown")
             if audit:
-                detail += " · 专项排查中归为" + findings[cid]
+                detail += " · " + text("audit_group", finding=findings[cid])
             counts[group].setdefault(detail, []).append(cid)
         numbers.append([len(failed), *(sum(map(len, v.values())) for v in counts.values())])
         rows.append(
-            [escape(labels[method]), len(failed), *(drill(method, k, v) for k, v in counts.items())]
+            [
+                escape(labels[method]),
+                len(failed),
+                *(drill(method, text("group_" + k), v) for k, v in counts.items()),
+            ]
         )
         if audit:
             actions = any("action" in g for g in audit["groups"])
@@ -1006,7 +926,7 @@ def failure_breakdown(matrix, labels, details, audits):
                         *(
                             [
                                 escape(g["basis"])
-                                + "<small>建议跟进 · "
+                                + f"<small>{text('owner')} · "
                                 + escape(g["owner"])
                                 + "</small>"
                             ]
@@ -1018,14 +938,15 @@ def failure_breakdown(matrix, labels, details, audits):
                     ]
                 )
             anchor = ' id="diagnosis"' if not sections else ""
+            title = text("audit_title", method=labels[method], count=len(failed))
             sections.append(
-                f"<h2{anchor}>{escape(labels[method])} · {len(failed)} 题排查结果</h2>"
+                f"<h2{anchor}>{escape(title)}</h2>"
                 f"<p>{escape(audit['summary'])}</p>"
                 + (f"<p>{escape(audit['evidence'])}</p>" if audit.get("evidence") else "")
                 + report.table(
-                    ["主要问题", "题数", "定位依据", "具体发现", "下一步与验收方法"]
+                    [text("issue"), text("count"), text("basis"), text("finding"), text("action")]
                     if actions
-                    else ["主要问题", "题数", "判断依据"],
+                    else [text("issue"), text("count"), text("rationale")],
                     findings_rows,
                     attrs="data-diagnosis-actions" if actions else "",
                 )
@@ -1033,14 +954,13 @@ def failure_breakdown(matrix, labels, details, audits):
     if set(audits) - set(labels):
         raise ValueError("Unknown failure audit participant")
     return (
-        '<section data-query-failures id="failures"><h2>未通过的题目按什么归类？</h2>'
-        f"<p>共 {total:,} 条，每种方法每题只计一次。先看来源核验和网页错误，再查调用报错、"
-        "结构与字段。字段全空、部分匹配和无字段匹配只说明答案差异，不能单凭它们判断根因。</p>"
-        "<p>悬停列名或点问号看定义。点题数查看细分记录和逐题证据。</p>"
+        f'<section data-query-failures id="failures"><h2>{text("failures")}</h2>'
+        f"<p>{text('failure_intro', total=f'{total:,}')}</p>"
+        f"<p>{text('usage')}</p>"
         '<aside popover="manual" role="tooltip" id="failure-definition" data-failure-definition>'
         "<strong></strong><span></span></aside>"
         + report.table(
-            ["方法", "未通过", *headers],
+            [text("method"), text("fail"), *headers],
             rows,
             pin_method=True,
             attrs="data-sortable",
@@ -1057,8 +977,8 @@ def failure_table(matrix, labels):
         for method, item in matrix["methods"].items()
     }
     columns = sorted({status for counts in statuses.values() for status in counts if status})
-    return "<h2>HTTP 回应分布</h2>" + report.table(
-        ["方法", "无回应", *map(str, columns)],
+    return f"<h2>{text('http')}</h2>" + report.table(
+        [text("method"), text("no_response"), *map(str, columns)],
         [
             [escape(labels[m]), counts[None], *(counts[status] for status in columns)]
             if matrix["methods"][m].get("http_status_applicable", True)

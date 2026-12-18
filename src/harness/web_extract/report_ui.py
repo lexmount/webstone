@@ -3,13 +3,19 @@
 import json
 from pathlib import Path
 
-from harness.web_extract.messages import message
+from harness.reporting.locales import catalog_section
+from harness.web_extract.messages import MESSAGES
 from harness.web_extract.product_fields import REPORTED, label_key
 
 ASSETS = Path(__file__).with_name("assets")
 JS = (ASSETS / "report.js").read_text(encoding="utf-8")
 
 CLIENT_MESSAGE_KEYS = (
+    "query_comparison_hint",
+    "query_comparison_start",
+    "query_comparison_count",
+    "query_comparison_empty",
+    "query_definition_title",
     "records_qualified_reference",
     "showing_results",
     "audited_reference",
@@ -58,7 +64,7 @@ JS = JS.replace("__REPORT_FIELDS__", json.dumps(list(REPORTED))).replace(
     "__REPORT_MESSAGES__",
     json.dumps(
         {
-            language: {key: message(key, language, shown="{shown}") for key in CLIENT_MESSAGE_KEYS}
+            language: {key: catalog_section(MESSAGES, language)[key] for key in CLIENT_MESSAGE_KEYS}
             for language in ("en", "zh")
         },
         ensure_ascii=False,
