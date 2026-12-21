@@ -254,11 +254,17 @@ JSON_SENSITIVE_VALUE = re.compile(
     rb'(?i)(["\']' + SENSITIVE_KEY + rb'["\']\s*:\s*["\'])(?!<|\[)'
     rb'((?:\\.|[^"\'\r\n])+)(["\'])'
 )
-# Only complete citation lines qualify. Consume the whole cookie field
-# otherwise, including values following spaces and semicolons.
+# A bibliography can be flattened or JSON-escaped in an evidence excerpt.
+# Require the publication or reference URL for inline titles. A cookie
+# assignment after the citation still belongs to the sensitive field.
 _COOKIE_TITLE = (
+    rb'(?:'
     rb'(?:HTTP State Management Mechanism|Standards, Privacy, and\s+Politics)'
     rb'["\x27]?[ \t]*\r?$'
+    rb'|(?:HTTP State Management Mechanism\s*\.\s+URL:\s+https://httpwg\.org/'
+    rb'|Standards,\s+Privacy,\s+and(?:\s|\\+n)+Politics\\*"\s*,\s+ACM Transactions on\b)'
+    rb'(?![^\r\n<]*[; \t][ \t]*[\w.-]+=)'
+    rb')'
 )
 LINE_SENSITIVE_VALUE = re.compile(
     rb'(?im)(^|[ \t])'
@@ -283,7 +289,7 @@ ENTITY_SENSITIVE_TAIL = re.compile(
 )
 
 COOKIE_LINE = re.compile(
-    rb'(?im)(^|[ \t])(cookies?[ \t]*[:=])(?![ \t]*' + _COOKIE_TITLE + rb')[^\r\n<]+'
+    rb'(?im)(^|[ \t])(cookies?[ \t]*[:=])(?![ \t]*' + _COOKIE_TITLE + rb')[^\r\n<]*(?:\r?\n[ \t]+[^\r\n<]+)*'
 )
 
 REDACTIONS = (
