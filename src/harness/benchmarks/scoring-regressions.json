@@ -91110,6 +91110,310 @@
       },
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-author-timestamp-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Author links can be followed immediately by a date or separator. Metadata alone cannot fill an empty comment.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n### About this page\n\nMore resources\n\n## 2 comments\n\n[Alice](https://example.test/a)2025-07-09 13:42:31\n\nVery helpful!\n\n[Bob](https://example.test/b)2025-07-09 13:42:31\n\nI agree.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-author-timestamp-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Author links can be followed immediately by a date or separator. Metadata alone cannot fill an empty comment.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n### About this page\n\nMore resources\n\n## 2 comments\n\n[Alice](https://example.test/a)2025-07-09 13:42:31\n\nVery helpful!\n\n[Bob](https://example.test/b)2025-07-09 13:42:31",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-author-colon-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Author links can be followed immediately by a date or separator. Metadata alone cannot fill an empty comment.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n### About this page\n\nMore resources\n\n## 2 comments\n\n[Alice](https://example.test/a)：\n\nVery helpful!\n\n[Bob](https://example.test/b)：\n\nI agree.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-author-colon-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Author links can be followed immediately by a date or separator. Metadata alone cannot fill an empty comment.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n### About this page\n\nMore resources\n\n## 2 comments\n\n[Alice](https://example.test/a)：\n\nVery helpful!\n\n[Bob](https://example.test/b)：",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-replies-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Quoted replies in an ordered comment list were masked as literal code.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n## Comments\n\n01. **Lee**\n\n    > The first response.\n\n    1. **Sam**\n\n       > This answer worked too.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-replies-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Quoted replies in an ordered comment list were masked as literal code.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n## Comments\n\n01. **Lee**\n\n    > The first response.\n\n    > 1. **Sam**\n\n       > This answer worked too.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-counted-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "A standalone discussion count was treated like an unscoped navigation link.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Comments 2\n\n[Alice](https://example.test/a)\n\nVery helpful!\n\n[Bob](https://example.test/b)\n\nI agree.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-counted-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "A standalone discussion count was treated like an unscoped navigation link.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Comments\n\n[Alice](https://example.test/a)\n\nVery helpful!\n\n[Bob](https://example.test/b)\n\nI agree.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

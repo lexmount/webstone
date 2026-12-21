@@ -175,15 +175,22 @@ def _coverage_text_start(lines, contract, *, representation=None):
         # below the last comment must never open a new discussion component.
         if marker_tokens(lines[index]) in end_markers:
             break
-        if marker_tokens(lines[index]) not in markers:
+        # A standalone label with a discussion count is stronger evidence
+        # than a bare navigation label. Never infer a section from a link.
+        label = lines[index].strip()
+        if representation != 'plain_text' and label.startswith('**') and label.endswith('**'):
+            label = label[2:-2].strip()
+        count = re.fullmatch(r'(.+?)\s+\d+|\d+\s+(.+)', label) if '[' not in label else None
+        counted = count and marker_tokens(count[1] or count[2]) in markers
+        if not counted and marker_tokens(lines[index]) not in markers:
             continue
         heading = None if representation == 'plain_text' else re.match(r'\s*(#{1,6})\s+', lines[index])
-        if not scope or found_ending or heading:
+        if not scope or found_ending or heading or counted:
             # The article may have related links before a real thread heading.
             # A bare control below earlier records cannot reset the thread.
-            if found_ending and not heading and any(line.strip() for line in lines[first:index]):
+            if found_ending and not (heading or counted) and any(line.strip() for line in lines[first:index]):
                 break
-            return index + 1, len(heading[1]) if heading else 0, bool(heading) or representation == 'plain_text'
+            return index + 1, len(heading[1]) if heading else 0, bool(heading or counted) or representation == 'plain_text'
     return (first, 0, True) if found_ending else (None, 0, False)
 
 
@@ -191,11 +198,16 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     """Recognize one author format without treating inline prose as a new record."""
     if heading:
         return heading[2], '', True, 'structural'
+    links = [] if representation == 'plain_text' else [link for link in markdown_links(stripped) if not link.is_image]
+    if len(links) == 1 and links[0].start == 0:
+        suffix = stripped[links[0].end:].strip()
+        if explicit_scope and re.fullmatch(
+                r'[:：]|(?:\d{4}-)?\d{2}-\d{2}\s+\d{2}:\d{2}(?::\d{2})?(?:\s*·\s*[^·]+)?', suffix):
+            return links[0].label, '', False, 'structural'
+        if not heading_authors and not suffix:
+            return links[0].label, '', False, 'structural'
     if heading_authors:
         return None, '', True, None
-    links = [] if representation == 'plain_text' else [link for link in markdown_links(stripped) if not link.is_image]
-    if len(links) == 1 and links[0].start == 0 and links[0].end == len(stripped):
-        return links[0].label, '', False, 'structural'
     if explicit_scope and representation != 'plain_text':
         stripped = re.sub(r'^\d{1,9}[.)]\s+(?=\*\*)', '', stripped)
     bold = None if representation == 'plain_text' else re.fullmatch(r'\*\*(.+?)\*\*[:：]?', stripped)
@@ -227,6 +239,12 @@ def _coverage_text_records(content, contract, *, representation=None):
     if literal:
         fences, restore_inline_code = {}, lambda value: value
     else:
+        # A nested ordered reply is list content. Keep the quoted text
+        # opaque, exposing only reply authors under a numbered parent.
+        content = re.sub(
+            r'(?m)(^ {0,3}\d{1,9}\. \*\*[^\n]+\*\*[ \t]*\n(?:[ \t]*\n| {4,}\S[^\n]*(?:\n|$))+)',
+            lambda block: re.sub(r'(?m)^ {4,}(?=\d{1,9}\. \*\*[^\n]+\*\*[ \t]*\n[ \t]*\n +> )',
+                                 '', block[0]), content)
         content, fences = mask_markdown_code(content, retain=True)
         content, restore_inline_code = mask_markdown_inline_code(content, fences.values())
     prefix = '\ue000coverage-paragraph'
