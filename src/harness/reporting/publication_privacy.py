@@ -263,8 +263,10 @@ _COOKIE_TITLE = (
     rb'["\x27]?[ \t]*\r?$'
     rb'|(?:HTTP State Management Mechanism\s*\.\s+URL:\s+https://httpwg\.org/'
     rb'|Standards,\s+Privacy,\s+and(?:\s|\\+n)+Politics\\*"\s*,\s+ACM Transactions on\b)'
-    rb'(?![^\r\n<]*[; \t][ \t]*[\w.-]+=)'
     rb')'
+    # Check all folded lines for a cookie pair, including every HTTP token
+    # character. A bare equals sign can be part of the cited ABNF.
+    rb"(?![^\r\n<]*(?:\r?\n(?=[ \t])[^\r\n<]*)*[; \t][!#$%&'*+.^_`|~0-9A-Za-z-]+=)"
 )
 LINE_SENSITIVE_VALUE = re.compile(
     rb'(?im)(^|[ \t])'
@@ -289,7 +291,7 @@ ENTITY_SENSITIVE_TAIL = re.compile(
 )
 
 COOKIE_LINE = re.compile(
-    rb'(?im)(^|[ \t])(cookies?[ \t]*[:=])(?![ \t]*' + _COOKIE_TITLE + rb')[^\r\n<]*(?:\r?\n[ \t]+[^\r\n<]+)*'
+    rb'(?im)(^|[ \t])(cookies?[ \t]*[:=])(?![ \t]*' + _COOKIE_TITLE + rb')[^\r\n<]*(?:\r?\n[ \t][^\r\n<]*)*'
 )
 
 REDACTIONS = (
