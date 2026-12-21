@@ -91414,6 +91414,72 @@
       },
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-review-distinct",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "A pager suffix could give a repeated review a second identity after source verification.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 2,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "53f53726692c99ba0087f45b9bb02eb8ff42988d82b4c14ad7fc21bc9355859a",
+              "fbd07317a8ec5fca1df17d80bca74607500f0379541dca8841f4bce908bd7ed8"
+            ]
+          }
+        }
+      },
+      "artifact": "2026-01-13\n\nSecond review.\n\n2026-01-12\n\nWorks well.\n\nLoad more\n\nFooter",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-review-duplicate",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "A pager suffix could give a repeated review a second identity after source verification.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 2,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "53f53726692c99ba0087f45b9bb02eb8ff42988d82b4c14ad7fc21bc9355859a",
+              "fbd07317a8ec5fca1df17d80bca74607500f0379541dca8841f4bce908bd7ed8"
+            ]
+          }
+        }
+      },
+      "artifact": "2026-01-12\n\nWorks well.\n\n2026-01-12\n\nWorks well.\n\nLoad more\n\nFooter",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

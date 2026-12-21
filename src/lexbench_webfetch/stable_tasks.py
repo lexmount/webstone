@@ -2141,7 +2141,8 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
         allowed = set(membership['record_hashes'])
         owned = []
         for record in complete:
-            record_hash = source_record_hash(record['fields'], membership['fields'], schema)
+            fields = record['fields']
+            record_hash = source_record_hash(fields, membership['fields'], schema)
             if schema == 'review' and record_hash not in allowed:
                 # A standalone pager can be followed by arbitrary footer text.
                 # Never accept a shorter body unless its full dated record is frozen.
@@ -2157,6 +2158,7 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
                 fields['financing'] = re.sub(r'(?<=\d)\s*[xX]\s*(?=[$¥£€]\d)', ' x ', fields['financing'])
                 record_hash = source_record_hash(fields, membership['fields'], schema)
             if record_hash in allowed:
+                record['fields'] = fields
                 owned.append(record)
             else:
                 source_mismatches.append({

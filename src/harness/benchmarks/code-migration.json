@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "0a74fa1eea9a6f27d9b8c65e4d785de4f6097b612fe59a07c26baa1526e8d0ea"
+          "after_sha256": "51a973ad4d59e9e84e1915f8795ece66049f1c4fe994cf2e24f5d38cd73552dd"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -4522,7 +4522,9 @@
             "serialized-boundary-replies-complete",
             "serialized-boundary-replies-incomplete",
             "serialized-boundary-counted-complete",
-            "serialized-boundary-counted-incomplete"
+            "serialized-boundary-counted-incomplete",
+            "serialized-boundary-review-distinct",
+            "serialized-boundary-review-duplicate"
           ],
           "tests": [
             "tests/benchmarks/test_current_scoring_controls.py"
