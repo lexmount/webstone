@@ -74,7 +74,7 @@ Do not run a broad test suite merely because a report is being published. The re
 Common publication gates:
 
 1. rebuild from the current profile and frozen evidence when distributable bytes changed;
-2. verify local links and packaged resources affected by the change;
+2. verify local links and packaged resources affected by the change. In a single-page archive, open a failure from the ranking after a route change and follow its log link;
 3. apply the [public disclosure check](#public-disclosure-check) to the distributable and its downloads;
 4. confirm the exact destination account, base URL, site ID, and expected current version;
 5. publish atomically or create a new site when explicitly requested;

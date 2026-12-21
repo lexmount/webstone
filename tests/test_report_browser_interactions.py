@@ -933,3 +933,33 @@ def test_captcha_mobile_bars_and_every_enabled_sort_control(tmp_path, browser):
         assert page.locator("body").evaluate("e=>e.scrollWidth") <= 390
     finally:
         page.close()
+
+
+@pytest.mark.parametrize("display", [DESKTOP_LIGHT, NARROW_DARK], indirect=True)
+def test_packaged_fetch_diagnosis_after_route_change(browser, display):
+    from harness.reporting import explorer
+    from harness.web_fetch.report_package import _extension_controls
+
+    page = browser.new_page(**display)
+    try:
+        page.set_content("<main>Overview</main>")
+        page.add_script_tag(content=_extension_controls().decode())
+        link = "#page=attempts%2Fone.html&anchor=run-log"
+        markup = explorer.diagnosis_button(
+            "Diagnose", title="Case", stage="Request", error="Timeout", stage_label="Stage",
+            error_label="Error", links=[(link, "Open log")],
+        ) + explorer.diagnosis_dialog(label="Diagnosis", close="Close")
+        page.evaluate("""html => {
+            document.body.innerHTML = html;
+            window.dispatchEvent(new Event('report-ready'));
+        }""", markup)
+        button = page.get_by_role("button", name="Diagnose")
+        button.click()
+        dialog = page.get_by_role("dialog")
+        expect(dialog).to_be_visible()
+        expect(dialog.locator("pre")).to_have_text("Timeout")
+        expect(dialog.get_by_role("link")).to_have_attribute("href", link)
+        page.keyboard.press("Escape")
+        expect(button).to_be_focused()
+    finally:
+        page.close()
