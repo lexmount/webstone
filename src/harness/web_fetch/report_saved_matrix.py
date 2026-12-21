@@ -1811,6 +1811,7 @@ def project_record_diagnostics(name, data, *, case=None, answer=None):
     from harness.reporting.publication_privacy import project_result_diagnostics
     def validate(before, after, paths):
         allowed = {('provider_metadata', 'links', '*'),
+                   ('metrics', 'composite_group_results', '*', 'records', '*', 'context'),
                    ('metrics', 'stable_records', '*', 'fields', 'url'), ('final_url',)}
         if any(tuple('*' if isinstance(part, int) else part for part in path) not in allowed for path in paths):
             raise ValueError('Public result diagnostics would change non-diagnostic authority')
