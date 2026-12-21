@@ -32,3 +32,10 @@ def test_source_wording_and_quote_author_controls_use_the_public_scorer():
         ('source-plan-label-', 'quote-author-association-'))]
     assert len(identifiers) == 8
     assert check_scoring_regressions(identifiers) == identifiers
+
+
+def test_markdown_boundaries_preserve_source_ownership():
+    from lexbench_webfetch.scoring_regressions import check_scoring_regressions
+
+    identifiers = [key for key in load_scoring_regressions() if key.startswith('serialized-boundary-')]
+    assert check_scoring_regressions(identifiers) == identifiers

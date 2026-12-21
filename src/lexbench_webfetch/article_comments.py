@@ -179,9 +179,9 @@ def _coverage_text_start(lines, contract, *, representation=None):
             continue
         heading = None if representation == 'plain_text' else re.match(r'\s*(#{1,6})\s+', lines[index])
         if not scope or found_ending or heading:
-            # Do not skip earlier records just because a comment form appears
-            # below them. Only a marker before any content is the start marker.
-            if found_ending and any(line.strip() for line in lines[first:index]):
+            # The article may have related links before a real thread heading.
+            # A bare control below earlier records cannot reset the thread.
+            if found_ending and not heading and any(line.strip() for line in lines[first:index]):
                 break
             return index + 1, len(heading[1]) if heading else 0, bool(heading) or representation == 'plain_text'
     return (first, 0, True) if found_ending else (None, 0, False)
@@ -196,12 +196,14 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     links = [] if representation == 'plain_text' else [link for link in markdown_links(stripped) if not link.is_image]
     if len(links) == 1 and links[0].start == 0 and links[0].end == len(stripped):
         return links[0].label, '', False, 'structural'
+    if explicit_scope and representation != 'plain_text':
+        stripped = re.sub(r'^\d{1,9}[.)]\s+(?=\*\*)', '', stripped)
     bold = None if representation == 'plain_text' else re.fullmatch(r'\*\*(.+?)\*\*[:：]?', stripped)
     if bold:
         return bold[1], '', False, 'structural'
     delimiter = r'(?::(?=\s|$)|：)' if representation == 'plain_text' else r'[:：]'
     colon = re.fullmatch(r'([^\n:：]{1,120})' + delimiter + r'\s*(.*)', stripped)
-    if explicit_scope and colon:
+    if explicit_scope and colon and not colon[2].startswith('//'):
         if new_paragraph:
             return colon[1], colon[2], False, 'colon'
         if not colon[2]:

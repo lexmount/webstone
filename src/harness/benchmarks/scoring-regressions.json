@@ -90644,6 +90644,472 @@
       "category": "structured-extraction",
       "root_cause": "Only a trailing exact operation self-echo after a real summary is a UI control; a different path or absent summary is not equivalent.",
       "failure_mode": "false-positive"
+    },
+    {
+      "id": "serialized-boundary-review-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "A pagination control and footer could become part of the last dated review.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "fbd07317a8ec5fca1df17d80bca74607500f0379541dca8841f4bce908bd7ed8"
+            ]
+          }
+        }
+      },
+      "artifact": "2026-01-12\n\nWorks well.\n\nLoad More\n\n[Terms](https://example.test/footer)",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-review-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "A pagination control and footer could become part of the last dated review.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "fbd07317a8ec5fca1df17d80bca74607500f0379541dca8841f4bce908bd7ed8"
+            ]
+          }
+        }
+      },
+      "artifact": "2026-01-12\n\nWorks well.\n\nLoad more items before use.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-installments-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Inline currency markup joined the multiplier and installment amount.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "product",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "financing",
+              "name",
+              "price",
+              "shipping"
+            ],
+            "record_hashes": [
+              "3e20c37f7b287c9c17c18e2b2eb8f05df53d04cbeb0a267123fd5c7e10de61c8"
+            ]
+          }
+        }
+      },
+      "artifact": "Free shipping\nCotton shirt\n$**12**.00\nor 3 x**$4.00**",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-installments-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Inline currency markup joined the multiplier and installment amount.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "product",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "financing",
+              "name",
+              "price",
+              "shipping"
+            ],
+            "record_hashes": [
+              "3e20c37f7b287c9c17c18e2b2eb8f05df53d04cbeb0a267123fd5c7e10de61c8"
+            ]
+          }
+        }
+      },
+      "artifact": "Free shipping\nCotton shirt\n$**12**.00\nor 3 x**$5.00**",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-toc-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "A Markdown heading can carry an ordinal before the section name.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "document_structure": {
+          "version": 1,
+          "minimum_heading_coverage": 1,
+          "minimum_body_chars": 5,
+          "headings": [
+            {
+              "id": "usage",
+              "text": "Usage",
+              "level": 2
+            }
+          ]
+        }
+      },
+      "artifact": "## 1. Usage\n\nStart the motor.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-toc-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "A Markdown heading can carry an ordinal before the section name.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "document_structure": {
+          "version": 1,
+          "minimum_heading_coverage": 1,
+          "minimum_body_chars": 5,
+          "headings": [
+            {
+              "id": "usage",
+              "text": "Usage",
+              "level": 2
+            }
+          ]
+        }
+      },
+      "artifact": "## 1. Usage\n## 2. Limits\nStart the motor.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-permalink-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Heading permalinks hid the boundaries of a Markdown table section.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "item",
+              "required_columns": [
+                {
+                  "id": "item",
+                  "aliases": [
+                    "Item"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "units",
+                  "aliases": [
+                    "Units"
+                  ],
+                  "kind": "integer"
+                }
+              ],
+              "start_pattern": "^#?\\s*Stock\\s*$",
+              "end_pattern": "^#?\\s*Sales\\s*$"
+            }
+          ]
+        }
+      },
+      "artifact": "### [#](https://example.test/#stock)Stock\n| Item | Units |\n|---|---|\n| Birch | 8 |\n### [#](https://example.test/#sales)Sales\n",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-permalink-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Heading permalinks hid the boundaries of a Markdown table section.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "item",
+              "required_columns": [
+                {
+                  "id": "item",
+                  "aliases": [
+                    "Item"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "units",
+                  "aliases": [
+                    "Units"
+                  ],
+                  "kind": "integer"
+                }
+              ],
+              "start_pattern": "^#?\\s*Stock\\s*$",
+              "end_pattern": "^#?\\s*Sales\\s*$"
+            }
+          ]
+        }
+      },
+      "artifact": "### [#](https://example.test/#stock)Stock\n### [#](https://example.test/#sales)Sales\n| Item | Units |\n|---|---|\n| Birch | 8 |\n",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-thread-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Article headings preceding an explicit thread could suppress numbered comment authors.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n## Related pages\n\nBrowse our library.\n\n## 2 comments\n\n01. **Ann**\n\n    > This is useful.\n\n02. **Lee**\n\n    > My first attempt worked.",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-thread-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Article headings preceding an explicit thread could suppress numbered comment authors.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "section_markers": [
+              "Comments"
+            ],
+            "ignored_labels": [
+              "Reply"
+            ],
+            "unavailable_notices": [],
+            "text_scope": {
+              "body_end": "Final paragraph",
+              "end_markers": [
+                "Footer"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "Final paragraph\n\n## Related pages\n\nBrowse our library.\n\n## 2 comments\n\n01. **Ann**\n\n    > This is useful.\n\n02. **Lee**\n\nReply\n\n## Footer\nOther links",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-bullets-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "Adjacent Markdown list markers could interrupt a required sequence of labels.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "required_facts": [
+          {
+            "id": "topics",
+            "alternatives": [
+              "Setup guide Key formats"
+            ]
+          }
+        ]
+      },
+      "artifact": "- [Setup guide](https://example.test/guide)\n- [Key formats](https://example.test/keys)",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-bullets-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "Adjacent Markdown list markers could interrupt a required sequence of labels.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "required_facts": [
+          {
+            "id": "topics",
+            "alternatives": [
+              "Setup guide Key formats"
+            ]
+          }
+        ]
+      },
+      "artifact": "- [Setup guide](https://example.test/guide)\n- [Key values](https://example.test/keys)",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-boundary-caption-complete",
+      "category": "format-normalization",
+      "failure_mode": "false-negative",
+      "root_cause": "An empty sibling cell in a merged table caption could hide every column after the first.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "cities",
+              "kind": "named_link",
+              "minimum_records": 2,
+              "hosts": [
+                "example.test"
+              ],
+              "entry_path": "/city/[a-z]+",
+              "start_pattern": "Cities",
+              "end_pattern": "Archives"
+            }
+          ]
+        }
+      },
+      "artifact": "| Cities |  |\n|:-:|---|\n| [Halifax](https://example.test/city/halifax) | [Leeds](https://example.test/city/leeds) |\n\nArchives",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-boundary-caption-incomplete",
+      "category": "format-normalization",
+      "failure_mode": "false-positive",
+      "root_cause": "An empty sibling cell in a merged table caption could hide every column after the first.",
+      "case": {
+        "url": "https://example.test/read",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "cities",
+              "kind": "named_link",
+              "minimum_records": 2,
+              "hosts": [
+                "example.test"
+              ],
+              "entry_path": "/city/[a-z]+",
+              "start_pattern": "Cities",
+              "end_pattern": "Archives"
+            }
+          ]
+        }
+      },
+      "artifact": "| Cities | People |\n|---|---|\n| [Halifax](https://example.test/city/halifax) | [Leeds](https://example.test/city/leeds) |\n\nArchives",
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
