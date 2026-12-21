@@ -81,6 +81,30 @@ def test_result_diagnostic_views_reject_changes_outside_quoted_output():
         project_result_diagnostics('record.json',json.dumps({'error_message':'Authorization: Bearer synthetic-secret'}).encode())
 
 
+def test_composite_context_redacts_query_only_with_bound_answer():
+    from harness.web_fetch.report_saved_matrix import project_record_diagnostics
+    from lexbench_webfetch.models import EvalCase
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = vars(EvalCase(id='links', name='Links', url='https://example.test/',
+                         category='synthetic', expected_any=['Expected body']))
+    answer = b'Expected body'
+    metrics = score_attempt(case, answer, ok=True)
+    link = 'https://example.test/article?token=synthetic-secret'
+    record = {'context': 'Article ' + link, 'title': 'Article'}
+    metrics['composite_group_results'] = [{'records': [record]}]
+    row = {'metrics': metrics, 'ok': True, 'status_code': 200}
+    raw = json.dumps(row).encode()
+    public, receipt = project_record_diagnostics('record.json', raw, case=case, answer=answer)
+    assert b'synthetic-secret' not in public
+    assert receipt['changed_fields'] == ['metrics/composite_group_results/0/records/0/context']
+    with pytest.raises(ValueError, match='changes task acceptance'):
+        project_record_diagnostics('record.json', raw, case=case, answer=b'Other')
+    record['url'] = link
+    with pytest.raises(ValueError, match='non-diagnostic authority'):
+        project_record_diagnostics('record.json', json.dumps(row).encode(), case=case, answer=answer)
+
+
 def test_native_link_public_view_requires_bound_answer_and_preserves_verdict():
     from harness.web_fetch.report_saved_matrix import project_record_diagnostics as project_result_diagnostics
     from lexbench_webfetch.models import EvalCase
