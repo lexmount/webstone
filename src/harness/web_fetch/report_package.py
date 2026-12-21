@@ -23,7 +23,7 @@ from bs4 import BeautifulSoup
 from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import file_sha256, load_jsonl
-from harness.reporting import shell
+from harness.reporting import explorer, shell
 from harness.reporting.links import validate_virtual_links
 from harness.reporting.packs import (
     ByteBlockStore,
@@ -62,11 +62,11 @@ def _extension_controls() -> bytes:
     """
     styles = ("(function(){if(document.querySelector('style[data-shell-css]'))return;"
               "const style=document.createElement('style');style.dataset.shellCss='';"
-              f"style.textContent={json.dumps(shell.CSS)};document.head.prepend(style)}})();\n")
+              f"style.textContent={json.dumps(shell.CSS + explorer.INVENTORY_STYLE)};document.head.prepend(style)}})();\n")
     legacy = ("function theme(){const root=document.documentElement,next=root.dataset.theme==='dark'?'light':'dark';"
               "root.dataset.theme=next;try{localStorage.setItem('report-theme',next)}catch(e){}}\n")
     report = (Path(__file__).parent / 'assets/report.js').read_text(encoding='utf-8')
-    return (styles + shell.SCRIPT + legacy + report).encode('utf-8')
+    return (styles + shell.SCRIPT + legacy + report + explorer.INVENTORY_SCRIPT).encode('utf-8')
 
 
 def _require(condition, detail):
