@@ -711,7 +711,8 @@ def _reviews(lines, *, literal=False):
                 break
             text.append(_field(following, "text"))
             j += 1
-        fields["text"] = " ".join(text)
+        pager = not literal and any(part.casefold() == "load more" for part in text)
+        fields["text"] = ("\n" if pager else " ").join(text)
         records.append(_record(fields, "review"))
         i = j
     return records
@@ -2140,8 +2141,24 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
         allowed = set(membership['record_hashes'])
         owned = []
         for record in complete:
-            record_hash = source_record_hash(record['fields'], membership['fields'], schema)
+            fields = record['fields']
+            record_hash = source_record_hash(fields, membership['fields'], schema)
+            if schema == 'review' and record_hash not in allowed:
+                # A standalone pager can be followed by arbitrary footer text.
+                # Never accept a shorter body unless its full dated record is frozen.
+                fields = dict(record['fields'])
+                body = re.split(r'\nload more(?:\n|$)', fields['text'], maxsplit=1, flags=re.I)[0]
+                if body != fields['text']:
+                    fields['text'] = body
+                    record_hash = source_record_hash(fields, membership['fields'], schema)
+            if schema == 'product' and record_hash not in allowed and record['fields'].get('financing'):
+                # Preserve existing bindings. Only accept whitespace around a
+                # currency multiplier if the entire source record still matches.
+                fields = dict(record['fields'])
+                fields['financing'] = re.sub(r'(?<=\d)\s*[xX]\s*(?=[$¥£€]\d)', ' x ', fields['financing'])
+                record_hash = source_record_hash(fields, membership['fields'], schema)
             if record_hash in allowed:
+                record['fields'] = fields
                 owned.append(record)
             else:
                 source_mismatches.append({

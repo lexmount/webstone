@@ -61,6 +61,15 @@ def _column_scope(content: str, group: dict, *, literal_decode=None) -> str | No
         starts = [i for i, cell in enumerate(cells) if re.fullmatch(start, label(cell), re.I)]
         if not starts:
             continue
+        # A single label over otherwise empty cells spans the table.
+        # A named sibling column still owns its own records.
+        if (delimiter == "|" and len(starts) == 1 and len(cells) > 1
+                and not any(label(cell) for j, cell in enumerate(cells) if j != starts[0])
+                and index + 1 < len(lines)):
+            divider = _pipe_cells(lines[index + 1])
+            if len(divider) == len(cells) and all(
+                    re.fullmatch(r"\s*:?-+:?\s*", value) for value in divider):
+                continue
         saw_columns = True
         column = starts[0]
         sibling_end = any(i != column and re.fullmatch(end, label(cell), re.I)
@@ -138,6 +147,10 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         # repeated horizontal spaces. Normalize layout only for a complete
         # matching line, retaining its original offset and section ownership.
         for line in re.finditer(r'(?m)^.*$', value):
+            if not literal_decode and re.match(r'^ {0,3}#{1,6}\s+', line[0]):
+                heading = re.sub(r'^ {0,3}#{1,6}\s+', '', line[0])
+                if re.fullmatch(pattern, visible_markdown_links(heading).strip(), re.I):
+                    return line.start()
             spaced = re.sub(r'(?<=\])(?=(?:\\)?\[)', ' ', line[0])
             spaced = re.sub(r'[ \t]+', ' ', spaced)
             if spaced != line[0] and re.fullmatch(pattern, spaced, re.I | re.M):

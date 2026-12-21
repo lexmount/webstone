@@ -1115,6 +1115,12 @@ def evaluate_content(
     registered_fact_words = tuple(value for fact in facts
                                   for value in fact.get('alternatives', [])
                                   if re.fullmatch(r'[A-Za-z]+', str(value)))
+    labels = None
+    if facts and not literal and not is_html:
+        # Compare consecutive link labels without Markdown list punctuation.
+        unmarked = re.sub(r"(?m)^ {0,3}[-*+] +(?=\[[^\]\n]+\]\()", "", visible_content)
+        if unmarked != visible_content:
+            labels = unmarked
     for index, fact in enumerate(facts):
         alternatives = [str(item) for item in fact.get("alternatives", [])]
         identifier = str(fact.get("id") or f"fact-{index + 1}")
@@ -1122,6 +1128,8 @@ def evaluate_content(
         if scope not in {"body", "body_or_title"}:
             raise ValueError("Unknown required-fact matching scope")
         targets = [visible_content]
+        if labels is not None and any(" " in item for item in alternatives):
+            targets.append(labels)
         if scope == "body_or_title":
             from .reference_quality import delivered_page_title
             targets.append((title or '') if literal else delivered_page_title(content, title))

@@ -189,6 +189,10 @@ def _text_events(content, headings, key_function=_key, *, literal=False):
         if level_match:
             # Native serializers may append the heading's permalink without a separator.
             line = level_match[2]
+            if not numbered and key_function(visible_markdown_links(line)) not in declared:
+                unnumbered = re.sub(r'^\d+[.)]\s+', '', line)
+                if key_function(visible_markdown_links(unnumbered)) in declared:
+                    line = unnumbered
             if '://' in line:
                 short = re.split(r'https?://\S+#\S*$', line, maxsplit=1)[0].rstrip()
                 full_key = key_function(visible_markdown_links(line))
