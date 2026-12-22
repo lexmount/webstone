@@ -163,13 +163,14 @@ def browser_task_interface_matrix(cases, providers, records=None, *, compact=Fal
    for case in group:
     case_id=case.get('id',case_ids[id(case)])
     case_metadata={**case,'track':case.get('track','web'),'task_kind':case.get('task_kind','body')}
-    plan=next((rule for rule in methods[engine].get('task_interfaces',[])
-               if metadata_matches(case_metadata,rule['case_equals'])),None)
     measured=indexed.get((provider,case_id))
     provider_type=(measured or selected[provider] or {}).get('provider_type') or browser_method_registry(scope=ctx.methods).get(provider,{}).get('type','headless_markdown')
     selector_type=report_method_catalog()['adapters'].get(provider_type,{}).get('task_mode_provider_type',provider_type)
     mode=output_mode_for_case(engine, selector_type, SimpleNamespace(
      **{**case_metadata, 'url': case.get('url', '')}))
+    case_metadata['output_mode']=mode
+    plan=next((rule for rule in methods[engine].get('task_interfaces',[])
+               if metadata_matches(case_metadata,rule['case_equals'])),None)
     if records is not None:
      meta=(measured or {}).get('provider_metadata') or {}
      if compact:

@@ -1067,6 +1067,7 @@ def evaluate_content(
     named_links: list[dict] | None = None,
     body_requirements: dict | None = None,
     document_structure: dict | None = None,
+    direct_text_document: bool = False,
     composite_acceptance: dict | None = None,
     allow_reference_block_exemptions: bool = False,
     raw_content: str | None = None,
@@ -1079,6 +1080,16 @@ def evaluate_content(
     title_prefix = ((title.strip() + '\n') if title and title.strip() else '')
     from .reference_quality import is_html_document_or_fragment, markdown_body_content
     literal = representation == 'plain_text'
+    if direct_text_document and not literal and (document_structure or {}).get('type') != 'definition':
+        from .document_structure import wrapped_document_text
+        wrapped = wrapped_document_text(
+            content, html_document=representation == 'html' or is_html_document_or_fragment(content))
+        if wrapped is not None:
+            # Use one text surface for length, facts, body and section checks.
+            # The raw artifact remains available for output-scoped rules.
+            content = wrapped
+            representation = 'plain_text'
+            literal = True
     prose_source = content
     if representation is None:
         from .reference_quality import normalize_native_markdown_layout

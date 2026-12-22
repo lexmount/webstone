@@ -35,15 +35,17 @@ def test_project_citations_do_not_claim_a_specific_release():
     source_project()
     cff = (ROOT / "CITATION.cff").read_text(encoding="utf-8")
     assert not re.search(r"^(version|date-released):", cff, re.M)
+    assert "preferred-citation:" in cff
     citations = []
-    for path in [ROOT / "README.md", ROOT / "docs/README.zh-CN.md"]:
+    for path in [ROOT / "README.md", ROOT / "docs/README.zh-CN.md", ROOT / "src/harness/benchmarks/cards/webfetch.md"]:
         text = path.read_text(encoding="utf-8")
-        block = re.search(r"```bibtex\n(.*?)```", text, re.S).group(1)
+        [block] = re.findall(r"```bibtex\n(.*?)```", text, re.S)
         assert not re.search(r"\bversion\s*=", block)
         url = re.search(r"url\s*=\s*\{([^}]+)\}", block).group(1)
-        assert url in cff
+        assert url == "https://arxiv.org/abs/2612.28703"
+        assert url in cff.split("preferred-citation:", 1)[1]
         citations.append(block)
-    assert citations[0] == citations[1]
+    assert len(set(citations)) == 1
 
 
 def test_release_tag_matches_installed_identity():

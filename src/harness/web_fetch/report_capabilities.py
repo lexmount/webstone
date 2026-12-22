@@ -6,6 +6,7 @@ from html import escape
 from harness.numbers import positive_number
 from harness.web_fetch.methods import (
     browser_method_label,
+    metadata_matches,
     method_version,
     normalized_method_version,
     report_method,
@@ -42,6 +43,15 @@ def task_capabilities(out, names, records, *, sources=None, language="zh", ctx):
         row={**registered.get('capabilities',{})}
         if not row:continue
         row.update(registered.get('task_capabilities',{}))
+        # A new route must not change how a historical cohort is described.
+        for route in registered.get('observed_routes', []):
+            capability = route.get('capability')
+            if capability and any(
+                record.get('provider') == name
+                and metadata_matches(record['provider_metadata'], route['metadata_equals'])
+                for record in measured
+            ):
+                row[capability] = c(route['compact_text'], route['text'])
         row.update(scope=matrix['capabilities'][name],
                    tested=budget_zh+'接口按任务大类预选；具体请求参数见保存的调用记录。',
                    tested_en=budget_en+' Interfaces are selected by task family; exact request parameters are in the saved call records.')

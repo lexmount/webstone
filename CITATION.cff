@@ -1,10 +1,22 @@
 cff-version: 1.2.0
-message: "If you use Webstone in your work, please cite this repository."
-type: software
-title: "Webstone: Benchmarking Browsers and Web Tools for AI Agents"
-abstract: "Evaluation harness for Web Fetch, Web Search and Browser Trajectory Replay, with task-level evidence and comparison reports."
+message: "Please cite the LexBench-Web-Fetch paper when using the benchmark."
+title: Webstone
 authors:
-  - name: Webstone contributors
+  - name: Lexmount
 repository-code: "https://github.com/lexmount/webstone"
-url: "https://github.com/lexmount/webstone"
 license: Apache-2.0
+preferred-citation:
+  type: article
+  title: "LexBench-Web-Fetch: A Live-Web Content Acquisition Benchmark for Agent-Oriented Browsers and Web Tools"
+  authors:
+    - given-names: Siqi
+      family-names: Mai
+    - given-names: Chao
+      family-names: Bian
+    - given-names: Baohan
+      family-names: Mi
+    - given-names: Linkai
+      family-names: Liang
+  journal: arXiv
+  year: 2026
+  url: "https://arxiv.org/abs/2612.28703"

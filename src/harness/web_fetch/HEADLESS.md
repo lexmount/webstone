@@ -40,6 +40,11 @@ fill in text. An embedded-document page can read the text of an already loaded P
 viewer through that browser's CDP or script interface, or read the page's visible
 text; do not additionally download the embedded PDF and parse it.
 
+For a document body marked `html_page`, Chromium reads plain text from the
+loaded PDF.js viewer or the visible page. It never follows a document link.
+Other input types keep their declared routes. Earlier DOM-to-Markdown calls
+remain part of their original cohorts.
+
 Image and video original files keep the browser-response or download route. A Moli
 attachment event can call the raw attachment interface of the same pinned binary,
 still under the same deadline. Original-file delivery accepts bytes only: it does not

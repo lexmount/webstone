@@ -90,8 +90,7 @@ Cite this component and the upstream datasets you use:
 ```bibtex
 @misc{lexbench_websearch_2026,
   author = {{LexBench Web Search contributors}},
-  title = {Webstone: Benchmarking Browsers and Web Tools for AI Agents},
-  note = {Web Search benchmark component},
+  title = {LexBench-Web-Search},
   year = {2026},
   url = {https://huggingface.co/datasets/Lexmount/LexBench-Web-Search}
 }

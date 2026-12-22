@@ -46,7 +46,8 @@ LOOPBACK_SANDBOX_PROFILE = (
 HEADLESS_CONVERSION = (
     'Native Markdown for page, embedded-document and webpage-media tasks when the '
     'browser supplies it; task-native browser bytes for files; Chromium DOM HTML '
-    'uses node-html-markdown 2.0.0 for every page deliverable'
+    'uses node-html-markdown 2.0.0 except for declared document pages, '
+    'which deliver text from the loaded viewer or visible page'
 )
 
 
@@ -230,6 +231,7 @@ class HeadlessEngine:
     rich_task_markdown: bool = False
     rich_task_markdown_any_type: bool = False
     document_markdown: bool = False
+    document_viewer: bool = False
     video_body_markdown: bool = False
     wait_until: Mapping[str, str] = field(default_factory=dict)
     default_wait_until: str = 'load'
@@ -338,6 +340,7 @@ ENGINES = {
     'chromium': HeadlessEngine(
         completion_semantics=_chromium_completion,
         playwright_launched=True,
+        document_viewer=True,
         container_browser_args=('--no-sandbox',),
         rich_task_markdown_any_type=True,
         wait_until=dict.fromkeys(('file', 'document'),
@@ -505,6 +508,10 @@ def output_mode_for_case(engine, provider_type, case):
     definition = engine_definition(engine)
     if engine in ENGINES and case.task_kind == 'file':
         return 'file'
+    media = (getattr(case, 'source_benchmark', None) or {}).get('input_media_kind')
+    if (definition.document_viewer and case.track == 'document'
+            and case.task_kind == 'body' and media == 'html_page'):
+        return 'document_page'
     if definition.document_markdown and case.track == 'document':
         return 'markdown'
     rich_task_markdown = definition.rich_task_markdown_any_type or (
@@ -517,7 +524,7 @@ def output_mode_for_case(engine, provider_type, case):
         return 'markdown'
     # Document text must come from the selected browser content interface.
     # Downloaded bytes must not be turned into readable text by the harness.
-    if case.track == 'document' and (urlsplit(case.url).path.casefold().endswith('.html') or urlsplit(case.url).path.endswith('/')):
+    if case.track == 'document' and not media and (urlsplit(case.url).path.casefold().endswith('.html') or urlsplit(case.url).path.endswith('/')):
         return 'document_page'
     if case.track == 'document':
         return 'markdown' if provider_type == 'headless_markdown' else 'html'
@@ -738,11 +745,10 @@ class HeadlessProvider(Provider):
         wait_until = {_CLI_WAIT: cli_wait,
                       _CDP_WAIT: self.config.get('cdp_wait_until', 'load')}.get(route_wait, route_wait)
         extractor = {'file': definition.file_extractor,
-                     'document': definition.file_extractor + '+document_text',
                      'markdown': definition.markdown_extractor,
                      **_PAGE_EXTRACTORS}.get(output_mode, 'node-html-markdown')
         output_contract = ('original_file_bytes' if output_mode == 'file' else
-                           'readable_document_text' if output_mode in {'document','document_page'} else
+                           'readable_document_text' if output_mode == 'document_page' else
                            'structured_resource_urls' if output_mode == 'resource' else
                            'readable_media_metadata' if output_mode == 'media_metadata' else 'markdown')
         metadata = {'engine': engine, 'wait_until': wait_until,
@@ -905,6 +911,12 @@ class HeadlessProvider(Provider):
         if html:
             metadata['_rendered_html'] = html
             metadata['rendered_html_sha256'] = hashlib.sha256(html.encode()).hexdigest()
+        # Some native Markdown CLIs serialize PDF/ZIP bytes as lossy UTF-8.
+        # Keep the response for audit, but never credit it as a delivered body.
+        if (case.track == 'document' and case.task_kind == 'body' and result.get('ok')
+                and re.match(r'\s*(?:%PDF-\d+\.\d+[\r\n]|PK\x03\x04)', result.get('content') or '')):
+            result.update(ok=False, error_type='binary_response',
+                          error_message='Browser returned file bytes instead of document text')
         return ProviderResult(**result, metadata=metadata)
 
     def _run_local_worker(self, worker, request, timeout, limit):

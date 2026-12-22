@@ -212,6 +212,21 @@ class NativeMetadataTests(unittest.TestCase):
         command.assert_not_called()
 
 class HeadlessTests(unittest.TestCase):
+    def test_file_streams_are_not_document_bodies(self):
+        provider = HeadlessProvider('lightpanda', {
+            'type': 'headless_markdown', 'engine': 'lightpanda', 'binary': '/lightpanda'})
+        case = EvalCase('doc', 'Document', 'https://example.com/download', 'document', [],
+                        track='document')
+        identity = dict(binary_sha256='a'*64, reported_version='fixture', version_probe_error=None)
+        for text, ok in [('%PDF-1.4\n1 0 obj\nstream', False), ('PK\x03\x04word/document.xml', False),
+                         ('%PDF-1.4 is an example header', True)]:
+            raw = json.dumps(dict(ok=True, content=text, metadata={})).encode()
+            with self.subTest(text=text), patch.object(provider, 'implementation_identity', return_value=identity), patch.object(
+                    provider, '_run_local_worker', return_value=(raw, '', None, 0, len(raw), 0)):
+                result = provider.fetch(case, 10)
+                self.assertEqual(result.ok, ok)
+                self.assertEqual(result.content, text)
+
     def test_local_browser_request_carries_declared_public_dns_environment(self):
         provider = HeadlessProvider('lightpanda', {
             'type': 'headless_markdown',

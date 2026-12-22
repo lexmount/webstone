@@ -39,3 +39,11 @@ def test_markdown_boundaries_preserve_source_ownership():
 
     identifiers = [key for key in load_scoring_regressions() if key.startswith('serialized-boundary-')]
     assert check_scoring_regressions(identifiers) == identifiers
+
+
+def test_direct_text_wrappers_require_section_bodies():
+    from lexbench_webfetch.scoring_regressions import check_scoring_regressions
+
+    identifiers = [f'direct-text-{fmt}-{case}' for fmt in ('markdown', 'html')
+                   for case in ('complete', 'empty-section')]
+    assert check_scoring_regressions(identifiers) == identifiers

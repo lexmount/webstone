@@ -1,4 +1,4 @@
-<!-- Shared section copied from lexmount/ai-template-py@2cfbba5325b5bf7d3a42625d1e6235eafb37a464 (docs/references/review-guidelines.md); change it upstream, then copy it here. The Webstone supplement at the end is maintained in this repository. -->
+<!-- Shared section copied from lexmount/ai-template-py@404b15439a5021636c37d6997871869a4296be92 (docs/references/review-guidelines.md); change it upstream, then copy it here. The Webstone supplement at the end is maintained in this repository. -->
 
 # Review Guidelines
 
@@ -9,9 +9,14 @@ at the end. Change shared text here rather than in a copy.
 
 OCR's official rules remain the foundation. This document adds shared review,
 scope, and feedback requirements. The repository supplement at the end of a
-consumer's copy adds its domain requirements and entry points. Use the review
-language required by the user or repository; preserve code identifiers, commands,
-schema values, and product names.
+consumer's copy adds its domain requirements and entry points.
+
+Write PR comments in English by default. This covers preliminary reviews
+(including LexReview), independent maintainer verdicts, inline findings,
+follow-up reviews, corrections and author replies. Use another language only
+when the target branch explicitly requires it for review discussions. The
+language of a PR, earlier comments or a private conversation does not set
+this policy. Preserve quotations, identifiers and commands verbatim.
 
 ## Establish the review basis
 

@@ -291,19 +291,7 @@ make ci
 
 ## Cite Webstone
 
-Project citation: [CITATION.cff](CITATION.cff).
-
-```bibtex
-@software{webstone_2026,
-  author = {{Webstone contributors}},
-  title = {Webstone: Benchmarking Browsers and Web Tools for AI Agents},
-  note = {Evaluation harness},
-  year = {2026},
-  url = {https://github.com/lexmount/webstone}
-}
-```
-
-When using LexBench-Web-Fetch, please also cite the [benchmark paper](https://arxiv.org/abs/2612.28703):
+For LexBench-Web-Fetch, cite the [benchmark paper](https://arxiv.org/abs/2612.28703).
 
 ```bibtex
 @preprint{lexbenchwebfetch2026,

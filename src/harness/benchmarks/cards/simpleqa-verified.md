@@ -70,6 +70,6 @@ Cite both upstream works when using this derivative, and identify the selected d
 >
 > Wei et al. (2024). [Measuring Short-Form Factuality in Large Language Models](https://github.com/openai/simple-evals). OpenAI SimpleQA.
 
-For the harness, cite [Webstone: Benchmarking Browsers and Web Tools for AI Agents](https://github.com/lexmount/webstone/blob/main/CITATION.cff).
+Record the [Webstone](https://github.com/lexmount/webstone) commit used for evaluation.
 
 [LexBench-Web-Search](https://huggingface.co/datasets/Lexmount/LexBench-Web-Search) contains the separate scenario-query suites. [LexBench-Web-Fetch](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch) and [LexBench-WebMainBench](https://huggingface.co/datasets/Lexmount/LexBench-WebMainBench) evaluate fetching and extraction with their own task populations.
