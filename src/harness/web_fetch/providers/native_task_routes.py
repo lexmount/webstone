@@ -44,6 +44,14 @@ def require_native_task_routes(cases, records):
         mode = output_mode_for_case(provider, 'headless_markdown', case)
         native_contract = native_contract_for_case(case)
         meta = row.get('provider_metadata') or {}
+        # Saved Chromium cohorts used the normal page converter on viewer URLs.
+        # A projection receipt must never fall back to that older contract.
+        if (mode == 'document_page' and provider == 'chromium'
+                and meta.get('extractor') == 'node-html-markdown'
+                and meta.get('output_contract', 'markdown') == 'markdown'
+                and not {'output_projection_sha256', 'document_extractor', 'answer_format',
+                         'embedded_document_url'}.intersection(meta)):
+            mode = 'markdown'
         native_dynamic_task = (
             provider == 'moli'
             and case.track == 'dynamic'

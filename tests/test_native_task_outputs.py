@@ -378,6 +378,21 @@ class NativeRoutePublicationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'Native task route contract violated'):
                     require_native_task_routes(cases,[{**row,'error_type':'configuration'}])
 
+    def test_saved_viewer_calls_keep_the_pinned_markdown_contract(self):
+        from harness.web_fetch.providers.native_task_routes import require_native_task_routes
+        case = dict(id='doc', track='document', url='https://example.com/viewer',
+                    source_benchmark={'input_media_kind': 'html_page'})
+        meta = dict(extractor='node-html-markdown', extractor_version='2.0.0')
+        row = dict(provider='chromium', case_id='doc', ok=True)
+        for fields in ({}, {'output_contract': 'markdown'}):
+            require_native_task_routes([case], [dict(row, provider_metadata={**meta, **fields})])
+        for key, value in [('extractor_version', '1.0.0'), ('extractor_version', None),
+                           ('output_contract', 'readable_document_text'),
+                           ('output_projection_sha256', '0'*64), ('answer_format', 'plain_text'),
+                           ('document_extractor', 'pypdf')]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_native_task_routes([case], [dict(row, provider_metadata={**meta, key: value})])
+
     def test_viewer_requires_the_declared_projection_and_native_text(self):
         import hashlib
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
