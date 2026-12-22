@@ -13,6 +13,8 @@ For unattended evaluations, use the registered `webstone workflow` owner and an 
 
 Read the repository's `AGENTS.md` first. Project rules override this general skill. Before changing a benchmark, read [evaluation design](references/evaluation-design.md). Before reviewing scores or deciding whether to rerun, read [audit and revision](references/audit-and-revision.md). Before building or publishing a report, read [report and release](references/report-and-release.md) and [presentation quality](references/presentation-quality.md).
 
+For a new leaderboard method, follow [Add a method](../../../CONTRIBUTING.md#add-a-method). Maintainers run the comparison before registering the method and publishing its first result.
+
 Benchmark contributions use the public [dataset proposal workflow](../webstone/SKILL.md#update-datasets). Include independent references and accepted/rejected controls through the supported public preparation and scoring APIs.
 
 Before expensive collection, follow the shared [execution contract](../../../docs/benchmark-execution.md).

@@ -1,11 +1,17 @@
 ---
 name: webstone
-description: Prepare or resume Webstone evaluations, score saved evidence, build reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle, including public input verification and dataset proposals.
+description: Integrate new leaderboard methods, prepare or resume Webstone evaluations, score saved evidence, build reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle, including public input verification and dataset proposals.
 ---
 
 # Webstone workflow
 
 Webstone is agent-oriented evaluation software. This skill plans the work; CLI commands execute existing deterministic owners. Do not invent a universal pipeline, infer scores from screenshots or substitute missing timing/cost with zero.
+
+## New leaderboard methods
+
+For listing requests, check published site results by method and configuration, including aliases. A catalog entry alone does not count. If the method has no published result, follow [Add a method](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#add-a-method). Prepare a Webstone integration PR with setup, pinned version and a runnable smoke test, or link an existing integration in an evaluation request. Stop before site submission. Self-reported scores can accompany the request.
+
+Use the submission steps below for published methods or when acting for maintainers after their comparison run. Check the run evidence and integration link before first publication.
 
 ## Start and select
 
