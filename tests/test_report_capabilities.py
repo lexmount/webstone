@@ -37,6 +37,22 @@ class CapabilityTests(unittest.TestCase):
             self.assertEqual(CAPABILITIES['lightpanda']['document']['status'],'未声明')
             self.assertIsNone(task_capabilities(out,['firecrawl'],[{'provider_metadata':{'output_contract':'markdown'}}], ctx=RenderContext()))
 
+    def test_viewer_capability_follows_the_recorded_call_on_the_same_input(self):
+        from harness.web_fetch.report_capabilities import task_capabilities
+        with tempfile.TemporaryDirectory() as directory:
+            out = Path(directory)
+            case = dict(id='viewer', track='document', url='https://example.com/viewer',
+                        task_kind='body', source_benchmark={'input_media_kind': 'html_page'})
+            (out/'dataset.json').write_text(json.dumps({'cases': [case]}), encoding='utf-8')
+            for extractor, contract, expected in [
+                ('node-html-markdown', 'markdown', 'Shared conversion'),
+                ('browser_runtime_document_text', 'readable_document_text', 'In-page document text'),
+            ]:
+                row = dict(provider='chromium', case_id='viewer',
+                           provider_metadata=dict(extractor=extractor, output_contract=contract))
+                claims = task_capabilities(out, ['chromium'], [row], language='en', ctx=RenderContext())
+                self.assertEqual(claims['chromium']['document']['status'], expected)
+
     def test_all_evaluated_interfaces_have_scoped_evidence(self):
         self.assertTrue(set(PROFILES) <= set(CAPABILITIES))
         for name, row in CAPABILITIES.items():

@@ -602,8 +602,8 @@
         },
         "source": "harness/web_fetch/providers/headless_worker.py",
         "notes": {
-          "zh": "普通网页使用 node-html-markdown。文档页的读取方式见调用记录。",
-          "en": "Ordinary pages use node-html-markdown. For document pages, check the recorded interface."
+          "zh": "普通网页通过固定标准包 node-html-markdown 转为 Markdown。文档页的读取方式见调用记录。",
+          "en": "Ordinary pages use the pinned node-html-markdown package. For document pages, check the recorded interface."
         }
       },
       "capabilities": {
@@ -760,7 +760,8 @@
             "zh": "页面内文档正文",
             "en": "In-page document text"
           },
-          "mode": "document_page"
+          "mode": "document_page",
+          "capability": "document"
         },
         {
           "metadata_equals": {
@@ -819,12 +820,12 @@
         },
         "document": {
           "status": {
-            "zh": "页面内文档正文",
-            "en": "In-page document text"
+            "zh": "共同转换",
+            "en": "Shared conversion"
           },
           "detail": {
-            "zh": "Chromium 读取页面已加载的 PDF.js 文档正文或可见网页文字。Webstone 不另行下载文件，也不调用外部解析器。",
-            "en": "Chromium reads text from the loaded PDF.js viewer or visible page. Webstone never downloads a second copy or parses the file externally."
+            "zh": "渲染后的 HTML 转为 Markdown，不使用外部 PDF 或 DOCX 解析器。",
+            "en": "Rendered HTML is converted to Markdown without external PDF or DOCX parsers."
           }
         },
         "image": {
@@ -862,8 +863,8 @@
           "en": "Deliver Markdown, document text, resource URLs, media metadata or original files according to the task."
         },
         "notes": {
-          "zh": "普通网页使用 node-html-markdown。文档页的读取方式见调用记录。",
-          "en": "Ordinary pages use node-html-markdown. For document pages, check the recorded interface."
+          "zh": "普通网页通过固定标准包 node-html-markdown 转为 Markdown。文档页的读取方式见调用记录。",
+          "en": "Ordinary pages use the pinned node-html-markdown package. For document pages, check the recorded interface."
         }
       },
       "extends": "browser_tasks",
