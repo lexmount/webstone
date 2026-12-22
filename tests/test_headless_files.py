@@ -25,6 +25,20 @@ class NativeFileRouteTests(unittest.TestCase):
             case=EvalCase('doc','Document',url,'document',[],track='document')
             self.assertEqual(output_mode_for_case('chromium','headless_markdown',case),'markdown')
 
+    def test_viewer_selection_uses_declared_input_not_url(self):
+        for kind, mode in [('html_page', 'document_page'), ('direct_pdf', 'markdown'),
+                           ('direct_text', 'markdown')]:
+            for path in ('/download', '/viewer.html', '/'):
+                case = EvalCase('doc', 'Document', 'https://example.test' + path, 'document', [],
+                                track='document', source_benchmark={'input_media_kind': kind})
+                self.assertEqual(output_mode_for_case('chromium', 'headless_markdown', case), mode)
+
+    def test_download_conversion_is_not_a_browser_interface(self):
+        for engine in ('chromium', 'moli', 'obscura', 'lightpanda', 'kitesurf'):
+            with self.assertRaisesRegex(ValueError, 'conversion'):
+                fetch(dict(engine=engine, url='https://example.test/doc', timeout=1,
+                           output_mode='document', task_kind='body', track='document'))
+
     def test_file_contract_selects_browser_bytes_for_supported_engines(self):
         case = EvalCase("file", "File", "https://example.test/download", "image", [], task_kind="file")
         for engine in ("moli", "chromium", "obscura", "lightpanda", "kitesurf"):
@@ -71,7 +85,42 @@ class ChromiumFileDeliveryTests(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, "set CHROMIUM_BINARY for actual browser controls")
 class ChromiumDocumentDeliveryTests(unittest.TestCase):
-    def test_native_document_bytes_use_the_shared_text_extractor(self):
+    def test_strict_csp_viewer_returns_all_loaded_pages_without_fetching_the_file(self):
+        calls = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args): pass
+            def do_GET(self):
+                calls.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Security-Policy", "script-src 'nonce-test'")
+                self.end_headers()
+                self.wfile.write(b"""<body>Toolbar<script nonce="test">
+                    window.PDFViewerApplication = {url: '/never-fetch.pdf'};
+                    setTimeout(() => PDFViewerApplication.pdfDocument = {
+                        numPages: 2, getPage(n) {
+                            return {getTextContent: () => ({items: [{str: 'Page <' + n + '>'}]})};
+                        }
+                    }, 150);
+                </script>""")
+        server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            result = fetch(dict(engine='chromium', binary=BINARY, timeout=10,
+                                url=f'http://127.0.0.1:{server.server_port}/viewer',
+                                output_mode='document_page', task_kind='body', track='document'))
+            self.assertTrue(result['ok'], result)
+            self.assertEqual(result['content'], 'Page <1>\n\nPage <2>')
+            self.assertEqual(result['metadata']['answer_format'], 'plain_text')
+            self.assertNotIn('/never-fetch.pdf', calls)
+            self.assertEqual(calls.count('/viewer'), 1)
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(1)
+
+    def test_original_document_files_preserve_bytes_without_text(self):
         from pypdf import PdfWriter
         from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
         writer = PdfWriter(); page = writer.add_blank_page(width=200, height=100)
@@ -85,17 +134,17 @@ class ChromiumDocumentDeliveryTests(unittest.TestCase):
         docx = io.BytesIO()
         with zipfile.ZipFile(docx, "w") as archive:
             archive.writestr("word/document.xml", '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Frozen DOCX body</w:t></w:r></w:p></w:body></w:document>')
-        files = {"/fixture.pdf": (pdf.getvalue(), "application/pdf", "Frozen PDF body"),
-                 "/fixture.docx": (docx.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "Frozen DOCX body")}
+        files = {"/fixture.pdf": (pdf.getvalue(), "application/pdf"),
+                 "/fixture.docx": (docx.getvalue(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document")}
         files.update({"/inline.docx": files["/fixture.docx"],
-                      "/wrong-mime.docx": (docx.getvalue(), "text/html", "Frozen DOCX body"),
-                      "/not-a-document.pdf": (b"<html><body>Access challenge</body></html>", "text/html", None)})
+                      "/wrong-mime.docx": (docx.getvalue(), "text/html"),
+                      "/not-a-document.pdf": (b"<html><body>Access challenge</body></html>", "text/html")})
         calls = []
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
             def do_GET(self):
                 calls.append(self.path)
-                raw, mime, _ = files.get(self.path, (b"missing", "text/plain", ""))
+                raw, mime = files.get(self.path, (b"missing", "text/plain"))
                 self.send_response(200 if self.path in files else 404)
                 self.send_header("Content-Type", mime); self.send_header("Content-Length", str(len(raw)))
                 if self.path == "/fixture.docx": self.send_header("Content-Disposition", 'attachment; filename="fixture.docx"')
@@ -104,18 +153,14 @@ class ChromiumDocumentDeliveryTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         origin = "http://127.0.0.1:" + str(server.server_port)
         try:
-            for path, (raw, _, expected) in files.items():
+            for path, (raw, _) in files.items():
                 with self.subTest(path=path):
                     result = fetch({"engine": "chromium", "binary": BINARY,
                                     "url": origin + path, "timeout": 10,
-                                    "output_mode": "document", "task_kind": "body", "track": "document"})
-                    if expected is None:
-                        self.assertFalse(result["ok"], result)
-                        self.assertEqual(calls.count(path), 1, "invalid document bytes must not trigger another request")
-                        continue
+                                    "output_mode": "file", "task_kind": "file", "track": "document"})
                     self.assertTrue(result["ok"], result)
-                    self.assertIn(expected, result["content"])
-                    self.assertEqual(base64.b64decode(result["metadata"]["_raw_stdout_b64"]), raw)
+                    self.assertFalse(result["content"])
+                    self.assertEqual(base64.b64decode(result["files_b64"][0]), raw)
                     self.assertEqual(calls.count(path), 1 + result.get("metadata", {}).get("native_attachment_fetch_count", 0), "only the declared native attachment interface may add a fetch")
         finally:
             server.shutdown(); server.server_close(); thread.join(1)
@@ -163,7 +208,7 @@ class ChromiumFileTrustTests(unittest.TestCase):
 
 @unittest.skipUnless(os.environ.get("OBSCURA_BINARY"), "set OBSCURA_BINARY for actual browser controls")
 class ObscuraDocumentDeliveryTests(unittest.TestCase):
-    def test_original_document_bytes_use_shared_extraction(self):
+    def test_original_document_files_preserve_bytes_without_text(self):
         # The same independent PDF/DOCX fixture and byte-identity assertions
         # apply to each native route; only the supported invocation differs.
         from unittest.mock import patch
@@ -171,18 +216,18 @@ class ObscuraDocumentDeliveryTests(unittest.TestCase):
         def obscura_fetch(request):
             return original_fetch({**request, "engine": "obscura", "allow_private_network": True})
         with patch(__name__ + ".BINARY", os.environ["OBSCURA_BINARY"]), patch(__name__ + ".fetch", obscura_fetch):
-            ChromiumDocumentDeliveryTests().test_native_document_bytes_use_the_shared_text_extractor()
+            ChromiumDocumentDeliveryTests().test_original_document_files_preserve_bytes_without_text()
 
 
 @unittest.skipUnless(os.environ.get("LIGHTPANDA_BINARY"), "set LIGHTPANDA_BINARY for actual browser controls")
 class LightpandaDocumentDeliveryTests(unittest.TestCase):
-    def test_original_document_bytes_use_shared_extraction(self):
+    def test_original_document_files_preserve_bytes_without_text(self):
         from unittest.mock import patch
         original_fetch = fetch
         def native_fetch(request):
             return original_fetch({**request, "engine": "lightpanda"})
         with patch(__name__ + ".BINARY", os.environ["LIGHTPANDA_BINARY"]), patch(__name__ + ".fetch", native_fetch):
-            ChromiumDocumentDeliveryTests().test_native_document_bytes_use_the_shared_text_extractor()
+            ChromiumDocumentDeliveryTests().test_original_document_files_preserve_bytes_without_text()
 
 
 @unittest.skipUnless(os.environ.get("MOLI_BINARY"), "set MOLI_BINARY for actual browser controls")
@@ -192,7 +237,6 @@ class MoliNativeDeliveryTests(unittest.TestCase):
 
     def test_document_body_matches_native_markdown_without_external_parsing(self):
         import hashlib, subprocess
-        from unittest.mock import patch
         from pypdf import PdfWriter
         from harness.web_fetch.providers.moli import MoliWebFetchProvider
         pdf = io.BytesIO()
@@ -222,10 +266,7 @@ class MoliNativeDeliveryTests(unittest.TestCase):
                     url = "http://127.0.0.1:" + str(server.server_port) + path
                     native = subprocess.run([binary, "fetch", "--dump", "markdown", "--wait-until", "done",
                         "--timeout", "10000", url], capture_output=True, timeout=12)
-                    with patch("harness.web_fetch.providers.headless_worker.extract_document_text",
-                               side_effect=AssertionError("external document conversion is forbidden")) as external:
-                        result = provider.fetch(EvalCase("native-document", "Document", url, "document", [], track="document"), 10)
-                    external.assert_not_called()
+                    result = provider.fetch(EvalCase("native-document", "Document", url, "document", [], track="document"), 10)
                     self.assertEqual(result.metadata["route"], "ordinary_markdown")
                     self.assertEqual(result.metadata["output"], "markdown")
                     if native.returncode == 0:

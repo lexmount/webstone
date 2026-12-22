@@ -280,3 +280,47 @@ def test_linked_heading_uses_visible_label(title, passed):
     c = {'version': 1, 'minimum_heading_coverage': 1, 'minimum_body_chars': 1,
          'headings': [{'text': 'Installation', 'level': 2}]}
     assert evaluate_document_structure('## ' + title + '\nA substantive description.', c)['document_structure_pass'] is passed
+
+
+@pytest.mark.parametrize('template', [
+    'Example:\n\n```\n{}\n```', '```python\n{}\n```', '```\n{}',
+    '```\n{}\n```\n\n```\nmore\n```', '<p>Example</p><pre>{}</pre>',
+    '<pre hidden>{}</pre>', '<pre><code>{}</code></pre>', '<pre>{}</pre><pre>more</pre>',
+    '<pre class="language-python">{}</pre>', '<pre data-lang="js">{}</pre>',
+])
+def test_partial_or_hidden_code_is_not_a_source_document(template):
+    case = {'url': 'https://example.test/manual', 'document_structure': contract(),
+            'source_benchmark': {'input_media_kind': 'direct_text'}}
+    text = body().replace('## ', '')
+    result = score_attempt(case, template.format(text).encode(), ok=True)
+    assert not task_passed(True, result, 'body')
+
+
+@pytest.mark.parametrize('media,source_matches,passed', [
+    (None, True, True), (None, False, False), ('html_page', True, False),
+    ('direct_pdf', True, False), ('direct_text', False, True),
+])
+def test_document_text_source_identity(media, source_matches, passed):
+    import hashlib
+
+    text = body().replace('## ', '')
+    source = text if source_matches else '<html>Example</html>'
+    case = {'url': 'https://example.test/manual.txt', 'track': 'document',
+            'document_structure': contract(), 'ground_truth_main_content': text,
+            'source_verification': {'reference_sha256': hashlib.sha256(source.encode()).hexdigest()}}
+    if media:
+        case['source_benchmark'] = {'input_media_kind': media}
+    result = score_attempt(case, f'~~~text\n{text}\n~~~'.encode(), ok=True)
+    assert task_passed(True, result, 'body') is passed
+
+
+@pytest.mark.parametrize('template', ['```\n{}\n```', '<pre>{}</pre>'])
+def test_text_envelopes_cannot_supply_missing_characters(template):
+    text = body().replace('## ', '')
+    case = {'url': 'https://example.test/manual', 'document_structure': contract(),
+            'source_benchmark': {'input_media_kind': 'direct_text'}}
+    for delta in (0, 1):
+        case['min_content_chars'] = len(text) + delta
+        for answer in (text, template.format(text)):
+            result = score_attempt(case, answer.encode(), ok=True)
+            assert task_passed(True, result, 'body') is (delta == 0)
