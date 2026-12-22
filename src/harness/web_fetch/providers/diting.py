@@ -224,10 +224,96 @@ class DitingProvider(Provider):
                 errors.append(str(error))
         return errors
 
-    def implementation_identity(self, *, refresh: bool = False) -> dict[str, Any]:
-        """Snapshot the Diting binary without exposing host paths."""
+    def _probe_version(
+        self,
+        binary: str,
+        deadline: float | None = None,
+    ) -> tuple[str | None, str | None, bool]:
+        """Run `<binary> --version` under the active-process cancellation lifecycle.
+
+        Returns `(reported_version, probe_error, interrupted)` where `interrupted`
+        is True when aborted by the caller's fetch `deadline` or `cancel()`.
+        """
+        probe_cap = time.monotonic() + 5.0
+        effective_deadline = min(deadline, probe_cap) if deadline is not None else probe_cap
+        with self._process_lock:
+            if self._cancel_requested:
+                return None, "TimeoutExpired", True
+        if deadline is not None and time.monotonic() >= deadline:
+            return None, "TimeoutExpired", True
+
+        try:
+            with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+                process = subprocess.Popen(
+                    [binary, "--version"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=stdout,
+                    stderr=stderr,
+                    start_new_session=True,
+                )
+                with self._process_lock:
+                    self._active_process = process
+                    if self._cancel_requested:
+                        terminate_owned_process_tree(process)
+                interrupted = False
+                timed_out = False
+                reap_failed = False
+                try:
+                    while process.poll() is None:
+                        with self._process_lock:
+                            cancelled = self._cancel_requested
+                        if cancelled:
+                            interrupted = True
+                            break
+                        now = time.monotonic()
+                        if deadline is not None and now >= deadline:
+                            interrupted = True
+                            break
+                        remaining = effective_deadline - now
+                        if remaining <= 0:
+                            timed_out = True
+                            break
+                        try:
+                            process.wait(timeout=min(0.05, max(0.001, remaining)))
+                        except subprocess.TimeoutExpired:
+                            pass
+                    with self._process_lock:
+                        if self._cancel_requested:
+                            interrupted = True
+                    if interrupted or timed_out:
+                        terminate_owned_process_tree(process)
+                        reap_failed = True
+                        await_owned_process_exit(process)
+                        reap_failed = False
+                        return None, "TimeoutExpired", interrupted
+                    stdout.seek(0)
+                    out_text = stdout.read(4096).decode("utf-8", "replace")
+                    stderr.seek(0)
+                    err_text = stderr.read(4096).decode("utf-8", "replace")
+                    candidate = (out_text or err_text).strip()[:200]
+                    if process.returncode == 0 and candidate:
+                        return candidate, None, False
+                    return None, f"exit {process.returncode}", False
+                finally:
+                    try:
+                        if not reap_failed:
+                            terminate_owned_process_tree(process)
+                            await_owned_process_exit(process)
+                    finally:
+                        with self._process_lock:
+                            if self._active_process is process:
+                                self._active_process = None
+        except OSError as exc:
+            return None, type(exc).__name__, False
+
+    def _resolve_identity(
+        self,
+        *,
+        refresh: bool = False,
+        deadline: float | None = None,
+    ) -> tuple[dict[str, Any] | None, bool]:
         if not refresh and hasattr(self, "_implementation_identity"):
-            return dict(self._implementation_identity)
+            return dict(self._implementation_identity), False
         binary = (
             _resolve_binary(self.config.get("binary"))
             if refresh
@@ -237,25 +323,18 @@ class DitingProvider(Provider):
         if not binary:
             raise ValueError(self.name + ": executable is unavailable")
         self._resolved_binary = binary
+        with self._process_lock:
+            if self._cancel_requested:
+                return None, True
+        if deadline is not None and time.monotonic() >= deadline:
+            return None, True
         with open(binary, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        reported: str | None = None
-        probe_error: str | None = None
-        try:
-            version = subprocess.run(
-                [binary, "--version"],
-                capture_output=True,
-                text=True,
-                timeout=5,
-                check=False,
-            )
-            candidate = (version.stdout or version.stderr).strip()[:200]
-            if version.returncode == 0 and candidate:
-                reported = candidate
-            else:
-                probe_error = f"exit {version.returncode}"
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            probe_error = type(exc).__name__
+        reported, probe_error, interrupted = self._probe_version(
+            binary, deadline=deadline
+        )
+        if interrupted:
+            return None, True
         identity = {
             "identity_source": "executable bytes observed outside the timed calls",
             "engine": str(self.config.get("engine") or "diting"),
@@ -265,12 +344,20 @@ class DitingProvider(Provider):
             "version_probe_error": probe_error,
         }
         self._implementation_identity = identity
-        return dict(identity)
+        return dict(identity), False
+
+    def implementation_identity(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Snapshot the Diting binary without exposing host paths."""
+        identity, _ = self._resolve_identity(refresh=refresh, deadline=None)
+        if identity is None:
+            raise TimeoutError(self.name + ": identity probe cancelled")
+        return identity
 
     def fetch(self, case: EvalCase, timeout: float) -> ProviderResult:
         validate_http_url(case.url)
         if not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout must be positive and finite")
+        deadline = time.monotonic() + timeout
         binary = getattr(self, "_resolved_binary", None) or _resolve_binary(
             self.config.get("binary")
         )
@@ -283,14 +370,40 @@ class DitingProvider(Provider):
                 error_message="; ".join(errors),
             )
         assert binary is not None
-        identity = self.implementation_identity()
         render_tier = str(self.config.get("render_tier", "browser"))
         output_format = str(self.config.get("format", "markdown"))
         network_policy = str(self.config.get("network_policy", "unrestricted"))
         dns_mode = str(self.config.get("dns_mode", "system"))
         limit = int(self.config.get("max_bytes", 20_000_000))
         http_proxy = self.config.get("http_proxy")
-        timeout_ms = max(1, int(inner_timeout_budget(timeout) * 1000))
+
+        identity, interrupted = self._resolve_identity(deadline=deadline)
+        remaining_budget = deadline - time.monotonic()
+        if interrupted or identity is None or remaining_budget <= 0:
+            return ProviderResult(
+                False,
+                "",
+                error_type="timeout",
+                error_message="Diting fetch timed out",
+                metadata={
+                    "engine": str(self.config.get("engine") or "diting"),
+                    "extractor": (
+                        "diting_native_markdown"
+                        if output_format == "markdown"
+                        else f"diting_native_{output_format}"
+                    ),
+                    "output_contract": output_format,
+                    "render_tier": render_tier,
+                    "wait_until": self.config.get("wait_until") or "default",
+                    "dns_mode": dns_mode,
+                    "session": "fresh per call",
+                    "network_policy": network_policy,
+                    "deployment": "local process",
+                    "upstream_status": None,
+                    "api_http_status": None,
+                },
+            )
+        timeout_ms = max(1, int(inner_timeout_budget(remaining_budget) * 1000))
 
         fetch_args: dict[str, Any] = {
             "url": case.url,
@@ -368,7 +481,6 @@ class DitingProvider(Provider):
             + "\n"
         ).encode("utf-8")
 
-        deadline = time.monotonic() + timeout
         with tempfile.TemporaryDirectory(prefix="webstone-diting-") as data_dir:
             base_env = {
                 key: value

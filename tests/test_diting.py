@@ -66,6 +66,9 @@ import urllib.request
 
 args = sys.argv[1:]
 if args == ["--version"]:
+    delay = float(os.environ.get("FAKE_DITING_VERSION_SLEEP", "0"))
+    if delay > 0:
+        time.sleep(delay)
     print(os.environ.get("FAKE_DITING_VERSION", "diting 0.18.1"))
     sys.exit(0)
 
@@ -463,6 +466,44 @@ def test_oversized_url_does_not_block_past_deadline_on_non_reading_child(
     assert result.ok is False
     assert result.error_type == "timeout"
     assert elapsed < 3.0
+
+
+def test_cold_slow_version_probe_respects_fetch_deadline_and_cancel(
+    fake_diting: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("FAKE_DITING_VERSION_SLEEP", "5")
+    cold_timeout_provider = DitingProvider(
+        "diting", {"type": "diting", "binary": str(fake_diting)}
+    )
+    started = time.monotonic()
+    result = cold_timeout_provider.fetch(
+        _case("https://example.test/slow-probe"), timeout=0.35
+    )
+    elapsed = time.monotonic() - started
+    assert result.ok is False
+    assert result.error_type == "timeout"
+    assert elapsed < 2.0
+    assert not hasattr(cold_timeout_provider, "_implementation_identity")
+
+    cold_cancel_provider = DitingProvider(
+        "diting", {"type": "diting", "binary": str(fake_diting)}
+    )
+    cold_cancel_provider.begin_call()
+    timer = threading.Timer(0.15, cold_cancel_provider.cancel)
+    timer.start()
+    try:
+        started = time.monotonic()
+        cancelled = cold_cancel_provider.fetch(
+            _case("https://example.test/cancel-probe"), timeout=5.0
+        )
+        elapsed = time.monotonic() - started
+    finally:
+        timer.cancel()
+    assert cancelled.ok is False
+    assert cancelled.error_type == "timeout"
+    assert elapsed < 2.0
+    assert not hasattr(cold_cancel_provider, "_implementation_identity")
 
 
 def test_fetch_timeout_and_cancel_stops_process(
