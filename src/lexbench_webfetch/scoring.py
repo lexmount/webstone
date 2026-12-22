@@ -78,6 +78,18 @@ def _same_page_url(actual: str, expected: str) -> bool:
     return page_query(actual_parts) == page_query(expected_parts)
 
 
+def _direct_text_document(case):
+    media = (case.get('source_benchmark') or {}).get('input_media_kind')
+    if media is not None:
+        return media == 'direct_text'
+    # Older document datasets omit media kinds. Require the complete text
+    # reference to match the recorded source bytes, not just a URL suffix.
+    reference = case.get('ground_truth_main_content')
+    return bool(case.get('track') == 'document' and reference and
+                hashlib.sha256(reference.encode()).hexdigest() ==
+                (case.get('source_verification') or {}).get('reference_sha256'))
+
+
 def score_attempt(
     case: EvalCase | dict[str, Any],
     artifact: bytes,
@@ -196,6 +208,7 @@ def _score_attempt(
     result.update(evaluate_content(
         content, case.get("expected_any", []), title=title,
         base_url=base_url, named_links=links, raw_content=content, representation=representation,
+        direct_text_document=bool(case.get('document_structure')) and _direct_text_document(case),
         records=(metadata or {}).get('records', []),
         page_information=(metadata or {}).get('page_information'),
         allow_reference_block_exemptions=(

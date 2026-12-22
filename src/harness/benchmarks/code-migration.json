@@ -48,7 +48,7 @@
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
-          "after_sha256": "3228ee3094f5730dc2e1c86acdc087c07310acc932f4556bbed92614d763451b"
+          "after_sha256": "3bed12b2236906075194538037b76e98b66d576a9ff84afdc80675e20e3c01ad"
         },
         "dynamic_entry_matching.py": {
           "before_sha256": "206f483bac2f11280f2ecc04f8d6aeb61ea68a2a1b47ac2abee3ded219f3e4d3",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "2ccf2e92a7c23acd00c78682d86354694ecb2863350dcdb4eed9a71aef015147"
+          "after_sha256": "48cf59b75b0b4f95ae96ca099a325363432ad654d29dc0d6a8875e807653f6e3"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -100,7 +100,7 @@
         },
         "scoring.py": {
           "before_sha256": "ea2602b5e2310886dc70c097ce783e2f88be7c88220e9dbf0715a723b3aff567",
-          "after_sha256": "eb2071513370004f38940f55d3a8bbdccc52b43fd1961d5507afd081189b7ef6"
+          "after_sha256": "2586967d1eb6efd131327e11fb83a0288e548a565527ccaa7c24eb23646cbfc4"
         },
         "scoring_regressions.py": {
           "before_sha256": "a9dc2c0a86628e90bf5a23c9611adb48c9cf72c0f4941c6ed6412a5f95b37df9",
@@ -4528,6 +4528,20 @@
           ],
           "tests": [
             "tests/benchmarks/test_current_scoring_controls.py"
+          ]
+        },
+        {
+          "modules": [
+            "document_structure.py",
+            "metrics.py",
+            "scoring.py"
+          ],
+          "root_cause": "Whole-document text wrappers hid section headings in direct text responses.",
+          "regression_ids": [
+            "direct-text-markdown-complete",
+            "direct-text-markdown-empty-section",
+            "direct-text-html-complete",
+            "direct-text-html-empty-section"
           ]
         }
       ],

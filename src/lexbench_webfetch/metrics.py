@@ -1067,6 +1067,7 @@ def evaluate_content(
     named_links: list[dict] | None = None,
     body_requirements: dict | None = None,
     document_structure: dict | None = None,
+    direct_text_document: bool = False,
     composite_acceptance: dict | None = None,
     allow_reference_block_exemptions: bool = False,
     raw_content: str | None = None,
@@ -1335,9 +1336,16 @@ def evaluate_content(
         result["content_pass"] = bool(result["content_pass"] and composite["composite_acceptance_pass"])
         result["content_decision_basis"] = "stable_and_composite_acceptance_contract"
     if document_structure:
-        from .document_structure import evaluate_document_structure
+        from .document_structure import evaluate_document_structure, wrapped_document_text
         structure_content = prose_content if is_html else visible_content
-        if not is_html and not literal:
+        wrapped = (wrapped_document_text(content, html_document=is_html)
+                   if direct_text_document and not literal and document_structure.get('type') != 'definition'
+                   else None)
+        if wrapped is not None:
+            structure_content = wrapped
+            representation = 'plain_text'
+            is_html = False
+        elif not is_html and not literal:
             from .reference_quality import markdown_heading_text, visible_mixed_html_text
             # Identify heading controls while their local permalink markers are
             # still present, then apply the same HTML visibility boundary.

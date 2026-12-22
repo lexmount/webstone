@@ -94,6 +94,31 @@ def _content_root(content, *, preserve_local_header=False, single_article=True):
     return root
 
 
+def wrapped_document_text(content, *, html_document):
+    """Only a single visible text envelope can represent the entire source."""
+    if html_document:
+        from .dynamic_lists import scoped_html
+        soup = scoped_html(content)
+        root = soup.body or soup
+        nodes = [node for node in root.contents if str(node).strip()]
+        if len(nodes) == 1 and nodes[0].name == 'pre' and not nodes[0].find(True):
+            return nodes[0].get_text()
+        return None
+
+    lines = content.strip('\r\n').splitlines(keepends=True)
+    if len(lines) < 3:
+        return None
+    opening = re.fullmatch(r' {0,3}(`{3,}|~{3,})[ \t]*(?:text|plaintext)?[ \t]*', lines[0].rstrip('\r\n'), re.I)
+    if not opening:
+        return None
+    marker = opening[1]
+    closing = re.compile(r' {0,3}' + marker[0] + '{' + str(len(marker)) + r',}[ \t]*')
+    for index, line in enumerate(lines[1:], 1):
+        if closing.fullmatch(line.rstrip('\r\n')):
+            return ''.join(lines[1:index]) if index == len(lines) - 1 else None
+    return None
+
+
 def _html_events(content, headings=()):
     from bs4 import Comment, NavigableString
     root = _content_root(content, preserve_local_header=True)
