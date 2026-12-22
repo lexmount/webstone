@@ -152,7 +152,11 @@ def test_cards_explain_use_and_credit_sources_with_specific_discovery_terms(tmp_
     assert "https://github.com/lexmount/webstone" in text
     assert "{{dataset_summary}}" not in text
     # Hub promotes direct paper links into a dataset-level ArXiv association.
-    # Derivatives credit upstream through its dataset/repository instead.
+    # Only the benchmark itself should link its own paper. Derivatives credit upstream datasets.
+    if track == "webfetch":
+        paper = "https://arxiv.org/abs/2612.28703"
+        assert f"]({paper})" in text
+        text = text.replace(paper, "")
     assert "arxiv.org/" not in text and "huggingface.co/papers/" not in text
     assert "arxiv:" not in text.lower()
     assert "```mermaid" not in text  # The Hub displays Mermaid as source rather than a diagram.
