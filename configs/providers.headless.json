@@ -83,6 +83,12 @@
       "binary": "${MOLI_1_1_11_BINARY:-moli-1.1.11}",
       "expected_version": "1.1.11",
       "label": "Moli 1.1.11"
+    },
+    "diting": {
+      "type": "diting",
+      "engine": "diting",
+      "binary": "${DITING_BINARY:-diting}",
+      "label": "Diting"
     }
   },
   "default_cohort": "main",
