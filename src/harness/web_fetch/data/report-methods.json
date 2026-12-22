@@ -479,7 +479,8 @@
       }
     },
     "diting": {
-      "endpoint": "diting mcp -> diting_fetch",
+      "endpoint": "diting mcp → diting_fetch",
+      "task_mode_provider_type": "headless_markdown",
       "contract": {
         "zh": "已知 URL → 原生 Markdown 正文",
         "en": "Known URL → native Markdown body"
@@ -4855,6 +4856,227 @@
       ],
       "extends": "native_markdown_browser"
     },
+    "diting": {
+      "label": {
+        "zh": "Diting",
+        "en": "Diting"
+      },
+      "kind": "browser",
+      "source_url": "https://github.com/yinnho/diting",
+      "adapter_types": [
+        "diting"
+      ],
+      "profile": {
+        "kind": {
+          "zh": "本地浏览器",
+          "en": "Local browser"
+        },
+        "description": {
+          "zh": "WebMainBench 通过 MCP 调用 diting_fetch，对 Diting 返回的 Markdown 评分。",
+          "en": "WebMainBench runs diting_fetch over MCP and scores the Markdown returned by Diting."
+        }
+      },
+      "access": {
+        "type": "local",
+        "account": {
+          "zh": "无需账号或 API 密钥。",
+          "en": "No account or API key required."
+        },
+        "configuration": {
+          "zh": "将 DITING_BINARY 设为 Diting 可执行文件的路径。",
+          "en": "Set DITING_BINARY to the Diting executable."
+        },
+        "links": [
+          [
+            {
+              "zh": "Diting 版本下载",
+              "en": "Diting releases"
+            },
+            "https://github.com/yinnho/diting/releases"
+          ]
+        ]
+      },
+      "version_policy": "native",
+      "release_url_template": "https://github.com/yinnho/diting/releases/tag/v{version}",
+      "routes": {
+        "capabilities": {
+          "zh": "通过 diting_fetch 获取网页 Markdown",
+          "en": "Page Markdown from diting_fetch"
+        }
+      },
+      "task_interfaces": [
+        {
+          "case_equals": {"output_mode": "markdown"},
+          "description": "{capabilities}",
+          "wait": {"zh": "浏览器默认等待策略", "en": "Default browser wait policy"}
+        }
+      ],
+      "status": "implemented",
+      "observed_routes": [
+        {
+          "metadata_equals": {
+            "extractor": "diting_native_markdown"
+          },
+          "text": {
+            "zh": "Diting MCP 直接返回 Markdown",
+            "en": "Diting MCP returns native Markdown"
+          },
+          "mode": "markdown"
+        }
+      ],
+      "interface": {
+        "entry": "diting mcp · diting_fetch",
+        "auth": {
+          "zh": "无需账号或 API 密钥。",
+          "en": "No account or API key required."
+        },
+        "params": [
+          [
+            "url",
+            "string",
+            {
+              "zh": "冻结页面的 URL",
+              "en": "URL of the frozen page"
+            }
+          ],
+          [
+            "format",
+            "string",
+            {
+              "zh": "指定 Markdown 格式",
+              "en": "Request Markdown"
+            }
+          ],
+          [
+            "render_tier",
+            "string",
+            {
+              "zh": "使用浏览器渲染",
+              "en": "Render in the browser"
+            }
+          ]
+        ],
+        "fields": [
+          [
+            "content",
+            "string",
+            {
+              "zh": "用于评分的 Markdown 正文",
+              "en": "Markdown used for scoring"
+            }
+          ],
+          [
+            "status",
+            "integer",
+            {
+              "zh": "有记录时显示 HTTP 状态码",
+              "en": "HTTP status when available"
+            }
+          ]
+        ],
+        "request": {
+          "url": "https://example.com/",
+          "format": "markdown",
+          "render_tier": "browser",
+          "max_chars": 0,
+          "auto_bypass_challenge": false
+        },
+        "source": "harness/web_fetch/providers/diting.py",
+        "notes": {
+          "zh": "每次调用启动独立的 MCP 进程。标准错误流中的诊断信息不计入正文。",
+          "en": "Each call starts a fresh MCP process. Diagnostics on stderr are excluded from the page text."
+        }
+      },
+      "capabilities": {
+        "scope": {
+          "zh": "通过 diting_fetch 处理 WebMainBench 冻结网页",
+          "en": "WebMainBench frozen HTML via diting_fetch"
+        },
+        "sources": [
+          "headless-diting"
+        ],
+        "web": {
+          "status": {
+            "zh": "支持",
+            "en": "Supported"
+          },
+          "detail": {
+            "zh": "从渲染后的 HTML 提取 Markdown",
+            "en": "Extract Markdown from rendered HTML"
+          }
+        },
+        "js": {
+          "status": {
+            "zh": "支持",
+            "en": "Supported"
+          },
+          "detail": {
+            "zh": "浏览器渲染时执行内联脚本",
+            "en": "Browser rendering runs inline scripts"
+          }
+        },
+        "document": {
+          "status": {
+            "zh": "未声明",
+            "en": "Not declared"
+          },
+          "detail": {
+            "zh": "此配置不测试文档解析",
+            "en": "Document parsing is outside this configuration"
+          }
+        },
+        "image": {
+          "status": {
+            "zh": "未声明",
+            "en": "Not declared"
+          },
+          "detail": {
+            "zh": "此配置不测试图像识别",
+            "en": "Image recognition is outside this configuration"
+          }
+        },
+        "av": {
+          "status": {
+            "zh": "未声明",
+            "en": "Not declared"
+          },
+          "detail": {
+            "zh": "本评测不涉及音视频分析",
+            "en": "No audio or video analysis in this benchmark"
+          }
+        },
+        "file": {
+          "status": {
+            "zh": "未声明",
+            "en": "Not declared"
+          },
+          "detail": {
+            "zh": "此适配器只返回文本",
+            "en": "This adapter returns text only"
+          }
+        },
+        "input": {
+          "zh": "由本地回环服务提供页面的 URL",
+          "en": "URL served by a loopback fixture"
+        },
+        "structure": {
+          "zh": "原生 Markdown",
+          "en": "Native Markdown"
+        },
+        "access": {
+          "zh": "无需账号或 API 密钥。",
+          "en": "No account or API key required."
+        },
+        "notes": {
+          "zh": "评测程序提供冻结的 HTML，并禁止对外连接。",
+          "en": "The runner serves frozen HTML and blocks external connections."
+        },
+        "tested": {
+          "zh": "使用浏览器渲染，返回 Markdown，不设字符数上限。",
+          "en": "Browser rendering with Markdown output and no character limit."
+        }
+      }
+    },
     "openclaw-built-in": {
       "label": {
         "zh": "openclaw-built-in",
@@ -6676,6 +6898,15 @@
       "url": "https://github.com/lightpanda-io/browser",
       "checked_at": "2026-09-03",
       "checked_version": null
+    },
+    "headless-diting": {
+      "label": {
+        "zh": "Diting 0.18.1 发布说明",
+        "en": "Diting 0.18.1 release"
+      },
+      "url": "https://github.com/yinnho/diting/releases/tag/v0.18.1",
+      "checked_at": "2026-12-22",
+      "checked_version": "0.18.1"
     },
     "headless-obscura": {
       "label": {
