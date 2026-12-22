@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import os
@@ -16,11 +15,12 @@ from unittest.mock import patch
 import pytest
 
 from harness.platform_capabilities import sandbox_exec_available
-from harness.web_fetch.benchmarks import BENCHMARKS
+from harness.web_fetch.benchmarks import WebMainBench
+from harness.web_fetch.cli import main
+from harness.web_fetch.config import load_provider_config
 from harness.web_fetch.frozen_inputs import check_reported_version, fixture_server
 from harness.web_fetch.providers import build_provider
 from harness.web_fetch.providers.diting import DitingProvider
-from harness.web_fetch.runner import run_frozen_cohort
 from lexbench_webfetch.models import EvalCase
 
 FROZEN_HTML = """<!doctype html>
@@ -240,15 +240,10 @@ def _case(url: str) -> EvalCase:
     )
 
 
-def test_validate_and_implementation_identity(fake_diting: Path):
-    provider = build_provider(
-        "diting",
-        {
-            "type": "diting",
-            "binary": str(fake_diting),
-            "expected_version": "0.18.1",
-        },
-    )
+def test_validate_and_implementation_identity(fake_diting: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DITING_BINARY", str(fake_diting))
+    config = load_provider_config(WebMainBench.default_provider_config)["diting"]
+    provider = build_provider("diting", {**config, "expected_version": "0.18.1"})
     assert isinstance(provider, DitingProvider)
     assert provider.launches_local_browser(provider.config) is True
     assert provider.validate() == []
@@ -533,7 +528,9 @@ def test_fetch_timeout_and_cancel_stops_process(
     assert elapsed < 3.0
 
 
-def test_run_frozen_cohort_with_diting_adapter(fake_diting: Path, tmp_path: Path):
+def test_run_frozen_cohort_with_diting_adapter(
+    fake_diting: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
     if not sandbox_exec_available():
         pytest.skip("loopback_only frozen cohort requires macOS sandbox-exec")
 
@@ -542,38 +539,16 @@ def test_run_frozen_cohort_with_diting_adapter(fake_diting: Path, tmp_path: Path
     digest = hashlib.sha256(dataset.read_bytes()).hexdigest()
     profile = tmp_path / "profile.json"
     profile.write_text(json.dumps({"case_count": 1}), encoding="utf-8")
-    provider_config = tmp_path / "providers.json"
-    provider_config.write_text(
-        json.dumps({
-            "providers": {
-                "diting": {
-                    "type": "diting",
-                    "engine": "diting",
-                    "binary": str(fake_diting),
-                    "label": "Diting",
-                }
-            }
-        }),
-        encoding="utf-8",
-    )
+    monkeypatch.setenv("DITING_BINARY", str(fake_diting))
     output = tmp_path / "run-output"
-    args = argparse.Namespace(
-        provider="diting",
-        dataset=dataset,
-        case_ids_file=None,
-        expected_dataset_sha256=digest,
-        profile=profile,
-        provider_config=provider_config,
-        env_file=None,
-        output=output,
-        timeout=15.0,
-        max_failure_retries=0,
-        expected_version="0.18.1",
-        official_scorer_commit=None,
-        preserve_original_origin=False,
-        limit=None,
-    )
-    run_frozen_cohort(BENCHMARKS.get("webmainbench"), args)
+    with pytest.raises(SystemExit) as exit_info:
+        main([
+            "run", "--benchmark", "webmainbench", "--providers", "diting",
+            "--dataset", str(dataset), "--expected-dataset-sha256", digest,
+            "--profile", str(profile), "--expected-version", "0.18.1",
+            "--preserve-original-origin", "--output", str(output),
+        ])
+    assert exit_info.value.code == 0
 
     execution = json.loads((output / "execution.json").read_text(encoding="utf-8"))
     assert execution["provider"] == "diting"

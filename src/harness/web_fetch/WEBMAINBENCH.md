@@ -239,16 +239,15 @@ HTTPS fixture server (both direct loopback and original-origin proxy modes):
 uv run --frozen --extra test python -m pytest tests/test_diting.py -q
 ```
 
-To run the full `webstone webfetch run --benchmark webmainbench` runner against
-a small frozen JSONL input (or pass `--limit 1` with the full corpus):
+To collect and score one page, use the locked dataset and scorer. Run these
+commands on macOS with `sandbox-exec` available and choose a new output directory.
+Omit `--limit 1` for the full dataset.
 
 ```bash
-DITING_BINARY=/absolute/path/to/diting \
-  uv run --frozen python -m harness.web_fetch run \
-    --benchmark webmainbench \
-    --providers diting \
-    --expected-version 0.18.1 \
-    --limit 1 \
-    --output /tmp/diting-webmainbench-smoke
+output="$(mktemp -d)/diting"
+uv run --frozen --extra headless-eval python -m harness.web_fetch run \
+  --benchmark webmainbench --providers diting --expected-version 0.18.1 \
+  --preserve-original-origin --limit 1 --output "$output"
+uv run --frozen --extra webmainbench-eval python -m harness.web_fetch score \
+  --benchmark webmainbench --evidence "$output"
 ```
-
