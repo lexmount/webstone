@@ -23,7 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from lexbench_webfetch.paths import validate_http_url
 
 from harness.web_fetch import network_dns
-from harness.document_text import extract_document_text
 from harness.web_fetch.markdown import CONVERTER, converter_command, require_converter
 from harness.web_fetch.providers.headless import (
     cli_command,
@@ -165,13 +164,14 @@ def _projection_text(content, output_mode, meta, deadline):
         return content
     extract_start = time.monotonic()
     envelope = json.loads(content)
-    if not isinstance(envelope, dict):
+    if not isinstance(envelope, dict) or not isinstance(envelope.get('text'), str):
         raise ValueError('Invalid document projection')
     if envelope.get('source'):
         validate_http_url(envelope['source'])
         meta['embedded_document_url'] = envelope['source']
     if envelope.get('kind') in {'text', 'page_text'}:
-        text = str(envelope.get('text') or '')
+        text = envelope['text']
+        meta['answer_format'] = 'plain_text'
         meta['document_extractor'] = 'pdfjs_runtime' if envelope['kind'] == 'text' else 'rendered_page_text'
     else:
         raise ValueError('Unknown document projection kind')
@@ -213,7 +213,9 @@ def _evaluate_document(page, expression, deadline, meta):
 
 def _page_projection(page, request, output_mode, meta, deadline):
     if output_mode == 'document_page':
-        page.wait_for_function(DOCUMENT_PAGE_READY, timeout=max(1, (deadline-time.monotonic())*1000))
+        # Playwright's string wait predicate uses eval, blocked by strict viewer CSPs.
+        while not _evaluate_document(page, DOCUMENT_PAGE_READY, deadline, meta):
+            page.wait_for_timeout(50)
     return _projection_text(_evaluate_document(page, _projection_expression(output_mode, request.get('track'), request.get('resource_detail_links', False)), deadline, meta), output_mode, meta, deadline)
 
 
@@ -223,6 +225,8 @@ def fetch(request):
     plan = require_normalized_retrieval_plan(request)
     engine, timeout = request['engine'], request['timeout']
     output_mode = request.get('output_mode', 'html')
+    if output_mode == 'document':
+        raise ValueError('External document conversion is not a native browser output')
     route_timeout = min(timeout, plan['timeout_ms'] / 1000) if plan else timeout
     start = time.monotonic()
     meta = {'completion': completion_metadata(engine, plan, output_mode)}
@@ -255,7 +259,7 @@ def fetch(request):
                 'error_message': result.error_message,
                 'metadata': result.metadata,
             }
-        if (engine == 'moli' and output_mode in {'document', 'file', 'document_page'}) or (engine == 'lightpanda' and output_mode in {'document', 'file', 'resource', 'media_metadata', 'document_page'}) or (engine == 'obscura' and output_mode == 'document_page'):
+        if (engine == 'moli' and output_mode in {'file', 'document_page'}) or (engine == 'lightpanda' and output_mode in {'file', 'resource', 'media_metadata', 'document_page'}) or (engine == 'obscura' and output_mode == 'document_page'):
             from playwright.sync_api import sync_playwright
             with sync_playwright() as playwright:
                 with native_cdp_browser(playwright, request, start + route_timeout, metadata=meta) as browser:
@@ -266,18 +270,7 @@ def fetch(request):
                         response = page.goto(request['url'], wait_until=meta['navigation_wait_until'], timeout=max(1, (route_timeout-(time.monotonic()-start))*1000))
                         content = _page_projection(page, request, output_mode, meta, start + route_timeout)
                         return dict(ok=response is not None and 200 <= response.status < 300, content=content, html='', status_code=response.status if response else None, final_url=page.url, metadata=meta)
-                    native = _native_browser_file(page, request, route_timeout, start, meta)
-                    if output_mode == 'file' or not native['ok']:
-                        return native
-                    raw = base64.b64decode(native.pop('files_b64')[0], validate=True)
-                    meta['_raw_stdout_b64'] = base64.b64encode(raw).decode('ascii')
-                    extract_start = time.monotonic()
-                    text, extractor = extract_document_text(raw)
-                    meta.update(document_extractor=extractor,
-                        document_extract_ms=round((time.monotonic()-extract_start)*1000, 2))
-                    native.update(ok=bool(text.strip()), content=text,
-                        error_type=None if text.strip() else 'empty_response')
-                    return native
+                    return _native_browser_file(page, request, route_timeout, start, meta)
         if engine in ('moli', 'obscura', 'lightpanda'):
             command = cli_command(
                 engine,
@@ -322,17 +315,6 @@ def fetch(request):
                             files_b64=[base64.b64encode(result.stdout).decode('ascii')]
                             if result.stdout else [],
                             error_type=None if result.stdout else 'empty_response')
-            if output_mode == 'document':
-                raw_fetch_ms = round((time.monotonic()-start)*1000, 2)
-                meta['_raw_stdout_b64'] = base64.b64encode(result.stdout).decode('ascii')
-                meta['raw_stdout_sha256'] = hashlib.sha256(result.stdout).hexdigest()
-                meta['raw_fetch_ms'] = raw_fetch_ms
-                text, extractor = extract_document_text(result.stdout)
-                meta['document_extractor'] = extractor
-                meta['document_extract_ms'] = round((time.monotonic()-start)*1000-raw_fetch_ms, 2)
-                return dict(ok=bool(text.strip()), content=text, html='', status_code=None,
-                            final_url=None, metadata=meta,
-                            error_type=None if text.strip() else 'empty_response')
             try:
                 browser_output = result.stdout.decode('utf-8')
             except UnicodeDecodeError:
@@ -391,7 +373,7 @@ def fetch(request):
                     if request.get('http_proxy'):
                         launch['proxy'] = {'server': request['http_proxy']}
                     needs_profile = (
-                        output_mode in {'file', 'document'}
+                        output_mode == 'file'
                         or request.get('dns_mode', 'system') == 'public_doh'
                     )
                     if needs_profile:
@@ -403,9 +385,9 @@ def fetch(request):
                             meta.update(configure_chromium_dns_profile(
                                 profile.name, 'public_doh'
                             ))
-                        if output_mode in {'file', 'document'}:
+                        if output_mode == 'file':
                             # The built-in PDF viewer replaces response bytes
-                            # with HTML, so document tasks use native downloads.
+                            # with HTML, so file tasks use native downloads.
                             preferences = Path(profile.name) / 'Default' / 'Preferences'
                             preferences.parent.mkdir()
                             preferences.write_text(json.dumps({
@@ -414,7 +396,7 @@ def fetch(request):
                         persistent_context = p.chromium.launch_persistent_context(
                             profile.name, accept_downloads=True, ignore_https_errors=fixture_https, **launch)
                         browser = persistent_context.browser
-                        if output_mode in {'file', 'document'}:
+                        if output_mode == 'file':
                             meta['pdf_handling'] = 'native download; viewer disabled in fresh temporary profile'
                     else:
                         browser = p.chromium.launch(**launch)
@@ -430,21 +412,8 @@ def fetch(request):
                     # browser's public trust store.
                     context = persistent_context or browser.new_context(ignore_https_errors=fixture_https)
                     page = context.new_page()
-                    if output_mode in {'file', 'document'}:
-                        native = _native_browser_file(page, request, route_timeout, start, meta)
-                        if output_mode == 'file' or not native['ok']:
-                            return native
-                        raw = base64.b64decode(native.pop('files_b64')[0], validate=True)
-                        meta['_raw_stdout_b64'] = base64.b64encode(raw).decode('ascii')
-                        if raw.startswith((b'%PDF', b'PK')):
-                            extract_start = time.monotonic()
-                            text, extractor = extract_document_text(raw)
-                            meta.update(document_extractor=extractor,
-                                document_extract_ms=round((time.monotonic()-extract_start)*1000, 2))
-                            native.update(ok=bool(text.strip()), content=text,
-                                error_type=None if text.strip() else 'empty_response')
-                            return native
-                        raise ValueError('Browser document response is not a supported PDF or DOCX')
+                    if output_mode == 'file':
+                        return _native_browser_file(page, request, route_timeout, start, meta)
                     meta['navigation_wait_until'] = request.get('wait_until') or 'load'
                     response = page.goto(
                         request['url'],

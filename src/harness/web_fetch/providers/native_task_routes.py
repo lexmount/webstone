@@ -113,14 +113,14 @@ def require_native_task_routes(cases, records):
                 valid = valid and (meta.get('route') in routes
                                    and meta.get('extractor') == 'cloudflare_native_markdown'
                                    and meta.get('browser') == 'kitesurf')
-        elif mode in {'document','file'}:
+        elif mode == 'file':
             if provider == 'moli':
-                valid = (meta.get('route') == ('raw_document' if mode == 'document' else 'raw_file')
-                         and meta.get('extractor') == 'moli_cdp_response' + ('+document_text' if mode == 'document' else ''))
+                valid = (meta.get('route') == 'raw_file'
+                         and meta.get('extractor') == 'moli_cdp_response')
             else:
                 prefixes = {'lightpanda':'lightpanda_cdp_response', 'obscura':'obscura_original_response',
                             'chromium':'browser_native_response_or_download', 'kitesurf':'kitesurf_cdp_response'}
-                valid = meta.get('extractor') == prefixes[provider] + ('+document_text' if mode == 'document' else '')
+                valid = meta.get('extractor') == prefixes[provider]
             valid = valid and meta.get('route') != 'workers_ai_tomarkdown'
         elif mode == 'resource' and provider == 'moli':
             valid = (
@@ -135,6 +135,12 @@ def require_native_task_routes(cases, records):
         elif mode in expressions:
             expression = resource_expression(case.track, resource_detail_links(case)) if mode == 'resource' else expressions[mode]
             valid = meta.get('output_projection_sha256') == hashlib.sha256(expression.encode()).hexdigest()
+            if mode == 'document_page':
+                valid = (valid and meta.get('extractor') == 'browser_runtime_document_text'
+                         and meta.get('output_contract') == 'readable_document_text')
+                if row.get('ok'):
+                    valid = (valid and meta.get('answer_format') == 'plain_text'
+                             and meta.get('document_extractor') in {'pdfjs_runtime', 'rendered_page_text'})
             if provider == 'kitesurf':
                 valid = (valid and meta.get('browser') == 'kitesurf'
                          and meta.get('endpoint_route') == '/browser-run/devtools/browser?browser=kitesurf')

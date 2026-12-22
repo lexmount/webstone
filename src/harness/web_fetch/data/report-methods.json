@@ -602,8 +602,8 @@
         },
         "source": "harness/web_fetch/providers/headless_worker.py",
         "notes": {
-          "zh": "所有页面类任务都取得完整渲染 DOM，再使用 已记录版本的 node-html-markdown 转为 Markdown；不运行资源提取脚本，不读取 PDF.js 等查看器私有对象，也不使用外部文档解析器。页面获取、DOM 转换与原始文件读取均计入耗时；原始字节、HTML 与转换器哈希均保留。",
-          "en": "Every webpage task obtains the complete rendered DOM and converts it to Markdown with node-html-markdown (version from call evidence). No resource-extraction script, private viewer object such as PDF.js, or external document parser is used. Page retrieval, DOM conversion, and original-file reads all count toward latency. Original bytes, HTML, and converter hashes are retained."
+          "zh": "普通网页使用 node-html-markdown。文档页的读取方式见调用记录。",
+          "en": "Ordinary pages use node-html-markdown. For document pages, check the recorded interface."
         }
       },
       "capabilities": {
@@ -749,6 +749,21 @@
       "observed_routes": [
         {
           "metadata_equals": {
+            "extractor": "browser_runtime_document_text",
+            "output_contract": "readable_document_text"
+          },
+          "text": {
+            "zh": "Chromium 读取页面已加载的 PDF.js 文档正文或可见网页文字。Webstone 不另行下载文件，也不调用外部解析器。",
+            "en": "Chromium reads text from the loaded PDF.js viewer or visible page. Webstone never downloads a second copy or parses the file externally."
+          },
+          "compact_text": {
+            "zh": "页面内文档正文",
+            "en": "In-page document text"
+          },
+          "mode": "document_page"
+        },
+        {
+          "metadata_equals": {
             "extractor": "node-html-markdown"
           },
           "text": {
@@ -804,12 +819,12 @@
         },
         "document": {
           "status": {
-            "zh": "共同转换",
-            "en": "Shared conversion"
+            "zh": "页面内文档正文",
+            "en": "In-page document text"
           },
           "detail": {
-            "zh": "使用浏览器渲染后的完整 HTML，再由固定 HTML-to-Markdown 包转换；不读取查看器私有对象，不使用外部 PDF/DOCX 解析器",
-            "en": "Full browser-rendered HTML is converted by the pinned HTML-to-Markdown package; no private viewer objects or external PDF/DOCX parsers are used"
+            "zh": "Chromium 读取页面已加载的 PDF.js 文档正文或可见网页文字。Webstone 不另行下载文件，也不调用外部解析器。",
+            "en": "Chromium reads text from the loaded PDF.js viewer or visible page. Webstone never downloads a second copy or parses the file externally."
           }
         },
         "image": {
@@ -847,8 +862,8 @@
           "en": "Deliver Markdown, document text, resource URLs, media metadata or original files according to the task."
         },
         "notes": {
-          "zh": "Chromium 负责访问和渲染；所有页面类任务都取得完整 HTML，再由固定标准包转成 Markdown。评测端不运行资源提取脚本，也不读取文档查看器私有对象。完整分类及边界见报告解读的接口表。",
-          "en": "Chromium handles access and rendering. All page tasks return full HTML for conversion to Markdown by the pinned standard package. The harness runs no resource-extraction scripts and reads no private document-viewer objects. See the interpretation interface table for the full scope and boundaries."
+          "zh": "普通网页使用 node-html-markdown。文档页的读取方式见调用记录。",
+          "en": "Ordinary pages use node-html-markdown. For document pages, check the recorded interface."
         }
       },
       "extends": "browser_tasks",
@@ -6720,6 +6735,19 @@
           "wait": {
             "zh": "读取原始响应或下载文件，不等待查看器绘制",
             "en": "Read the original response or download; do not wait for viewer rendering"
+          }
+        },
+        {
+          "case_equals": {
+            "output_mode": "document_page"
+          },
+          "description": {
+            "zh": "页面内文档正文",
+            "en": "In-page document text"
+          },
+          "wait": {
+            "zh": "在调用时限内等待页面和查看器加载",
+            "en": "Wait for the page and its viewer within the call deadline"
           }
         },
         {

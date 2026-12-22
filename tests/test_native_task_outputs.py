@@ -83,7 +83,6 @@ class NativeTaskOutputTests(unittest.TestCase):
             server.shutdown(); server.server_close(); thread.join(1)
 
     def test_native_document_projection_rejects_bytes_and_preserves_native_text(self):
-        from unittest.mock import patch
         from harness.web_fetch.providers.headless_worker import _projection_text
         from harness.web_fetch.task_outputs import DOCUMENT_PAGE_EXPRESSION
         import time
@@ -94,12 +93,10 @@ class NativeTaskOutputTests(unittest.TestCase):
                 actual=_projection_text(json.dumps({'kind':kind,'text':'Native document content'}),
                                         'document_page',meta,time.monotonic()+10)
                 self.assertEqual(actual,'Native document content')
-        with patch('harness.web_fetch.providers.headless_worker.extract_document_text',
-                   side_effect=AssertionError('external parsing is forbidden')) as parser:
+        for invalid in ({'kind':'pdf_base64','data':'JVBERg=='},
+                        {'kind':'text','text':['not body text']}):
             with self.assertRaises(ValueError):
-                _projection_text(json.dumps({'kind':'pdf_base64','data':'JVBERg=='}),
-                                 'document_page',{},time.monotonic()+10)
-            parser.assert_not_called()
+                _projection_text(json.dumps(invalid), 'document_page', {}, time.monotonic()+10)
 
 
 class NativeRoutePublicationTests(unittest.TestCase):
@@ -380,6 +377,22 @@ class NativeRoutePublicationTests(unittest.TestCase):
                 require_native_task_routes(cases,[{**row,'error_type':'api_error'}])
                 with self.assertRaisesRegex(ValueError,'Native task route contract violated'):
                     require_native_task_routes(cases,[{**row,'error_type':'configuration'}])
+
+    def test_viewer_requires_the_declared_projection_and_native_text(self):
+        import hashlib
+        from harness.web_fetch.providers.native_task_routes import require_native_task_routes
+        from harness.web_fetch.task_outputs import DOCUMENT_PAGE_EXPRESSION
+        case = dict(id='doc', track='document', url='https://example.com/viewer',
+                    source_benchmark={'input_media_kind': 'html_page'})
+        meta = dict(extractor='browser_runtime_document_text', answer_format='plain_text',
+                    output_contract='readable_document_text', document_extractor='pdfjs_runtime',
+                    output_projection_sha256=hashlib.sha256(DOCUMENT_PAGE_EXPRESSION.encode()).hexdigest())
+        row = dict(provider='chromium', case_id='doc', provider_metadata=meta, ok=True)
+        require_native_task_routes([case], [row])
+        for key, value in [('extractor', 'node-html-markdown'), ('document_extractor', 'pypdf'),
+                           ('answer_format', 'html'), ('output_projection_sha256', '0'*64)]:
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                require_native_task_routes([case], [dict(row, provider_metadata={**meta, key: value})])
 
     def test_document_text_cannot_be_supplied_by_external_converter(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
