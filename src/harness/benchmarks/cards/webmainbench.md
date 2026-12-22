@@ -58,6 +58,6 @@ Please cite the upstream work and identify this corrected dataset revision:
 
 > Liu et al. (2025). [Dripper: Token-Efficient Main HTML Extraction with a Lightweight LM](https://huggingface.co/datasets/opendatalab/WebMainBench).
 
-For the execution and reporting harness, cite [Webstone: Benchmarking Browsers and Web Tools for AI Agents](https://github.com/lexmount/webstone/blob/main/CITATION.cff).
+Record the [Webstone](https://github.com/lexmount/webstone) commit used for evaluation.
 
 Related datasets: [LexBench-Web-Fetch](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch) covers additional fetch tasks; [LexBench-Web-Search](https://huggingface.co/datasets/Lexmount/LexBench-Web-Search) and its separate [SimpleQA Verified retrieval edition](https://huggingface.co/datasets/Lexmount/LexBench-SimpleQA-Verified) cover search. Their task populations and evaluation contracts are separate from these extraction pages.

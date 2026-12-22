@@ -123,9 +123,8 @@ current-version paragraph in the README.
 
 ## Citations and experiment identity
 
-README BibTeX and `CITATION.cff` cite the project, so they omit `version` and
-`date-released`. A paper citing a particular release may add that release's
-version and permanent URL. Reports must retain the software version and commit,
+The README and the preferred citation in `CITATION.cff` identify the
+LexBench-Web-Fetch paper. Record the software release separately. Reports must retain the software version and commit,
 benchmark edition, selected suites/task hashes and scoring-source hash. Their
 execution version can differ from their report-building version. A presentation
 rebuild preserves the original benchmark and measured outputs.
