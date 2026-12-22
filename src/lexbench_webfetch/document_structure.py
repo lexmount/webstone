@@ -101,7 +101,8 @@ def wrapped_document_text(content, *, html_document):
         soup = scoped_html(content)
         root = soup.body or soup
         nodes = [node for node in root.contents if str(node).strip()]
-        if len(nodes) == 1 and nodes[0].name == 'pre' and not nodes[0].find(True):
+        if (len(nodes) == 1 and nodes[0].name == 'pre' and not nodes[0].find(True)
+                and nodes[0].attrs.keys() <= {'style'}):
             return nodes[0].get_text()
         return None
 
@@ -115,7 +116,9 @@ def wrapped_document_text(content, *, html_document):
     closing = re.compile(r' {0,3}' + marker[0] + '{' + str(len(marker)) + r',}[ \t]*')
     for index, line in enumerate(lines[1:], 1):
         if closing.fullmatch(line.rstrip('\r\n')):
-            return ''.join(lines[1:index]) if index == len(lines) - 1 else None
+            if index != len(lines) - 1:
+                return None
+            return re.sub(r'(?:\r\n|[\r\n])\Z', '', ''.join(lines[1:index]))
     return None
 
 

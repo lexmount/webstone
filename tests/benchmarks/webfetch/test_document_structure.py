@@ -286,6 +286,7 @@ def test_linked_heading_uses_visible_label(title, passed):
     'Example:\n\n```\n{}\n```', '```python\n{}\n```', '```\n{}',
     '```\n{}\n```\n\n```\nmore\n```', '<p>Example</p><pre>{}</pre>',
     '<pre hidden>{}</pre>', '<pre><code>{}</code></pre>', '<pre>{}</pre><pre>more</pre>',
+    '<pre class="language-python">{}</pre>', '<pre data-lang="js">{}</pre>',
 ])
 def test_partial_or_hidden_code_is_not_a_source_document(template):
     case = {'url': 'https://example.test/manual', 'document_structure': contract(),
@@ -311,3 +312,15 @@ def test_document_text_source_identity(media, source_matches, passed):
         case['source_benchmark'] = {'input_media_kind': media}
     result = score_attempt(case, f'~~~text\n{text}\n~~~'.encode(), ok=True)
     assert task_passed(True, result, 'body') is passed
+
+
+@pytest.mark.parametrize('template', ['```\n{}\n```', '<pre>{}</pre>'])
+def test_text_envelopes_cannot_supply_missing_characters(template):
+    text = body().replace('## ', '')
+    case = {'url': 'https://example.test/manual', 'document_structure': contract(),
+            'source_benchmark': {'input_media_kind': 'direct_text'}}
+    for delta in (0, 1):
+        case['min_content_chars'] = len(text) + delta
+        for answer in (text, template.format(text)):
+            result = score_attempt(case, answer.encode(), ok=True)
+            assert task_passed(True, result, 'body') is (delta == 0)

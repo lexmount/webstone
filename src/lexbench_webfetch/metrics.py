@@ -1080,6 +1080,16 @@ def evaluate_content(
     title_prefix = ((title.strip() + '\n') if title and title.strip() else '')
     from .reference_quality import is_html_document_or_fragment, markdown_body_content
     literal = representation == 'plain_text'
+    if direct_text_document and not literal and (document_structure or {}).get('type') != 'definition':
+        from .document_structure import wrapped_document_text
+        wrapped = wrapped_document_text(
+            content, html_document=representation == 'html' or is_html_document_or_fragment(content))
+        if wrapped is not None:
+            # Use one text surface for length, facts, body and section checks.
+            # The raw artifact remains available for output-scoped rules.
+            content = wrapped
+            representation = 'plain_text'
+            literal = True
     prose_source = content
     if representation is None:
         from .reference_quality import normalize_native_markdown_layout
@@ -1336,16 +1346,9 @@ def evaluate_content(
         result["content_pass"] = bool(result["content_pass"] and composite["composite_acceptance_pass"])
         result["content_decision_basis"] = "stable_and_composite_acceptance_contract"
     if document_structure:
-        from .document_structure import evaluate_document_structure, wrapped_document_text
+        from .document_structure import evaluate_document_structure
         structure_content = prose_content if is_html else visible_content
-        wrapped = (wrapped_document_text(content, html_document=is_html)
-                   if direct_text_document and not literal and document_structure.get('type') != 'definition'
-                   else None)
-        if wrapped is not None:
-            structure_content = wrapped
-            representation = 'plain_text'
-            is_html = False
-        elif not is_html and not literal:
+        if not is_html and not literal:
             from .reference_quality import markdown_heading_text, visible_mixed_html_text
             # Identify heading controls while their local permalink markers are
             # still present, then apply the same HTML visibility boundary.
