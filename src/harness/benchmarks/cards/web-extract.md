@@ -109,8 +109,8 @@ notice and does not independently establish training or redistribution rights
 for every website asset. Annotation amendments do not replace the original labels.
 
 Cite the upstream [product-extraction benchmark](https://github.com/scrapinghub/product-extraction-benchmark)
-and identify this dataset's full commit and reference view. For tooling, cite
-[Webstone](https://github.com/lexmount/webstone/blob/main/CITATION.cff).
+and identify this dataset's full commit and reference view. Record the commit of the
+[Webstone harness](https://github.com/lexmount/webstone) used for evaluation.
 [VERSIONING.md](VERSIONING.md) describes changes to inputs, references and packaging.
 No moving branch name identifies an evaluated edition.
 

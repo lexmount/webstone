@@ -258,15 +258,16 @@ For search evaluation, use [LexBench-Web-Search](https://huggingface.co/datasets
 
 ## Citation
 
-Cite Webstone and record the exact dataset revision used in your experiment. The canonical project citation is [CITATION.cff](https://github.com/lexmount/webstone/blob/main/CITATION.cff).
+Cite the [LexBench-Web-Fetch paper](https://arxiv.org/abs/2612.28703) and record the dataset revision used in your experiment.
 
 ```bibtex
-@software{webstone_2026,
-  author = {{Webstone contributors}},
-  title = {Webstone: Benchmarking Browsers and Web Tools for AI Agents},
-  note = {Evaluation harness},
+@preprint{lexbenchwebfetch2026,
+  title = {LexBench-Web-Fetch: A Live-Web Content Acquisition Benchmark for Agent-Oriented Browsers and Web Tools},
+  author = {Siqi Mai and Chao Bian and Baohan Mi and Linkai Liang},
   year = {2026},
-  url = {https://github.com/lexmount/webstone}
+  eprint = {2612.28703},
+  archivePrefix = {arXiv},
+  url = {https://arxiv.org/abs/2612.28703},
 }
 ```
 

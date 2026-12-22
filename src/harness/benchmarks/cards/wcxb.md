@@ -113,4 +113,4 @@ Cite the original benchmark and identify this distribution's immutable dataset r
 }
 ```
 
-If you use Webstone for execution, scoring or reports, also cite its [canonical project citation](https://github.com/lexmount/webstone/blob/main/CITATION.cff).
+Record the [Webstone](https://github.com/lexmount/webstone) commit used for evaluation.

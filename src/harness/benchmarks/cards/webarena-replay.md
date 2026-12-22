@@ -79,13 +79,4 @@ WebArena and WebArena-Verified use Apache-2.0 licenses. The self-hosted applicat
 
 ## Citation
 
-```bibtex
-@misc{webstone,
-  author = {Lexmount},
-  title = {Webstone: Benchmarking Browsers and Web Tools for AI Agents},
-  year = {2026},
-  url = {https://github.com/lexmount/webstone}
-}
-```
-
-Please also credit WebArena, WebArena-Verified, and the public recording authors when using the corresponding inputs.
+Credit WebArena, WebArena-Verified, and the public recording authors when using the corresponding inputs.

@@ -68,15 +68,6 @@ Optional local HTML reports turn saved evidence into results readers can inspect
 
 ## Citation and attribution
 
-Please cite Webstone when using these task definitions or the replay harness:
-
-```bibtex
-@misc{webstone,
-  author = {Lexmount},
-  title = {Webstone: Benchmarking Browsers and Web Tools for AI Agents},
-  year = {2026},
-  url = {https://github.com/lexmount/webstone}
-}
-```
+Record the task revision and the [Webstone](https://github.com/lexmount/webstone) commit used for replay.
 
 This release distributes compact task definitions and checks. Linked websites and documents retain their respective terms; their captured pages and measured outputs are not included in this dataset.
