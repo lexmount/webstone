@@ -219,7 +219,7 @@ flowchart LR
 
 ## 提交评测结果
 
-需要把成绩提交到排行榜时，评测 Skill 会把实测结果交给投稿流程，向 [webstone-site](https://github.com/lexmount/webstone-site) 提 PR。已有结果也可以[直接提 PR](https://github.com/lexmount/webstone-site/blob/main/README.md#for-agents)。
+新方法首次上榜，请先按[接入指南](../CONTRIBUTING.md#add-a-method)在 Webstone 提交可运行的配置或适配器。维护者会统一评测并发布首份成绩。已经上榜的方法可以[直接提交新成绩和公开证据](https://github.com/lexmount/webstone-site/blob/main/README.md#for-agents)。
 
 ## 数据集与代码
 

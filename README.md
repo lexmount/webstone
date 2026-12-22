@@ -214,7 +214,7 @@ Verification adds review findings and does not automatically replace scores.
 
 ## Submit benchmark results
 
-When you ask your agent to publish leaderboard scores, the evaluation skill hands off the measured results for a PR to [webstone-site](https://github.com/lexmount/webstone-site). If you already have results, you can [submit a PR directly](https://github.com/lexmount/webstone-site/blob/main/README.md#for-agents).
+For a method’s first leaderboard entry, [contribute the integration here](CONTRIBUTING.md#add-a-method). Maintainers run the comparison and publish the first result. For a previously published method, [submit updated measurements and public evidence](https://github.com/lexmount/webstone-site/blob/main/README.md#for-agents).
 
 ## Datasets and code
 
