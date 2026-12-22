@@ -11,6 +11,14 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 - State the task's required content. Extra baseline output is not an acceptance requirement. Keep the key diagram visible; link or fold long evidence. Remove credentials and session data.
 - Group evaluation findings under a report-linked Task with native sub-issues, failure counts and denominators. Separate deferred capabilities. Close items only after verifying the original failure.
 
+## Add a method
+
+To get a new browser, provider or configuration on the leaderboard, open a PR here first. Name the track and benchmark, pin the version, document setup and include a smoke test with a sample input and expected output. Reuse an existing adapter with a runnable configuration whenever possible. If the interface needs an extension, explain why and follow the [provider contract](docs/provider-contract.md).
+
+If Webstone already supports the exact setup, [request an evaluation](https://github.com/lexmount/webstone/issues/new) with the configuration and test command. You can link your own measurements for context. Leave the site catalog and first result to the maintainers.
+
+After verifying the integration, maintainers run the benchmark with the same inputs, scorer and timing rules as the comparison group. They use that evidence to register the method and publish its first result through [webstone-site](https://github.com/lexmount/webstone-site/blob/main/docs/submitting-results.md). Contributors can submit updates for previously published methods through the usual result PR process.
+
 ## Make a change
 
 Public instructions and dependencies must be self-contained and publicly
