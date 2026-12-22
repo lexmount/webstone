@@ -205,3 +205,50 @@ provider evidence and aggregate arithmetic. Both commands delegate to
 `webmainbench_diagnostics.py`. This is a deterministic integrity check; independent
 result review is a separate, explicitly requested activity. The audit command
 preserves an existing receipt and rejects evidence that changes before installation.
+
+## Diting setup and frozen-HTML smoke test
+
+The `diting` adapter in `src/harness/web_fetch/providers/diting.py` (configured
+under `diting` in `configs/providers.headless.json`) runs one fresh
+`diting mcp` process per call over stdio JSON-RPC 2.0 (`diting_fetch` with
+`format="markdown"`, `render_tier="browser"`, `max_chars=0`, and
+`auto_bypass_challenge=false`). Because `diting mcp` dispatches in-process with
+no listening TCP port, it runs directly inside Webstone's loopback-only OS
+sandbox for both direct loopback HTTPS and `--preserve-original-origin` proxy
+runs. Each call isolates `DITING_DATA_DIR` in a temporary directory and sets
+`DITING_NO_PLUGINS=1`, `DITING_STORE=0`, `DITING_EPHEMERAL=1`, and `DITING_DISABLE_CDP=1`.
+
+Recommended release: **Diting v0.18.1**
+(<https://github.com/yinnho/diting/releases/tag/v0.18.1>).
+
+Download a prebuilt single binary for your platform from the v0.18.1 release
+assets (or build from source with `cargo build --release -p diting-browser`),
+then either put `diting` on `PATH` or point `DITING_BINARY` at the executable:
+
+```bash
+export DITING_BINARY=/absolute/path/to/diting
+"$DITING_BINARY" --version
+# diting 0.18.1
+```
+
+Run the offline adapter test suite and, when `DITING_BINARY` (or `diting` on
+`PATH`) is available, the frozen-HTML smoke test against Webstone's loopback
+HTTPS fixture server (both direct loopback and original-origin proxy modes):
+
+```bash
+uv run --frozen --extra test python -m pytest tests/test_diting.py -q
+```
+
+To run the full `webstone webfetch run --benchmark webmainbench` runner against
+a small frozen JSONL input (or pass `--limit 1` with the full corpus):
+
+```bash
+DITING_BINARY=/absolute/path/to/diting \
+  uv run --frozen python -m harness.web_fetch run \
+    --benchmark webmainbench \
+    --providers diting \
+    --expected-version 0.18.1 \
+    --limit 1 \
+    --output /tmp/diting-webmainbench-smoke
+```
+

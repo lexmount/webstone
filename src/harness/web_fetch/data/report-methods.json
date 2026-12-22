@@ -477,6 +477,29 @@
         "zh": "通过指定 SSH 服务器强制调用 Web Fetch；仅取最后一个工具结果的原文，模型回答不参与评分。",
         "en": "Force Web Fetch through the designated SSH server; score only the final tool result body, excluding model answers."
       }
+    },
+    "diting": {
+      "endpoint": "diting mcp -> diting_fetch",
+      "contract": {
+        "zh": "已知 URL → 原生 Markdown 正文",
+        "en": "Known URL → native Markdown body"
+      },
+      "output": {
+        "zh": "stdout JSON-RPC 2.0 原生 Markdown；stderr 独立诊断",
+        "en": "Native Markdown over stdio JSON-RPC 2.0; separate stderr diagnostics"
+      },
+      "freshness": {
+        "zh": "每次启动独立进程并使用临时数据目录；超时预算见保存的运行配置",
+        "en": "Fresh process with an isolated temporary data directory per call; timeout budget from the saved run configuration"
+      },
+      "leaderboard": {
+        "zh": "按声明的任务类型分别验收",
+        "en": "Acceptance is evaluated separately for each declared task family"
+      },
+      "report": {
+        "observed_routes": true
+      },
+      "browser_cohort_role": "primary"
     }
   },
   "route_labels": {
@@ -495,6 +518,10 @@
     "moli_native_markdown": {
       "zh": "Moli CLI 直接返回 Markdown",
       "en": "Markdown returned directly by the Moli CLI"
+    },
+    "diting_native_markdown": {
+      "zh": "Diting MCP 直接返回 Markdown",
+      "en": "Markdown returned directly by Diting MCP"
     },
     "node-html-markdown": {
       "zh": "浏览器渲染 DOM → node-html-markdown",
