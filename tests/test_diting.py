@@ -134,6 +134,24 @@ for raw_line in sys.stdin:
             sys.stdout.write("x" * 2048 + "\\n")
             sys.stdout.flush()
             continue
+        if mode == "oversized_stderr_fast_exit":
+            sys.stderr.write("e" * 2048 + "\\n")
+            sys.stderr.flush()
+            payload = {{
+                "status": 200,
+                "url": call_args["url"],
+                "title": "Frozen Smoke Article",
+                "content": "short ok body",
+            }}
+            print(json.dumps({{
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {{
+                    "isError": False,
+                    "content": [{{"type": "text", "text": json.dumps(payload)}}],
+                }},
+            }}), flush=True)
+            sys.exit(0)
 
         record_path = os.environ.get("FAKE_DITING_RECORD")
         if record_path:
@@ -370,6 +388,7 @@ def test_fetch_frozen_fixture_direct_and_proxy(
         ("invalid_json", "worker_error", None, {}),
         ("crash", "worker_error", None, {}),
         ("oversized", "output_too_large", None, {"max_bytes": 512}),
+        ("oversized_stderr_fast_exit", "output_too_large", None, {"max_bytes": 512}),
     ],
 )
 def test_fetch_error_envelopes(
@@ -394,6 +413,56 @@ def test_fetch_error_envelopes(
         assert result.metadata["upstream_status"] == 404
     if mode == "tool_timeout":
         assert result.metadata["api_http_status"] == 504
+    if mode == "oversized_stderr_fast_exit":
+        assert result.metadata["stderr_truncated"] is True
+        assert result.metadata["stderr_bytes"] > 512
+
+
+def test_relative_explicit_binary_path_resolves_and_executes_local_file(
+    fake_diting: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    local_bin = tmp_path / "local-diting"
+    local_bin.write_text(fake_diting.read_text(encoding="utf-8"), encoding="utf-8")
+    local_bin.chmod(0o755)
+    decoy_dir = tmp_path / "path_decoy"
+    decoy_dir.mkdir()
+    decoy_bin = decoy_dir / "local-diting"
+    decoy_bin.write_text(
+        f"#!{sys.executable}\nimport sys\nprint('diting 9.9.9')\nsys.exit(42)\n",
+        encoding="utf-8",
+    )
+    decoy_bin.chmod(0o755)
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("PATH", f"{decoy_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+    monkeypatch.setenv("FAKE_DITING_MODE", "http_404")
+
+    provider = DitingProvider("diting", {"type": "diting", "binary": "./local-diting"})
+    assert provider.validate() == []
+    identity = provider.implementation_identity()
+    assert identity["reported_version"] == "diting 0.18.1"
+    assert identity["binary_sha256"] == hashlib.sha256(local_bin.read_bytes()).hexdigest()
+
+    result = provider.fetch(_case("https://example.test/relative"), timeout=10)
+    assert result.status_code == 404
+    assert result.error_type == "http_error"
+
+
+def test_oversized_url_does_not_block_past_deadline_on_non_reading_child(
+    fake_diting: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setenv("FAKE_DITING_MODE", "sleep")
+    provider = DitingProvider("diting", {"type": "diting", "binary": str(fake_diting)})
+    oversized_url = "https://example.test/" + ("a" * 200_000)
+    started = time.monotonic()
+    result = provider.fetch(_case(oversized_url), timeout=0.35)
+    elapsed = time.monotonic() - started
+    assert result.ok is False
+    assert result.error_type == "timeout"
+    assert elapsed < 3.0
 
 
 def test_fetch_timeout_and_cancel_stops_process(

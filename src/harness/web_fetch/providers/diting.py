@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import selectors
 import shutil
 import subprocess
 import tempfile
@@ -71,7 +72,7 @@ def _resolve_binary(configured: Any) -> str | None:
     target = os.path.expandvars(os.path.expanduser(str(configured or "diting")))
     if os.sep in target or (os.altsep and os.altsep in target):
         path = Path(target)
-        return str(path) if path.is_file() and os.access(path, os.X_OK) else None
+        return str(path.resolve()) if path.is_file() and os.access(path, os.X_OK) else None
     return shutil.which(target)
 
 
@@ -413,7 +414,7 @@ class DitingProvider(Provider):
             stderr_truncated=stderr_bytes > limit,
         )
 
-        if stopped or len(raw) > limit:
+        if stopped or len(raw) > limit or stderr_bytes > limit:
             error_type = stopped or "output_too_large"
             message = (
                 "Diting fetch timed out"
@@ -571,33 +572,65 @@ class DitingProvider(Provider):
             reap_failed = False
             try:
                 assert process.stdin is not None
-                try:
-                    process.stdin.write(payload)
-                    process.stdin.close()
-                except BrokenPipeError:
-                    with self._process_lock:
-                        if not self._cancel_requested and process.poll() is None:
-                            raise
-                while process.poll() is None:
-                    with self._process_lock:
-                        cancelled = self._cancel_requested
-                    if cancelled:
-                        stopped = "timeout"
-                        break
-                    if (
-                        os.fstat(stdout.fileno()).st_size > limit
-                        or os.fstat(stderr.fileno()).st_size > limit
-                    ):
-                        stopped = "output_too_large"
-                        break
-                    remaining = deadline - time.monotonic()
-                    if remaining <= 0:
-                        stopped = "timeout"
-                        break
-                    try:
-                        process.wait(timeout=min(0.05, max(0.001, remaining)))
-                    except subprocess.TimeoutExpired:
-                        pass
+                stdin_pipe = process.stdin
+                view = memoryview(payload)
+                written = 0
+                with selectors.DefaultSelector() as selector:
+                    if not view:
+                        try:
+                            stdin_pipe.close()
+                        except (BrokenPipeError, OSError):
+                            pass
+                        stdin_pipe = None
+                    else:
+                        os.set_blocking(stdin_pipe.fileno(), False)
+                        selector.register(stdin_pipe.fileno(), selectors.EVENT_WRITE)
+
+                    while process.poll() is None:
+                        with self._process_lock:
+                            cancelled = self._cancel_requested
+                        if cancelled:
+                            stopped = "timeout"
+                            break
+                        if (
+                            os.fstat(stdout.fileno()).st_size > limit
+                            or os.fstat(stderr.fileno()).st_size > limit
+                        ):
+                            stopped = "output_too_large"
+                            break
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            stopped = "timeout"
+                            break
+                        slice_timeout = min(0.05, max(0.001, remaining))
+                        if stdin_pipe is not None:
+                            events = selector.select(timeout=slice_timeout)
+                            if events:
+                                try:
+                                    n = os.write(stdin_pipe.fileno(), view[written:])
+                                except BlockingIOError:
+                                    n = 0
+                                except (BrokenPipeError, OSError):
+                                    selector.unregister(stdin_pipe.fileno())
+                                    try:
+                                        stdin_pipe.close()
+                                    except (BrokenPipeError, OSError):
+                                        pass
+                                    stdin_pipe = None
+                                else:
+                                    written += n
+                                    if written >= len(view):
+                                        selector.unregister(stdin_pipe.fileno())
+                                        try:
+                                            stdin_pipe.close()
+                                        except (BrokenPipeError, OSError):
+                                            pass
+                                        stdin_pipe = None
+                        else:
+                            try:
+                                process.wait(timeout=slice_timeout)
+                            except subprocess.TimeoutExpired:
+                                pass
                 with self._process_lock:
                     if self._cancel_requested:
                         stopped = "timeout"
@@ -608,6 +641,8 @@ class DitingProvider(Provider):
                     reap_failed = False
                 stdout_bytes = os.fstat(stdout.fileno()).st_size
                 stderr_bytes = os.fstat(stderr.fileno()).st_size
+                if stopped is None and (stdout_bytes > limit or stderr_bytes > limit):
+                    stopped = "output_too_large"
                 stdout.seek(0)
                 raw = stdout.read(limit + 1)
                 stderr.seek(0)
@@ -622,7 +657,7 @@ class DitingProvider(Provider):
                     if process.stdin is not None and not process.stdin.closed:
                         try:
                             process.stdin.close()
-                        except BrokenPipeError:
+                        except (BrokenPipeError, OSError):
                             pass
                     with self._process_lock:
                         if self._active_process is process:
