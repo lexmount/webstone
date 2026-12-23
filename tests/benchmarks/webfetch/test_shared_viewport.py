@@ -35,7 +35,11 @@ def test_repeated_cards_do_not_retain_a_tree_per_screen():
         for feature in ("prefers-color-scheme:dark", "prefers-reduced-motion:reduce",
                         "hover:hover", "inverted-colors:inverted", "forced-colors:active")
     )
-    cards = '<div class="card">Details</div>' * 1000
+    rules += "".join(
+        f"@media (min-resolution:{density}dppx) {{ .card {{display:block}} }}"
+        for density in (1, 1.25, 1.5, 2, 2.5, 3)
+    )
+    cards = "".join(f'<div class="card" style="--index:{i}">Details</div>' for i in range(1000))
     page = f"<html><head><style>{rules}</style></head><body>{cards}</body></html>"
     tracemalloc.start()
     try:
@@ -44,6 +48,7 @@ def test_repeated_cards_do_not_retain_a_tree_per_screen():
     finally:
         tracemalloc.stop()
     assert visible_html_text(projected).count("Details") == 1000
+    assert '--index:999;' in projected
     assert peak < 32 * 1024 * 1024
 
 

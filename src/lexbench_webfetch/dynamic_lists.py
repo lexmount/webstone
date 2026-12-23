@@ -193,10 +193,11 @@ def initial_page_html(content, *, exclude_controls):
             return ()
         return (' '.join(query.split()),)
 
-    def screen_cascades(responsive):
+    def screen_cascades(responsive, limit):
         # Size conditions change only at their endpoints. Combine all rules
         # active in each interval so disjoint breakpoints cannot share styles.
         from itertools import combinations, product
+        from math import prod
 
         intervals = []
         edges = {0.0}
@@ -288,6 +289,12 @@ def initial_page_html(content, *, exclude_controls):
             return [value for conditions, value in responsive.items()
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
 
+        n = len(optional)
+        subsets = 2 ** n if n <= 6 else 2 * (1 + n + n * (n - 1) // 2)
+        pairs = len(widths) * len(heights) + (len(widths) if orientations else 0)
+        if pairs * prod(map(len, features.values())) * subsets > limit:
+            yield ()
+            return
         for width, height in product(widths, heights):
             # Equal interior samples represent two independent dimensions
             # in the same open interval. Either orientation is possible.
@@ -379,7 +386,20 @@ def initial_page_html(content, *, exclude_controls):
                     if matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
     scopes = {scope: scope for _, matched in styles.values() for _, _, scope, _ in matched if scope}
-    screens = list(dict.fromkeys(tuple(group) for group in screen_cascades(scopes)))
+    # Bound both candidate generation and the retained page-wide matrix.
+    # Beyond the static projection budget use unconditional rules only,
+    # rather than selecting an arbitrary prefix of viewport combinations.
+    limit = max(1, min(4096, 2_000_000 // max(1, len(nodes), len(scopes))))
+    screens = {}
+    for group in screen_cascades(scopes, limit):
+        screens[tuple(group)] = None
+
+    def apply_projection(tag, attrs):
+        if 'style' in attrs:
+            tag['style'] = tag.get('style', '') + attrs['style']
+        else:
+            tag.attrs.update(attrs)
+
     inherited = {}
     projections = {}
     for tag in nodes:
@@ -394,14 +414,14 @@ def initial_page_html(content, *, exclude_controls):
         # HTML hidden supplies the default display, which author CSS can
         # override. Reapply it below only for fully suppressed nodes.
         default_hidden = tag.attrs.pop('hidden', None) is not None
-        key = (id(parent), tag.name, default_hidden, tag.get('style', ''), tuple(rule[1] for rule in matched))
+        inline = tuple(declarations(tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)))
+        key = (id(parent), tag.name, default_hidden, inline, tuple(rule[1] for rule in matched))
         if key in projections:
             inherited[id(tag)], attrs = projections[key]
-            tag.attrs.update(attrs)
+            apply_projection(tag, attrs)
             continue
         projection_key = key
-        inline = tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)
-        matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
+        matched.append(((1, 0, 0, 0), order + 1, False, inline))
         winners = {}
         responsive = {}
         for specificity, index, conditional, props in matched:
@@ -438,9 +458,9 @@ def initial_page_html(content, *, exclude_controls):
             attrs['hidden'] = ''
         elif 'display' in winners or 'visibility' in winners or responsive or parent:
             visibility = 'hidden' if all(states) else 'visible'
-            attrs['style'] = tag.get('style', '') + f';display:initial!important;visibility:{visibility}!important'
+            attrs['style'] = f';display:initial!important;visibility:{visibility}!important'
         projections[projection_key] = states, attrs
-        tag.attrs.update(attrs)
+        apply_projection(tag, attrs)
     return str(soup)
 
 
