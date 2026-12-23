@@ -303,10 +303,9 @@ def _coverage_text_records(content, contract, *, representation=None):
             # structural evidence for a display name beyond a single handle.
             prior_index = candidates.index(index)
             avatar = prior_index and lines[candidates[prior_index - 1]].strip().startswith('[](')
-            bold = re.fullmatch(r'\*\*([^*]+)\*\*', name)
             contiguous_handle = (index == pos - 1 or index == candidates[0]) and re.fullmatch(r'@?[\w-]+', name)
-            if (avatar or bold or contiguous_handle) and name not in fences:
-                permalink_authors[index] = (bold[1] if bold else name, pos, bool(avatar or bold))
+            if (avatar or contiguous_handle) and name not in fences:
+                permalink_authors[index] = (name, pos, bool(avatar))
             previous = pos + 1
     profile_end = -1
     suspended = False
