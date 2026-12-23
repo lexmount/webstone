@@ -200,7 +200,7 @@ def initial_page_html(content, *, exclude_controls):
 
         intervals = []
         widths = {0.0}
-        optional = []
+        optional = set()
         alternatives = set()
         # A comma separates alternatives within a rule, while nested
         # rules must all apply at the same width and orientation.
@@ -224,6 +224,7 @@ def initial_page_html(content, *, exclude_controls):
             negate = condition != cascade
             bounds = [0.0, float('inf')]
             directions = {'landscape', 'portrait'}
+            opaque = set()
             preferences = {}
             for query in re.split(r'(?<=\))\s+and\s+(?=\()', condition, flags=re.I):
                 preference = re.fullmatch(
@@ -245,16 +246,17 @@ def initial_page_html(content, *, exclude_controls):
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
                     query, re.I)
                 if not match:
-                    optional.append(cascade)
-                    break
+                    atom = re.sub(r'^(?:only +)?(?:screen|all) +and *', '', query.lower())
+                    opaque.add(atom)
+                    optional.add(atom)
+                    continue
                 width = float(match[2]) * (1 if match[3].lower() == "px" else 16)
                 if match[1].lower() == 'min':
                     bounds[0] = max(bounds[0], width)
                 else:
                     bounds[1] = min(bounds[1], width)
                 widths.add(width)
-            else:
-                intervals.append((*bounds, directions, cascade, negate, preferences))
+            intervals.append((*bounds, directions, cascade, negate, preferences, opaque))
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
@@ -282,21 +284,25 @@ def initial_page_html(content, *, exclude_controls):
         for width in sorted(widths):
             for direction, *values in product(('landscape', 'portrait'), *features.values()):
                 state = dict(zip(features, values))
-                active = [cascade for low, high, directions, cascade, negate, prefs in intervals
-                          if (low <= width <= high and direction in directions
-                              and prefs.items() <= state.items()) != negate]
+                def project(subset):
+                    return matching({
+                        cascade for low, high, directions, cascade, negate, prefs, opaque in intervals
+                        if (low <= width <= high and direction in directions
+                            and prefs.items() <= state.items() and opaque <= subset) != negate
+                    })
+
                 # Opaque screen features are independent possibilities. Bound
                 # expansion on arbitrary stylesheets, retaining small mixtures
                 # and their complements for larger sets of unknown features.
                 sizes = range(len(optional) + 1) if len(optional) <= 6 else (0, 1, 2)
                 for size in sizes:
-                    for subset in combinations(optional, size):
+                    for subset in combinations(sorted(optional), size):
                         if compatible(subset):
-                            yield matching(set(active).union(subset))
+                            yield project(set(subset))
                         if len(optional) > 6:
                             rest = set(optional).difference(subset)
                             if compatible(rest):
-                                yield matching(set(active).union(rest))
+                                yield project(rest)
 
     def rules(tokens, conditional=()):
         for rule in tokens:

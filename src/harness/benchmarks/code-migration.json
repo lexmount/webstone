@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "b407c27b0401e6aeea916bf5e6628d0be74665bfdca4a6ba2852a22c33ed278e"
+          "after_sha256": "7b55d08896f43c5a769db2c569ae3fa612a8252dec98b11a18c009daa171a139"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4859,7 +4859,9 @@
             "visibility-contract-options-different-schemes",
             "visibility-contract-options-compatible-features",
             "visibility-contract-media-all-themes",
-            "visibility-contract-media-some-themes"
+            "visibility-contract-media-some-themes",
+            "visibility-contract-combined-theme-mismatch",
+            "visibility-contract-combined-theme-match"
           ]
         }
       ],
