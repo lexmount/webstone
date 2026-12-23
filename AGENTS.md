@@ -1,5 +1,8 @@
 Simple is the best; reject over-design.
 
+Match verification to the risk of the change. Reuse relevant local, CI and
+deployment results when they can save a repeat check or download.
+
 # Code review
 
 Use the [review guidelines](docs/references/review-guidelines.md) that OCR loads. Their shared

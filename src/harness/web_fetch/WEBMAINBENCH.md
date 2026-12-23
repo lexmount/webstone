@@ -96,6 +96,11 @@ Install the `headless-eval` and `webmainbench-eval` extras, prepare the declared
 browser binaries and obtain the pinned scorer checkout. Evaluation credentials
 come only from the repository's local `.env`. Provider runs may incur charges.
 
+Set `"preserve_original_origin": true` in the certified run profile to serve
+frozen pages at their original URLs through the loopback proxy. Certification
+checks the recorded input contract against this setting. Profiles that omit
+the field keep the direct loopback URL behavior.
+
 The supported complete-cohort commands are:
 
 - `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch run --certified --benchmark webmainbench`: freeze and recheck source,
@@ -166,6 +171,22 @@ To replace a method, certify its new cohort under a new frozen profile, update
 the registry for the intended comparison and assemble a new package using the
 unchanged original cohorts for other methods. Keep the previous package. Do
 not copy or edit an existing scored matrix to manufacture a replacement.
+
+### Review the results before publication
+
+When the owner requests a full independent review, run it after assembly.
+The reviewer compares each saved output with the source HTML and reference.
+Use a separate workspace for each provider.
+
+```sh
+webstone webfetch webmainbench-content-review --evidence "$ASSEMBLED" \
+  --provider "$PROVIDER" --work "$REVIEW_WORK" --prepare-only
+```
+
+Remove `--prepare-only` to start or resume the review. For a corrected run,
+pass `--correction` with the certified replacement directory on both calls.
+A change to the evidence or corrections requires a new workspace. Resolve
+disagreements before publication and report the reviewed and total page counts.
 
 ## Interpret the scores
 

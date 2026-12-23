@@ -130,12 +130,18 @@ def _assemble_cohort(
         (output / "sources" / (case_id + ".html.txt")).write_text(
             record["html"], encoding="utf-8"
         )
+    dataset_ids = set()
     for expected, scored_receipt in zip(expected_providers, scored_providers, strict=True):
         provider = expected["provider"]
         shard = contained_path(root, safe_identifier(provider), reject_symlinks=True)
         if shard.is_symlink() or any(path.is_symlink() for path in shard.rglob("*")):
             raise ValueError(provider + ": symlinked evidence is forbidden")
         measured = verify_shard(shard, provider, ids, profile)
+        if "dataset_id" not in profile:
+            metadata = json.loads((shard / "dataset.json").read_text(encoding="utf-8"))
+            dataset_ids.add(safe_identifier(metadata.get("dataset_id") or ""))
+            if len(dataset_ids) != 1:
+                raise ValueError("Inconsistent dataset IDs across certified shards")
         if not reviewed_sample and measured != expected:
             raise ValueError(provider + ": certificate differs from measured shard")
         if (
@@ -255,7 +261,7 @@ def _assemble_cohort(
     dataset = {
         "schema_version": 1,
         "tool": "web_fetch",
-        "id": profile["dataset_id"],
+        "id": profile["dataset_id"] if "dataset_id" in profile else dataset_ids.pop(),
         "name": f"WebMainBench · {len(ids)} tasks · {len(profile['providers'])} methods",
         "source_dataset_sha256": profile["source_dataset_sha256"],
         "cases": cases,
