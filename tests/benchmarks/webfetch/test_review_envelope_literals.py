@@ -146,3 +146,11 @@ def test_partial_row_does_not_consume_the_next_complete_record():
     text = '| [Old](javascript:show(1))\n| [Current](javascript:show(1)) | [Details](/item/1) |'
     found = extract_named_entries(text, CONTRACT, 'https://example.com')
     assert [row['title'] for row in found] == ['Current']
+
+
+def test_continuation_preserves_later_link_offsets():
+    from lexbench_webfetch.dynamic_lists import _paired_markdown_items
+    text = ('| [Details](/item/1)   \r\n| [First](javascript:show(1)) |\r\n'
+            '| [Second](javascript:show(2)) | [Details](/item/2) |')
+    items = _paired_markdown_items(text, TITLE_SCOPE)
+    assert [(item.title, text[item.offset]) for item in items] == [('First', '['), ('Second', '[')]

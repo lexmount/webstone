@@ -202,7 +202,9 @@ def initial_page_html(content, *, exclude_controls):
         for conditions, cascade in responsive.items():
             bounds = [0.0, float('inf')]
             directions = {'landscape', 'portrait'}
-            for query in conditions:
+            clauses = [part.strip() for query in conditions
+                       for part in re.split(r'(?<=\))\s+and\s+(?=\()', query, flags=re.I)]
+            for query in clauses:
                 orientation = re.fullmatch(
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *orientation *: *(landscape|portrait) *\)',
                     query, re.I)
@@ -323,8 +325,7 @@ def initial_page_html(content, *, exclude_controls):
                         props[key] = rule
             values = {key: value for key, (_, value) in props.items()}
             blocked, hidden = parent[n] if parent else (False, False)
-            if values.get('position') in {'absolute', 'fixed'} and re.fullmatch(
-                    r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', values.get('clip', '')):
+            if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
                 blocked = True
             visibility = values.get('visibility')
             if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
@@ -348,6 +349,22 @@ def scoped_html(content):
 
 
 _CSS_NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?')
+
+
+def _empty_clip(value):
+    if not value.startswith('rect('):
+        return False
+    edges = re.split(r'[,\s]+', value[5:-1].strip())
+    if len(edges) != 4:
+        return False
+    for start, end in ((edges[0], edges[2]), (edges[3], edges[1])):
+        a, b = _CSS_NUMBER.match(start), _CSS_NUMBER.match(end)
+        if a and b:
+            left, right = float(a[0]), float(b[0])
+            if start[a.end():] == end[b.end():] or not left or not right:
+                if left >= right:
+                    return True
+    return False
 
 
 def _valid_inline_visibility_value(property_name, value):
@@ -859,7 +876,7 @@ def _paired_markdown_items(content, scope):
             detail = detail_pattern.search(unquote(pair[0][0].destination))
             title = title_pattern.fullmatch(unquote(pair[1][0].destination))
             if detail and title and detail[1] == title[1]:
-                lines[index] = first.rstrip() + ' ' + second
+                lines[index] = first.replace('\r', ' ').replace('\n', ' ') + second
                 lines[index + 1] = ''
     for original in ''.join(lines).splitlines(keepends=True):
         line_offset, offset = offset, offset + len(original)
