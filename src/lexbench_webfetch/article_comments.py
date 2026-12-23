@@ -266,10 +266,11 @@ def _dated_replies(lines, controls, end_markers, markers):
                 continue
             if index < headers[0][0]:
                 return []
-            # Only an explicit log introduction, not the mere presence of
-            # a paragraph label, changes the interpretation of timestamps.
-            if index + section in paragraphs and re.search(
-                    r'\b(?:logs?|transcript|trace|timeline)\s*:?$', visible[index], re.I):
+            # In a new paragraph an explicit author takes precedence over
+            # later timestamp guesses. Conventional editorial labels are
+            # paragraph content, regardless of the number of replies.
+            if index + section in paragraphs and not re.match(
+                    r'(?i)^(?:notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.)[:：]', visible[index]):
                 return []
             if (visible[index].endswith((':', '：')) and any(
                     index + 1 == author for author, _ in headers[1:])):
