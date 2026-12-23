@@ -237,6 +237,23 @@ def initial_page_html(content, *, exclude_controls):
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
+        # Single-valued preferences cannot have two distinct values in
+        # one viewport. any-pointer, in contrast, can match several.
+        requirements = {}
+        for scope in optional:
+            requirements[scope] = re.findall(
+                r'\(\s*(prefers-[\w-]+|pointer|hover|forced-colors|inverted-colors|'
+                r'display-mode|scripting|update|overflow-block|overflow-inline)\s*:\s*([\w-]+)\s*\)',
+                scope.lower())
+
+        def compatible(subset):
+            seen = {}
+            for scope in subset:
+                for key, value in requirements[scope]:
+                    if seen.setdefault(key, value) != value:
+                        return False
+            return True
+
         def matching(active):
             return [value for conditions, value in responsive.items()
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
@@ -251,9 +268,12 @@ def initial_page_html(content, *, exclude_controls):
                 sizes = range(len(optional) + 1) if len(optional) <= 6 else (0, 1, 2)
                 for size in sizes:
                     for subset in combinations(optional, size):
-                        yield matching(set(active).union(subset))
+                        if compatible(subset):
+                            yield matching(set(active).union(subset))
                         if len(optional) > 6:
-                            yield matching(set(active).union(set(optional).difference(subset)))
+                            rest = set(optional).difference(subset)
+                            if compatible(rest):
+                                yield matching(set(active).union(rest))
 
     def rules(tokens, conditional=()):
         for rule in tokens:
