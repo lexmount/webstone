@@ -17,6 +17,7 @@ from harness.record_schema import read_records
 from harness.web_fetch.models import FROZEN_CALL_RECORD, FROZEN_RESULT
 from harness.web_fetch.benchmarks import certify_methods
 from harness.web_fetch.config import load_provider_config
+from harness.web_fetch.frozen_inputs import input_contract
 from harness.runtime_env import load_runtime_env
 from harness.web_fetch.providers.headless import engine_definition
 from harness.web_fetch.webmainbench_evidence import read_jsonl, require_unique_attempt_ids
@@ -48,6 +49,7 @@ def _read_profile(path: Path) -> tuple[dict, str]:
             or type(profile.get("concurrency")) is not int or profile["concurrency"] != 1
             or type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0
             or type(profile.get("max_failure_retries")) is not int or profile["max_failure_retries"] < 0
+            or not isinstance(profile.get("preserve_original_origin", False), bool)
             or not isinstance(versions, dict)
             or (profile.get("binary_sha256") and len(methods) != 1)):
         raise ValueError("Invalid complete WebMainBench profile or registered method scope")
@@ -111,6 +113,9 @@ def verify_shard(shard: Path, provider: str, case_ids: set[str], profile: dict) 
                             FROZEN_CALL_RECORD)
     execution = _read_json(shard, "execution.json")
     dataset = _read_json(shard, "dataset.json")
+    if ("preserve_original_origin" in profile
+            and dataset.get("input_contract") != input_contract(profile["preserve_original_origin"])):
+        raise ValueError(provider + ": frozen origin contract differs from profile")
     if (len(rows) != profile["case_count"] or {row["track_id"] for row in rows} != case_ids
             or len({row["track_id"] for row in rows}) != len(rows)
             or any(row.get("provider") != provider for row in rows + physical)
@@ -213,6 +218,8 @@ def main(argv: list[str] | None = None) -> None:
             "--expected-dataset-sha256", profile["source_dataset_sha256"],
             "--official-scorer-commit", profile["official_scorer_commit"],
         ]
+        if profile.get("preserve_original_origin"):
+            command.append("--preserve-original-origin")
         if provider in local:
             version = versions[provider].split()[-1]
             command += ["--expected-version", version]
