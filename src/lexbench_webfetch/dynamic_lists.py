@@ -957,7 +957,7 @@ def _terminal_card_label(content, links, index):
     if not lines or len(lines) > 20:
         return ''
     # A destination cannot inherit fields across a new Markdown block.
-    if any(re.match(r'^(?:[-*+]|\d+[.)])\s+|^>|^(?:\x60{3}|~{3})|^<(?:hr|li|ul|ol|article|section)\b', line, re.I)
+    if any(re.match(r'^(?:[-*+]|\d+[.)])(?:\s|$)|^>|^(?:\x60{3}|~{3})|^<(?:hr|li|ul|ol|article|section)\b', line, re.I)
            or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
         return ''
     heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
@@ -967,8 +967,6 @@ def _terminal_card_label(content, links, index):
         return heading[1]
     if any(re.match(r'#{1,6}(?:\s|$)|<(?:h[1-6]|section|article)\b', line, re.I) for line in lines):
         return ''
-    if lines[0] in {'-', '*', '+'}:
-        lines.pop(0)
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
         return lines[1]
     for pos, line in enumerate(lines):

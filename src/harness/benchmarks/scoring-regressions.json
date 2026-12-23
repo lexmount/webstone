@@ -95356,6 +95356,151 @@
       "artifact": "1. ![](/cover)\n   Winter coat\n   $20\n\n2. $30\n   [https://example.org/item/1](https://example.org/item/1)",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-dash",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "- ![](/cover)\n   Winter coat\n   $20\n\n-\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-star",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "* ![](/cover)\n   Winter coat\n   $20\n\n*\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-plus",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "+ ![](/cover)\n   Winter coat\n   $20\n\n+\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-period",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "1. ![](/cover)\n   Winter coat\n   $20\n\n2.\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-parenthesis",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "1) ![](/cover)\n   Winter coat\n   $20\n\n2)\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
