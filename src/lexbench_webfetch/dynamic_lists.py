@@ -941,7 +941,26 @@ def _markdown_heading_card_items(content, contract, scope, base_url):
     return items, owned_link_spans
 
 
-def _terminal_card_label(content, links, index):
+def _paragraph_owners(content):
+    """Map source offsets to enclosing CommonMark paragraphs, including nested lists."""
+    from bisect import bisect_right
+    from markdown_it import MarkdownIt
+
+    ends = [m.end() for m in re.finditer(r'\r\n?|\n', content)]
+    owners = {}
+    for token in MarkdownIt('commonmark').disable('inline').parse(content):
+        if token.type == 'paragraph_open' and token.map:
+            for line in range(*token.map):
+                owners[line] = token.map[0]
+
+    def together(start, end):
+        first = owners.get(bisect_right(ends, start))
+        return first is not None and first == owners.get(bisect_right(ends, end))
+
+    return together
+
+
+def _terminal_card_label(content, links, index, same_paragraph):
     """Recover a visible heading or priced image card before its URL-only link."""
     link = links[index]
     if link.is_image or link.label.strip() != link.destination.strip():
@@ -959,10 +978,11 @@ def _terminal_card_label(content, links, index):
     # A leading marker starts the current item, before any title or price.
     if len(lines) > 1 and re.fullmatch(r'[-*+]|\d+[.)]', lines[0]):
         lines = lines[1:]
-    # Empty ordered markers do not interrupt a Markdown paragraph. An
-    # uninterrupted sequence of numbered prices belongs to the same card.
+    # An empty ordinal may be plain text or a new list item. Inspect the
+    # source paragraph before dropping any marker from a price sequence.
     price = re.compile(r'(?:\*\*\s*)?(?:[A-Z]{0,2}\$|[¥￥€£])\s*\d')
-    if not re.search(r'\n[ \t]*\r?\n', content[start:link.start].strip()):
+    if (index and links[index - 1].is_image and '1.' in lines
+            and same_paragraph(links[index - 1].start, link.start)):
         ordinal = 1
         body = []
         for pos, line in enumerate(lines):
@@ -1003,6 +1023,14 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     """Extract explicit named Markdown links without treating prose as a list."""
     from .reference_quality import markdown_links, visible_markdown_links
     items = []
+    paragraph = None
+
+    def same_paragraph(start, end):
+        nonlocal paragraph
+        if paragraph is None:
+            paragraph = _paragraph_owners(content)
+        return paragraph(start, end)
+
     parsed_links = markdown_links(content)
     for link_index, link in enumerate(parsed_links):
         if (link.start, link.end) in excluded_spans:
@@ -1067,7 +1095,7 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
             continue
         non_image_label=card_fields[0] if card_fields else link.label
         if not card_fields and not (scope and (scope.get('markdown_title_identity_pattern') or scope.get('markdown_label_pattern'))):
-            non_image_label = _terminal_card_label(content, parsed_links, link_index) or non_image_label
+            non_image_label = _terminal_card_label(content, parsed_links, link_index, same_paragraph) or non_image_label
         for nested in reversed(markdown_links(link.label) if not card_fields else []):
             if nested.is_image:
                 non_image_label=non_image_label[:nested.start]+non_image_label[nested.end:]
