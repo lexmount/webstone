@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "d11b06c8577e79ebc42ce673b6d221e56de4659d",
+  "revision": "f0ddb11f6d8e07e04645a958f2be7f770c379df8",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -130,6 +130,23 @@
       "predecessor_suite": "source-corrected-530",
       "historical_directory": "evaluation/category-balanced",
       "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/category-balanced"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-full-content-review",
+      "directory": "evaluation/full-content-review",
+      "files": {
+        "annotation-provenance.json": "dcc42b2273e370cd089100486ae9c7f458c0945f182def5d62efa260063c6eb8",
+        "dataset-catalog.json": "30180fc9a75393a8221f8254f0e3cb2ea1d82a2e36405113d6a8fd4ce2ac661b",
+        "source-inputs.json": "efe0eabab9cfb58b086afad4c333c0638aa5c74e270558e8ad226ef8efa562c2",
+        "tasks.json": "909ef6910b9e32b52eeb8e517d0808a3fa33792114c035556493b7d7c066bd37"
+      },
+      "id": "full-content-review",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "01a9cb9a4328d63b078b743762a8486b12599776",
+      "predecessor_suite": "category-balanced",
+      "historical_directory": "evaluation/full-content-review",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/full-content-review"
     }
   ],
   "definition_files": {
@@ -158,5 +175,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "e1102cc958d388372ec662d639c6b5fd14001e09"
+  "source_revision": "fe5d635a88fd1ff230263e7a9457f6b4e22bf6ac"
 }
