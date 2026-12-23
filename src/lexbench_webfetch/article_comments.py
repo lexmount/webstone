@@ -266,13 +266,11 @@ def _dated_replies(lines, controls, end_markers, markers):
                 continue
             if index < headers[0][0]:
                 return []
-            # Repeated numbered step labels after a paragraph attribution
-            # are a log within that reply, not separate authors.
-            if index + section in paragraphs:
-                labels = [visible[i].split() for i, _ in headers if i > index]
-                if (len(labels) > 1 and len(labels[0]) > 1
-                        and all(parts[:-1] == labels[0][:-1] for parts in labels)):
-                    return []
+            # Only an explicit log introduction, not the mere presence of
+            # a paragraph label, changes the interpretation of timestamps.
+            if index + section in paragraphs and re.search(
+                    r'\b(?:logs?|transcript|trace|timeline)\s*:?$', visible[index], re.I):
+                return []
             if (visible[index].endswith((':', '：')) and any(
                     index + 1 == author for author, _ in headers[1:])):
                 return []

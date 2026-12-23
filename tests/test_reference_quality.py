@@ -335,3 +335,14 @@ def test_comment_examples_and_paragraph_labels_do_not_change_author_count():
         text = 'Benchmark page\nComments\n\n' + thread
         result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': fmt})
         assert result['article_comment_count'] == count
+
+
+def test_embedded_log_stage_names_are_not_comment_authors():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    text = ('Benchmark page\nComments\nAlice\n2026-01-01 10:00:00\nFirst reply\n\nBob: Deployment log\n'
+            'Download\n2026-01-02 10:00:00\nDownloaded files\nInstall\n2026-01-03 10:00:00\nInstalled files')
+    result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
+    assert result['article_comment_count'] <= 2
