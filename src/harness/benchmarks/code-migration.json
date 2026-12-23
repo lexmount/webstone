@@ -16,7 +16,7 @@
         },
         "article_posts.py": {
           "before_sha256": "da1323b63c4e213312adb0a5564c6ffbb443edbcb1a643ddcd4e3bde4d42e9c2",
-          "after_sha256": "4838bdeecaa6b5afbe6c04da84ae37a60095c4696d69ed8d1d0fdf7543b4b538"
+          "after_sha256": "f234fbc9a206256836ba5f79a63caa621e7f6ffc6f76938d95b72698b460b8aa"
         },
         "article_qualification.py": {
           "before_sha256": "01898c4413933ac4f3028eeb5c5c470293cd2acaabb2ae1547a7095e6e458981",
@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "db481517e662913eb0b9cdac875ec59737615c79d3e2f96c2ba986000fa2a17f"
+          "after_sha256": "fd1042463981454ff76bfe873bfd9ded0a8e9ced33fc4e2667d6be17c815ea0b"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "277ae17ca51a1c39452fe417bc55cd4e70942b06f2bb13b68c864bc00df426d4"
+          "after_sha256": "ae3057d90321de6bd636177c51d6c5ed15c3b23eed14e4d6a2c5c09520cbdce7"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "edf82a1f91214d7775f6e13ec4a019c1b40206f5a07689a47d583b31942861e4"
+          "after_sha256": "9f44482173478f35cb3f1ff898e4f05d522722a3a47ef713f7f86d0dc3148ed4"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -84,7 +84,7 @@
         },
         "reference_quality.py": {
           "before_sha256": "b381c5c8d303df9259fa2a7ddddd808de7a0974a36a895211a6aeae371b3a34c",
-          "after_sha256": "6a12c1fe7e687abf3fb1ddad2f8f1774447e67618d712e5b9ce76dc4b475bc54"
+          "after_sha256": "8659c496244dd67f4f8c3f0888e397aa69a72b401ee72e1a99421eed50fe78bb"
         },
         "required_components.py": {
           "before_sha256": "30ef963a179248ff9ce5addd9e2a3e26693508a921f42c5145477995a42f2e07",
@@ -100,7 +100,7 @@
         },
         "scoring.py": {
           "before_sha256": "ea2602b5e2310886dc70c097ce783e2f88be7c88220e9dbf0715a723b3aff567",
-          "after_sha256": "a8120b011feebdb65ead32016f6ab6a6969e75e581f95145d872d603cea380ad"
+          "after_sha256": "97de7f6e6f2ea04eda2114a0765c844b62be6beb1c5c54fd0fc7906fa6980809"
         },
         "scoring_regressions.py": {
           "before_sha256": "a9dc2c0a86628e90bf5a23c9611adb48c9cf72c0f4941c6ed6412a5f95b37df9",
@@ -108,11 +108,11 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "5ca8dd4433e4cfff81532dce96ae49b99f7297e1ba189fce4128af04d50aa141"
+          "after_sha256": "3cecefb55b0fefb5960791e20355db267d534cf5f9c1bb800801b5916b1d1ef3"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "e637e96b27dc9c73c3cf5c80bc9ef557e4493276d8bff651925535e6a3e8e41e"
+          "after_sha256": "804437aee000c3c969eabd6acbab24824c0069f2cbf01fec2d7dea162f8b6abd"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4743,6 +4743,141 @@
             "bounded-table-enclosed-grid-enclosed-bounded-adjacent",
             "bounded-table-enclosed-grid-enclosed-bounded-separated",
             "bounded-table-enclosed-grid-enclosed-bounded-blank-enclosed"
+          ]
+        },
+        {
+          "modules": [
+            "article_posts.py",
+            "composite_tasks.py",
+            "dynamic_lists.py",
+            "metrics.py",
+            "reference_quality.py",
+            "scoring.py",
+            "stable_tasks.py",
+            "structured_tables.py"
+          ],
+          "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+          "regression_ids": [
+            "surface-boundaries-initial-complete",
+            "surface-boundaries-initial-incomplete",
+            "surface-boundaries-responsive-complete",
+            "surface-boundaries-responsive-incomplete",
+            "surface-boundaries-path-complete",
+            "surface-boundaries-path-incomplete",
+            "surface-boundaries-document-base-complete",
+            "surface-boundaries-document-base-incomplete",
+            "surface-boundaries-heading-complete",
+            "surface-boundaries-heading-incomplete",
+            "surface-boundaries-space-complete",
+            "surface-boundaries-space-incomplete",
+            "surface-boundaries-list-complete",
+            "surface-boundaries-list-incomplete",
+            "surface-boundaries-caption-complete",
+            "surface-boundaries-caption-incomplete",
+            "surface-boundaries-select-complete",
+            "surface-boundaries-select-incomplete",
+            "surface-boundaries-posters-complete",
+            "surface-boundaries-posters-incomplete",
+            "surface-boundaries-event-complete",
+            "surface-boundaries-event-incomplete",
+            "event-multiword-city",
+            "initial-static-visible",
+            "initial-static-hidden",
+            "initial-static-cascade-hide",
+            "initial-static-cascade-show",
+            "initial-static-specificity",
+            "initial-desktop-negation-hidden",
+            "initial-desktop-negation-visible",
+            "event-fused-city",
+            "event-fused-town",
+            "event-fused-region",
+            "visible-child-restored",
+            "visible-child-inherited",
+            "visible-child-display-none",
+            "visibility-contract-type",
+            "visibility-contract-important",
+            "visibility-contract-inline",
+            "visibility-contract-clip-auto",
+            "visibility-contract-clip-zero",
+            "visibility-contract-opaque",
+            "visibility-contract-frame-true",
+            "visibility-contract-output-true",
+            "visibility-contract-heading-true",
+            "visibility-contract-frame-false",
+            "visibility-contract-output-false",
+            "visibility-contract-heading-false",
+            "visibility-contract-clip-static",
+            "visibility-contract-template-css",
+            "visibility-contract-responsive-invalid",
+            "visibility-contract-template-base",
+            "visibility-contract-conditional-important",
+            "visibility-contract-conditional-order",
+            "visibility-contract-conditional-nested",
+            "visibility-contract-conditional-type",
+            "visibility-contract-conditional-print",
+            "visibility-contract-screen",
+            "visibility-contract-all",
+            "visibility-contract-media-list",
+            "visibility-contract-media-width",
+            "visibility-contract-comment",
+            "visibility-contract-comment-display",
+            "visibility-contract-override",
+            "visibility-contract-override-next",
+            "visibility-contract-override-important",
+            "visibility-contract-media-negated-compound",
+            "visibility-contract-media-negated-screen",
+            "visibility-contract-media-visibility",
+            "visibility-contract-media-visibility-priority",
+            "visibility-contract-media-clip-reveal",
+            "visibility-contract-media-overlap",
+            "visibility-contract-media-separate",
+            "visibility-contract-parent-covered",
+            "visibility-contract-parent-exclusive",
+            "visibility-contract-parent-shared",
+            "visibility-contract-table-collapse",
+            "visibility-contract-table-hidden",
+            "visibility-contract-units-mixed",
+            "visibility-contract-units-split",
+            "visibility-contract-orientation",
+            "visibility-contract-one-orientation",
+            "visibility-contract-invalid-clip",
+            "visibility-contract-valid-clip",
+            "visibility-contract-zero-units",
+            "visibility-contract-empty-box",
+            "visibility-contract-compound",
+            "visibility-contract-compound-overlap",
+            "visibility-contract-union",
+            "visibility-contract-disjoint-union",
+            "visibility-contract-print-only",
+            "visibility-contract-speech-only",
+            "visibility-contract-screen-list",
+            "visibility-contract-features-overlap",
+            "visibility-contract-features-locked",
+            "visibility-contract-negate-not-print",
+            "visibility-contract-negate-not-speech",
+            "visibility-contract-negate-not-wide",
+            "visibility-contract-options-different-schemes",
+            "visibility-contract-options-compatible-features",
+            "visibility-contract-media-all-themes",
+            "visibility-contract-media-some-themes",
+            "visibility-contract-combined-theme-mismatch",
+            "visibility-contract-combined-theme-match",
+            "visibility-contract-property-comment",
+            "visibility-contract-inactive-comment",
+            "visibility-contract-invalid-list",
+            "visibility-contract-valid-list",
+            "visibility-contract-type-reveal",
+            "visibility-contract-type-hide",
+            "visibility-contract-hidden-shown",
+            "visibility-contract-hidden-no-display",
+            "visibility-contract-hidden-none",
+            "visibility-contract-independent-menu-small",
+            "visibility-contract-independent-menu-large",
+            "visibility-contract-independent-menu-hidden",
+            "visibility-contract-budget-15-true",
+            "visibility-contract-budget-15-false",
+            "visibility-contract-budget-16-true",
+            "visibility-contract-budget-16-false"
           ]
         }
       ],

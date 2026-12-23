@@ -96879,6 +96879,4347 @@
         "answer_format": "markdown"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-initial-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}.menu:hover .extra{display:block}</style></head><body><div class=\"menu\">Options <div class=\"open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-initial-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}.menu:hover .extra{display:block}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-responsive-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){.menu .extra{display:block}}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-responsive-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){.menu .extra{display:none}}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-path-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "[Atlas](https://docs.example.org/item/22/)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-path-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "[Atlas](https://docs.example.org/item/22/next)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-document-base-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "<html><head><base href=\"https://docs.example.org/\"></head><body><a href=\"/item/22\">Atlas</a></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-document-base-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "<html><head><base href=\"https://elsewhere.example.org/\"></head><body><a href=\"/item/22\">Atlas</a></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-heading-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "## Atlas\n[https://docs.example.org/item/22](https://docs.example.org/item/22)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-heading-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "docs.example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "Atlas is discussed here.\n[https://docs.example.org/item/22](https://docs.example.org/item/22)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-space-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Atlas is ready"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "[ Atlas ](/)is ready",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-space-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Atlas is ready"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "[Atlas](/)is ready",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-list-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Download PDF"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "- [Download](/item)\n- [PDF](/file)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-list-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Download PDF"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "- [Download](/item)\n- [Other](/file)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-caption-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Caption (⁠Figure 1⁠)"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Caption ( Figure 1 )",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-caption-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Caption (⁠Figure 1⁠)"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Caption ( Figure 2 )",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-select-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Portuguese"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "text_patterns": [
+              "(?m)^en[ \\t]*\\nAlpha[ \\t]*\\nBeta[ \\t]*\\n(?:[^\\n]{1,100}\\n){1,150}?(?=[^\\n]{1,60} Search[ \\t]*$)"
+            ]
+          }
+        }
+      },
+      "artifact": "Portuguese\nEN\nAlpha\nBeta\nPortuguese\nOther Search",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-select-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Portuguese"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "text_patterns": [
+              "(?m)^en[ \\t]*\\nAlpha[ \\t]*\\nBeta[ \\t]*\\n(?:[^\\n]{1,100}\\n){1,150}?(?=[^\\n]{1,60} Search[ \\t]*$)"
+            ]
+          }
+        }
+      },
+      "artifact": "EN\nAlpha\nBeta\nPortuguese\nOther Search",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-posters-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "tiles",
+              "kind": "name_description",
+              "minimum_records": 2
+            }
+          ]
+        }
+      },
+      "artifact": "![](/a)\n9.1\nBlue sky\nFirst review\n![](/b)\n8.3\nRed sky\nSecond review\n",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-posters-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "tiles",
+              "kind": "name_description",
+              "minimum_records": 2
+            }
+          ]
+        }
+      },
+      "artifact": "![](/a)\n9.1\nBlue sky\nFirst review\n![](/b)\n8.3\nRed sky\n\n",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "surface-boundaries-event-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nCentral HallAustin, TX\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-event-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nAustin, TX\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "event-multiword-city",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nNew York, NY\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "initial-static-hidden",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-cascade-hide",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{display:block}.extra{display:none}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-cascade-show",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{display:none}.extra{display:block}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "initial-static-specificity",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra.open{visibility:visible}.extra{visibility:hidden}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "initial-desktop-negation-hidden",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){body:not(.compact.mobile):not(.app) .extra{display:block}}</style></head><body class=\"compact mobile\"><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-desktop-negation-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){body:not(.compact.mobile):not(.app) .extra{display:block}}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "event-fused-city",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nMcAllen, TX\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "event-fused-town",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nMcKinney, TX\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "event-fused-region",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nWest McAllen, TX\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visible-child-restored",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visible-child-inherited",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visible-child-display-none",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu{display:none}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-type",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>body .card{display:none}.card{display:block}</style></head><body><div class=\"card\" style=\"\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-important",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block!important}</style></head><body><div class=\"card\" style=\"display:none\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-inline",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block}</style></head><body><div class=\"card\" style=\"display:none!important\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-clip-auto",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{position:absolute;clip:rect(auto,auto,auto,auto)}</style></head><body><div class=\"card\" style=\"\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-clip-zero",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{position:absolute;clip:rect(0,0,0,0)}</style></head><body><div class=\"card\" style=\"\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-opaque",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body>Details<![UNRECOGNIZED[ XML source ]]></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-frame-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/docs/item/[0-9]+"
+        }
+      },
+      "artifact": "<html><head><base href=\"docs/\"></head><body><iframe srcdoc=\"&lt;a href=&quot;item/22&quot;&gt;Atlas&lt;/a&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-output-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        },
+        "required_patterns": [
+          {
+            "id": "control",
+            "pattern": "Export",
+            "minimum": 1,
+            "match_scope": "output"
+          }
+        ]
+      },
+      "artifact": "<html><body><button>Export</button><p>Details</p></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-heading-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        },
+        "required_facts": [
+          {
+            "id": "title",
+            "alternatives": [
+              "Section types"
+            ]
+          }
+        ]
+      },
+      "artifact": "Contentsedit\nSection typesedit\nOther sectionsedit",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-frame-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/docs/docs/item/[0-9]+"
+        }
+      },
+      "artifact": "<html><head><base href=\"docs/\"></head><body><iframe srcdoc=\"&lt;a href=&quot;item/22&quot;&gt;Atlas&lt;/a&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-output-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        },
+        "required_patterns": [
+          {
+            "id": "control",
+            "pattern": "Export",
+            "minimum": 1,
+            "match_scope": "visible_text"
+          }
+        ]
+      },
+      "artifact": "<html><body><button>Export</button><p>Details</p></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-heading-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        },
+        "required_facts": [
+          {
+            "id": "title",
+            "alternatives": [
+              "edit"
+            ]
+          }
+        ]
+      },
+      "artifact": "credit\ncredit\ncredit",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-clip-static",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{clip:rect(0,0,0,0)}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-template-css",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><template><style>.card{display:none}</style></template></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-responsive-invalid",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none}@media screen{.card..x{display:block}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-template-base",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+/?"
+        }
+      },
+      "artifact": "<html><head><template><base href=\"https://invalid.example/\"></template></head><body><a href=\"/item/23\">Atlas</a></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-conditional-important",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none!important}@media(min-width:600px){.item{display:block}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-conditional-order",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media(min-width:600px){.item{display:block}}.item{display:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-conditional-nested",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media print{@supports(display:grid){.other{display:grid}}.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-conditional-type",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style type=\"text/plain\">.item{display:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-conditional-print",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media print{.item{display:block}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-screen",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media screen{.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-all",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media all{.card{visibility:hidden}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-media-list",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media print, screen{.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-media-width",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media screen and (min-width:600px){.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-comment",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display: /* initially hidden */ none}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-comment-display",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none;display: /* visible */ block}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-override",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media screen and (min-width:1px){.item{display:block;display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-override-next",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media screen and (min-width:1px){.item{display:block}.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-override-important",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media screen and (min-width:1px){.item{display:block!important;display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-negated-compound",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media not screen and (max-width:600px){.item{display:block}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-negated-screen",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media not screen{.item{display:block}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-media-visibility",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{visibility:hidden}@media (min-width:600px){.item{visibility:visible}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-visibility-priority",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{visibility:hidden!important}@media (min-width:600px){.item{visibility:visible}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-media-clip-reveal",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{position:absolute;clip:rect(0,0,0,0)}@media(min-width:600px){.item{clip:auto}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-overlap",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none;visibility:hidden}@media (min-width:600px){.item{display:block}}@media(min-width:800px){.item{visibility:visible}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-separate",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none;visibility:hidden}@media (max-width:600px){.item{display:block}}@media(min-width:800px){.item{visibility:visible}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-parent-covered",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer{display:block}@media(min-width:0px){.outer{display:none}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-parent-exclusive",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer{display:none}.item{display:block}@media(min-width:600px){.outer{display:block}.item{display:none}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-parent-shared",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer{display:none}.item{display:block}@media(min-width:600px){.outer{display:block}}@media(min-width:900px){.item{display:none}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-table-collapse",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><table><tr style=\"visibility:collapse\"><td style=\"visibility:visible\">Details</td></tr></table></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-table-hidden",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><table><tr style=\"visibility:hidden\"><td style=\"visibility:visible\">Details</td></tr></table></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-units-mixed",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media(min-width:40em){.outer{display:block}}@media(min-width:50rem){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-units-split",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media(min-width:40em){.outer{display:block}}@media(max-width:30em){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-orientation",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media(orientation: portrait){.item{display:none}}@media(orientation: landscape){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-one-orientation",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media(orientation: portrait){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-invalid-clip",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{position:absolute;clip:rect(0,0,0,0);clip:bogus;position:invalid}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-valid-clip",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{position:absolute;clip:rect(0,0,0,0);clip:rect(0,20px,10px,0)}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-zero-units",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{position:absolute;clip:rect(0em,0em,0em,0em)}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-empty-box",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{position:absolute;clip:rect(2px,4px,2px,4px)}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-compound",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media (min-width:900px) and (max-width:1200px){.outer{display:block}}@media(max-width:600px){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-compound-overlap",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media (min-width:900px) and (max-width:1200px){.outer{display:block}}@media(max-width:960px){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-union",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media (min-width:600px),(max-width:200px){.outer{display:block}}@media(min-width:700px), (min-width:800px){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-disjoint-union",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.outer,.item{display:none}@media (max-width:300px),(max-width:200px){.outer{display:block}}@media(min-width:700px), (min-width:800px){.item{display:block}}</style></head><body><div class=\"outer\"><span class=\"item\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-print-only",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media print, (min-width:800px){@media(max-width:600px){.item{display:block}}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-speech-only",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media speech, (min-width:800px){@media(max-width:600px){.item{display:block}}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-screen-list",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media screen, (min-width:800px){@media(max-width:600px){.item{display:block}}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-features-overlap",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none;visibility:hidden}@media(min-height:600px){.item{display:block}}@media(pointer:fine){.item{visibility:visible}}@media(prefers-reduced-motion:reduce){.item{display:none!important}}</style></head><body><div class=\"item\" >Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-features-locked",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none;visibility:hidden}@media(min-height:600px){.item{display:block}}@media(pointer:fine){.item{visibility:visible}}@media(prefers-reduced-motion:reduce){.item{display:none!important}}</style></head><body><div class=\"item\" style=\"display:none!important\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-negate-not-print",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media not print and (min-width:600px){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-negate-not-speech",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media not speech and (orientation:landscape){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-negate-not-wide",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media not screen and (min-width:600px){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-options-different-schemes",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media (prefers-color-scheme:light){ @media(prefers-color-scheme: dark){.item{display:block}}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-options-compatible-features",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}@media (pointer:fine){ @media(prefers-color-scheme: dark){.item{display:block}}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-media-all-themes",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media(prefers-color-scheme:light){.item{display:none}}@media(prefers-color-scheme:dark){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-media-some-themes",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>@media(prefers-color-scheme:light){.item{display:none}}@media(prefers-color-scheme:dark) and (max-width:500px){.item{display:none}}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-combined-theme-mismatch",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.parent,.child{display:none}@media(prefers-color-scheme:light) and (min-height:1px){.parent{display:block}}@media(prefers-color-scheme:dark){.child{display:block}}</style></head><body><div class=\"parent\"><span class=\"child\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-combined-theme-match",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.parent,.child{display:none}@media(prefers-color-scheme:light) and (min-height:1px){.parent{display:block}}@media(prefers-color-scheme:light){.child{display:block}}</style></head><body><div class=\"parent\"><span class=\"child\">Details</span></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-property-comment",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display/**/:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-inactive-comment",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{/*display:none*/}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-invalid-list",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item,???{display:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-valid-list",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item,.other{display:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-type-reveal",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>div.item{display:block}.item{display:none}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-type-hide",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>div.item{display:none}.item{display:block}</style></head><body><div class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-hidden-shown",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:block}</style></head><body><div hidden class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-hidden-no-display",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{visibility:visible}</style></head><body><div hidden class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-hidden-none",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.item{display:none}</style></head><body><div hidden class=\"item\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-independent-menu-small",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.menu .extra{display:none}@media(min-width:800px){.menu .extra{display:block}}@media (min-width:400px){.other{display:block}}@media (min-width:600px){.other{display:block}}@media (min-width:1000px){.other{display:block}}@media (min-height:300px){.other{display:block}}@media (min-height:500px){.other{display:block}}@media (prefers-color-scheme:dark){.other{display:block}}@media (prefers-reduced-motion:reduce){.other{display:block}}@media (hover:hover){.other{display:block}}@media (forced-colors:active){.other{display:block}}</style></head><body><div class=\"other\"></div><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-independent-menu-large",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.menu .extra{display:none}@media(min-width:800px){.menu .extra{display:block}}@media (min-width:400px){.other{display:block}}@media (min-width:600px){.other{display:block}}@media (min-width:1000px){.other{display:block}}@media (min-height:300px){.other{display:block}}@media (min-height:500px){.other{display:block}}@media (prefers-color-scheme:dark){.other{display:block}}@media (prefers-reduced-motion:reduce){.other{display:block}}@media (hover:hover){.other{display:block}}@media (forced-colors:active){.other{display:block}}@media (min-height:700px){.other{display:block}}@media (min-height:900px){.other{display:block}}</style></head><body><div class=\"other\"></div><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-independent-menu-hidden",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.menu .extra{display:none}@media(min-width:800px){.menu .extra{display:none}}@media (min-width:400px){.other{display:block}}@media (min-width:600px){.other{display:block}}@media (min-width:1000px){.other{display:block}}@media (min-height:300px){.other{display:block}}@media (min-height:500px){.other{display:block}}@media (prefers-color-scheme:dark){.other{display:block}}@media (prefers-reduced-motion:reduce){.other{display:block}}@media (hover:hover){.other{display:block}}@media (forced-colors:active){.other{display:block}}@media (min-height:700px){.other{display:block}}@media (min-height:900px){.other{display:block}}</style></head><body><div class=\"other\"></div><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-budget-15-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none}@media(min-width:0px){.card{display:block}}@media(min-width:1px){.card{display:block}}@media(min-width:2px){.card{display:block}}@media(min-width:3px){.card{display:block}}@media(min-width:4px){.card{display:block}}@media(min-width:5px){.card{display:block}}@media(min-width:6px){.card{display:block}}@media(min-width:7px){.card{display:block}}@media(min-width:8px){.card{display:block}}@media(min-width:9px){.card{display:block}}@media(min-width:10px){.card{display:block}}@media(min-width:11px){.card{display:block}}@media(min-width:12px){.card{display:block}}@media(min-width:13px){.card{display:block}}@media(min-width:14px){.card{display:block}}@media(min-width:15px){.card{display:block}}@media(min-height:16px){.card{display:block}}@media(min-height:17px){.card{display:block}}@media(min-height:18px){.card{display:block}}@media(min-height:19px){.card{display:block}}@media(min-height:20px){.card{display:block}}@media(min-height:21px){.card{display:block}}@media(min-height:22px){.card{display:block}}@media(min-height:23px){.card{display:block}}@media(min-height:24px){.card{display:block}}@media(min-height:25px){.card{display:block}}@media(min-height:26px){.card{display:block}}@media(min-height:27px){.card{display:block}}@media(min-height:28px){.card{display:block}}@media(min-height:29px){.card{display:block}}@media(min-height:30px){.card{display:block}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-budget-15-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block}@media(min-width:0px){.card{display:none}}@media(min-width:1px){.card{display:none}}@media(min-width:2px){.card{display:none}}@media(min-width:3px){.card{display:none}}@media(min-width:4px){.card{display:none}}@media(min-width:5px){.card{display:none}}@media(min-width:6px){.card{display:none}}@media(min-width:7px){.card{display:none}}@media(min-width:8px){.card{display:none}}@media(min-width:9px){.card{display:none}}@media(min-width:10px){.card{display:none}}@media(min-width:11px){.card{display:none}}@media(min-width:12px){.card{display:none}}@media(min-width:13px){.card{display:none}}@media(min-width:14px){.card{display:none}}@media(min-width:15px){.card{display:none}}@media(min-height:16px){.card{display:none}}@media(min-height:17px){.card{display:none}}@media(min-height:18px){.card{display:none}}@media(min-height:19px){.card{display:none}}@media(min-height:20px){.card{display:none}}@media(min-height:21px){.card{display:none}}@media(min-height:22px){.card{display:none}}@media(min-height:23px){.card{display:none}}@media(min-height:24px){.card{display:none}}@media(min-height:25px){.card{display:none}}@media(min-height:26px){.card{display:none}}@media(min-height:27px){.card{display:none}}@media(min-height:28px){.card{display:none}}@media(min-height:29px){.card{display:none}}@media(min-height:30px){.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-budget-16-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none}@media(min-width:0px){.card{display:block}}@media(min-width:1px){.card{display:block}}@media(min-width:2px){.card{display:block}}@media(min-width:3px){.card{display:block}}@media(min-width:4px){.card{display:block}}@media(min-width:5px){.card{display:block}}@media(min-width:6px){.card{display:block}}@media(min-width:7px){.card{display:block}}@media(min-width:8px){.card{display:block}}@media(min-width:9px){.card{display:block}}@media(min-width:10px){.card{display:block}}@media(min-width:11px){.card{display:block}}@media(min-width:12px){.card{display:block}}@media(min-width:13px){.card{display:block}}@media(min-width:14px){.card{display:block}}@media(min-width:15px){.card{display:block}}@media(min-width:16px){.card{display:block}}@media(min-height:17px){.card{display:block}}@media(min-height:18px){.card{display:block}}@media(min-height:19px){.card{display:block}}@media(min-height:20px){.card{display:block}}@media(min-height:21px){.card{display:block}}@media(min-height:22px){.card{display:block}}@media(min-height:23px){.card{display:block}}@media(min-height:24px){.card{display:block}}@media(min-height:25px){.card{display:block}}@media(min-height:26px){.card{display:block}}@media(min-height:27px){.card{display:block}}@media(min-height:28px){.card{display:block}}@media(min-height:29px){.card{display:block}}@media(min-height:30px){.card{display:block}}@media(min-height:31px){.card{display:block}}@media(min-height:32px){.card{display:block}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-budget-16-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block}@media(min-width:0px){.card{display:none}}@media(min-width:1px){.card{display:none}}@media(min-width:2px){.card{display:none}}@media(min-width:3px){.card{display:none}}@media(min-width:4px){.card{display:none}}@media(min-width:5px){.card{display:none}}@media(min-width:6px){.card{display:none}}@media(min-width:7px){.card{display:none}}@media(min-width:8px){.card{display:none}}@media(min-width:9px){.card{display:none}}@media(min-width:10px){.card{display:none}}@media(min-width:11px){.card{display:none}}@media(min-width:12px){.card{display:none}}@media(min-width:13px){.card{display:none}}@media(min-width:14px){.card{display:none}}@media(min-width:15px){.card{display:none}}@media(min-width:16px){.card{display:none}}@media(min-height:17px){.card{display:none}}@media(min-height:18px){.card{display:none}}@media(min-height:19px){.card{display:none}}@media(min-height:20px){.card{display:none}}@media(min-height:21px){.card{display:none}}@media(min-height:22px){.card{display:none}}@media(min-height:23px){.card{display:none}}@media(min-height:24px){.card{display:none}}@media(min-height:25px){.card{display:none}}@media(min-height:26px){.card{display:none}}@media(min-height:27px){.card{display:none}}@media(min-height:28px){.card{display:none}}@media(min-height:29px){.card{display:none}}@media(min-height:30px){.card{display:none}}@media(min-height:31px){.card{display:none}}@media(min-height:32px){.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
     }
   ],
   "web_search": {

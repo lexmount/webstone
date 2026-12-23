@@ -898,6 +898,38 @@ def grouped_table_surface(content, group, *, representation=None):
             content = content.replace(token, markdown)
 
     lines = content.splitlines()
+    # Some grids serialize the column header and the grouped rows as
+    # separate tables. Require declared columns, a caption and matching
+    # repeated group values in every row.
+    labels = [spec['aliases'][0] for spec in columns] + [label]
+    for pos, raw in enumerate(lines):
+        if not raw.strip().startswith('|'):
+            continue
+        caption = [c.strip() for c in _pipe_cells(raw) if c.strip() and not c.strip().startswith('[](')]
+        context = value(caption[0]) if len(caption) == 1 else ''
+        if not context:
+            continue
+        before = '\n'.join(lines[max(0,pos-20):pos])
+        if not re.search(r'\s*\|\s*'.join(re.escape(k)+r'[^|]*' for k in labels), before):
+            continue
+        j = pos+1
+        if j < len(lines) and re.fullmatch(r'[ |:-]+', lines[j]):
+            j += 1
+        if j >= len(lines) or not lines[j].strip().startswith('|'):
+            continue
+        first = [c.strip() for c in _pipe_cells(lines[j])]
+        if len(first) != len(labels)+1 or first[0] or first[-1] != context:
+            continue
+        if j == pos+2:
+            lines[j-1] = line(['---'] * len(labels))
+        lines[pos] = line(labels) if j == pos+2 else line(labels) + '\n' + line(['---'] * len(labels))
+        while j < len(lines) and lines[j].strip().startswith('|'):
+            row = [c.strip() for c in _pipe_cells(lines[j])]
+            if len(row) != len(labels)+1 or row[0] or row[-1] != context:
+                break
+            lines[j] = line(row[1:])
+            j += 1
+    lines = '\n'.join(lines).splitlines()
     out = []
     index = 0
     while index < len(lines):

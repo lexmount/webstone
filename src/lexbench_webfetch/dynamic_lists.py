@@ -169,6 +169,338 @@ def _without_unsupported_declarations(content):
     return _UNSUPPORTED_DECLARATION.sub('', content)
 
 
+def initial_page_html(content, *, exclude_controls):
+    """Project embedded screen styles before discarding the head."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(_without_unsupported_declarations(content), 'html.parser')
+    if exclude_controls:
+        for tag in soup.select('button,select,textarea'):
+            tag.decompose()
+    # Restrict interpretation to simple static selectors. Interaction states,
+    # and external styles do not establish initial visibility.
+    import soupsieve
+    import tinycss2
+
+    def screen(query):
+        # A negation applies to the entire query, including its features.
+        return any(not re.fullmatch(r'(?:(?:only\s+)?(?:print|speech)\b.*|not\s+(?:screen|all))',
+                                    part.strip(), re.I | re.S) for part in query.split(','))
+
+    def media_scope(query):
+        if any(re.fullmatch(r'(?:only\s+)?(?:screen|all)|not\s+(?:print|speech)(?:\s+and\s*\(.+\))?|', part.strip(), re.I)
+               for part in query.split(',')):
+            return ()
+        return (' '.join(query.split()),)
+
+    def screen_cascades(responsive, limit):
+        # Size conditions change only at their endpoints. Combine all rules
+        # active in each interval so disjoint breakpoints cannot share styles.
+        from itertools import combinations, product
+
+        intervals = []
+        edges = {0.0}
+        axes = set()
+        optional = set()
+        alternatives = set()
+        # A comma separates alternatives within a rule, while nested
+        # rules must all apply at the same width and orientation.
+        for conditions, cascade in responsive.items():
+            for query in set(part.strip() for scope in conditions for part in scope.split(',')):
+                if screen(query):
+                    alternatives.add(query)
+        domains = {
+            'prefers-color-scheme': ('light', 'dark'),
+            'prefers-reduced-motion': ('reduce', 'no-preference'),
+            'prefers-reduced-transparency': ('reduce', 'no-preference'),
+            'prefers-contrast': ('more', 'less', 'custom', 'no-preference'),
+            'hover': ('hover', 'none'),
+            'pointer': ('fine', 'coarse', 'none'),
+            'forced-colors': ('active', 'none'),
+            'inverted-colors': ('inverted', 'none'),
+        }
+        features = {}
+        for cascade in sorted(alternatives):
+            condition = re.sub(r'^not\s+(?:screen|all)\s+and\s*', '', cascade, flags=re.I)
+            negate = condition != cascade
+            bounds = {axis: [0.0, float('inf')] for axis in ('width', 'height')}
+            directions = {'landscape', 'portrait'}
+            opaque = set()
+            preferences = {}
+            for query in re.split(r'(?<=\))\s+and\s+(?=\()', condition, flags=re.I):
+                preference = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *([\w-]+) *: *([\w-]+) *\)',
+                    query.lower())
+                if preference and preference[1] in domains:
+                    key, value = preference.groups()
+                    features[key] = domains[key]
+                    if preferences.setdefault(key, value) != value:
+                        directions.clear()
+                    continue
+                orientation = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *orientation *: *(landscape|portrait) *\)',
+                    query, re.I)
+                if orientation:
+                    directions.intersection_update({orientation[1].lower()})
+                    continue
+                match = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-(width|height) *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
+                    query, re.I)
+                if not match:
+                    atom = re.sub(r'^(?:only +)?(?:screen|all) +and *', '', query.lower())
+                    opaque.add(atom)
+                    optional.add(atom)
+                    continue
+                axis = match[2].lower()
+                axes.add(axis)
+                size = float(match[3]) * (1 if match[4].lower() == 'px' else 16)
+                if match[1].lower() == 'min':
+                    bounds[axis][0] = max(bounds[axis][0], size)
+                else:
+                    bounds[axis][1] = min(bounds[axis][1], size)
+                edges.add(size)
+            intervals.append((*bounds['width'], *bounds['height'], directions, cascade, negate, preferences, opaque))
+        ordered = sorted(edges)
+        edges.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
+        edges.add(ordered[-1] + 1)
+        # Visit both extremes before the interior if enumeration is cut short.
+        samples = sorted(edges)
+        samples.insert(1, samples.pop())
+        orientations = any(len(item[4]) != 2 for item in intervals)
+        widths = samples if 'width' in axes or orientations else [1]
+        heights = samples if 'height' in axes or orientations else [1]
+        # Single-valued preferences cannot have two distinct values in
+        # one viewport. any-pointer, in contrast, can match several.
+        requirements = {}
+        for scope in optional:
+            requirements[scope] = re.findall(
+                r'\(\s*(prefers-[\w-]+|pointer|hover|forced-colors|inverted-colors|'
+                r'display-mode|scripting|update|overflow-block|overflow-inline)\s*:\s*([\w-]+)\s*\)',
+                scope.lower())
+
+        def compatible(subset):
+            seen = {}
+            for scope in subset:
+                for key, value in requirements[scope]:
+                    if seen.setdefault(key, value) != value:
+                        return False
+            return True
+
+        def matching(active):
+            return [value for conditions, value in responsive.items()
+                    if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
+
+        for width, height in product(widths, heights):
+            # Equal interior samples represent two independent dimensions
+            # in the same open interval. Either orientation is possible.
+            if orientations and width == height and width not in ordered:
+                choices = ('portrait', 'landscape')
+            else:
+                choices = ('landscape' if width > height else 'portrait',)
+            for direction, *values in product(choices, *features.values()):
+                state = dict(zip(features, values))
+                def project(subset):
+                    return matching({
+                        cascade for low, high, bottom, top, directions, cascade, negate, prefs, opaque in intervals
+                        if (low <= width <= high and bottom <= height <= top and direction in directions
+                            and prefs.items() <= state.items() and opaque <= subset) != negate
+                    })
+
+                # Opaque screen features are independent possibilities. Bound
+                # expansion on arbitrary stylesheets, retaining small mixtures
+                # and their complements for larger sets of unknown features.
+                sizes = range(len(optional) + 1) if len(optional) <= 6 else (0, 1, 2)
+                for size in sizes:
+                    for subset in combinations(sorted(optional), size):
+                        # Charge attempted states, including incompatible ones.
+                        # Never substitute an impossible all-inactive viewport.
+                        limit -= 1
+                        if limit < 0:
+                            yield None
+                            return
+                        if compatible(subset):
+                            yield project(set(subset))
+                        if len(optional) > 6:
+                            limit -= 1
+                            if limit < 0:
+                                yield None
+                                return
+                            rest = set(optional).difference(subset)
+                            if compatible(rest):
+                                yield project(rest)
+
+    def rules(tokens, conditional=()):
+        for rule in tokens:
+            if rule.type == 'qualified-rule':
+                yield rule, conditional
+            elif rule.type == 'at-rule' and rule.lower_at_keyword == 'media' and rule.content:
+                query = tinycss2.serialize(rule.prelude).strip()
+                if screen(query):
+                    yield from rules(tinycss2.parse_rule_list(rule.content), conditional + media_scope(query))
+
+    def declarations(tokens):
+        for prop in tokens:
+            if prop.type != 'declaration' or prop.lower_name not in {'display', 'clip', 'visibility', 'position'}:
+                continue
+            value = tinycss2.serialize([token for token in prop.value if token.type != 'comment']).strip().lower()
+            if _valid_inline_visibility_value(prop.lower_name, value):
+                yield prop.lower_name, value, prop.important
+
+    compound = r'(?:[\w-]+(?:[.#][\w-]+)*|\*(?:[.#][\w-]+)*|(?:[.#][\w-]+)+)'
+    simple = re.compile(rf'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?{compound}(?: +{compound})*')
+    by_key = {}
+    nodes = soup.find_all(True)
+    for node in nodes:
+        for name in node.get('class', []):
+            by_key.setdefault('.' + name, []).append(node)
+        if node.get('id'):
+            by_key.setdefault('#' + node['id'], []).append(node)
+    styles = {}
+    order = 0
+    for style in soup.find_all('style'):
+        media = style.get('media', '').strip().lower()
+        if (style.find_parent(['template', 'noscript']) or not screen(media)
+                or style.get('type', '').strip().lower() not in {'', 'text/css'}):
+            continue
+        css = style.get_text()
+        for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), media_scope(media)):
+            props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
+            if not props:
+                continue
+            # An ordinary selector list is invalid as a whole on a syntax error.
+            selector_list = tinycss2.serialize(rule.prelude)
+            try:
+                soupsieve.compile(selector_list)
+            except (soupsieve.SelectorSyntaxError, NotImplementedError):
+                continue
+            for selector in selector_list.split(','):
+                selector = ' '.join(selector.split())
+                if not simple.fullmatch(selector):
+                    continue
+                keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
+                candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
+                if not candidates:
+                    continue
+                try:
+                    matcher = soupsieve.compile(selector)
+                except soupsieve.SelectorSyntaxError:
+                    continue
+                specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
+                order += 1
+                for node in candidates:
+                    if matcher.match(node):
+                        styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
+
+    def visibility_state(layer, active, prior):
+        _, name, default_hidden, winners, responsive = layer
+        props = dict(winners)
+        for scope in active:
+            for key, rule in responsive.get(scope, {}).items():
+                if key not in props or rule[0] > props[key][0]:
+                    props[key] = rule
+        values = {key: value for key, (_, value) in props.items()}
+        blocked, hidden = prior & 2, prior & 1
+        if default_hidden and values.get('display') in {None, 'revert', 'revert-layer'}:
+            blocked = True
+        if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
+            blocked = True
+        visibility = values.get('visibility')
+        if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
+            hidden = visibility in {'hidden', 'collapse'}
+        if visibility == 'collapse' and name in {'tr', 'thead', 'tbody', 'tfoot', 'col', 'colgroup'}:
+            blocked = True
+        return 2 if blocked or values.get('display') == 'none' else int(hidden)
+
+    def best_state(layer):
+        # Only ancestors constrain the viewport of this element. Stream
+        # their joint states, retaining no page-wide viewport matrix.
+        path = []
+        scopes = {}
+        while isinstance(layer, tuple):
+            path.append(layer)
+            for scope in layer[-1]:
+                scopes[scope] = scope
+            layer = layer[0]
+        limit = max(1, min(4096, 2_000_000 // (len(path) + len(scopes))))
+        outcomes = set()
+        for active in screen_cascades(scopes, limit):
+            if active is None:
+                # A sampled outcome cannot replace the chain for descendants.
+                return min(outcomes), False
+            state = layer or 0
+            for entry in reversed(path):
+                state = visibility_state(entry, active, state)
+                if state == 2:
+                    break
+            outcomes.add(state)
+            if 0 in outcomes and len(outcomes) > 1:
+                break
+        return min(outcomes), len(outcomes) == 1
+
+    def apply_projection(tag, attrs):
+        if 'style' in attrs:
+            tag['style'] = tag.get('style', '') + attrs['style']
+        else:
+            tag.attrs.update(attrs)
+
+    inherited = {}
+    projections = {}
+    for tag in nodes:
+        parent = inherited.get(id(tag.parent))
+        if id(tag) not in styles and not tag.has_attr('style'):
+            if parent:
+                inherited[id(tag)] = parent
+            continue
+        matched = styles.get(id(tag), (tag, []))[1]
+        # Siblings with the same cascade need just one projection. Rule
+        # order identifies the selector, specificity and declarations.
+        # HTML hidden supplies the default display, which author CSS can
+        # override. Reapply it below only for fully suppressed nodes.
+        default_hidden = tag.attrs.pop('hidden', None) is not None
+        inline = tuple(declarations(tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)))
+        if not matched and not inline and not default_hidden:
+            if parent:
+                inherited[id(tag)] = parent
+            continue
+        key = (id(parent), tag.name, default_hidden, inline, tuple(rule[1] for rule in matched))
+        if key in projections:
+            inherited[id(tag)], attrs = projections[key]
+            apply_projection(tag, attrs)
+            continue
+        projection_key = key
+        matched.append(((1, 0, 0, 0), order + 1, False, inline))
+        winners = {}
+        responsive = {}
+        for specificity, index, conditional, props in matched:
+            for key, value, important in props:
+                rank = important, specificity, index
+                cascade = responsive.setdefault(conditional, {}) if conditional else winners
+                if key not in cascade or rank >= cascade[key][0]:
+                    cascade[key] = rank, value
+        layer = (parent, tag.name, default_hidden, winners, responsive)
+        # Static layers map a visible or hidden parent to a constant
+        # or preserve its visibility. A blocked parent remains blocked.
+        if not responsive and not isinstance(parent, tuple):
+            state = layer = visibility_state(layer, (), parent or 0)
+        elif not responsive and all(visibility_state(layer, (), i) == i for i in (0, 1)):
+            layer = parent
+            state = best_state(parent)[0]
+        else:
+            state, constant = best_state(layer)
+            if constant:
+                layer = state
+        inherited[id(tag)] = layer
+        attrs = {}
+        if state == 2:
+            attrs['hidden'] = ''
+        elif 'display' in winners or 'visibility' in winners or responsive or parent:
+            visibility = 'hidden' if state else 'visible'
+            attrs['style'] = f';display:initial!important;visibility:{visibility}!important'
+        projections[projection_key] = layer, attrs
+        apply_projection(tag, attrs)
+    return str(soup)
+
+
 def scoped_html(content):
     """Exclude hidden nodes and image metadata without rendering external CSS."""
     from bs4 import BeautifulSoup
@@ -176,6 +508,22 @@ def scoped_html(content):
 
 
 _CSS_NUMBER = re.compile(r'[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?%?')
+
+
+def _empty_clip(value):
+    if not value.startswith('rect('):
+        return False
+    edges = re.split(r'[,\s]+', value[5:-1].strip())
+    if len(edges) != 4:
+        return False
+    for start, end in ((edges[0], edges[2]), (edges[3], edges[1])):
+        a, b = _CSS_NUMBER.match(start), _CSS_NUMBER.match(end)
+        if a and b:
+            left, right = float(a[0]), float(b[0])
+            if start[a.end():] == end[b.end():] or not left or not right:
+                if left >= right:
+                    return True
+    return False
 
 
 def _valid_inline_visibility_value(property_name, value):
@@ -188,6 +536,13 @@ def _valid_inline_visibility_value(property_name, value):
     # rather than pretending to evaluate custom properties or calculations.
     if re.match(r'(?:var|env)\(', value):
         return True
+    if property_name == 'position':
+        return value in {'static', 'relative', 'absolute', 'fixed', 'sticky'}
+    if property_name == 'clip':
+        length = r'(?:auto|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|r?em|[svld]?v[wh]|cm|mm|in|pt|pc|ex|ch)|[+-]?0(?:\.0+)?)'
+        return value == 'auto' or any(re.fullmatch(
+            rf'rect\(\s*{length}(?:{separator}{length}){{3}}\s*\)', value)
+            for separator in (r'\s*,\s*', r'\s+'))
     if property_name == 'visibility':
         return value in {'visible', 'hidden', 'collapse'}
     if property_name == 'opacity':
@@ -667,7 +1022,22 @@ def _paired_markdown_items(content, scope):
     detail_pattern = re.compile(scope['markdown_detail_identity_pattern'])
     items = []
     offset = 0
-    for original in content.splitlines(keepends=True):
+    # A single pipe-prefixed continuation cell can carry the playback
+    # title of the preceding detail cell. Both identifiers must agree.
+    lines = content.splitlines(keepends=True)
+    for index in range(len(lines) - 1):
+        first, second = lines[index:index + 2]
+        if first.rstrip().endswith("|") or not all(re.fullmatch(r'\s*\|[ \t]*\[[^|\n]+\]\([^|\n]+\)[ \t]*\|?\s*', row)
+                   for row in (first, second)):
+            continue
+        pair = [markdown_links(row) for row in (first, second)]
+        if all(len(items) == 1 for items in pair):
+            detail = detail_pattern.search(unquote(pair[0][0].destination))
+            title = title_pattern.fullmatch(unquote(pair[1][0].destination))
+            if detail and title and detail[1] == title[1]:
+                lines[index] = first.replace('\r', ' ').replace('\n', ' ') + second
+                lines[index + 1] = ''
+    for original in ''.join(lines).splitlines(keepends=True):
         line_offset, offset = offset, offset + len(original)
         line = original.rstrip('\r\n')
         if '|' not in line:
@@ -1000,14 +1370,21 @@ def _terminal_card_label(content, links, index, same_paragraph):
            or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
         return ''
     heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
+    if heading and (len(lines) == 1 or not index or links[index - 1].is_image):
+        return heading[1]
     if not index or not links[index - 1].is_image:
         return ''
-    if heading:
-        return heading[1]
+    titles = [m[1] for text in lines if (m := re.fullmatch(r'#{1,6}\s+(.+)', text))]
+    if len(titles) == 1 and titles[0] == links[index - 1].label.strip():
+        return titles[0]
     if any(re.match(r'#{1,6}(?:\s|$)|<(?:h[1-6]|section|article)\b', line, re.I) for line in lines):
         return ''
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
         return lines[1]
+    if len(lines) >= 3 and re.fullmatch(r'\d{4}(?:[./-]\d{1,2}[./-]\d{1,2}(?:\s*[（(].+?[）)])?)?', lines[1]):
+        return lines[0].strip('* ')
+    if len(lines) >= 3 and any(re.fullmatch(r'[\d,.]+\s*[円元₩]', t) for t in lines[1:]):
+        return lines[0].strip('* ')
     for pos, line in enumerate(lines):
         if price.match(line):
             for candidate in reversed(lines[:pos]):
@@ -1072,6 +1449,8 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
         line_links=markdown_links(line)
         linked_chars=sum(item.end-item.start for item in line_links)
         link_collection=(len(line_links) >= 3 and linked_chars >= 0.8 * len(line))
+        if (line.strip().endswith('|') and re.fullmatch(r'\|\s*\\?[-dl][rwxstST-]{9}\s*\|',prefix)):
+            prefix = ''
         # A complete typed date before one title link is card metadata.
         # Recommendation prose cannot substitute for that complete prefix.
         from .composite_tasks import _DATE_OR_TIME, serialized_link_card_fields
