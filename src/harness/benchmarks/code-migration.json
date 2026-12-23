@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "a4ca4677f7dabb06e0464f0883f37fb4c36becfc5efc07c2ca17bf67a1726a9c"
+          "after_sha256": "93107b26a0b74757302788affded8d5238c9ceefee36a6ca878dfea96e1e36ea"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "8556a47312f775d205dea3b81d06741f35ee7d6baeb3a9a4f445291ff7f67228"
+          "after_sha256": "edf82a1f91214d7775f6e13ec4a019c1b40206f5a07689a47d583b31942861e4"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -84,7 +84,7 @@
         },
         "reference_quality.py": {
           "before_sha256": "b381c5c8d303df9259fa2a7ddddd808de7a0974a36a895211a6aeae371b3a34c",
-          "after_sha256": "c9d9aeb4a587cf44a82a9e8ec0923f01d77e529a047a73d80928b5870cc2f3e8"
+          "after_sha256": "6a12c1fe7e687abf3fb1ddad2f8f1774447e67618d712e5b9ce76dc4b475bc54"
         },
         "required_components.py": {
           "before_sha256": "30ef963a179248ff9ce5addd9e2a3e26693508a921f42c5145477995a42f2e07",
@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "b7249c50c3361dbc46ccef96e9a6d9a4e37e0000185c051e5149d42b2eb4710a"
+          "after_sha256": "5ca8dd4433e4cfff81532dce96ae49b99f7297e1ba189fce4128af04d50aa141"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -4613,6 +4613,55 @@
             "full-surface-distinct-footers-missing",
             "full-surface-heading-reference-present",
             "full-surface-heading-reference-missing"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py",
+            "stable_tasks.py"
+          ],
+          "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+          "regression_ids": [
+            "literal-cards-count-complete",
+            "literal-cards-count-missing",
+            "literal-cards-sort-complete",
+            "literal-cards-sort-missing",
+            "literal-cards-pager-complete",
+            "literal-cards-pager-missing",
+            "literal-cards-time-complete",
+            "literal-cards-time-missing"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py",
+            "stable_tasks.py",
+            "metrics.py"
+          ],
+          "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+          "regression_ids": [
+            "literal-cards-count-complete",
+            "literal-cards-count-missing",
+            "literal-cards-sort-complete",
+            "literal-cards-sort-missing",
+            "literal-cards-pager-complete",
+            "literal-cards-pager-missing",
+            "literal-cards-time-complete",
+            "literal-cards-time-missing",
+            "literal-cards-frame-visible",
+            "literal-cards-frame-hidden"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py"
+          ],
+          "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+          "regression_ids": [
+            "serialized-discussion-quote-visible",
+            "serialized-discussion-quote-empty",
+            "serialized-discussion-pingback-visible",
+            "serialized-discussion-pingback-empty"
           ]
         }
       ],

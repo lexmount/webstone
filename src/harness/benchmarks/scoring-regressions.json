@@ -93970,6 +93970,728 @@
       "artifact": "文章内容\n## Comments\n### Alice\nOne real reply.\n\n**Earlier discussion**\n[Jan 1 '26](https://example.test/post#comment-1)\nMore information.",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-count-complete",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "catalog_product",
+          "minimum_records": 1,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "description",
+              "price",
+              "reviews",
+              "title"
+            ],
+            "record_hashes": [
+              "b9a8ac837df2965e55ed3c19486fa77c69712e3259e95453b13cd863960bbc3e"
+            ]
+          }
+        }
+      },
+      "artifact": "31 items\n$12\nAlpha\nBlue machine\n2 reviews",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-count-missing",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "catalog_product",
+          "minimum_records": 1,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "description",
+              "price",
+              "reviews",
+              "title"
+            ],
+            "record_hashes": [
+              "b9a8ac837df2965e55ed3c19486fa77c69712e3259e95453b13cd863960bbc3e"
+            ]
+          }
+        }
+      },
+      "artifact": "31 items\n$12\nBlue machine\n2 reviews",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-sort-complete",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "name_description",
+          "minimum_records": 2,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "description",
+              "name"
+            ],
+            "record_hashes": [
+              "40b0c8ba2045cc853dadc773435ad04dbf358ecd77f94070cd7ab418cd80f0e0",
+              "a063e848a65a9915081c9c82812f033bd2f7e1e87466ecf81b065165299363eb"
+            ]
+          }
+        }
+      },
+      "artifact": "Search:\nSort by:\nPrice\nNewest\n\nAlpha\n\nBright red\n\nBeta\n\nDark blue",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-sort-missing",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "name_description",
+          "minimum_records": 2,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "description",
+              "name"
+            ],
+            "record_hashes": [
+              "40b0c8ba2045cc853dadc773435ad04dbf358ecd77f94070cd7ab418cd80f0e0",
+              "a063e848a65a9915081c9c82812f033bd2f7e1e87466ecf81b065165299363eb"
+            ]
+          }
+        }
+      },
+      "artifact": "Alpha\n\nDark blue\n\nBeta\n\nBright red",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-pager-complete",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 1,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "29d23d65ef834fbec3c7392b0409297780f92f217d4e3d289ecb732243ecfb40"
+            ]
+          }
+        }
+      },
+      "artifact": "2025-01-12\nVery good quality\nLoad More\nPrivacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-pager-missing",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/list",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "review",
+          "minimum_records": 1,
+          "source_membership": {
+            "kind": "fixed",
+            "fields": [
+              "date",
+              "text"
+            ],
+            "record_hashes": [
+              "29d23d65ef834fbec3c7392b0409297780f92f217d4e3d289ecb732243ecfb40"
+            ]
+          }
+        }
+      },
+      "artifact": "2025-01-12\nVery good\nLoad More\nquality",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-time-complete",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n2 comments\nAlex\n\nGood idea.\n\nMarch 2nd, 2020 at 11:20\n\nBo\n\nAnother view.\n\nMarch 3rd, 2020 at 15:00",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-time-missing",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 2,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n2 comments\nAlex\n\nGood idea.\n\nMarch 2nd, 2020 at 11:20\n\nBo\n\n\n\nMarch 3rd, 2020 at 15:00",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-frame-visible",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Library"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "child",
+              "alternatives": [
+                "Books for sale"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><p>Library</p><iframe srcdoc=\"&lt;p&gt;Books for sale&lt;/p&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-frame-hidden",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Library"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "child",
+              "alternatives": [
+                "Books for sale"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><p>Library</p><iframe hidden srcdoc=\"&lt;p&gt;Books for sale&lt;/p&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-discussion-quote-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n## Comments\n\n 1. **\n      Alice\n    **\n\n> Helpful observations",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-discussion-quote-empty",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n## Comments\n\n 1. **\n      Alice\n    **\n\n> ",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "serialized-discussion-pingback-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n## Comments\n\n1.  \nPingback: [Article Title](https://example.org/page)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "serialized-discussion-pingback-empty",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ]
+          }
+        }
+      },
+      "artifact": "Benchmark page\n## Comments\n\n1.  \nPingback: ",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

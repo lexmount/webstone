@@ -226,8 +226,11 @@ def is_html_document_or_fragment(text: str) -> bool:
     a leading document or block element selects the HTML projection path.
     """
     elements = "|".join(sorted(HTML_BLOCK_ELEMENTS | {"html", "body"}))
+    # One wildcard already spans any intervening comments and declarations.
+    # Repeating it explores exponentially many partitions on a non-block tag.
+    declarations = r"(?:<!doctype\s+html\b[^>]*>\s*)*"
     return bool(re.match(
-        rf"\s*(?:(?:<!--.*?-->|<!doctype\s+html\b[^>]*>)\s*)*<(?:{elements})\b",
+        rf"\s*{declarations}(?:<!--.*?-->\s*{declarations})?<(?:{elements})\b",
         text,
         re.I | re.S,
     ))
