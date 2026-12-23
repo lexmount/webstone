@@ -963,6 +963,8 @@ def _terminal_card_label(content, links, index):
         return ''
     if heading:
         return heading[1]
+    if any(re.match(r'#{1,6}(?:\s|$)|<(?:h[1-6]|section|article)\b', line, re.I) for line in lines):
+        return ''
     if lines[0] in {'-', '*', '+'}:
         lines.pop(0)
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':

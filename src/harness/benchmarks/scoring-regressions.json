@@ -95168,6 +95168,30 @@
       "artifact": "<main><article><a href=\"/item/1\"><img src=\"2.jpg\"></a><aside><h2>Related items</h2></aside></article></main>",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-price-section",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nCoat\n$20\n## Other items\nNo title supplied\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
