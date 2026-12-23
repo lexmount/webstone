@@ -62,3 +62,14 @@ def test_landscape_inside_one_breakpoint_interval(ceiling, expected):
     </style></head><body><div class="card">Details</div></body></html>"""
     projected = initial_page_html(page, exclude_controls=False)
     assert ("Details" in visible_html_text(projected)) is expected
+
+
+def test_unstyled_siblings_do_not_consume_the_viewport_budget():
+    features = ("prefers-color-scheme:dark", "prefers-reduced-motion:reduce", "hover:hover",
+                "inverted-colors:inverted", "forced-colors:active", "prefers-reduced-transparency:reduce",
+                "min-resolution:2dppx", "min-resolution:3dppx", "min-resolution:4dppx")
+    rules = "".join(f"@media ({feature}) {{ .menu {{display:block}} }}" for feature in features)
+    page = f"""<html><head><style>.menu {{display:none}}{rules}</style></head>
+        <body>{'<br>' * 4500}<div class="menu">Video</div></body></html>"""
+    projected = initial_page_html(page, exclude_controls=False)
+    assert "Video" in visible_html_text(projected)

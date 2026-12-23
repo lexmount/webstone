@@ -389,10 +389,14 @@ def initial_page_html(content, *, exclude_controls):
     # Bound both candidate generation and the retained page-wide matrix.
     # Beyond the static projection budget use unconditional rules only,
     # rather than selecting an arbitrary prefix of viewport combinations.
-    limit = max(1, min(4096, 2_000_000 // max(1, len(nodes), len(scopes))))
+    limit = max(1, min(4096, 2_000_000 // max(1, len(scopes))))
     screens = {}
     for group in screen_cascades(scopes, limit):
         screens[tuple(group)] = None
+    # Only distinct active sets and styled nodes allocate state bytes.
+    styled = sum(id(tag) in styles or tag.has_attr('style') for tag in nodes)
+    if len(screens) * styled > 2_000_000:
+        screens = {(): None}
 
     def apply_projection(tag, attrs):
         if 'style' in attrs:

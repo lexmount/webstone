@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "b31225bec1102df42b9f1261857337812a07d066a915fb7604c795af33f77b93"
+          "after_sha256": "b97262a03763b9bd6551a776c65592e949771cf74744bcdd8db19bf4ffcc8b32"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
