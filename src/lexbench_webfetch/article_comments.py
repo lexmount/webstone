@@ -180,6 +180,8 @@ def _coverage_text_start(lines, contract, *, representation=None):
         label = lines[index].strip()
         if representation != 'plain_text' and label.startswith('**') and label.endswith('**'):
             label = label[2:-2].strip()
+        if representation != 'plain_text':
+            label = re.sub(r'^#{1,6}\s+', '', label)
         count = re.fullmatch(r'(.+?)\s+\d+|\d+\s+(.+)', label) if '[' not in label else None
         counted = count and marker_tokens(count[1] or count[2]) in markers
         if not counted and marker_tokens(lines[index]) not in markers:
@@ -268,6 +270,45 @@ def _coverage_text_records(content, contract, *, representation=None):
     author_heading_level = None
     standalone_colon_authors = None
     speech_attribution_authors = False
+    # A linked timestamp identifies the record. Collapse the adjacent profile
+    # (which may include a joined date) before assigning text to authors.
+    permalink_authors = {}
+    timestamps = set()
+    if explicit_scope and not literal:
+        previous = start
+        for pos in range(start, len(lines)):
+            if not re.fullmatch(
+                    r"[•*-]?\s*\[[A-Za-z]{3} \d{1,2} ['’]?\d{2,4}(?:\s*•[^\]]+)?\]"
+                    r"\(https?://[^\s)]+#comment-[\w-]+\)", lines[pos].strip()):
+                continue
+            timestamps.add(pos)
+            candidates = [j for j in range(previous, pos) if lines[j].strip()]
+            if not candidates:
+                continue
+            index = candidates[-1]
+            # Expanded profiles repeat the display name as a link before
+            # the biography and join date. A photo inside a reply cannot
+            # establish this boundary.
+            if re.fullmatch(r'[A-Za-z]{3} \d{1,2}, \d{4}', lines[index].strip()):
+                for j in range(len(candidates) - 2, 0, -1):
+                    link = lines[candidates[j]].strip()
+                    prior = lines[candidates[j - 1]].strip()
+                    if link.startswith('[') and visible(link).strip() == prior:
+                        index = candidates[j - 1]
+                        break
+                else:
+                    continue
+            name = lines[index].strip()
+            # Multiple words in prose are not an author signature. Require
+            # structural evidence for a display name beyond a single handle.
+            prior_index = candidates.index(index)
+            avatar = prior_index and lines[candidates[prior_index - 1]].strip().startswith('[](')
+            contiguous_handle = (index == pos - 1 or index == candidates[0]) and re.fullmatch(r'@?[\w-]+', name)
+            if (avatar or contiguous_handle) and name not in fences:
+                permalink_authors[index] = (name, pos, bool(avatar))
+            previous = pos + 1
+    profile_end = -1
+    suspended = False
     for offset, line in enumerate(lines[start:], start):
         previous_blank = offset == start or not lines[offset - 1].strip()
         stripped = line.strip()
@@ -275,12 +316,54 @@ def _coverage_text_records(content, contract, *, representation=None):
             if current is not None:
                     current['text'] += '\n' + stripped
             continue
-        if _section_marker_tokens(line, representation=representation) in end_markers:
+        marker = _section_marker_tokens(line, representation=representation)
+        # A declared closing notice can be followed by a sign-in link.
+        if not literal and end_markers and '[' in line:
+            links = markdown_links(line)
+            if links and _section_marker_tokens(line[:links[0].start]) in end_markers:
+                break
+        if marker in end_markers:
+            # Pagination can flank a list. Only skip a repeated leading
+            # boundary when it introduces a numbered pingback list.
+            following = [s.strip() for s in lines[offset + 1:] if s.strip()][:2]
+            if (not literal and not rows and explicit_scope and len(following) == 2
+                    and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
+                    and re.match(r'1[.)]\s+Pingback:\s+', following[1])
+                    and any(_section_marker_tokens(s, representation=representation) == marker
+                            for s in lines[offset + 1:])):
+                continue
             break
         heading = None if literal else re.fullmatch(r'\s*(#{1,6})\s+(.+?)\s*', line)
         if heading and section_level and len(heading[1]) <= section_level:
-            break
-        if heading and author_heading_level is not None and len(heading[1]) > author_heading_level:
+            if len(heading[1]) < section_level:
+                break
+            current = None
+            suspended = marker not in markers
+        if suspended:
+            continue
+        if offset in permalink_authors:
+            name, stamp, explicit = permalink_authors[offset]
+            # A bare handle inside a heading-based reply needs a body after
+            # the timestamp. At a section boundary it belongs to the reply.
+            begins_reply = explicit or current is None or profile_end >= 0
+            if not begins_reply and current['text'].strip():
+                following = next((s.strip() for s in lines[stamp + 1:] if s.strip()), '')
+                begins_reply = (following and not re.match(r'#{1,6}\s|\*\*[^*]+\*\*$', following)
+                                and _section_marker_tokens(following, representation=representation)
+                                not in end_markers)
+            if begins_reply:
+                profile_end = stamp
+                current = {'author': name, 'text': ''}
+                rows.append(current)
+                continue
+        if offset <= profile_end or offset in timestamps:
+            continue
+        # A heading opening an otherwise empty reply belongs to its body.
+        # Once prose exists, allow the first heading-based author to start.
+        opening_heading = (author_heading_level is None and profile_end >= 0
+                           and current is not None and not current['text'].strip())
+        if heading and (opening_heading or (author_heading_level is not None
+                                           and len(heading[1]) > author_heading_level)):
             if current is not None:
                 current['text'] += '\n' + visible(line)
             continue
@@ -295,7 +378,8 @@ def _coverage_text_records(content, contract, *, representation=None):
                 explicit_scope = True
             current = None
             continue
-        pingback = re.fullmatch(r'\s*Pingback:\s+(.+?)\s*', line)
+        prefix = '' if literal else r'(?:\d+[.)]\s+)?'
+        pingback = re.fullmatch(r'\s*' + prefix + r'Pingback:\s+(.+?)\s*', line)
         if pingback:
             label = visible(pingback[1])
             rows.append({'author': label, 'text': visible(line).strip()})
@@ -303,9 +387,23 @@ def _coverage_text_records(content, contract, *, representation=None):
             continue
         if _comment_time_metadata(line, representation=representation):
             continue
+        # A serializer may escape only the opening bracket in a display
+        # name. Repair it only when a preceding avatar links to the same URL.
+        if not literal and stripped.startswith('[*') and r'\[' in stripped:
+            previous_line = next((s.strip() for s in reversed(lines[start:offset]) if s.strip()), '')
+            if (previous_line.startswith('[](') and '](' in stripped
+                    and previous_line.endswith('](' + stripped.rsplit('](', 1)[1])):
+                stripped = re.sub(r'\\\[([^\[\]\\]+)\](?=\*\]\()', r'\\[\1\\]', stripped)
         author, body, heading_authors, author_format = _text_author(
             stripped, heading, heading_authors, explicit_scope,
             current is None or previous_blank, representation=representation)
+        # A sentence introducing a linked URL and that URL belong to
+        # the same reply. A standalone linked name still starts a record.
+        if profile_end >= 0 and current is not None and author is not None:
+            following = next((s.strip() for s in lines[offset + 1:] if s.strip()), '')
+            if (not author.strip() or (author_format == 'colon' and not body and markdown_links(following))
+                    or (stripped.startswith('[') and current['text'].rstrip().endswith((':', '：')))):
+                author = None
         # Once the serializer establishes standalone "Author:" lines, inline
         # colon paragraphs belong to that author's body, not another record.
         if standalone_colon_authors and body:
@@ -313,6 +411,7 @@ def _coverage_text_records(content, contract, *, representation=None):
         if speech_attribution_authors and author_format == 'colon' and author is not None and not re.fullmatch(r'.+\s+说', author):
             author = None
         if author is not None:
+            profile_end = -1
             if standalone_colon_authors is None:
                 standalone_colon_authors = bool(re.fullmatch(r'[^\n:：]+[:：]', stripped))
                 # Explicit "name says:" serialization distinguishes author

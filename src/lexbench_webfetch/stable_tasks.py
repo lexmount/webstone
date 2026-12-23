@@ -1100,7 +1100,9 @@ def _non_record_visible(content, contract, records, base_url, *, representation=
         # its alt text for page-level anchors after owned record links are
         # removed. Record parsing still uses ``_visible`` above, so image alt
         # text cannot manufacture a named-link record title.
-        return _visible(visible_markdown_links(visible_mixed_html_text(content), include_image_alt=True))
+        selectors = contract.get('text_exclusions', {}).get('html_selectors', [])
+        allow_alt = not any(selector.strip().lower() == 'img' for selector in selectors)
+        return _visible(visible_markdown_links(visible_mixed_html_text(content), include_image_alt=allow_alt))
     # Plain text has no URL ownership; retain the conservative fallback.
     return None
 
@@ -1935,6 +1937,9 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
                         for surface in text_surfaces] if patterns else []
     if patterns and unscoped_page_information(contract):
         pattern_surfaces.extend(information_texts)
+    if representation not in {'html', 'plain_text'}:
+        pattern_surfaces += [re.sub(r'(?<=[\u3400-\u9fff])\s+(?=[？！])', '', s)
+                             for s in pattern_surfaces if re.search(r'\s[？！]', s)]
     page_results = [{"pattern": p, "pass": any(re.search(p, surface, re.I | re.M)
                                                for surface in pattern_surfaces)} for p in patterns]
     content_errors = (["page_identity_mismatch"] if not all(r["pass"] for r in page_results) else [])

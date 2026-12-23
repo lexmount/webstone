@@ -599,6 +599,17 @@ def _scope_named_content(content, scope, *, contract=None, base_url='', represen
         # Inline HTML does not turn a native Markdown answer into a document.
         # Require real visible Markdown links before taking the existing
         # Markdown route; script-only links cannot bypass a DOM scope.
+        # A leading HTML table can precede an independent Markdown table.
+        # Only the latter owns the Markdown links in this mixed serialization.
+        if not owners and representation != 'html' and re.match(r'\s*<table\b', content, re.I):
+            closing = re.search(r'</table\s*>', content, re.I)
+            tail = content[closing.end():] if closing else ''
+            if (re.match(r'\s*\|[^\n]+\|\s*\n\s*\|[ :|-]+\|', tail)
+                    and not re.search(r'<(?:table|html|body|script)\b', tail, re.I)
+                    and markdown_links(tail)):
+                content = tail
+            else:
+                return '', [], False
         if (representation == 'html' or owners or _document_html(content)
                 or (not scope.get("start_pattern")
                     and not markdown_links(visible_html_text(content)))):
@@ -891,6 +902,12 @@ def _markdown_heading_card_items(content, contract, scope, base_url):
         candidates = []
         for link in markdown_links(segment):
             if link.is_image:
+                continue
+            # A standalone empty link before the next heading can be
+            # that card's overlay. It cannot identify the preceding item.
+            if (block_boundary and not link.label.strip() and not segment[link.end:].strip()
+                    and not segment[segment.rfind('\n', 0, link.start) + 1:link.start].strip()
+                    and block_boundary[0].lstrip().startswith('#')):
                 continue
             candidate = _named_candidate(
                 link.destination, title, contract, base_url,
