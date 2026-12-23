@@ -322,3 +322,11 @@ def test_unicode_body_evidence_rejects_numbers_generic_terms_and_placeholders(va
             "evidence": "; ".join(label + ": " + value for label in
                                   ("beginning", "middle", "end")),
         }, "body")
+
+
+def test_body_review_can_cite_empty_section_markup():
+    from harness.web_fetch.review_execution import validate_review_evidence
+    validate_review_evidence({
+        "attempt_id": "empty-body", "verdict": "fail", "anomalies": [],
+        "evidence": 'missing: Regional forecasts; observed: <section id="app"><!----></section>',
+    }, "body")

@@ -638,6 +638,13 @@ def parse_table_records(content, visible, contract, *, representation=None):
         end = re.search(scope['end_pattern'], text, re.M)
         if end:
             text = text[:end.start()]
+        # Some text serializers put each separator tab on its own line.
+        # Join only tab-delimited cells under the complete declared header.
+        if not scope.get('plain_multiline_row_pattern') and '\n\t\n' in text:
+            header = '\n\t\n'.join(col['label'] for col in columns)
+            prefix, found, body = text.partition(header + '\n')
+            if found:
+                text = prefix + found + body.replace('\n\t\n', '\t')
         if scope.get('plain_multiline_row_pattern'):
             # Only a declared, bounded row shape may join lines. Never flatten
             # the document and borrow missing values from the following row.

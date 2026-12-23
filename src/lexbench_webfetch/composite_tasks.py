@@ -150,7 +150,9 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
             if not literal_decode and re.match(r'^ {0,3}#{1,6}\s+', line[0]):
                 heading = re.sub(r'^ {0,3}#{1,6}\s+', '', line[0])
                 heading = re.sub(r'\\([-()])', r'\1', heading)
-                if re.fullmatch(pattern, visible_markdown_links(heading).strip(), re.I):
+                label = visible_markdown_links(heading).strip()
+                if (re.fullmatch(pattern, label, re.I) or
+                        (group['kind'] == 'field_report' and re.match(pattern, label, re.I))):
                     return line.start()
             spaced = re.sub(r'(?<=\])(?=(?:\\)?\[)', ' ', line[0])
             spaced = re.sub(r'[ \t]+', ' ', spaced)
@@ -755,6 +757,11 @@ def _named_link_group(content: str, group: dict, base_url: str, links: list | No
         for link in markdown_links(content):
             identity = _link_identity(_link_url(base_url, link.destination), group)
             key = (identity, _label_key(native_text(link.label), representation='html'))
+            if key not in native_pairs and group.get('required_fields'):
+                # HTML headings become Markdown during field projection. Match
+                # the original anchor before admitting the projected card.
+                plain = re.sub(r'(?m)^ *#{1,6} +', '', native_text(link.label))
+                key = (identity, _label_key(plain, representation='html'))
             if (not link.is_image and key in native_pairs
                     and (native_only or native_text(link.label) != link.label)):
                 scoped_entries[identity] = native_pairs[key]
@@ -1762,7 +1769,7 @@ def _name_description_group(content: str, group: dict, base_url: str, *, represe
         # Never borrow a description from the next poster or its alt text.
         posters = []
         for block in re.split(r'(?m)^!\[\]\([^\n]+\)[ \t]*\n', content)[1:]:
-            lines = [v.strip() for v in block.splitlines()[:4] if v.strip()]
+            lines = [v.strip() for v in block.splitlines() if v.strip()][:4]
             if len(lines) < 3:
                 continue
             index = 0 if re.fullmatch(r'\d{1,2}\.\d', lines[0]) else 1

@@ -103,7 +103,7 @@ def _concrete_evidence(value):
     # Reject prompt placeholders, but retain literal HTML observed in an
     # artifact (for example a DOCX response beginning with <html><body>PK).
     if re.search(
-        r"<(?:actual|specific|required|what|observable|passage|section|content|evidence)[^>]*>",
+        r"<(?:actual|specific|required|what|observable|passage|section(?!\s+[\w:-]+\s*=)|content|evidence)[^>]*>",
         value,
         re.IGNORECASE,
     ):
