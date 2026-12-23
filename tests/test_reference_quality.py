@@ -281,3 +281,16 @@ def test_dated_headers_and_footers_respect_author_positions():
     assert count('Alice\n2026-01-02 10:00:00\nNote:\nFirst reply\nBob\n2026-01-03 10:00:00\nSecond reply') == 2
     assert count('Alice: Deployment log\nPhase one\n2026-01-02 10:00:00\nStarted job\n'
                  'Phase two\n2026-01-03 10:00:00\nFinished job') == 1
+    assert count('Alice\n2026-01-02 10:00:00\nFirst reply\nNote: details\nBob\n2026-01-03 10:00:00\nSecond reply') == 2
+
+
+def test_publication_timestamps_before_comment_heading_do_not_count():
+    from lexbench_webfetch.article_comments import verify_article_comments
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    contract = dict(case['source_benchmark']['comment_contract'], text_scope={'body_end': 'Article ending.', 'end_markers': []})
+    text = ('Article ending.\nPublished\n2026-01-02 10:00:00\nPublication details\nUpdated\n'
+            '2026-01-03 10:00:00\nRevision details\nComments\nAlice:\nOnly reply')
+    result = verify_article_comments(text, contract, representation='plain_text')
+    assert result['article_comment_count'] == 1

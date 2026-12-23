@@ -233,6 +233,15 @@ def _dated_replies(lines, controls, end_markers, markers):
             break
         if line.strip() and label_key(line, representation='plain_text') not in controls:
             visible.append(line.strip())
+    # A body ending may precede publication metadata and then the actual
+    # discussion heading. Only the discussion can declare an author.
+    section = 0
+    for i, label in enumerate(visible):
+        heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
+        if _section_marker_tokens(heading, representation='plain_text') in markers:
+            section = i + 1
+            break
+    visible = visible[section:]
     footers = {}
     headers = []
     for i, line in enumerate(visible):
@@ -244,23 +253,15 @@ def _dated_replies(lines, controls, end_markers, markers):
             headers.append((i - 1, i + 1))
         elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
             headers.append((i - 2, i + 1))
-    # Timestamps in the body of an explicitly named reply are not author boundaries.
-    first_boundary = min([index for index, _ in headers] + list(footers), default=0)
-    # A body ending may precede publication metadata and then the actual
-    # discussion heading. Only the discussion can declare an author.
-    section = 0
-    for i, label in enumerate(visible[:first_boundary]):
-        heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
-        if _section_marker_tokens(heading, representation='plain_text') in markers:
-            section = i + 1
     # A reply must have body text before another attribution can
     # begin. A label on the first body line belongs to the current author.
     if headers:
         first_body = {start for _, start in headers}
-        for index in range(section, headers[-1][0]):
+        for index in range(headers[-1][0]):
             if index in first_body:
                 continue
-            if re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index]):
+            if (re.fullmatch(r'[^:：]{1,80}[:：]', visible[index])
+                    or (index < headers[0][0] and re.match(r'^[^:：]{1,80}(?::\s|：)', visible[index]))):
                 return []
     blocks = []
     if len(headers) >= 2:
@@ -268,7 +269,7 @@ def _dated_replies(lines, controls, end_markers, markers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
     elif len(footers) >= 2:
-        start = section
+        start = 0
         for end, following in footers.items():
             blocks.append(visible[start:end])
             start = following
