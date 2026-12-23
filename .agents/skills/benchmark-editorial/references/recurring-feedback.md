@@ -2,6 +2,13 @@
 
 Owners have raised these problems more than once. Check the whole article for each one before delivery. A comment on one paragraph usually names a problem that appears elsewhere too.
 
+## Keep what already works
+
+- Silence is not a request to delete. Before revising, list the figures, examples, facts, navigation and reproduction details that help a reader in the current version. Mark each one keep, fix or remove, with a reason.
+- Compare the old and new versions side by side before delivery. Restore anything useful that disappeared, such as a radar chart that shows the overall result at a glance.
+- Fix a criticized part without rebuilding the parts around it. Shortening the text does not justify dropping a clear figure. Fold supporting detail when it interrupts the reading.
+- Keep improvements from the latest version too. Restoring one element does not mean restoring the old page.
+
 ## Let figures carry the data
 
 - A card, column or timeline box filled with sentences is still text. Draw the measurement, mechanism or event itself: one mark per task, a real click trace, a distribution of every trial, or an actual screen. Keep labels to a few words.
@@ -19,6 +26,7 @@ Owners have raised these problems more than once. Check the whole article for ea
 
 - Say which model each product used and whether the products shared one. If they did not, say that the result compares whole products.
 - Say whether the configuration is the official default. Check the defaults in the tested commit, for the client that was tested, and compare them with the adapter code. A small table of default and tested values is enough.
+- Measure the side effects of changed settings from the raw records, and say which product they favor. State what has not been tested.
 - An open-source program can still call a paid cloud model. Say so at first mention.
 
 ## Link in the text
