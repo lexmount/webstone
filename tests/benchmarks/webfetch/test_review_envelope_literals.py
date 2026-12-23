@@ -140,3 +140,9 @@ def scoring_controls():
                                        'pattern': re.escape('#include<stdio.h>')}]}
         yield row('code-header-' + str(len(answer)) + '-' + str(expected), case, answer, expected,
                   'The code-component matcher preserves explicit preprocessor header tokens without exposing hidden HTML or attribute values.')
+
+
+def test_partial_row_does_not_consume_the_next_complete_record():
+    text = '| [Old](javascript:show(1))\n| [Current](javascript:show(1)) | [Details](/item/1) |'
+    found = extract_named_entries(text, CONTRACT, 'https://example.com')
+    assert [row['title'] for row in found] == ['Current']

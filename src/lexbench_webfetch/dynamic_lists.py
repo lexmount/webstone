@@ -201,7 +201,14 @@ def initial_page_html(content, *, exclude_controls):
         optional = []
         for conditions, cascade in responsive.items():
             bounds = [0.0, float('inf')]
+            directions = {'landscape', 'portrait'}
             for query in conditions:
+                orientation = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *orientation *: *(landscape|portrait) *\)',
+                    query, re.I)
+                if orientation:
+                    directions.intersection_update({orientation[1].lower()})
+                    continue
                 match = re.fullmatch(
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
                     query, re.I)
@@ -215,15 +222,17 @@ def initial_page_html(content, *, exclude_controls):
                     bounds[1] = min(bounds[1], width)
                 widths.add(width)
             else:
-                intervals.append((*bounds, cascade))
+                intervals.append((*bounds, directions, cascade))
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
         for width in sorted(widths):
-            active = [cascade for low, high, cascade in intervals if low <= width <= high]
-            yield active
-            for scope in optional:
-                yield [*active, scope]
+            for direction in ('landscape', 'portrait'):
+                active = [cascade for low, high, directions, cascade in intervals
+                          if low <= width <= high and direction in directions]
+                yield active
+                for scope in optional:
+                    yield [*active, scope]
 
     def rules(tokens, conditional=()):
         for rule in tokens:
@@ -351,6 +360,13 @@ def _valid_inline_visibility_value(property_name, value):
     # rather than pretending to evaluate custom properties or calculations.
     if re.match(r'(?:var|env)\(', value):
         return True
+    if property_name == 'position':
+        return value in {'static', 'relative', 'absolute', 'fixed', 'sticky'}
+    if property_name == 'clip':
+        length = r'(?:auto|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|r?em|[svld]?v[wh]|cm|mm|in|pt|pc|ex|ch)|[+-]?0(?:\.0+)?)'
+        return value == 'auto' or any(re.fullmatch(
+            rf'rect\(\s*{length}(?:{separator}{length}){{3}}\s*\)', value)
+            for separator in (r'\s*,\s*', r'\s+'))
     if property_name == 'visibility':
         return value in {'visible', 'hidden', 'collapse'}
     if property_name == 'opacity':
@@ -832,8 +848,20 @@ def _paired_markdown_items(content, scope):
     offset = 0
     # A single pipe-prefixed continuation cell can carry the playback
     # title of the preceding detail cell. Both identifiers must agree.
-    content = re.sub(r'(?m)^(\s*\|[ \t]*\[[^\n]+?\]\([^\n]+\))[ \t]*\n(?=[ \t]*\|[ \t]*\[)', r'\1 ', content)
-    for original in content.splitlines(keepends=True):
+    lines = content.splitlines(keepends=True)
+    for index in range(len(lines) - 1):
+        first, second = lines[index:index + 2]
+        if first.rstrip().endswith("|") or not all(re.fullmatch(r'\s*\|[ \t]*\[[^|\n]+\]\([^|\n]+\)[ \t]*\|?\s*', row)
+                   for row in (first, second)):
+            continue
+        pair = [markdown_links(row) for row in (first, second)]
+        if all(len(items) == 1 for items in pair):
+            detail = detail_pattern.search(unquote(pair[0][0].destination))
+            title = title_pattern.fullmatch(unquote(pair[1][0].destination))
+            if detail and title and detail[1] == title[1]:
+                lines[index] = first.rstrip() + ' ' + second
+                lines[index + 1] = ''
+    for original in ''.join(lines).splitlines(keepends=True):
         line_offset, offset = offset, offset + len(original)
         line = original.rstrip('\r\n')
         if '|' not in line:

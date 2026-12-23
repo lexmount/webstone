@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "e2543a69bde411a197a9787476558be01cfb8b54f2807729ba622f1c86351549"
+          "after_sha256": "cea30dc4ca96f6ed2364d606f9c6390a5f57e590b9de6af064cacbf13a0f657f"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4837,7 +4837,11 @@
             "visibility-contract-table-collapse",
             "visibility-contract-table-hidden",
             "visibility-contract-units-mixed",
-            "visibility-contract-units-split"
+            "visibility-contract-units-split",
+            "visibility-contract-orientation",
+            "visibility-contract-one-orientation",
+            "visibility-contract-invalid-clip",
+            "visibility-contract-valid-clip"
           ]
         }
       ],
