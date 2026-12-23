@@ -86,3 +86,15 @@ def test_unrelated_styles_cannot_hide_a_menu(neighbors):
         <body style="display:block">{neighbors}<div class="menu">Video</div></body></html>"""
     projected = initial_page_html(page, exclude_controls=False)
     assert "Video" in visible_html_text(projected)
+
+
+def test_constant_ancestors_do_not_exhaust_the_responsive_menu_budget():
+    features = ("prefers-color-scheme:dark", "prefers-reduced-motion:reduce", "hover:hover",
+                "inverted-colors:inverted", "forced-colors:active", "prefers-reduced-transparency:reduce",
+                *(f"min-resolution:{i}dppx" for i in range(1, 7)))
+    query = ", ".join(f"({feature})" for feature in features)
+    menu = '<div class="menu">Video</div>'
+    nested = '<div style="display:block">' * 600 + menu + '</div>' * 600
+    page = f"""<html><head><style>.menu {{display:none}}
+        @media {query} {{ .menu {{display:block}} }}</style></head><body>{nested}</body></html>"""
+    assert "Video" in visible_html_text(initial_page_html(page, exclude_controls=False))

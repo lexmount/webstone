@@ -411,23 +411,23 @@ def initial_page_html(content, *, exclude_controls):
         # their joint states, retaining no page-wide viewport matrix.
         path = []
         scopes = {}
-        while layer:
+        while isinstance(layer, tuple):
             path.append(layer)
             for scope in layer[-1]:
                 scopes[scope] = scope
             layer = layer[0]
         limit = max(1, min(4096, 2_000_000 // (len(path) + len(scopes))))
-        best = 2
+        outcomes = set()
         for active in screen_cascades(scopes, limit):
-            state = 0
+            state = layer or 0
             for entry in reversed(path):
                 state = visibility_state(entry, active, state)
                 if state == 2:
                     break
-            if state == 0:
-                return 0
-            best = min(best, state)
-        return best
+            outcomes.add(state)
+            if 0 in outcomes and len(outcomes) > 1:
+                break
+        return min(outcomes), len(outcomes) == 1
 
     def apply_projection(tag, attrs):
         if 'style' in attrs:
@@ -470,8 +470,18 @@ def initial_page_html(content, *, exclude_controls):
                 if key not in cascade or rank >= cascade[key][0]:
                     cascade[key] = rank, value
         layer = (parent, tag.name, default_hidden, winners, responsive)
+        # Static layers map a visible or hidden parent to a constant
+        # or preserve its visibility. A blocked parent remains blocked.
+        if not responsive and not isinstance(parent, tuple):
+            state = layer = visibility_state(layer, (), parent or 0)
+        elif not responsive and all(visibility_state(layer, (), i) == i for i in (0, 1)):
+            layer = parent
+            state = best_state(parent)[0]
+        else:
+            state, constant = best_state(layer)
+            if constant:
+                layer = state
         inherited[id(tag)] = layer
-        state = best_state(layer)
         attrs = {}
         if state == 2:
             attrs['hidden'] = ''
