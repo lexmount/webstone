@@ -165,6 +165,14 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         match = boundary(start, content)
         if match is None:
             return ""
+        if group['kind'] == 'table' and end:
+            # A contents list may repeat both boundary labels on adjacent
+            # lines. Skip only an empty pair, never a populated example.
+            first = re.match(start, content[match:], re.I | re.M)
+            if first and re.match(end, content[match + first.end():].lstrip(), re.I | re.M):
+                next_start = boundary(start, content[match + first.end():])
+                if next_start is not None:
+                    match += first.end() + next_start
         begin = match
     finish = len(content)
     if end:
@@ -558,6 +566,12 @@ def _html_field_surface(content: str, group: dict, base_url: str, *, literal_tex
     from .dynamic_lists import scoped_html, visible_html_text
 
     soup = scoped_html(content)
+    # A heading inside a link labels that destination. Keep the words
+    # inside the link instead of starting a new Markdown section.
+    for heading in (() if group.get('required_fields') else soup.select('a[href] :is(h1,h2,h3,h4,h5,h6)')):
+        heading.insert_before(' ')
+        heading.insert_after(' ')
+        heading.unwrap()
     identity_cache = {}
     def target_identities(node):
         if id(node) not in identity_cache:
@@ -1741,8 +1755,16 @@ def _distinct_column_owners(mapping: dict) -> bool:
 
 
 def _table_group(content: str, group: dict, *, representation=None) -> dict:
-    lines = [line.strip() for line in clean_reference_text(table_text_surface(content, representation=representation)).splitlines() if line.strip()]
+    surface = clean_reference_text(table_text_surface(content, representation=representation))
     plain = representation == 'plain_text'
+    if plain:
+        # An isolated tab is an explicit cell boundary, including a blank
+        # final cell. Preserve the blank line between rows.
+        surface = re.sub(r'(?m)(?<=\S)\n\t\n(?=\S)', '\t', surface)
+        surface = re.sub(r'(?m)(?<=\S)\n\t(?=\n|$)', '\t', surface)
+    source_lines = surface.splitlines()
+    positions = [i for i, line in enumerate(source_lines) if line.strip()]
+    lines = [source_lines[i].strip(' \r') for i in positions]
     def scalar(value):
         return value if plain else _visible_markdown_scalar(value)
     def key(value):
@@ -1755,10 +1777,13 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
             continue
         headers = [key(value) for value in (_pipe_cells(lines[index]) if delimiter == "|" else lines[index].split(delimiter))]
         separator = (_pipe_cells(lines[index + 1]) if delimiter == "|" else lines[index + 1].split(delimiter))
-        if delimiter == "|" and (len(separator) != len(headers) or not all(
-            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator
-        )):
-            continue
+        has_separator = len(separator) == len(headers) and all(
+            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator)
+        if delimiter == "|" and not has_separator:
+            # Some text serializers emit enclosed rows without a Markdown rule.
+            if (len(headers) < 2 or not all(line.startswith('|') and line.endswith('|')
+                    for line in lines[index:index + 2]) or len(separator) != len(headers)):
+                continue
         candidates = {spec['id']: [
             index for index, header in enumerate(headers)
             if header in {_field_key(alias, representation='plain_text') for alias in spec['aliases']}
@@ -1782,12 +1807,16 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
                 or not _distinct_column_owners(mapping)):
             continue
         if mapping:
-            row_index = index + 2 if delimiter == "|" else index + 1
+            row_index = index + 2 if delimiter == "|" and has_separator else index + 1
             while row_index < len(lines) and delimiter in lines[row_index]:
+                if delimiter == "|" and not has_separator and (
+                        positions[row_index] != positions[row_index - 1] + 1
+                        or not lines[row_index].startswith("|") or not lines[row_index].endswith("|")):
+                    break
                 if delimiter == "|" and _table_header_at(lines, row_index):
                     break
                 values = [value.strip() for value in (_pipe_cells(lines[row_index]) if delimiter == "|" else lines[row_index].split(delimiter))]
-                if delimiter == "\t" and [key(value) for value in values] == headers:
+                if [key(value) for value in values] == headers:
                     break
                 if len(values) == len(headers):
                     row = {}
@@ -2025,6 +2054,21 @@ def evaluate_composite_acceptance(
             from .dynamic_lists import _document_html
             if ((group.get('required_fields') and _document_html(source))
                     or re.search(r'<a\b[^>]*\bhref\s*=', source, re.I)):
+                if group.get('entry_identity_pattern') and not group.get('required_fields') and _document_html(source):
+                    from .dynamic_lists import scoped_html
+                    cards = scoped_html(source)
+                    owners = cards.select('article, li, [class$="-card"]')
+                    boundaries = cards.select('aside, nav, table, section, header, footer, [role="article"], [role="listitem"], [role="navigation"]')
+                    owner_ids = {id(node) for node in (*owners, *boundaries)}
+                    for card in owners:
+                        links_in_card = card.select('a[href]')
+                        titles = card.select('h2, h3, h4, p[class$="-name"], [class$="-title"]')
+                        if (len(links_in_card) == len(titles) == 1 and links_in_card[0].find('img')
+                                and not links_in_card[0].get_text(strip=True) and not titles[0].find_parent('a')):
+                            nodes = (links_in_card[0], titles[0])
+                            if all(next(parent for parent in node.parents if id(parent) in owner_ids) is card for node in nodes):
+                                links_in_card[0].append(titles[0].get_text(' ', strip=True))
+                    source = str(cards)
                 native_name_content = source
                 native_only = source_representation == 'html' or _document_html(source)
                 literal_text = {}

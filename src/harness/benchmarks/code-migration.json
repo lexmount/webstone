@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "96de7a31ae867c5cc08546c938e6942fc136348a79842a3bc0d50314b72a3022"
+          "after_sha256": "db481517e662913eb0b9cdac875ec59737615c79d3e2f96c2ba986000fa2a17f"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "9b15faa5045d09d60911d98142f2bed69bd16ceef26ffa358c70c8e163a30a49"
+          "after_sha256": "277ae17ca51a1c39452fe417bc55cd4e70942b06f2bb13b68c864bc00df426d4"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "a869c072a1ee1d5c8e67a7bac0957ab98a667984641eed0808aa4c9f77e8bff2"
+          "after_sha256": "e637e96b27dc9c73c3cf5c80bc9ef557e4493276d8bff651925535e6a3e8e41e"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4662,6 +4662,87 @@
             "serialized-discussion-quote-empty",
             "serialized-discussion-pingback-visible",
             "serialized-discussion-pingback-empty"
+          ]
+        },
+        {
+          "modules": [
+            "composite_tasks.py",
+            "dynamic_lists.py"
+          ],
+          "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+          "regression_ids": [
+            "owned-card-priced-visible",
+            "owned-card-priced-unowned",
+            "owned-card-heading-visible",
+            "owned-card-heading-unowned",
+            "owned-card-emphasis-visible",
+            "owned-card-emphasis-unowned",
+            "owned-card-nested-visible",
+            "owned-card-nested-unowned",
+            "owned-card-html-byline",
+            "owned-card-html-missing-title",
+            "owned-card-markdown-byline",
+            "owned-card-markdown-missing-title",
+            "owned-card-split",
+            "owned-card-nested-siblings",
+            "owned-card-caption-required",
+            "owned-card-fragment",
+            "owned-card-heading-break",
+            "owned-card-aside",
+            "owned-card-price-section",
+            "owned-card-byline-list",
+            "owned-card-byline-numbered",
+            "owned-card-byline-break",
+            "owned-card-byline-padding",
+            "owned-card-second-price-bullet",
+            "owned-card-second-price-ordered",
+            "owned-card-separate-marker-dash",
+            "owned-card-separate-marker-star",
+            "owned-card-separate-marker-plus",
+            "owned-card-separate-marker-period",
+            "owned-card-separate-marker-parenthesis",
+            "owned-card-leading-bullet",
+            "owned-card-leading-number",
+            "owned-card-ordinal-continuous",
+            "owned-card-ordinal-separate",
+            "owned-card-ordinal-sibling-ordered",
+            "owned-card-ordinal-sibling-bullet",
+            "owned-card-ordinal-sibling-nested"
+          ]
+        },
+        {
+          "modules": [
+            "composite_tasks.py",
+            "structured_tables.py"
+          ],
+          "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+          "regression_ids": [
+            "enclosed-grid-pipe-complete",
+            "enclosed-grid-pipe-missing",
+            "enclosed-grid-tab-complete",
+            "enclosed-grid-tab-missing",
+            "enclosed-grid-multiline-complete",
+            "enclosed-grid-multiline-missing",
+            "enclosed-grid-heading-bounded",
+            "enclosed-grid-heading-truncated",
+            "enclosed-grid-enclosed-bounded",
+            "enclosed-grid-enclosed-truncated",
+            "grid-header-repeat-valid",
+            "grid-scope-boundary-valid",
+            "grid-header-repeat-incomplete",
+            "grid-scope-boundary-incomplete",
+            "grid-trailing-cell-present",
+            "grid-trailing-cell-absent",
+            "grid-detached-token-unrelated",
+            "grid-detached-token-complete",
+            "bounded-table-target",
+            "bounded-table-incomplete",
+            "bounded-table-enclosed-grid-pipe-complete-adjacent",
+            "bounded-table-enclosed-grid-pipe-complete-separated",
+            "bounded-table-enclosed-grid-pipe-complete-blank-enclosed",
+            "bounded-table-enclosed-grid-enclosed-bounded-adjacent",
+            "bounded-table-enclosed-grid-enclosed-bounded-separated",
+            "bounded-table-enclosed-grid-enclosed-bounded-blank-enclosed"
           ]
         }
       ],

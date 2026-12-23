@@ -4286,7 +4286,7 @@
         "resource_candidate_urls": [
           "https://example.test/download?a=1&b=2"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -11867,7 +11867,7 @@
         "resource_candidate_urls": [
           "https://shop.example/target.png"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -11931,7 +11931,7 @@
         "resource_candidate_urls": [
           "https://example.test/target.png?a=1&b=2"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -18323,8 +18323,8 @@
         "body_requirements": {
           "version": 3,
           "unit": "region_compact_hexagram_recall",
-          "minimum_coverage": 1.0,
-          "minimum_floor": 1.0,
+          "minimum_coverage": 1,
+          "minimum_floor": 1,
           "minimum_region_passes": 1,
           "regions": [
             {
@@ -18350,8 +18350,8 @@
         "body_requirements": {
           "version": 3,
           "unit": "region_compact_hexagram_recall",
-          "minimum_coverage": 1.0,
-          "minimum_floor": 1.0,
+          "minimum_coverage": 1,
+          "minimum_floor": 1,
           "minimum_region_passes": 1,
           "regions": [
             {
@@ -47982,7 +47982,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48018,7 +48018,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48046,7 +48046,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48082,7 +48082,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48110,7 +48110,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48138,7 +48138,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48166,7 +48166,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48194,7 +48194,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48222,7 +48222,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48250,7 +48250,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48278,7 +48278,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48314,7 +48314,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48342,7 +48342,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48378,7 +48378,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -49016,7 +49016,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 3,
-        "fact_coverage": 0.0,
+        "fact_coverage": 0,
         "fact_coverage_pass": false,
         "content_pass": false
       }
@@ -49057,7 +49057,7 @@
       "expected_metrics": {
         "fact_hits": 3,
         "fact_total": 3,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49079,7 +49079,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 0,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49619,7 +49619,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 3,
-        "fact_coverage": 0.0,
+        "fact_coverage": 0,
         "fact_coverage_pass": false,
         "content_pass": false
       }
@@ -49673,7 +49673,7 @@
       "expected_metrics": {
         "fact_hits": 3,
         "fact_total": 3,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49708,7 +49708,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 0,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -72878,7 +72878,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72912,7 +72912,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72946,7 +72946,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72980,7 +72980,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73014,7 +73014,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73048,7 +73048,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73082,7 +73082,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73116,7 +73116,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73150,7 +73150,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73184,7 +73184,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73218,7 +73218,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73252,7 +73252,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73286,7 +73286,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73320,7 +73320,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73354,7 +73354,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73388,7 +73388,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73428,7 +73428,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73468,7 +73468,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73508,7 +73508,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73548,7 +73548,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73588,7 +73588,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73628,7 +73628,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -87958,7 +87958,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
       "ok": true,
@@ -87984,7 +87984,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
       "ok": true,
@@ -88010,7 +88010,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "Sunflower IDE installation overview.",
       "ok": true,
@@ -89018,7 +89018,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89043,7 +89043,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89068,7 +89068,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89093,7 +89093,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89118,7 +89118,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89143,7 +89143,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90335,7 +90335,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90360,7 +90360,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90385,7 +90385,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90410,7 +90410,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90435,7 +90435,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -91739,7 +91739,7 @@
             }
           ],
           "minimum_body_chars": 10,
-          "minimum_heading_coverage": 1.0
+          "minimum_heading_coverage": 1
         }
       },
       "artifact": "## Catalog\n| Name | Price |\n| --- | --- |\n| Water bottle | $10 |\n---",
@@ -91762,7 +91762,7 @@
             }
           ],
           "minimum_body_chars": 10,
-          "minimum_heading_coverage": 1.0
+          "minimum_heading_coverage": 1
         }
       },
       "artifact": "## Catalog\n---\n## Other\nWater bottle $10",
@@ -94691,6 +94691,2193 @@
       },
       "artifact": "Benchmark page\n## Comments\n\n1.  \nPingback: ",
       "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-priced-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nWinter coat\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-priced-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![Winter coat](/cover)\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-heading-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n## Blue edition\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-heading-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "## Unrelated heading\n![](/cover)\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-emphasis-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n**\nWinter coat\nNewest\n**\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-emphasis-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n**\nWinter coat\n**\n![](/next)\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-nested-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "hosts": [
+                "example.org"
+              ],
+              "entry_path": "/item/[0-9]+"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><a href=\"/item/1\"><h3>Winter coat</h3><p>Warm lining</p></a></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-nested-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "hosts": [
+                "example.org"
+              ],
+              "entry_path": "/item/[0-9]+"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><h3>Winter coat</h3><a href=\"/item/1\"><img alt=\"Coat\"></a></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-html-byline",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img alt=\"Metadata\"></a><h3>First episode</h3></article><h3>Next episode</h3></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-html-missing-title",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img alt=\"Metadata\"></a></article><h3>Next episode</h3></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-markdown-byline",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n\nFirst episode\nBob\n\n123 45",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-markdown-missing-title",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n\n\n\n123 45",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-split",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nWinter coat\n$20\n\n---\n\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-nested-siblings",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><ul><li><h2>Winter coat</h2></li><li><a href=\"/item/2\"><img src=\"2.jpg\"></a></li></ul></article></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-caption-required",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": [],
+          "entry_scope": {
+            "html_selector": ".items",
+            "start_pattern": "(?m)^# Items$",
+            "end_pattern": "(?m)^# End$",
+            "markdown_label_pattern": "(?s)<br>\\s*(?P<label>[^<>\\n]+?)\\s*<br>\\s*$"
+          }
+        }
+      },
+      "artifact": "# Items\n![](/cover)\n## Artwork title\n[https://example.org/item/1](https://example.org/item/1)\n# End",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-fragment",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org/item/1",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n## Widget\n[#details](#details)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-heading-break",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n---\n## Widget\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-aside",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img src=\"2.jpg\"></a><aside><h2>Related items</h2></aside></article></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-price-section",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nCoat\n$20\n## Other items\nNo title supplied\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-byline-list",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[](/item/1)\n\n- Another item\nAuthor\n10 20",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-byline-numbered",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[](/item/1)\n\nUnrelated title\n2. Next item\n10 20",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-byline-break",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[](/item/1)\n\nRelated title\n---\n10 20",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-byline-padding",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n                                                                                                                        \n                                                                                                                        \nX\nY",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-second-price-bullet",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "- ![](/cover)\n   Winter coat\n   $20\n\n- $30\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-second-price-ordered",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "1. ![](/cover)\n   Winter coat\n   $20\n\n2. $30\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-dash",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "- ![](/cover)\n   Winter coat\n   $20\n\n-\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-star",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "* ![](/cover)\n   Winter coat\n   $20\n\n*\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-plus",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "+ ![](/cover)\n   Winter coat\n   $20\n\n+\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-period",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "1. ![](/cover)\n   Winter coat\n   $20\n\n2.\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-separate-marker-parenthesis",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "1) ![](/cover)\n   Winter coat\n   $20\n\n2)\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-leading-bullet",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n-\nWinter coat\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-leading-number",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n1.\nWinter coat\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-ordinal-continuous",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nWinter coat\n1.\n$20\n2.\n$30\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-ordinal-separate",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nWinter coat\n\n1.\n$20\n2.\n$30\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-ordinal-sibling-ordered",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "1. ![](/cover)\n   Winter coat\n1.\n   $20\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-ordinal-sibling-bullet",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "- ![](/cover)\n   Winter coat\n1.\n   $20\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-ordinal-sibling-nested",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "- Parent\n  1. ![](/cover)\n   Winter coat\n1.\n   $20\n   [https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "enclosed-grid-pipe-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Bo | London |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "enclosed-grid-pipe-missing",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Bo |  |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "enclosed-grid-tab-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nAlice\n\t\nParis\n\nBo\n\t\nLondon",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "enclosed-grid-tab-missing",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nAlice\n\t\nParis\n\nBo\n\t\n",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "enclosed-grid-multiline-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\tLondon\n\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "enclosed-grid-multiline-missing",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\n\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "enclosed-grid-heading-bounded",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ],
+              "start_pattern": "^Roster$",
+              "end_pattern": "^End$"
+            }
+          ]
+        }
+      },
+      "artifact": "Roster\nEnd\nRoster\n| Name | Place |\n| Alice | Paris |\n| Bo | London |\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "enclosed-grid-heading-truncated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ],
+              "start_pattern": "^Roster$",
+              "end_pattern": "^End$"
+            }
+          ]
+        }
+      },
+      "artifact": "Roster\nEnd\nRoster\n| Name | Place |\n| Alice | Paris |\n| Bo |  |\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "enclosed-grid-enclosed-bounded",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Bo | London |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "enclosed-grid-enclosed-truncated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Bo |  |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "grid-header-repeat-valid",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Name | Place |\n| Bo | London |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "grid-scope-boundary-valid",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\tLondon\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "grid-header-repeat-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Alice | Paris |\n| Name | Place |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "grid-scope-boundary-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\t\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "grid-trailing-cell-present",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\tLondon\n\nCharlie\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "grid-trailing-cell-absent",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\tParis\n\nBo\nFox\t\n\nCharlie\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "grid-detached-token-unrelated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "token",
+              "pattern": "[0-9]+%"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\t\n\n25%\n\n\nBo\nFox\t\n\nCharlie\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "grid-detached-token-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "token",
+              "pattern": "[0-9]+%"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Name$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\tPlace\nAlice\nBrown\t\n\n25%\n\n\nBo\nFox\t\n\n40%\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "bounded-table-target",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Target$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nOther\tLondon\nEnd\nTarget\nName\tPlace\nAlice\tParis\nBo\tLondon\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "bounded-table-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Target$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nOther\tLondon\nEnd\nTarget\nName\tPlace\nAlice\tParis\nBo\t\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-adjacent",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-separated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-blank-enclosed",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\n| Terms | Privacy |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-adjacent",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-separated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-blank-enclosed",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\n| Terms | Privacy |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
       "expected_task_pass": false
     }
   ],

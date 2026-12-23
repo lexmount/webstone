@@ -941,10 +941,96 @@ def _markdown_heading_card_items(content, contract, scope, base_url):
     return items, owned_link_spans
 
 
+def _paragraph_owners(content):
+    """Map source offsets to enclosing CommonMark paragraphs, including nested lists."""
+    from bisect import bisect_right
+    from markdown_it import MarkdownIt
+
+    ends = [m.end() for m in re.finditer(r'\r\n?|\n', content)]
+    owners = {}
+    for token in MarkdownIt('commonmark').disable('inline').parse(content):
+        if token.type == 'paragraph_open' and token.map:
+            for line in range(*token.map):
+                owners[line] = token.map[0]
+
+    def together(start, end):
+        first = owners.get(bisect_right(ends, start))
+        return first is not None and first == owners.get(bisect_right(ends, end))
+
+    return together
+
+
+def _terminal_card_label(content, links, index, same_paragraph):
+    """Recover a visible heading or priced image card before its URL-only link."""
+    link = links[index]
+    if link.is_image or link.label.strip() != link.destination.strip():
+        return ''
+    if content[content.rfind('\n', 0, link.start) + 1:link.start].strip():
+        return ''
+    if not re.compile(r'[ \t]*(?:\r?\n|$)').match(content, link.end):
+        return ''
+    start = links[index - 1].end if index else 0
+    if link.start - start > 1200:
+        return ''
+    lines = [line.strip() for line in content[start:link.start].splitlines() if line.strip()]
+    if not lines or len(lines) > 20:
+        return ''
+    # A leading marker starts the current item, before any title or price.
+    if len(lines) > 1 and re.fullmatch(r'[-*+]|\d+[.)]', lines[0]):
+        lines = lines[1:]
+    # An empty ordinal may be plain text or a new list item. Inspect the
+    # source paragraph before dropping any marker from a price sequence.
+    price = re.compile(r'(?:\*\*\s*)?(?:[A-Z]{0,2}\$|[¥￥€£])\s*\d')
+    if (index and links[index - 1].is_image and '1.' in lines
+            and same_paragraph(links[index - 1].start, link.start)):
+        ordinal = 1
+        body = []
+        for pos, line in enumerate(lines):
+            if (line == f'{ordinal}.' and pos and pos + 1 < len(lines)
+                    and price.match(lines[pos + 1])):
+                ordinal += 1
+            else:
+                if ordinal == 1 and price.match(line):
+                    break
+                body.append(line)
+        else:
+            lines = body
+    # A destination cannot inherit fields across a new Markdown block.
+    if any(re.match(r'^(?:[-*+]|\d+[.)])(?:\s|$)|^>|^(?:\x60{3}|~{3})|^<(?:hr|li|ul|ol|article|section)\b', line, re.I)
+           or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
+        return ''
+    heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
+    if not index or not links[index - 1].is_image:
+        return ''
+    if heading:
+        return heading[1]
+    if any(re.match(r'#{1,6}(?:\s|$)|<(?:h[1-6]|section|article)\b', line, re.I) for line in lines):
+        return ''
+    if len(lines) >= 3 and lines[0] == lines[-1] == '**':
+        return lines[1]
+    for pos, line in enumerate(lines):
+        if price.match(line):
+            for candidate in reversed(lines[:pos]):
+                if candidate.endswith('.') and candidate[:-1].isdecimal():
+                    continue
+                label = candidate.strip('* ').split('****', 1)[0]
+                if label and any(ch.isalpha() for ch in label):
+                    return label
+    return ''
+
+
 def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     """Extract explicit named Markdown links without treating prose as a list."""
     from .reference_quality import markdown_links, visible_markdown_links
     items = []
+    paragraph = None
+
+    def same_paragraph(start, end):
+        nonlocal paragraph
+        if paragraph is None:
+            paragraph = _paragraph_owners(content)
+        return paragraph(start, end)
+
     parsed_links = markdown_links(content)
     for link_index, link in enumerate(parsed_links):
         if (link.start, link.end) in excluded_spans:
@@ -1008,6 +1094,8 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
                 and not re.fullmatch(r'[\s#>*+\-\d.)|/:•·●▪◦,，、;；]*',prefix)):
             continue
         non_image_label=card_fields[0] if card_fields else link.label
+        if not card_fields and not (scope and (scope.get('markdown_title_identity_pattern') or scope.get('markdown_label_pattern'))):
+            non_image_label = _terminal_card_label(content, parsed_links, link_index, same_paragraph) or non_image_label
         for nested in reversed(markdown_links(link.label) if not card_fields else []):
             if nested.is_image:
                 non_image_label=non_image_label[:nested.start]+non_image_label[nested.end:]
@@ -1030,6 +1118,18 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
                         and not re.search(r'<[^>]*>|^#{1,6}\s|^[-*+]\s', caption)
                         and any(character.isalpha() for character in caption)):
                     non_image_label = caption
+        if (not non_image_label.strip() and (contract.get('entry_identity_pattern') or (scope and scope.get('title_selector')))
+                and not content[line_start:link.start].strip()):
+            # A thumbnail can be missing from a lazy-loaded card. Require
+            # the whole caption, byline and two counters before the next link.
+            lines = content[link.end:link.end + 600].splitlines()
+            parts = [line.strip() for line in lines[1:] if line.strip()][:3]
+            if (lines and not lines[0].strip() and len(parts) == 3
+                    and re.fullmatch(r'\d+(?:[.,]\d+)?[^\s\d]*[ \t]+\d+(?:[.,]\d+)?[^\s\d]*', parts[2])
+                    and all(re.search(r'\w', field) and not re.search(
+                        r'[<>\[\]#]|^(?:[-*+•‣▪]|\d+[.)]|[~\x60]{3,}|[|>])(?:\s|$)', field)
+                            for field in parts[:2])):
+                non_image_label = parts[0]
         if not non_image_label.strip() and not link.label.strip():
             non_image_label = _owned_model_caption(content, parsed_links, link_index)
         if (not non_image_label.strip() if contract.get('name_validation') == 'nonempty'
