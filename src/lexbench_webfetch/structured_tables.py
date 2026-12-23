@@ -581,7 +581,7 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 boundary = re.search(scope['end_pattern'], body, re.M)
                 if boundary:
                     body = body[:boundary.start()]
-                chunks = re.split(r'(?<!\t)\n{2,}', body)
+                chunks = re.split(r'\n(?:[ ]*\n)+', body)
                 for index, chunk in enumerate(chunks):
                     if chunk.count('\t') == len(columns) - 1:
                         chunks[index] = re.sub(r' *\n+ *', ' ', chunk)

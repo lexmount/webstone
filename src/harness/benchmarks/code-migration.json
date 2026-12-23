@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "b926460f2c241dcb1b268d6ee76012dfc2469070b8580394c045953ae8db902b"
+          "after_sha256": "5bb3d3ddee645b02960bbeeda0b2fc042a38e0bc33132caf0085105fda4157a4"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4730,7 +4730,9 @@
             "grid-header-repeat-valid",
             "grid-scope-boundary-valid",
             "grid-header-repeat-incomplete",
-            "grid-scope-boundary-incomplete"
+            "grid-scope-boundary-incomplete",
+            "grid-trailing-cell-present",
+            "grid-trailing-cell-absent"
           ]
         }
       ],
