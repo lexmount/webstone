@@ -548,6 +548,8 @@ def _product_start(lines, index, schema, levels):
     """Recognize the same supported title/price layouts at every card boundary."""
     if re.match(r"description\s*:", lines[index], re.I):
         return None
+    if schema == "catalog_product" and re.fullmatch(r"[0-9,]+ (?:items?|results?)", lines[index], re.I):
+        return None
     current = _field(lines[index], "price")
     price_first = bool(re.fullmatch(_MONEY, current, re.I))
     inline = None if price_first else re.fullmatch(rf"(.+?)\s*\|?\s+({_MONEY})", lines[index], re.I)
@@ -720,7 +722,7 @@ def _reviews(lines, *, literal=False):
                 break
             text.append(_field(following, "text"))
             j += 1
-        pager = not literal and any(part.casefold() == "load more" for part in text)
+        pager = any(part.casefold() == "load more" for part in text)
         fields["text"] = ("\n" if pager else " ").join(text)
         records.append(_record(fields, "review"))
         i = j
@@ -1441,6 +1443,24 @@ def _structured_record_view(content, contract, *, representation=None,
         records = ([] if schema in {'body_text', 'page_identity'} else _parse_records(
             visible, schema, allow_closed_title_cards=allow_closed_title_cards,
             literal=native or representation == 'plain_text'))
+    if schema == 'name_description' and contract.get('source_membership', {}).get('kind') == 'fixed':
+        # Search and sort labels precede the list and do not describe an item.
+        controls = re.search(r'(?im)^\s*search:\s+sort by:\s+', visible)
+        if controls:
+            records = [record for record in records if record['fields'].get('name', '').lower() != 'search:']
+        if representation == 'plain_text':
+            # innerText can put a blank line between every field. Only accept
+            # an unbroken sequence of complete, independently frozen pairs.
+            membership = contract['source_membership']
+            lines = [line.strip() for line in visible.splitlines() if line.strip()]
+            n = len(membership['record_hashes'])
+            if n and len(lines) >= 2 * n:
+                tail = lines[-2 * n:]
+                pairs = [dict(name=name, description=body) for name, body in zip(tail[::2], tail[1::2])]
+                if {source_record_hash(pair, membership['fields'], schema) for pair in pairs} == set(
+                        membership['record_hashes']) and (len(lines) == len(tail) or (
+                            controls and controls.start() == 0 and len(lines) > len(tail) + 1)):
+                    records = [_record(pair, schema) for pair in pairs]
     return (native_tables[0] if native_tables is not None else []) + records
 
 

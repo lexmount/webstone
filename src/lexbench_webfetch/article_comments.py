@@ -265,6 +265,21 @@ def _coverage_text_records(content, contract, *, representation=None):
         return []
     end_markers = {_section_marker_tokens(x) for x in contract.get('text_scope', {}).get('end_markers', [])}
     controls = declared_labels(contract, "ignored_labels")
+    if literal and explicit_scope:
+        # A dated footer closes a reply, even when the author has no markup.
+        dated = []
+        block = []
+        for line in lines[start:]:
+            if _section_marker_tokens(line, representation=representation) in end_markers:
+                break
+            if re.fullmatch(r'[A-Za-z]{3,9} \d{1,2}(?:st|nd|rd|th)?, \d{4} at \d{1,2}:\d{2}', line.strip()):
+                if len(block) >= 2 and len(block[0]) <= 80:
+                    dated.append({'author': block[0], 'text': '\n'.join(block[1:])})
+                block = []
+            elif line.strip():
+                block.append(line.strip())
+        if len(dated) >= 2:
+            return dated
     rows, current = [], None
     heading_authors = False
     author_heading_level = None

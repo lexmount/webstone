@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "a4ca4677f7dabb06e0464f0883f37fb4c36becfc5efc07c2ca17bf67a1726a9c"
+          "after_sha256": "8c9689106bbeb12544de9296d15e0032e93d1f8b70425a8bbbb3d8b564737ceb"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "b7249c50c3361dbc46ccef96e9a6d9a4e37e0000185c051e5149d42b2eb4710a"
+          "after_sha256": "f7411f649f4ad1964e4dbbc35c991deba55c77377abd68f0d3465fe75f1f57c5"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -4613,6 +4613,23 @@
             "full-surface-distinct-footers-missing",
             "full-surface-heading-reference-present",
             "full-surface-heading-reference-missing"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py",
+            "stable_tasks.py"
+          ],
+          "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+          "regression_ids": [
+            "literal-cards-count-complete",
+            "literal-cards-count-missing",
+            "literal-cards-sort-complete",
+            "literal-cards-sort-missing",
+            "literal-cards-pager-complete",
+            "literal-cards-pager-missing",
+            "literal-cards-time-complete",
+            "literal-cards-time-missing"
           ]
         }
       ],
