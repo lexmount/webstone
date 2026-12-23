@@ -321,9 +321,8 @@ def initial_page_html(content, *, exclude_controls):
             if _valid_inline_visibility_value(prop.lower_name, value):
                 yield prop.lower_name, value, prop.important
 
-    simple = re.compile(
-        r'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?[.#][\w-]+(?: +(?:[.#])?[\w-]+|[.#][\w-]+)*'
-    )
+    compound = r'(?:[\w-]+(?:[.#][\w-]+)*|\*(?:[.#][\w-]+)*|(?:[.#][\w-]+)+)'
+    simple = re.compile(rf'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?{compound}(?: +{compound})*')
     by_key = {}
     nodes = soup.find_all(True)
     for node in nodes:
@@ -343,8 +342,14 @@ def initial_page_html(content, *, exclude_controls):
             props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
             if not props:
                 continue
-            for selector in tinycss2.serialize(rule.prelude).split(','):
-                selector = selector.strip()
+            # An ordinary selector list is invalid as a whole on a syntax error.
+            selector_list = tinycss2.serialize(rule.prelude)
+            try:
+                soupsieve.compile(selector_list)
+            except (soupsieve.SelectorSyntaxError, NotImplementedError):
+                continue
+            for selector in selector_list.split(','):
+                selector = ' '.join(selector.split())
                 if not simple.fullmatch(selector):
                     continue
                 keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
@@ -353,7 +358,7 @@ def initial_page_html(content, *, exclude_controls):
                     continue
                 try:
                     matcher = soupsieve.compile(selector)
-                except SyntaxError:
+                except soupsieve.SelectorSyntaxError:
                     continue
                 specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
                 order += 1
