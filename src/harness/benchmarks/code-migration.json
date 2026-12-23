@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "6ae9e3ea3decdf8a7e1018617dd05154d0047d983c19737d286eda309617f905"
+          "after_sha256": "2453ceb75e8a34bf3135e7d9ffee0f13368a89c9c8019be7d0461304480ec724"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4689,7 +4689,10 @@
             "owned-card-fragment",
             "owned-card-heading-break",
             "owned-card-aside",
-            "owned-card-price-section"
+            "owned-card-price-section",
+            "owned-card-byline-list",
+            "owned-card-byline-numbered",
+            "owned-card-byline-break"
           ]
         }
       ],

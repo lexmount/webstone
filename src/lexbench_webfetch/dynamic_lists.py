@@ -1079,7 +1079,10 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
             card = re.match(
                 r'[ \t]*\r?\n\s*([^\n<>\[\]#]+?)\s*\n\s*([^\n<>\[\]#]+?)\s*\n\s*'
                 r'\d+(?:[.,]\d+)?[^\s\d]*[ \t]+\d+(?:[.,]\d+)?[^\s\d]*(?=\s|$)', tail)
-            if card and not markdown_links(card[0]):
+            if (card and not markdown_links(card[0])
+                    and all(re.search(r'\w', field) and not re.match(
+                        r'\s*(?:[-*+•‣▪]|\d+[.)]|[~`]{3,}|[|>])(?:\s|$)', field)
+                            for field in card.groups())):
                 non_image_label = card[1].strip()
         if not non_image_label.strip() and not link.label.strip():
             non_image_label = _owned_model_caption(content, parsed_links, link_index)
