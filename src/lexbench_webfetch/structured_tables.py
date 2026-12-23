@@ -573,13 +573,6 @@ def parse_table_records(content, visible, contract, *, representation=None):
                     if stop < len(lines) and '|' in lines[stop]:
                         lines[stop] = '\n' + lines[stop]
             visible = '\n'.join(lines)
-        # Some text serializers put each separator tab on its own line.
-        # Join only tab-delimited cells under the complete declared header.
-        if not scope.get('plain_multiline_row_pattern') and '\n\t\n' in visible:
-            header = '\n\t\n'.join(col['label'] for col in columns)
-            prefix, found, body = visible.partition(header + '\n')
-            if found:
-                visible = prefix + found + body.replace('\n\t\n', '\t')
         if plain and scope.get('plain_multiline_row_pattern'):
             # A tab between every header cell and a blank row delimiter
             # make multiline cells recoverable without guessing row starts.
@@ -645,6 +638,13 @@ def parse_table_records(content, visible, contract, *, representation=None):
         end = re.search(scope['end_pattern'], text, re.M)
         if end:
             text = text[:end.start()]
+        # Some text serializers put each separator tab on its own line.
+        # Join only tab-delimited cells under the complete declared header.
+        if not scope.get('plain_multiline_row_pattern') and '\n\t\n' in text:
+            header = '\n\t\n'.join(col['label'] for col in columns)
+            prefix, found, body = text.partition(header + '\n')
+            if found:
+                text = prefix + found + body.replace('\n\t\n', '\t')
         if scope.get('plain_multiline_row_pattern'):
             # Only a declared, bounded row shape may join lines. Never flatten
             # the document and borrow missing values from the following row.

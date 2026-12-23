@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "140c6b08b55db26549a726c2b430baa07367f305cc28b5b175e548af18f50f06"
+          "after_sha256": "9f44482173478f35cb3f1ff898e4f05d522722a3a47ef713f7f86d0dc3148ed4"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "43325da5cb8ee1af61276b4672ff02771633d81e6b505ebd9abaf569f7b1084c"
+          "after_sha256": "ccc4a89db88cf7e6143fcdc7621cead453d8d822550001ea7287c03b0fa04a73"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4894,7 +4894,8 @@
             "serialized-record-poster-incomplete",
             "serialized-record-cells-incomplete",
             "serialized-record-rating-complete",
-            "serialized-record-rating-incomplete"
+            "serialized-record-rating-incomplete",
+            "serialized-record-cells-boundary"
           ]
         }
       ],

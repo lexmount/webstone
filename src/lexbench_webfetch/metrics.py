@@ -571,20 +571,6 @@ def _bare_resource_urls(content: str) -> list[str]:
     return re.findall(r"https?://[^\s<>\")\]]+", visible)
 
 
-def _thumbnail_identity(url: str):
-    """Compare Wikimedia thumbnails by original asset, retaining non-tracking query fields."""
-    parsed = urlsplit(url)
-    if parsed.netloc not in {'thumb.wikimedia.org', 'upload.wikimedia.org'}:
-        return None
-    match = re.fullmatch(
-        r'/wikipedia/([\w-]+)/thumb/([a-f0-9])/([a-f0-9]{2})/([^/]+)/[1-9]\d*px-([^/]+)',
-        parsed.path)
-    if not match or match[4] != match[5] or not match[3].startswith(match[2]):
-        return None
-    query = tuple(q for q in parsed.query.split('&') if q and not q.startswith(('utm_', '_=')))
-    return parsed.scheme, match.groups()[:4], query
-
-
 def _resource_pattern_matches(pattern: str, url: str) -> bool:
     # Exact resource identities retain encoded reserved characters. Published
     # explicit variant patterns use decoded filename spellings, so preserve
@@ -693,10 +679,7 @@ def evaluate_resources(
             url for item in [*resource.get("urls", []), *resource.get("aliases", [])]
             if (url := normalize_resource_url(str(item), base_url))
         ]
-        thumbnails = {key for url in alternatives if (key := _thumbnail_identity(url))}
-        matched = sorted(u for u in normalized_candidates if u in alternatives or
-                         (thumbnails and _thumbnail_identity(u) in thumbnails))
-        allowed_urls.update(matched)
+        matched = sorted(set(alternatives) & set(normalized_candidates))
         patterns = resource.get('url_patterns', [])
         matched += [u for u in normalized_candidates
                     if any(_resource_pattern_matches(p, u) for p in patterns) and u not in matched]
