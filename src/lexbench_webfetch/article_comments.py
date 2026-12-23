@@ -304,8 +304,9 @@ def _coverage_text_records(content, contract, *, representation=None):
             prior_index = candidates.index(index)
             avatar = prior_index and lines[candidates[prior_index - 1]].strip().startswith('[](')
             bold = re.fullmatch(r'\*\*([^*]+)\*\*', name)
-            if (avatar or bold or re.fullmatch(r'@?[\w-]+', name)) and name not in fences:
-                permalink_authors[index] = (bold[1] if bold else name, pos)
+            contiguous_handle = (index == pos - 1 or index == candidates[0]) and re.fullmatch(r'@?[\w-]+', name)
+            if (avatar or bold or contiguous_handle) and name not in fences:
+                permalink_authors[index] = (bold[1] if bold else name, pos, bool(avatar or bold))
             previous = pos + 1
     profile_end = -1
     suspended = False
@@ -342,18 +343,21 @@ def _coverage_text_records(content, contract, *, representation=None):
         if suspended:
             continue
         if offset in permalink_authors:
-            name, profile_end = permalink_authors[offset]
-            current = {'author': name, 'text': ''}
-            rows.append(current)
-            continue
+            name, stamp, explicit = permalink_authors[offset]
+            # A bare word can be the entire reply before a footer timestamp.
+            if explicit or current is None or profile_end >= 0 or current['text'].strip():
+                profile_end = stamp
+                current = {'author': name, 'text': ''}
+                rows.append(current)
+                continue
         if offset <= profile_end or offset in timestamps:
             continue
-        # An established author heading survives other record formats.
-        # Only the current permalink reply may borrow the section depth.
-        level = author_heading_level
-        if level is None and profile_end >= 0 and current is not None:
-            level = section_level
-        if heading and level is not None and len(heading[1]) > level:
+        # A heading opening an otherwise empty reply belongs to its body.
+        # Once prose exists, allow the first heading-based author to start.
+        opening_heading = (author_heading_level is None and profile_end >= 0
+                           and current is not None and not current['text'].strip())
+        if heading and (opening_heading or (author_heading_level is not None
+                                           and len(heading[1]) > author_heading_level)):
             if current is not None:
                 current['text'] += '\n' + visible(line)
             continue
