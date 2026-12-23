@@ -179,33 +179,32 @@ def initial_page_html(content, *, exclude_controls):
             tag.decompose()
     # Restrict interpretation to simple static selectors. Interaction states,
     # media queries and external styles do not establish initial visibility.
-    rules = []
-    responsive = set()
-    conditional = re.compile(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', re.I)
+    import soupsieve
+    import tinycss2
+
+    def screen(query):
+        return any(not re.match(r'(?:print|speech|not\s+(?:screen|all))\b', part.strip(), re.I)
+                   for part in query.split(','))
+
+    def rules(tokens, conditional=False):
+        for rule in tokens:
+            if rule.type == 'qualified-rule':
+                yield rule, conditional
+            elif rule.type == 'at-rule' and rule.lower_at_keyword == 'media' and rule.content:
+                if screen(tinycss2.serialize(rule.prelude)):
+                    yield from rules(tinycss2.parse_rule_list(rule.content), True)
+
+    def declarations(tokens):
+        for prop in tokens:
+            if prop.type != 'declaration' or prop.lower_name not in {'display', 'clip', 'visibility', 'position'}:
+                continue
+            value = tinycss2.serialize(prop.value).strip().lower()
+            if _valid_inline_visibility_value(prop.lower_name, value):
+                yield prop.lower_name, value, prop.important
+
     simple = re.compile(
         r'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?[.#][\w-]+(?: +(?:[.#])?[\w-]+|[.#][\w-]+)*'
     )
-    for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
-        if style.find_parent(['template', 'noscript']):
-            continue
-        css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
-        # Without a viewport a conditional rule may reveal a hidden element.
-        for block in conditional.finditer(css):
-            for match in re.finditer(r'([^{};]+)\{([^{}]*)\}', block[0]):
-                display = _inline_visibility_declarations(match[2]).get('display')
-                if display and display != 'none':
-                    responsive.update(s.strip() for s in match[1].split(',') if simple.fullmatch(s.strip()))
-        for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', conditional.sub('', css)):
-            if not re.search(r'(?:display|visibility|clip|position)\s*:', match[2], re.I):
-                continue
-            for selector in match[1].split(','):
-                selector = selector.strip()
-                if simple.fullmatch(selector):
-                    specificity = (selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
-                    rules.append((specificity, selector, match[2]))
-    # Stable order preserves source order at equal specificity. Inline
-    # declarations come last. The declaration parser handles !important.
-    import soupsieve
     by_key = {}
     nodes = soup.find_all(True)
     for node in nodes:
@@ -214,36 +213,61 @@ def initial_page_html(content, *, exclude_controls):
         if node.get('id'):
             by_key.setdefault('#' + node['id'], []).append(node)
     styles = {}
-    for _, selector, style in sorted(rules, key=lambda rule: rule[0]):
-        # Only the final compound can own the declarations.
-        keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
-        candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
-        if not candidates:
+    order = 0
+    for style in soup.find_all('style'):
+        media = style.get('media', '').strip().lower()
+        if (style.find_parent(['template', 'noscript']) or not screen(media)
+                or style.get('type', '').strip().lower() not in {'', 'text/css'}):
             continue
-        try:
-            matcher = soupsieve.compile(selector)
-        except SyntaxError:
+        css = style.get_text()
+        if not re.search(r'(?:display|visibility|clip|position)\s*:', css, re.I):
             continue
-        for node in candidates:
-            if matcher.match(node):
-                styles.setdefault(id(node), (node, []))[1].append(style)
-    responsive_rules = []
-    for selector in responsive:
-        try:
-            responsive_rules.append(soupsieve.compile(selector))
-        except SyntaxError:
-            continue
-    for tag, declarations in styles.values():
-        combined = ';'.join([*declarations, tag.get('style', '')])
-        props = _inline_visibility_declarations(combined)
-        if props.get('display') == 'none' and any(rule.match(tag) for rule in responsive_rules):
-            continue
+        for rule, conditional in rules(tinycss2.parse_stylesheet(css), media not in {'', 'screen', 'all'}):
+            props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
+            if not props:
+                continue
+            for selector in tinycss2.serialize(rule.prelude).split(','):
+                selector = selector.strip()
+                if not simple.fullmatch(selector):
+                    continue
+                keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
+                candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
+                if not candidates:
+                    continue
+                try:
+                    matcher = soupsieve.compile(selector)
+                except SyntaxError:
+                    continue
+                specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
+                order += 1
+                for node in candidates:
+                    if matcher.match(node):
+                        styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
+    for tag, matched in styles.values():
+        inline = tinycss2.parse_declaration_list(tag.get('style', ''))
+        matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
+        winners = {}
+        responsive = []
+        for specificity, index, conditional, props in matched:
+            for key, value, important in props:
+                rank = important, specificity, index
+                if conditional:
+                    if key == 'display' and value != 'none':
+                        responsive.append(rank)
+                elif key not in winners or rank >= winners[key][0]:
+                    winners[key] = rank, value
+        # A conditional rule can reveal an element only if it outranks
+        # the unconditional declaration. Do not assume a viewport width.
+        props = {key: value for key, (_, value) in winners.items()}
+        if props.get('display') == 'none' and responsive and max(responsive) > winners['display'][0]:
+            props['display'] = 'block'
         clipped = props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
             r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
-        if 'display' in props or 'visibility' in props or clipped:
-            tag['style'] = combined
-            if clipped:
-                tag['hidden'] = ''
+        if 'display' in props or 'visibility' in props:
+            tag['style'] = tag.get('style', '') + ''.join(
+                f';{key}:{value}!important' for key, value in props.items() if key in {'display', 'visibility'})
+        if clipped:
+            tag['hidden'] = ''
     return str(soup)
 
 
