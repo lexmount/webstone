@@ -339,8 +339,6 @@ def initial_page_html(content, *, exclude_controls):
                 or style.get('type', '').strip().lower() not in {'', 'text/css'}):
             continue
         css = style.get_text()
-        if not re.search(r'(?:display|visibility|clip|position)\s*:', css, re.I):
-            continue
         for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), media_scope(media)):
             props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
             if not props:
