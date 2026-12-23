@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "f0ddb11f6d8e07e04645a958f2be7f770c379df8",
+  "revision": "e6f589942a5552d0f54f280766790ce8a46f2592",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -147,6 +147,23 @@
       "predecessor_suite": "category-balanced",
       "historical_directory": "evaluation/full-content-review",
       "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/full-content-review"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-initial-page-contracts",
+      "directory": "evaluation/initial-page-contracts",
+      "files": {
+        "annotation-provenance.json": "645a964409057cb066ac12b72cde95b394a2f8970066698b43756ecfe266b964",
+        "dataset-catalog.json": "698a8c2639434455ff1ec6844aaa56f3266695a43f38ce660b246ba681133b99",
+        "source-inputs.json": "b57ffca45a9d8ac7b0f5f078fdbe832d300e8db570d3801aaf8bc37652eeadf3",
+        "tasks.json": "10a9f0de0861f6da5d5de86a4f0027886d1002dac5cfd4451e3994c0ad90c6a8"
+      },
+      "id": "initial-page-contracts",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "f0ddb11f6d8e07e04645a958f2be7f770c379df8",
+      "predecessor_suite": "full-content-review",
+      "historical_directory": "evaluation/initial-page-contracts",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/initial-page-contracts"
     }
   ],
   "definition_files": {
@@ -175,5 +192,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "fe5d635a88fd1ff230263e7a9457f6b4e22bf6ac"
+  "source_revision": "be71032c083b11cbd2f62185f012c897cf67263a"
 }
