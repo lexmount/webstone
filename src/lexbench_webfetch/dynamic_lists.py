@@ -203,12 +203,12 @@ def initial_page_html(content, *, exclude_controls):
             bounds = [0.0, float('inf')]
             for query in conditions:
                 match = re.fullmatch(
-                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)px *\)',
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
                     query, re.I)
                 if not match:
                     optional.append(cascade)
                     break
-                width = float(match[2])
+                width = float(match[2]) * (1 if match[3].lower() == "px" else 16)
                 if match[1].lower() == 'min':
                     bounds[0] = max(bounds[0], width)
                 else:
@@ -320,6 +320,8 @@ def initial_page_html(content, *, exclude_controls):
             visibility = values.get('visibility')
             if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
                 hidden = visibility in {'hidden', 'collapse'}
+            if visibility == 'collapse' and tag.name in {'tr', 'thead', 'tbody', 'tfoot', 'col', 'colgroup'}:
+                blocked = True
             states.append((blocked or values.get('display') == 'none', hidden))
         inherited[id(tag)] = states
         if all(blocked for blocked, _ in states):
