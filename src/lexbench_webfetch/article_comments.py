@@ -228,10 +228,13 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
 def _dated_replies(lines, controls, end_markers, markers):
     """Read standalone authors with repeated date headers or footers."""
     visible = []
+    paragraphs = set()
     for line in lines:
         if _section_marker_tokens(line, representation='plain_text') in end_markers:
             break
-        if line.strip() and label_key(line, representation='plain_text') not in controls:
+        if not line.strip():
+            paragraphs.add(len(visible))
+        elif label_key(line, representation='plain_text') not in controls:
             visible.append(line.strip())
     # A body ending may precede publication metadata and then the actual
     # discussion heading. Only the discussion can declare an author.
@@ -253,15 +256,18 @@ def _dated_replies(lines, controls, end_markers, markers):
             headers.append((i - 1, i + 1))
         elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
             headers.append((i - 2, i + 1))
-    # A reply must have body text before another attribution can
-    # begin. A label on the first body line belongs to the current author.
+    # In a dated thread prose may contain labels. Only an independent
+    # attribution before the first record or at a paragraph boundary can
+    # take ownership of embedded timestamps.
     if headers:
-        first_body = {start for _, start in headers}
         for index in range(headers[-1][0]):
-            if index in first_body:
+            attribution = re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index])
+            if not attribution:
                 continue
-            if (re.fullmatch(r'[^:：]{1,80}[:：]', visible[index])
-                    or (index < headers[0][0] and re.match(r'^[^:：]{1,80}(?::\s|：)', visible[index]))):
+            if index < headers[0][0] or index + section in paragraphs:
+                return []
+            if (visible[index].endswith((':', '：')) and any(
+                    index + 1 == author for author, _ in headers[1:])):
                 return []
     blocks = []
     if len(headers) >= 2:

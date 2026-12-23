@@ -294,3 +294,18 @@ def test_publication_timestamps_before_comment_heading_do_not_count():
             '2026-01-03 10:00:00\nRevision details\nComments\nAlice:\nOnly reply')
     result = verify_article_comments(text, contract, representation='plain_text')
     assert result['article_comment_count'] == 1
+
+
+def test_dated_body_paragraph_and_mixed_authorship():
+    from lexbench_webfetch.article_comments import verify_article_comments
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    contract = load_scoring_regressions()['literal-cards-time-complete']['case']['source_benchmark']['comment_contract']
+    prefix = 'Comments\nAlice\n2026-01-01 10:00:00\nFirst reply\n'
+    for suffix, maximum in [
+        ('Details:\nMore details\nBob\n2026-01-02 10:00:00\nAnother reply', 2),
+        ('\nBob: Deployment log\nPhase one\n2026-01-02 10:00:00\nStarted job\nPhase two\n2026-01-03 10:00:00\nFinished job', 2),
+    ]:
+        result = verify_article_comments(prefix + suffix, contract, representation='plain_text')
+        assert result['article_comment_count'] <= maximum
+        if suffix.startswith('Details'):
+            assert result['article_comments_pass']
