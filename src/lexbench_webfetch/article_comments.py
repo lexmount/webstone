@@ -264,6 +264,8 @@ def _dated_replies(lines, controls, end_markers, markers, rows):
             match = re.fullmatch(r'([^:：]{1,80})(?::(?:\s+|$)|：)(.*)', line)
             if match and headers and i < headers[0][0]:
                 return []
+            if footers and not headers and i < max(footers.values()):
+                continue
             if (match and (i + section in paragraphs or not match[2])
                     and not re.fullmatch(r'notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.',
                                          match[1], re.I)):
