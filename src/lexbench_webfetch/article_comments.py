@@ -344,8 +344,15 @@ def _coverage_text_records(content, contract, *, representation=None):
             continue
         if offset in permalink_authors:
             name, stamp, explicit = permalink_authors[offset]
-            # A bare word can be the entire reply before a footer timestamp.
-            if explicit or current is None or profile_end >= 0 or current['text'].strip():
+            # A bare handle inside a heading-based reply needs a body after
+            # the timestamp. At a section boundary it belongs to the reply.
+            begins_reply = explicit or current is None or profile_end >= 0
+            if not begins_reply and current['text'].strip():
+                following = next((s.strip() for s in lines[stamp + 1:] if s.strip()), '')
+                begins_reply = (following and not re.match(r'#{1,6}\s|\*\*[^*]+\*\*$', following)
+                                and _section_marker_tokens(following, representation=representation)
+                                not in end_markers)
+            if begins_reply:
                 profile_end = stamp
                 current = {'author': name, 'text': ''}
                 rows.append(current)
