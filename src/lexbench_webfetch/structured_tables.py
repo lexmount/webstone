@@ -538,6 +538,68 @@ def parse_table_records(content, visible, contract, *, representation=None):
         # This also normalizes headers before locating the target table.
         for pattern in scope.get('plain_text_ignored_patterns', []):
             visible = re.sub(pattern, '', visible, flags=re.M)
+        if not plain:
+            # Text-mode browsers can serialize complete pipe-enclosed rows
+            # without the visual rule. Require the declared column names.
+            lines = visible.splitlines()
+            for index in range(len(lines) - 1):
+                line = lines[index].strip()
+                if not line.endswith('|') or '|' not in line:
+                    continue
+                if re.match(r'^[^\w|][^| ]{0,2}\|', line):
+                    line = line[line.index('|'):]
+                    lines[index] = line
+                if '↦' in line and '↵' in line:
+                    line = re.sub(r'[↦↵](?=\s*\|)', '', line[line.index('|'):])
+                    lines[index] = line
+                if not line.startswith('|'):
+                    continue
+                labels = [aliases.get(_header_label(v, aliases).casefold()) for v in _pipe_cells(line)]
+                following = lines[index + 1].strip()
+                if (len(labels) == len(names) and set(labels) == set(names)
+                        and following.startswith('|') and following.endswith('|')
+                        and any(ch.isalnum() for ch in following)
+                        and not (index and '|' in lines[index - 1] and all(
+                            re.fullmatch(r'\s*:?-{3,}:?\s*', value)
+                            for value in _pipe_cells(lines[index - 1])))
+                        and len(_pipe_cells(following)) == len(labels)
+                        and not all(re.fullmatch(r'\s*:?-+:?\s*', v) for v in _pipe_cells(following))):
+                    lines[index] += '\n|' + '---|' * len(labels)
+            visible = '\n'.join(lines)
+        if plain and scope.get('plain_multiline_row_pattern'):
+            # A tab between every header cell and a blank row delimiter
+            # make multiline cells recoverable without guessing row starts.
+            labels = [col['label'] for col in columns]
+            heading = r'\n+\t\n*'.join(map(re.escape, labels))
+            headers = list(re.finditer(r'(?m)^' + heading + r'\n+', visible))
+            if headers:
+                header = headers[0]
+                end = header.end()
+                if len(headers) > 1 and headers[1].start() == end:
+                    end = headers[1].end()
+                body = visible[end:]
+                boundary = re.search(scope['end_pattern'], body, re.M)
+                if boundary:
+                    body = body[:boundary.start()]
+                chunks = re.split(r'\n(?:[ ]*\n)+', body)
+                # Some renderers put the last token on its own line after
+                # an empty line. Require a repeated layout and a typed cell.
+                last = columns[-1]
+                if last['type'] == 'token' and last.get('pattern'):
+                    continuations = [
+                        i for i, row in enumerate(chunks[:-1])
+                        if row.endswith('\t') and row.count('\t') == len(columns) - 1
+                        and not re.search(r'[\t\n]', chunks[i + 1].strip('\n'))
+                        and re.fullmatch(last['pattern'], chunks[i + 1].strip())
+                    ]
+                    if len(continuations) >= 2:
+                        for i in continuations:
+                            chunks[i] += chunks[i + 1].strip()
+                            chunks[i + 1] = ''
+                for index, chunk in enumerate(chunks):
+                    if chunk.count('\t') == len(columns) - 1:
+                        chunks[index] = re.sub(r' *\n+ *', ' ', chunk)
+                visible = visible[:header.start()] + '\n'.join(labels) + '\n' + '\n\n'.join(chunks)
         start = re.search(scope['start_pattern'], visible, re.M)
         if start:
             text = visible[start.end():]
@@ -572,6 +634,11 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 candidates.append(match.groupdict())
                 return '\n' * match.group().count('\n')
             text = re.sub(scope['plain_multiline_row_pattern'], capture, text)
+        if plain and scope.get('markdown_table_limit') == 1:
+            # A repeated tab-delimited header starts another example.
+            header = '\t'.join(col['label'] for col in columns)
+            if text.lstrip().startswith(header):
+                text = text[:len(text)-len(text.lstrip())] + header + text.lstrip()[len(header):].split('\n' + header, 1)[0]
         lines = text.splitlines()
         occupied = set()
         table_count = 0

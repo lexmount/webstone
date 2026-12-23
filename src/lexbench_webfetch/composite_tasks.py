@@ -165,6 +165,14 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         match = boundary(start, content)
         if match is None:
             return ""
+        if group['kind'] == 'table' and end:
+            # A contents list may repeat both boundary labels on adjacent
+            # lines. Skip only an empty pair, never a populated example.
+            first = re.match(start, content[match:], re.I | re.M)
+            if first and re.match(end, content[match + first.end():].lstrip(), re.I | re.M):
+                next_start = boundary(start, content[match + first.end():])
+                if next_start is not None:
+                    match += first.end() + next_start
         begin = match
     finish = len(content)
     if end:
@@ -1747,8 +1755,14 @@ def _distinct_column_owners(mapping: dict) -> bool:
 
 
 def _table_group(content: str, group: dict, *, representation=None) -> dict:
-    lines = [line.strip() for line in clean_reference_text(table_text_surface(content, representation=representation)).splitlines() if line.strip()]
+    surface = clean_reference_text(table_text_surface(content, representation=representation))
     plain = representation == 'plain_text'
+    if plain:
+        # An isolated tab is an explicit cell boundary, including a blank
+        # final cell. Preserve the blank line between rows.
+        surface = re.sub(r'(?m)(?<=\S)\n\t\n(?=\S)', '\t', surface)
+        surface = re.sub(r'(?m)(?<=\S)\n\t(?=\n|$)', '\t', surface)
+    lines = [line.strip(' \r') for line in surface.splitlines() if line.strip()]
     def scalar(value):
         return value if plain else _visible_markdown_scalar(value)
     def key(value):
@@ -1761,10 +1775,13 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
             continue
         headers = [key(value) for value in (_pipe_cells(lines[index]) if delimiter == "|" else lines[index].split(delimiter))]
         separator = (_pipe_cells(lines[index + 1]) if delimiter == "|" else lines[index + 1].split(delimiter))
-        if delimiter == "|" and (len(separator) != len(headers) or not all(
-            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator
-        )):
-            continue
+        has_separator = len(separator) == len(headers) and all(
+            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator)
+        if delimiter == "|" and not has_separator:
+            # Some text serializers emit enclosed rows without a Markdown rule.
+            if (len(headers) < 2 or not all(line.startswith('|') and line.endswith('|')
+                    for line in lines[index:index + 2]) or len(separator) != len(headers)):
+                continue
         candidates = {spec['id']: [
             index for index, header in enumerate(headers)
             if header in {_field_key(alias, representation='plain_text') for alias in spec['aliases']}
@@ -1788,12 +1805,12 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
                 or not _distinct_column_owners(mapping)):
             continue
         if mapping:
-            row_index = index + 2 if delimiter == "|" else index + 1
+            row_index = index + 2 if delimiter == "|" and has_separator else index + 1
             while row_index < len(lines) and delimiter in lines[row_index]:
                 if delimiter == "|" and _table_header_at(lines, row_index):
                     break
                 values = [value.strip() for value in (_pipe_cells(lines[row_index]) if delimiter == "|" else lines[row_index].split(delimiter))]
-                if delimiter == "\t" and [key(value) for value in values] == headers:
+                if [key(value) for value in values] == headers:
                     break
                 if len(values) == len(headers):
                     row = {}
