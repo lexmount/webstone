@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "abbfe791c362898dd0b3d90fef9a9d021fe7feb77b2b5c9b88dba0e01aae33b3"
+          "after_sha256": "16b750c69e2caf2b28615580d6144a48806aedeeb12cbddc095c1f406e936fcb"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4785,7 +4785,9 @@
             "initial-static-hidden",
             "initial-static-cascade-hide",
             "initial-static-cascade-show",
-            "initial-static-specificity"
+            "initial-static-specificity",
+            "initial-desktop-negation-hidden",
+            "initial-desktop-negation-visible"
           ]
         }
       ],

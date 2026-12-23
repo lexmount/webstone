@@ -182,7 +182,9 @@ def initial_page_html(content, *, exclude_controls):
     rules = []
     responsive = set()
     conditional = re.compile(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', re.I)
-    simple = re.compile(r'[.#][\w-]+(?:[ .#]+[\w-]+)*')
+    simple = re.compile(
+        r'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?[.#][\w-]+(?:[ .#]+[\w-]+)*'
+    )
     for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
         css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
         # Without a viewport a conditional rule may reveal a hidden element.
@@ -201,15 +203,28 @@ def initial_page_html(content, *, exclude_controls):
                     rules.append((specificity, selector, match[2]))
     # Stable order preserves source order at equal specificity. Inline
     # declarations come last. The declaration parser handles !important.
+    import soupsieve
+    by_key = {}
+    nodes = soup.find_all(True)
+    for node in nodes:
+        for name in node.get('class', []):
+            by_key.setdefault('.' + name, []).append(node)
+        if node.get('id'):
+            by_key.setdefault('#' + node['id'], []).append(node)
     styles = {}
     for _, selector, style in sorted(rules, key=lambda rule: rule[0]):
+        # Only the final compound can own the declarations.
+        keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
+        candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
+        if not candidates:
+            continue
         try:
-            nodes = soup.select(selector)
+            matcher = soupsieve.compile(selector)
         except SyntaxError:
             continue
-        for node in nodes:
-            styles.setdefault(id(node), (node, []))[1].append(style)
-    import soupsieve
+        for node in candidates:
+            if matcher.match(node):
+                styles.setdefault(id(node), (node, []))[1].append(style)
     for tag, declarations in styles.values():
         combined = ';'.join([*declarations, tag.get('style', '')])
         props = _inline_visibility_declarations(combined)
