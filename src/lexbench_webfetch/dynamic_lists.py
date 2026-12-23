@@ -188,7 +188,7 @@ def initial_page_html(content, *, exclude_controls):
                                     part.strip(), re.I | re.S) for part in query.split(','))
 
     def media_scope(query):
-        if any(re.fullmatch(r'(?:only\s+)?(?:screen|all)|not\s+(?:print|speech)|', part.strip(), re.I)
+        if any(re.fullmatch(r'(?:only\s+)?(?:screen|all)|not\s+(?:print|speech)(?:\s+and\s*\(.+\))?|', part.strip(), re.I)
                for part in query.split(',')):
             return ()
         return (' '.join(query.split()),)
@@ -209,12 +209,11 @@ def initial_page_html(content, *, exclude_controls):
                 if screen(query):
                     alternatives.add(query)
         for cascade in sorted(alternatives):
-            conditions = (cascade,)
+            condition = re.sub(r'^not\s+(?:screen|all)\s+and\s*', '', cascade, flags=re.I)
+            negate = condition != cascade
             bounds = [0.0, float('inf')]
             directions = {'landscape', 'portrait'}
-            clauses = [part.strip() for query in conditions
-                       for part in re.split(r'(?<=\))\s+and\s+(?=\()', query, flags=re.I)]
-            for query in clauses:
+            for query in re.split(r'(?<=\))\s+and\s+(?=\()', condition, flags=re.I):
                 orientation = re.fullmatch(
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *orientation *: *(landscape|portrait) *\)',
                     query, re.I)
@@ -234,7 +233,7 @@ def initial_page_html(content, *, exclude_controls):
                     bounds[1] = min(bounds[1], width)
                 widths.add(width)
             else:
-                intervals.append((*bounds, directions, cascade))
+                intervals.append((*bounds, directions, cascade, negate))
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
@@ -244,8 +243,8 @@ def initial_page_html(content, *, exclude_controls):
 
         for width in sorted(widths):
             for direction in ('landscape', 'portrait'):
-                active = [cascade for low, high, directions, cascade in intervals
-                          if low <= width <= high and direction in directions]
+                active = [cascade for low, high, directions, cascade, negate in intervals
+                          if (low <= width <= high and direction in directions) != negate]
                 # Opaque screen features are independent possibilities. Bound
                 # expansion on arbitrary stylesheets, retaining small mixtures
                 # and their complements for larger sets of unknown features.
