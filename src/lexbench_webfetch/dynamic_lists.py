@@ -956,7 +956,9 @@ def _terminal_card_label(content, links, index):
     lines = [line.strip() for line in content[start:link.start].splitlines() if line.strip()]
     if not lines or len(lines) > 20:
         return ''
-    if any(re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}|<hr\b.*>', line, re.I) for line in lines):
+    # A destination cannot inherit fields across a new Markdown block.
+    if any(re.match(r'^(?:[-*+]|\d+[.)])\s+|^>|^(?:\x60{3}|~{3})|^<(?:hr|li|ul|ol|article|section)\b', line, re.I)
+           or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
         return ''
     heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
     if not index or not links[index - 1].is_image:
