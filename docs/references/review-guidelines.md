@@ -301,6 +301,8 @@ The repository owner set these rules across review sessions. They apply to every
 
 **Domain checks**
 
+- For a new provider, can a maintainer select it by its own ID and finish a scored run through the documented entry point with only the declared prerequisites? Verify a small case from request to saved evidence and score. Check that failures stay attributed to that provider. State whether the run used fixtures or the live service. The first leaderboard result belongs to maintainers.
+
 - For benchmark changes, check the datasets, the evaluation process and the results, not only the code:
   - populations and counts, with no task counted twice;
   - task selection made by rule, not after seeing results;
