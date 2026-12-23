@@ -163,6 +163,102 @@
           ]
         }
       }
+    },
+    {
+      "id": "lexbench-web-fetch-v5.0.0-diting",
+      "provider_type": "diting",
+      "provider_identity": {
+        "expected_version": "0.18.3",
+        "uniform_native_parameters": true
+      },
+      "dataset_sha256": [
+        "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
+        "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+      ],
+      "source": {
+        "dataset_repository": "Lexmount/LexBench-Web-Fetch",
+        "original_input_revision": "31fd629749024d2c44d10c00c45d56146af2a1d6",
+        "tested_diting_version": "0.18.3"
+      },
+      "timeout_seconds": 45,
+      "provider_defaults": {
+        "uniform_native_parameters": true,
+        "auto_bypass_challenge": false,
+        "max_bytes": 100000000,
+        "max_chars": 0,
+        "category_options": {
+          "web": {
+            "format": "markdown",
+            "render_tier": "auto",
+            "wait_until": "done",
+            "disable_css": true,
+            "timeout_ms": 42000
+          },
+          "dynamic": {
+            "format": "html",
+            "render_tier": "browser",
+            "wait_until": "domstable",
+            "layout": true,
+            "viewport": {
+              "width": 1920,
+              "height": 6000
+            },
+            "wait_ms": 1500,
+            "timeout_ms": 42000
+          },
+          "risk_control": {
+            "format": "html",
+            "render_tier": "browser",
+            "wait_until": "domstable",
+            "disable_css": true,
+            "viewport": {
+              "width": 1920,
+              "height": 12000
+            },
+            "wait_ms": 5000,
+            "timeout_ms": 42000
+          },
+          "document": {
+            "format": "markdown",
+            "render_tier": "auto",
+            "wait_until": "done",
+            "timeout_ms": 42000
+          },
+          "web_media": {
+            "format": "html",
+            "render_tier": "browser",
+            "wait_until": "done",
+            "wait_ms": 1500,
+            "timeout_ms": 42000
+          },
+          "media_file": {},
+          "challenge": {
+            "format": "html",
+            "render_tier": "browser",
+            "wait_until": "domstable",
+            "disable_css": true,
+            "viewport": {
+              "width": 1920,
+              "height": 6000
+            },
+            "wait_ms": 3000,
+            "timeout_ms": 42000
+          },
+          "articles": {
+            "format": "html",
+            "render_tier": "browser",
+            "wait_until": "domstable",
+            "disable_css": true,
+            "viewport": {
+              "width": 1920,
+              "height": 6000
+            },
+            "wait_ms": 1500,
+            "timeout_ms": 42000
+          }
+        }
+      }
     }
   ]
 }
