@@ -249,3 +249,14 @@ def test_plain_comment_controls_separate_authors_and_never_supply_bodies():
             text = 'Benchmark page\nComments\n' + thread.replace('Second reply', body)
             result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
             assert result['article_comment_count'] == expected
+
+
+def test_dated_logs_inside_one_named_comment_are_not_extra_authors():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    text = ('Benchmark page\nComments\nAlice:\nDeployment log\n2026-01-02 10:00:00\n'
+            'Started job\nRetry log\n2026-01-03 10:00:00\nFinished job')
+    result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
+    assert result['article_comment_count'] == 1

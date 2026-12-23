@@ -244,6 +244,10 @@ def _dated_replies(lines, controls, end_markers):
             headers.append((i - 1, i + 1))
         elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
             headers.append((i - 2, i + 1))
+    # Timestamps in the body of an explicitly named reply are not author boundaries.
+    first_boundary = min([index for index, _ in headers] + footers, default=0)
+    if any(re.match(r"^[^:：]{1,80}(?::(?:\s|$)|：)", line) for line in visible[:first_boundary]):
+        return []
     blocks = []
     if len(headers) >= 2:
         for index, (author, start) in enumerate(headers):
