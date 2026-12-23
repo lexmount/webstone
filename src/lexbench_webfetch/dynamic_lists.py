@@ -956,13 +956,13 @@ def _terminal_card_label(content, links, index):
     lines = [line.strip() for line in content[start:link.start].splitlines() if line.strip()]
     if not lines or len(lines) > 20:
         return ''
+    if any(re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}|<hr\b.*>', line, re.I) for line in lines):
+        return ''
     heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
     if not index or not links[index - 1].is_image:
         return ''
     if heading:
         return heading[1]
-    if any(re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}|#{1,6}\s+.*|<hr\b.*>', line, re.I) for line in lines):
-        return ''
     if lines[0] in {'-', '*', '+'}:
         lines.pop(0)
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
@@ -986,10 +986,6 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     for link_index, link in enumerate(parsed_links):
         if (link.start, link.end) in excluded_spans:
             continue
-        if not scope or not (scope.get('markdown_title_identity_pattern') or scope.get('markdown_label_pattern')):
-            label = _terminal_card_label(content, parsed_links, link_index)
-            if label:
-                items.append(LocatedItem(link.destination, label, link.start))
         destination = link.destination.strip()
         try:
             target = urlsplit(destination)
@@ -1049,6 +1045,8 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
                 and not re.fullmatch(r'[\s#>*+\-\d.)|/:•·●▪◦,，、;；]*',prefix)):
             continue
         non_image_label=card_fields[0] if card_fields else link.label
+        if not card_fields and not (scope and (scope.get('markdown_title_identity_pattern') or scope.get('markdown_label_pattern'))):
+            non_image_label = _terminal_card_label(content, parsed_links, link_index) or non_image_label
         for nested in reversed(markdown_links(link.label) if not card_fields else []):
             if nested.is_image:
                 non_image_label=non_image_label[:nested.start]+non_image_label[nested.end:]

@@ -2035,7 +2035,8 @@ def evaluate_composite_acceptance(
                     from .dynamic_lists import scoped_html
                     cards = scoped_html(source)
                     owners = cards.select('article, li, [class$="-card"]')
-                    owner_ids = {id(node) for node in owners}
+                    boundaries = cards.select('aside, nav, table, section, header, footer, [role="article"], [role="listitem"], [role="navigation"]')
+                    owner_ids = {id(node) for node in (*owners, *boundaries)}
                     for card in owners:
                         links_in_card = card.select('a[href]')
                         titles = card.select('h2, h3, h4, p[class$="-name"], [class$="-title"]')

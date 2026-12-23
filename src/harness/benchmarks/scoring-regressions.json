@@ -95091,6 +95091,83 @@
       "artifact": "# Items\n![](/cover)\n## Artwork title\n[https://example.org/item/1](https://example.org/item/1)\n# End",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-fragment",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org/item/1",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n## Widget\n[#details](#details)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-heading-break",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n---\n## Widget\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-aside",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img src=\"2.jpg\"></a><aside><h2>Related items</h2></aside></article></main>",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
