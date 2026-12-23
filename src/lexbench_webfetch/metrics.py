@@ -1061,11 +1061,13 @@ def _inline_frame_text_source(content):
     count = 0
     while pending:
         frame = pending.pop()
-        if not frame.parent:
+        if not frame.parent or not frame.get('srcdoc') or (
+                frame.get('width') == '0' and frame.get('height') == '0'):
             continue
         count += 1
         if count > 100:
-            raise _InlineFrameLimitError('Inline text exceeds 100 visible documents')
+            # Discard partial expansion and score the outer document alone.
+            return content
         child = scoped_html(frame['srcdoc'])
         body = child.body or child
         pending.extend(body.select('iframe[srcdoc]'))

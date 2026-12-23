@@ -1459,7 +1459,9 @@ def _structured_record_view(content, contract, *, representation=None,
                 pairs = [dict(name=name, description=body) for name, body in zip(tail[::2], tail[1::2])]
                 if {source_record_hash(pair, membership['fields'], schema) for pair in pairs} == set(
                         membership['record_hashes']) and (len(lines) == len(tail) or (
-                            controls and controls.start() == 0 and len(lines) > len(tail) + 1)):
+                            controls and controls.start() == 0 and len(lines) > len(tail) + 1
+                            and all(re.fullmatch(r'price|alphabetical|newest|oldest|relevance', label, re.I)
+                                    for label in lines[2:-len(tail)]))):
                     records = [_record(pair, schema) for pair in pairs]
     return (native_tables[0] if native_tables is not None else []) + records
 

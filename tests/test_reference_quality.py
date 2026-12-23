@@ -192,3 +192,26 @@ def test_template_comments_before_inline_and_block_elements():
     assert not is_html_document_or_fragment(prefix + '<a href="/">Home</a>')
     assert is_html_document_or_fragment(prefix + '<!doctype html>\n<section>News</section>')
     assert not is_html_document_or_fragment('<!-- unfinished <div>')
+
+
+def test_frame_limits_and_list_boundaries_in_plain_responses():
+    from copy import deepcopy
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+    from lexbench_webfetch.metrics import task_passed
+
+    controls = load_scoring_regressions()
+
+    def passes(name, change, minimum=None):
+        row = deepcopy(controls['literal-cards-' + name])
+        if minimum:
+            row['case']['source_benchmark']['comment_contract']['minimum_comments'] = minimum
+        result = score_attempt(row['case'], change(row['artifact']).encode(), ok=True, metadata=row['metadata'])
+        return task_passed(True, result, 'body')
+
+    assert not passes('frame-visible', lambda text: text.replace('<iframe', '<iframe width="0" height="0"'))
+    assert not passes('frame-visible', lambda text: text * 101)
+    assert not passes('sort-complete', lambda text: text.replace('Newest', 'Newest\nExtra device\nUnexpected details'))
+    assert passes('time-complete', lambda _: (
+        'Benchmark page\nComments\nAlice:\nFirst reply\nJanuary 1, 2026 at 10:00\n'
+        'Bob:\nSecond reply\nJanuary 2, 2026 at 10:00\nCarol:\nThird reply'), 3)
