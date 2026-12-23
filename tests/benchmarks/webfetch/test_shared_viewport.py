@@ -73,3 +73,16 @@ def test_unstyled_siblings_do_not_consume_the_viewport_budget():
         <body>{'<br>' * 4500}<div class="menu">Video</div></body></html>"""
     projected = initial_page_html(page, exclude_controls=False)
     assert "Video" in visible_html_text(projected)
+
+
+@pytest.mark.parametrize("neighbors", ['<br style="color:red">' * 4500, '<aside>News</aside>'], ids=['color', 'media'])
+def test_unrelated_styles_cannot_hide_a_menu(neighbors):
+    features = ("prefers-color-scheme:dark", "prefers-reduced-motion:reduce", "hover:hover",
+                "inverted-colors:inverted", "forced-colors:active", "prefers-reduced-transparency:reduce",
+                "min-resolution:2dppx", "min-resolution:3dppx", "min-resolution:4dppx")
+    rules = "".join(f"@media ({feature}) {{ .menu {{display:block}} }}" for feature in features)
+    unrelated = "".join(f"@media (min-width:{px}px) {{ aside {{display:block}} }}" for px in range(100, 110))
+    page = f"""<html><head><style>.menu {{display:none}}{rules}{unrelated}</style></head>
+        <body style="display:block">{neighbors}<div class="menu">Video</div></body></html>"""
+    projected = initial_page_html(page, exclude_controls=False)
+    assert "Video" in visible_html_text(projected)

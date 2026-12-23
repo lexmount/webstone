@@ -385,18 +385,49 @@ def initial_page_html(content, *, exclude_controls):
                 for node in candidates:
                     if matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
-    scopes = {scope: scope for _, matched in styles.values() for _, _, scope, _ in matched if scope}
-    # Bound both candidate generation and the retained page-wide matrix.
-    # Beyond the static projection budget use unconditional rules only,
-    # rather than selecting an arbitrary prefix of viewport combinations.
-    limit = max(1, min(4096, 2_000_000 // max(1, len(scopes))))
-    screens = {}
-    for group in screen_cascades(scopes, limit):
-        screens[tuple(group)] = None
-    # Only distinct active sets and styled nodes allocate state bytes.
-    styled = sum(id(tag) in styles or tag.has_attr('style') for tag in nodes)
-    if len(screens) * styled > 2_000_000:
-        screens = {(): None}
+
+    def visibility_state(layer, active, prior):
+        _, name, default_hidden, winners, responsive = layer
+        props = dict(winners)
+        for scope in active:
+            for key, rule in responsive.get(scope, {}).items():
+                if key not in props or rule[0] > props[key][0]:
+                    props[key] = rule
+        values = {key: value for key, (_, value) in props.items()}
+        blocked, hidden = prior & 2, prior & 1
+        if default_hidden and values.get('display') in {None, 'revert', 'revert-layer'}:
+            blocked = True
+        if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
+            blocked = True
+        visibility = values.get('visibility')
+        if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
+            hidden = visibility in {'hidden', 'collapse'}
+        if visibility == 'collapse' and name in {'tr', 'thead', 'tbody', 'tfoot', 'col', 'colgroup'}:
+            blocked = True
+        return 2 if blocked or values.get('display') == 'none' else int(hidden)
+
+    def best_state(layer):
+        # Only ancestors constrain the viewport of this element. Stream
+        # their joint states, retaining no page-wide viewport matrix.
+        path = []
+        scopes = {}
+        while layer:
+            path.append(layer)
+            for scope in layer[-1]:
+                scopes[scope] = scope
+            layer = layer[0]
+        limit = max(1, min(4096, 2_000_000 // (len(path) + len(scopes))))
+        best = 2
+        for active in screen_cascades(scopes, limit):
+            state = 0
+            for entry in reversed(path):
+                state = visibility_state(entry, active, state)
+                if state == 2:
+                    break
+            if state == 0:
+                return 0
+            best = min(best, state)
+        return best
 
     def apply_projection(tag, attrs):
         if 'style' in attrs:
@@ -419,6 +450,10 @@ def initial_page_html(content, *, exclude_controls):
         # override. Reapply it below only for fully suppressed nodes.
         default_hidden = tag.attrs.pop('hidden', None) is not None
         inline = tuple(declarations(tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)))
+        if not matched and not inline and not default_hidden:
+            if parent:
+                inherited[id(tag)] = parent
+            continue
         key = (id(parent), tag.name, default_hidden, inline, tuple(rule[1] for rule in matched))
         if key in projections:
             inherited[id(tag)], attrs = projections[key]
@@ -434,36 +469,16 @@ def initial_page_html(content, *, exclude_controls):
                 cascade = responsive.setdefault(conditional, {}) if conditional else winners
                 if key not in cascade or rank >= cascade[key][0]:
                     cascade[key] = rank, value
-        # Evaluate a node and its ancestors at the same viewport. Display
-        # and clipping suppress descendants, visibility may be overridden.
-        states = bytearray()
-        for n, active in enumerate(screens):
-            props = dict(winners)
-            for scope in active:
-                for key, rule in responsive.get(scope, {}).items():
-                    if key not in props or rule[0] > props[key][0]:
-                        props[key] = rule
-            values = {key: value for key, (_, value) in props.items()}
-            prior = parent[n] if parent else 0
-            blocked, hidden = prior & 2, prior & 1
-            if default_hidden and values.get('display') in {None, 'revert', 'revert-layer'}:
-                blocked = True
-            if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
-                blocked = True
-            visibility = values.get('visibility')
-            if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
-                hidden = visibility in {'hidden', 'collapse'}
-            if visibility == 'collapse' and tag.name in {'tr', 'thead', 'tbody', 'tfoot', 'col', 'colgroup'}:
-                blocked = True
-            states.append(2 if blocked or values.get('display') == 'none' else int(hidden))
-        inherited[id(tag)] = states
+        layer = (parent, tag.name, default_hidden, winners, responsive)
+        inherited[id(tag)] = layer
+        state = best_state(layer)
         attrs = {}
-        if all(state == 2 for state in states):
+        if state == 2:
             attrs['hidden'] = ''
         elif 'display' in winners or 'visibility' in winners or responsive or parent:
-            visibility = 'hidden' if all(states) else 'visible'
+            visibility = 'hidden' if state else 'visible'
             attrs['style'] = f';display:initial!important;visibility:{visibility}!important'
-        projections[projection_key] = states, attrs
+        projections[projection_key] = layer, attrs
         apply_projection(tag, attrs)
     return str(soup)
 
