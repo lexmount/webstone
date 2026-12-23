@@ -186,19 +186,23 @@ def initial_page_html(content, *, exclude_controls):
         return any(not re.match(r'(?:print|speech|not\s+(?:screen|all))\b', part.strip(), re.I)
                    for part in query.split(','))
 
+    def conditional_media(query):
+        return not any(part.strip().lower() in {'', 'screen', 'all'} for part in query.split(','))
+
     def rules(tokens, conditional=False):
         for rule in tokens:
             if rule.type == 'qualified-rule':
                 yield rule, conditional
             elif rule.type == 'at-rule' and rule.lower_at_keyword == 'media' and rule.content:
-                if screen(tinycss2.serialize(rule.prelude)):
-                    yield from rules(tinycss2.parse_rule_list(rule.content), True)
+                query = tinycss2.serialize(rule.prelude).strip()
+                if screen(query):
+                    yield from rules(tinycss2.parse_rule_list(rule.content), conditional or conditional_media(query))
 
     def declarations(tokens):
         for prop in tokens:
             if prop.type != 'declaration' or prop.lower_name not in {'display', 'clip', 'visibility', 'position'}:
                 continue
-            value = tinycss2.serialize(prop.value).strip().lower()
+            value = tinycss2.serialize([token for token in prop.value if token.type != 'comment']).strip().lower()
             if _valid_inline_visibility_value(prop.lower_name, value):
                 yield prop.lower_name, value, prop.important
 
@@ -222,7 +226,7 @@ def initial_page_html(content, *, exclude_controls):
         css = style.get_text()
         if not re.search(r'(?:display|visibility|clip|position)\s*:', css, re.I):
             continue
-        for rule, conditional in rules(tinycss2.parse_stylesheet(css), media not in {'', 'screen', 'all'}):
+        for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), conditional_media(media)):
             props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
             if not props:
                 continue
@@ -244,7 +248,7 @@ def initial_page_html(content, *, exclude_controls):
                     if matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
     for tag, matched in styles.values():
-        inline = tinycss2.parse_declaration_list(tag.get('style', ''))
+        inline = tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)
         matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
         winners = {}
         responsive = []
