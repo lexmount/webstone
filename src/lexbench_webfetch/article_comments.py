@@ -256,27 +256,29 @@ def _dated_replies(lines, controls, end_markers, markers):
             headers.append((i - 1, i + 1))
         elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
             headers.append((i - 2, i + 1))
-    # In a dated thread prose may contain labels. Only an independent
-    # attribution before the first record or at a paragraph boundary can
-    # take ownership of embedded timestamps.
+    # Explicit paragraph attribution ends the dated sequence. Later
+    # timestamps in that author's prose do not establish new authors.
+    explicit = []
     if headers:
-        for index in range(headers[-1][0]):
-            attribution = re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index])
-            if not attribution:
-                continue
-            if index < headers[0][0]:
+        for i, line in enumerate(visible):
+            match = re.fullmatch(r'([^:：]{1,80})(?::(?:\s+|$)|：)(.*)', line)
+            if match and i < headers[0][0]:
                 return []
-            # In a new paragraph an explicit author takes precedence over
-            # later timestamp guesses. Conventional editorial labels are
-            # paragraph content, regardless of the number of replies.
-            if index + section in paragraphs and not re.match(
-                    r'(?i)^(?:notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.)[:：]', visible[index]):
-                return []
-            if (visible[index].endswith((':', '：')) and any(
-                    index + 1 == author for author, _ in headers[1:])):
-                return []
+            if (match and (i + section in paragraphs or not match[2])
+                    and not re.fullmatch(r'notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.',
+                                         match[1], re.I)):
+                if not explicit:
+                    headers = [(author, start) for author, start in headers if start <= i]
+                    if not headers:
+                        return []
+                    cutoff = i
+                explicit.append({'author': match[1], 'text': match[2]})
+            elif explicit:
+                explicit[-1]['text'] += '\n' + line
+        if explicit:
+            visible = visible[:cutoff]
     blocks = []
-    if len(headers) >= 2:
+    if len(headers) >= 2 or (headers and explicit):
         for index, (author, start) in enumerate(headers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
@@ -289,7 +291,7 @@ def _dated_replies(lines, controls, end_markers, markers):
         return []
     return [{'author': block[0], 'text': '\n'.join(block[1:])}
             for block in blocks if len(block) >= 2 and len(block[0]) <= 80
-            and not re.search(r':(?:\s|$)|：', block[0])]
+            and not re.search(r':(?:\s|$)|：', block[0])] + explicit
 
 
 def _coverage_text_records(content, contract, *, representation=None):
