@@ -196,7 +196,7 @@ def initial_page_html(content, *, exclude_controls):
     def screen_cascades(responsive):
         # Width conditions change only at their endpoints. Combine all rules
         # active in each interval so disjoint breakpoints cannot share styles.
-        from itertools import combinations
+        from itertools import combinations, product
 
         intervals = []
         widths = {0.0}
@@ -208,12 +208,33 @@ def initial_page_html(content, *, exclude_controls):
             for query in set(part.strip() for scope in conditions for part in scope.split(',')):
                 if screen(query):
                     alternatives.add(query)
+        domains = {
+            'prefers-color-scheme': ('light', 'dark'),
+            'prefers-reduced-motion': ('reduce', 'no-preference'),
+            'prefers-reduced-transparency': ('reduce', 'no-preference'),
+            'prefers-contrast': ('more', 'less', 'custom', 'no-preference'),
+            'hover': ('hover', 'none'),
+            'pointer': ('fine', 'coarse', 'none'),
+            'forced-colors': ('active', 'none'),
+            'inverted-colors': ('inverted', 'none'),
+        }
+        features = {}
         for cascade in sorted(alternatives):
             condition = re.sub(r'^not\s+(?:screen|all)\s+and\s*', '', cascade, flags=re.I)
             negate = condition != cascade
             bounds = [0.0, float('inf')]
             directions = {'landscape', 'portrait'}
+            preferences = {}
             for query in re.split(r'(?<=\))\s+and\s+(?=\()', condition, flags=re.I):
+                preference = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *([\w-]+) *: *([\w-]+) *\)',
+                    query.lower())
+                if preference and preference[1] in domains:
+                    key, value = preference.groups()
+                    features[key] = domains[key]
+                    if preferences.setdefault(key, value) != value:
+                        directions.clear()
+                    continue
                 orientation = re.fullmatch(
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *orientation *: *(landscape|portrait) *\)',
                     query, re.I)
@@ -233,7 +254,7 @@ def initial_page_html(content, *, exclude_controls):
                     bounds[1] = min(bounds[1], width)
                 widths.add(width)
             else:
-                intervals.append((*bounds, directions, cascade, negate))
+                intervals.append((*bounds, directions, cascade, negate, preferences))
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
@@ -259,9 +280,11 @@ def initial_page_html(content, *, exclude_controls):
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
 
         for width in sorted(widths):
-            for direction in ('landscape', 'portrait'):
-                active = [cascade for low, high, directions, cascade, negate in intervals
-                          if (low <= width <= high and direction in directions) != negate]
+            for direction, *values in product(('landscape', 'portrait'), *features.values()):
+                state = dict(zip(features, values))
+                active = [cascade for low, high, directions, cascade, negate, prefs in intervals
+                          if (low <= width <= high and direction in directions
+                              and prefs.items() <= state.items()) != negate]
                 # Opaque screen features are independent possibilities. Bound
                 # expansion on arbitrary stylesheets, retaining small mixtures
                 # and their complements for larger sets of unknown features.
