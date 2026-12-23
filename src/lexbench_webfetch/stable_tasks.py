@@ -286,7 +286,16 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
     if body_view and anchor_layout:
         # Preserve explicit hard breaks before escape decoding and visible
         # projection erase their trailing-space/backslash syntax.
-        text = re.sub(r'(?: {2,}|\\{1,2})[ \t]*\n', '\n\n', text)
+        # Scan each trailing whitespace run once. Long inline padding used
+        # to retry every split between the two overlapping space matches.
+        def hard_break(match):
+            suffix = match[0]
+            if suffix.startswith('\\'):
+                return '\n\n'
+            first = suffix.find('  ')
+            return suffix if first < 0 else suffix[:first] + '\n\n'
+
+        text = re.sub(r'\\{1,2}[ \t]*\n|(?<![ \t])[ \t]+\n', hard_break, text)
     from .reference_quality import _markdown_unescape
     def rendered_literal(match):
         raw = match[0]
