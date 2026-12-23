@@ -26,6 +26,15 @@ def test_repeated_cards_do_not_retain_a_tree_per_screen():
         f"@media (min-height:{height}px) {{ .card {{display:block}} }}"
         for height in range(200, 800, 100)
     )
+    rules += "".join(
+        f"@media (min-width:{width}px) {{ .card {{visibility:visible}} }}"
+        for width in range(300, 1200, 100)
+    )
+    rules += "".join(
+        f"@media ({feature}) {{ .card {{visibility:visible}} }}"
+        for feature in ("prefers-color-scheme:dark", "prefers-reduced-motion:reduce",
+                        "hover:hover", "inverted-colors:inverted", "forced-colors:active")
+    )
     cards = '<div class="card">Details</div>' * 1000
     page = f"<html><head><style>{rules}</style></head><body>{cards}</body></html>"
     tracemalloc.start()

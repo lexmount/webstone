@@ -376,6 +376,7 @@ def initial_page_html(content, *, exclude_controls):
     scopes = {scope: scope for _, matched in styles.values() for _, _, scope, _ in matched if scope}
     screens = list(dict.fromkeys(tuple(group) for group in screen_cascades(scopes)))
     inherited = {}
+    projections = {}
     for tag in nodes:
         parent = inherited.get(id(tag.parent))
         if id(tag) not in styles and not tag.has_attr('style'):
@@ -383,6 +384,14 @@ def initial_page_html(content, *, exclude_controls):
                 inherited[id(tag)] = parent
             continue
         matched = styles.get(id(tag), (tag, []))[1]
+        # Siblings with the same cascade need just one projection. Rule
+        # order identifies the selector, specificity and declarations.
+        key = (id(parent), tag.name, tag.get('style', ''), tuple(rule[1] for rule in matched))
+        if key in projections:
+            inherited[id(tag)], attrs = projections[key]
+            tag.attrs.update(attrs)
+            continue
+        projection_key = key
         inline = tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)
         matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
         winners = {}
@@ -414,11 +423,14 @@ def initial_page_html(content, *, exclude_controls):
                 blocked = True
             states.append(2 if blocked or values.get('display') == 'none' else int(hidden))
         inherited[id(tag)] = states
+        attrs = {}
         if all(state == 2 for state in states):
-            tag['hidden'] = ''
+            attrs['hidden'] = ''
         elif 'display' in winners or 'visibility' in winners or responsive or parent:
             visibility = 'hidden' if all(states) else 'visible'
-            tag['style'] = tag.get('style', '') + f';display:initial!important;visibility:{visibility}!important'
+            attrs['style'] = tag.get('style', '') + f';display:initial!important;visibility:{visibility}!important'
+        projections[projection_key] = states, attrs
+        tag.attrs.update(attrs)
     return str(soup)
 
 
