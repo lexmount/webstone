@@ -582,6 +582,20 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 if boundary:
                     body = body[:boundary.start()]
                 chunks = re.split(r'\n(?:[ ]*\n)+', body)
+                # Some renderers put the last token on its own line after
+                # an empty line. Require a repeated layout and a typed cell.
+                last = columns[-1]
+                if last['type'] == 'token' and last.get('pattern'):
+                    continuations = [
+                        i for i, row in enumerate(chunks[:-1])
+                        if row.endswith('\t') and row.count('\t') == len(columns) - 1
+                        and not re.search(r'[\t\n]', chunks[i + 1].strip('\n'))
+                        and re.fullmatch(last['pattern'], chunks[i + 1].strip())
+                    ]
+                    if len(continuations) >= 2:
+                        for i in continuations:
+                            chunks[i] += chunks[i + 1].strip()
+                            chunks[i + 1] = ''
                 for index, chunk in enumerate(chunks):
                     if chunk.count('\t') == len(columns) - 1:
                         chunks[index] = re.sub(r' *\n+ *', ' ', chunk)
