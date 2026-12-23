@@ -391,7 +391,10 @@ def initial_page_html(content, *, exclude_controls):
         matched = styles.get(id(tag), (tag, []))[1]
         # Siblings with the same cascade need just one projection. Rule
         # order identifies the selector, specificity and declarations.
-        key = (id(parent), tag.name, tag.get('style', ''), tuple(rule[1] for rule in matched))
+        # HTML hidden supplies the default display, which author CSS can
+        # override. Reapply it below only for fully suppressed nodes.
+        default_hidden = tag.attrs.pop('hidden', None) is not None
+        key = (id(parent), tag.name, default_hidden, tag.get('style', ''), tuple(rule[1] for rule in matched))
         if key in projections:
             inherited[id(tag)], attrs = projections[key]
             tag.attrs.update(attrs)
@@ -419,6 +422,8 @@ def initial_page_html(content, *, exclude_controls):
             values = {key: value for key, (_, value) in props.items()}
             prior = parent[n] if parent else 0
             blocked, hidden = prior & 2, prior & 1
+            if default_hidden and values.get('display') in {None, 'revert', 'revert-layer'}:
+                blocked = True
             if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
                 blocked = True
             visibility = values.get('visibility')
