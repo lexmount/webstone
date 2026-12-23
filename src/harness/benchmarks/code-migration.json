@@ -4895,7 +4895,11 @@
             "serialized-record-cells-incomplete",
             "serialized-record-rating-complete",
             "serialized-record-rating-incomplete",
-            "serialized-record-cells-boundary"
+            "serialized-record-cells-boundary",
+            "resource-address-two-missing",
+            "resource-address-two-complete",
+            "resource-address-strict-extra",
+            "resource-address-strict-exact"
           ]
         }
       ],
