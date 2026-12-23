@@ -95279,6 +95279,35 @@
       "artifact": "[](/item/1)\n\nRelated title\n---\n10 20",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-byline-padding",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n                                                                                                                        \n                                                                                                                        \nX\nY",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

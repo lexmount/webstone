@@ -1075,15 +1075,14 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
                 and not content[line_start:link.start].strip()):
             # A thumbnail can be missing from a lazy-loaded card. Require
             # the whole caption, byline and two counters before the next link.
-            tail = content[link.end:link.end + 600]
-            card = re.match(
-                r'[ \t]*\r?\n\s*([^\n<>\[\]#]+?)\s*\n\s*([^\n<>\[\]#]+?)\s*\n\s*'
-                r'\d+(?:[.,]\d+)?[^\s\d]*[ \t]+\d+(?:[.,]\d+)?[^\s\d]*(?=\s|$)', tail)
-            if (card and not markdown_links(card[0])
-                    and all(re.search(r'\w', field) and not re.match(
-                        r'\s*(?:[-*+•‣▪]|\d+[.)]|[~`]{3,}|[|>])(?:\s|$)', field)
-                            for field in card.groups())):
-                non_image_label = card[1].strip()
+            lines = content[link.end:link.end + 600].splitlines()
+            parts = [line.strip() for line in lines[1:] if line.strip()][:3]
+            if (lines and not lines[0].strip() and len(parts) == 3
+                    and re.fullmatch(r'\d+(?:[.,]\d+)?[^\s\d]*[ \t]+\d+(?:[.,]\d+)?[^\s\d]*', parts[2])
+                    and all(re.search(r'\w', field) and not re.search(
+                        r'[<>\[\]#]|^(?:[-*+•‣▪]|\d+[.)]|[~\x60]{3,}|[|>])(?:\s|$)', field)
+                            for field in parts[:2])):
+                non_image_label = parts[0]
         if not non_image_label.strip() and not link.label.strip():
             non_image_label = _owned_model_caption(content, parsed_links, link_index)
         if (not non_image_label.strip() if contract.get('name_validation') == 'nonempty'
