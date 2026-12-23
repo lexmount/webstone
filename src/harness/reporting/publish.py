@@ -117,7 +117,14 @@ def put_file(request, path, data):
                     raise
                 delay = _rate_limit_delay(error)
             elif error.code == 409:
-                raw = error.read()
+                try:
+                    raw = error.read()
+                except IncompleteRead:
+                    error.close()
+                    if attempt == 3:
+                        raise
+                    time.sleep(2**attempt)
+                    continue
                 try:
                     detail = json.loads(raw)
                 except (ValueError, UnicodeError):

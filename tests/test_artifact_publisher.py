@@ -1,3 +1,4 @@
+from http.client import IncompleteRead
 import json
 import pytest
 import tempfile
@@ -328,3 +329,14 @@ def test_staged_update_rejects_invalid_worker_count_before_side_effects(tmp_path
                      inputs=(), work=tmp_path/'absent', guard=lambda: None, bind=lambda _: None,
                      upload_workers=workers)
     assert not list(tmp_path.iterdir())
+
+
+@patch("harness.reporting.publish.time.sleep")
+def test_partial_conflict_response_retries_the_identical_staging_put(sleep):
+    response = Mock()
+    response.read.side_effect = IncompleteRead(b'{"code":')
+    error = HTTPError("https://example.test/files/test", 409, "Conflict", {}, response)
+    request = Mock(side_effect=[error, (200, b"ok")])
+    assert put_file(request, "/files/test", b"data") == (200, b"ok")
+    assert request.call_args_list[0] == request.call_args_list[1]
+    sleep.assert_called_once_with(1)
