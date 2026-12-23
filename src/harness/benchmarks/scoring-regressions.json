@@ -101072,6 +101072,154 @@
         "answer_format": "html"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-budget-15-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none}@media(min-width:0px){.card{display:block}}@media(min-width:1px){.card{display:block}}@media(min-width:2px){.card{display:block}}@media(min-width:3px){.card{display:block}}@media(min-width:4px){.card{display:block}}@media(min-width:5px){.card{display:block}}@media(min-width:6px){.card{display:block}}@media(min-width:7px){.card{display:block}}@media(min-width:8px){.card{display:block}}@media(min-width:9px){.card{display:block}}@media(min-width:10px){.card{display:block}}@media(min-width:11px){.card{display:block}}@media(min-width:12px){.card{display:block}}@media(min-width:13px){.card{display:block}}@media(min-width:14px){.card{display:block}}@media(min-width:15px){.card{display:block}}@media(min-height:16px){.card{display:block}}@media(min-height:17px){.card{display:block}}@media(min-height:18px){.card{display:block}}@media(min-height:19px){.card{display:block}}@media(min-height:20px){.card{display:block}}@media(min-height:21px){.card{display:block}}@media(min-height:22px){.card{display:block}}@media(min-height:23px){.card{display:block}}@media(min-height:24px){.card{display:block}}@media(min-height:25px){.card{display:block}}@media(min-height:26px){.card{display:block}}@media(min-height:27px){.card{display:block}}@media(min-height:28px){.card{display:block}}@media(min-height:29px){.card{display:block}}@media(min-height:30px){.card{display:block}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-budget-15-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block}@media(min-width:0px){.card{display:none}}@media(min-width:1px){.card{display:none}}@media(min-width:2px){.card{display:none}}@media(min-width:3px){.card{display:none}}@media(min-width:4px){.card{display:none}}@media(min-width:5px){.card{display:none}}@media(min-width:6px){.card{display:none}}@media(min-width:7px){.card{display:none}}@media(min-width:8px){.card{display:none}}@media(min-width:9px){.card{display:none}}@media(min-width:10px){.card{display:none}}@media(min-width:11px){.card{display:none}}@media(min-width:12px){.card{display:none}}@media(min-width:13px){.card{display:none}}@media(min-width:14px){.card{display:none}}@media(min-width:15px){.card{display:none}}@media(min-height:16px){.card{display:none}}@media(min-height:17px){.card{display:none}}@media(min-height:18px){.card{display:none}}@media(min-height:19px){.card{display:none}}@media(min-height:20px){.card{display:none}}@media(min-height:21px){.card{display:none}}@media(min-height:22px){.card{display:none}}@media(min-height:23px){.card{display:none}}@media(min-height:24px){.card{display:none}}@media(min-height:25px){.card{display:none}}@media(min-height:26px){.card{display:none}}@media(min-height:27px){.card{display:none}}@media(min-height:28px){.card{display:none}}@media(min-height:29px){.card{display:none}}@media(min-height:30px){.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "visibility-contract-budget-16-true",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:none}@media(min-width:0px){.card{display:block}}@media(min-width:1px){.card{display:block}}@media(min-width:2px){.card{display:block}}@media(min-width:3px){.card{display:block}}@media(min-width:4px){.card{display:block}}@media(min-width:5px){.card{display:block}}@media(min-width:6px){.card{display:block}}@media(min-width:7px){.card{display:block}}@media(min-width:8px){.card{display:block}}@media(min-width:9px){.card{display:block}}@media(min-width:10px){.card{display:block}}@media(min-width:11px){.card{display:block}}@media(min-width:12px){.card{display:block}}@media(min-width:13px){.card{display:block}}@media(min-width:14px){.card{display:block}}@media(min-width:15px){.card{display:block}}@media(min-width:16px){.card{display:block}}@media(min-height:17px){.card{display:block}}@media(min-height:18px){.card{display:block}}@media(min-height:19px){.card{display:block}}@media(min-height:20px){.card{display:block}}@media(min-height:21px){.card{display:block}}@media(min-height:22px){.card{display:block}}@media(min-height:23px){.card{display:block}}@media(min-height:24px){.card{display:block}}@media(min-height:25px){.card{display:block}}@media(min-height:26px){.card{display:block}}@media(min-height:27px){.card{display:block}}@media(min-height:28px){.card{display:block}}@media(min-height:29px){.card{display:block}}@media(min-height:30px){.card{display:block}}@media(min-height:31px){.card{display:block}}@media(min-height:32px){.card{display:block}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "visibility-contract-budget-16-false",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "The initial page projection lost document or output boundaries and misread the visibility of serialized evidence.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style>.card{display:block}@media(min-width:0px){.card{display:none}}@media(min-width:1px){.card{display:none}}@media(min-width:2px){.card{display:none}}@media(min-width:3px){.card{display:none}}@media(min-width:4px){.card{display:none}}@media(min-width:5px){.card{display:none}}@media(min-width:6px){.card{display:none}}@media(min-width:7px){.card{display:none}}@media(min-width:8px){.card{display:none}}@media(min-width:9px){.card{display:none}}@media(min-width:10px){.card{display:none}}@media(min-width:11px){.card{display:none}}@media(min-width:12px){.card{display:none}}@media(min-width:13px){.card{display:none}}@media(min-width:14px){.card{display:none}}@media(min-width:15px){.card{display:none}}@media(min-width:16px){.card{display:none}}@media(min-height:17px){.card{display:none}}@media(min-height:18px){.card{display:none}}@media(min-height:19px){.card{display:none}}@media(min-height:20px){.card{display:none}}@media(min-height:21px){.card{display:none}}@media(min-height:22px){.card{display:none}}@media(min-height:23px){.card{display:none}}@media(min-height:24px){.card{display:none}}@media(min-height:25px){.card{display:none}}@media(min-height:26px){.card{display:none}}@media(min-height:27px){.card{display:none}}@media(min-height:28px){.card{display:none}}@media(min-height:29px){.card{display:none}}@media(min-height:30px){.card{display:none}}@media(min-height:31px){.card{display:none}}@media(min-height:32px){.card{display:none}}</style></head><body><div class=\"card\">Details</div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
     }
   ],
   "web_search": {

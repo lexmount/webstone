@@ -197,7 +197,6 @@ def initial_page_html(content, *, exclude_controls):
         # Size conditions change only at their endpoints. Combine all rules
         # active in each interval so disjoint breakpoints cannot share styles.
         from itertools import combinations, product
-        from math import prod
 
         intervals = []
         edges = {0.0}
@@ -264,7 +263,9 @@ def initial_page_html(content, *, exclude_controls):
         ordered = sorted(edges)
         edges.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         edges.add(ordered[-1] + 1)
+        # Visit both extremes before the interior if enumeration is cut short.
         samples = sorted(edges)
+        samples.insert(1, samples.pop())
         orientations = any(len(item[4]) != 2 for item in intervals)
         widths = samples if 'width' in axes or orientations else [1]
         heights = samples if 'height' in axes or orientations else [1]
@@ -289,12 +290,6 @@ def initial_page_html(content, *, exclude_controls):
             return [value for conditions, value in responsive.items()
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
 
-        n = len(optional)
-        subsets = 2 ** n if n <= 6 else 2 * (1 + n + n * (n - 1) // 2)
-        pairs = len(widths) * len(heights) + (len(widths) if orientations else 0)
-        if pairs * prod(map(len, features.values())) * subsets > limit:
-            yield ()
-            return
         for width, height in product(widths, heights):
             # Equal interior samples represent two independent dimensions
             # in the same open interval. Either orientation is possible.
@@ -317,9 +312,19 @@ def initial_page_html(content, *, exclude_controls):
                 sizes = range(len(optional) + 1) if len(optional) <= 6 else (0, 1, 2)
                 for size in sizes:
                     for subset in combinations(sorted(optional), size):
+                        # Charge attempted states, including incompatible ones.
+                        # Never substitute an impossible all-inactive viewport.
+                        limit -= 1
+                        if limit < 0:
+                            yield None
+                            return
                         if compatible(subset):
                             yield project(set(subset))
                         if len(optional) > 6:
+                            limit -= 1
+                            if limit < 0:
+                                yield None
+                                return
                             rest = set(optional).difference(subset)
                             if compatible(rest):
                                 yield project(rest)
@@ -419,6 +424,9 @@ def initial_page_html(content, *, exclude_controls):
         limit = max(1, min(4096, 2_000_000 // (len(path) + len(scopes))))
         outcomes = set()
         for active in screen_cascades(scopes, limit):
+            if active is None:
+                # A sampled outcome cannot replace the chain for descendants.
+                return min(outcomes), False
             state = layer or 0
             for entry in reversed(path):
                 state = visibility_state(entry, active, state)
