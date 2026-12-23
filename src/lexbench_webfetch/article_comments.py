@@ -225,6 +225,42 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     return None, '', False, None
 
 
+def _dated_replies(lines, controls, end_markers):
+    """Read standalone authors with repeated date headers or footers."""
+    visible = []
+    for line in lines:
+        if _section_marker_tokens(line, representation='plain_text') in end_markers:
+            break
+        if line.strip() and label_key(line, representation='plain_text') not in controls:
+            visible.append(line.strip())
+    footers = []
+    headers = []
+    for i, line in enumerate(visible):
+        if re.fullmatch(r'[A-Za-z]{3,9} \d{1,2}(?:st|nd|rd|th)?, \d{4} at \d{1,2}:\d{2}', line):
+            footers.append(i)
+        elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', line) and i + 1 < len(visible) and visible[i+1].isdecimal():
+            footers.append(i)
+        elif i and re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}', line):
+            headers.append((i - 1, i + 1))
+        elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
+            headers.append((i - 2, i + 1))
+    blocks = []
+    if len(headers) >= 2:
+        for index, (author, start) in enumerate(headers):
+            end = headers[index+1][0] if index+1 < len(headers) else len(visible)
+            blocks.append([visible[author], *visible[start:end]])
+    elif len(footers) >= 2:
+        start = 0
+        for end in footers:
+            blocks.append(visible[start:end])
+            start = end + 1
+            if start < len(visible) and visible[start].isdecimal():
+                start += 1
+    return [{'author': block[0], 'text': '\n'.join(block[1:])}
+            for block in blocks if len(block) >= 2 and len(block[0]) <= 80
+            and not re.search(r':(?:\s|$)|：', block[0])]
+
+
 def _coverage_text_records(content, contract, *, representation=None):
     """Read explicit author/body formatting without a frozen author list.
 
@@ -265,21 +301,9 @@ def _coverage_text_records(content, contract, *, representation=None):
         return []
     end_markers = {_section_marker_tokens(x) for x in contract.get('text_scope', {}).get('end_markers', [])}
     controls = declared_labels(contract, "ignored_labels")
+    dated = []
     if literal and explicit_scope:
-        # A dated footer closes a reply, even when the author has no markup.
-        dated = []
-        block = []
-        for line in lines[start:]:
-            if _section_marker_tokens(line, representation=representation) in end_markers:
-                break
-            if re.fullmatch(r'[A-Za-z]{3,9} \d{1,2}(?:st|nd|rd|th)?, \d{4} at \d{1,2}:\d{2}', line.strip()):
-                if len(block) >= 2 and len(block[0]) <= 80:
-                    dated.append({'author': block[0], 'text': '\n'.join(block[1:])})
-                block = []
-            elif line.strip():
-                block.append(line.strip())
-        if len(dated) >= 2 and not any(re.search(r':(?:\s|$)|：', row['author']) for row in dated):
-            return dated
+        dated = _dated_replies(lines[start:], controls, end_markers)
     rows, current = [], None
     heading_authors = False
     author_heading_level = None
@@ -341,9 +365,11 @@ def _coverage_text_records(content, contract, *, representation=None):
             # Pagination can flank a list. Only skip a repeated leading
             # boundary when it introduces a numbered pingback list.
             following = [s.strip() for s in lines[offset + 1:] if s.strip()][:2]
-            if (not literal and not rows and explicit_scope and len(following) == 2
-                    and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
-                    and re.match(r'1[.)]\s+Pingback:\s+', following[1])
+            if (not rows and explicit_scope and len(following) == 2
+                    and ((literal and re.fullmatch(r'(Older|Newer) comments', following[0], re.I)
+                          and following[1].startswith('Pingback: '))
+                         or (not literal and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
+                             and re.match(r'1[.)]\s+Pingback:\s+', following[1])))
                     and any(_section_marker_tokens(s, representation=representation) == marker
                             for s in lines[offset + 1:])):
                 continue
@@ -442,6 +468,9 @@ def _coverage_text_records(content, contract, *, representation=None):
         row['author'] = article_field_text(row['author'], restore_inline_code, representation=representation)
         row['text'] = article_field_text(row['text'], restore_inline_code, representation=representation,
                                          literal_blocks=fences)
+    if dated and len(valid_comment_records(dated, contract, representation=representation)) > len(
+            valid_comment_records(rows, contract, representation=representation)):
+        return dated
     return rows
 
 

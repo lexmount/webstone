@@ -232,3 +232,20 @@ def test_inline_frame_named_links_resolve_against_the_child_document():
                 'srcdoc="&lt;a href=\'/item/1\'&gt;Widget&lt;/a&gt;"></iframe></body></html>')
         result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'html'})
         assert task_passed(True, result, 'body') == (host == 'shop.example')
+
+
+def test_plain_comment_controls_separate_authors_and_never_supply_bodies():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    for thread in (
+        'Alice\nFirst reply\nJanuary 1, 2026 at 10:00\nReply\nBob\nSecond reply\nJanuary 2, 2026 at 10:00',
+        'Alice\nFirst reply\n2026-01-02\n00\nBob\nSecond reply\n2026-01-03\n01',
+        'Alice\n2026-01-02 10:00:00\nFirst reply\nBob\n2026-01-03 10:00:00\nSecond reply',
+        "Alice\n•\nJan 2 '26\nFirst reply\nBob\n•\nJan 3 '26\nSecond reply",
+    ):
+        for body, expected in [('Second reply', 2), ('Reply', 1)]:
+            text = 'Benchmark page\nComments\n' + thread.replace('Second reply', body)
+            result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
+            assert result['article_comment_count'] == expected
