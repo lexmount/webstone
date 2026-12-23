@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "6ce84c9d06bb7968cac3f7fa2ef71b0914cf46de656039db1f89ed80898d060e"
+          "after_sha256": "915a3ab687464e12f822574fca8ed18e3b8c4b9311f167540400cbe6bf07cc25"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "bf326de0a286f5f9aa4412abc8b32bf7fcb6ef733894c44c650ad8961b201b9a"
+          "after_sha256": "b926460f2c241dcb1b268d6ee76012dfc2469070b8580394c045953ae8db902b"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4726,7 +4726,11 @@
             "enclosed-grid-heading-bounded",
             "enclosed-grid-heading-truncated",
             "enclosed-grid-enclosed-bounded",
-            "enclosed-grid-enclosed-truncated"
+            "enclosed-grid-enclosed-truncated",
+            "grid-header-repeat-valid",
+            "grid-scope-boundary-valid",
+            "grid-header-repeat-incomplete",
+            "grid-scope-boundary-incomplete"
           ]
         }
       ],

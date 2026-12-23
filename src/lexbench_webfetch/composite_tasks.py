@@ -1810,7 +1810,7 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
                 if delimiter == "|" and _table_header_at(lines, row_index):
                     break
                 values = [value.strip() for value in (_pipe_cells(lines[row_index]) if delimiter == "|" else lines[row_index].split(delimiter))]
-                if delimiter == "\t" and [key(value) for value in values] == headers:
+                if [key(value) for value in values] == headers:
                     break
                 if len(values) == len(headers):
                     row = {}
