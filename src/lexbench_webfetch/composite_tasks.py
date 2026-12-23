@@ -1762,7 +1762,9 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
         # final cell. Preserve the blank line between rows.
         surface = re.sub(r'(?m)(?<=\S)\n\t\n(?=\S)', '\t', surface)
         surface = re.sub(r'(?m)(?<=\S)\n\t(?=\n|$)', '\t', surface)
-    lines = [line.strip(' \r') for line in surface.splitlines() if line.strip()]
+    source_lines = surface.splitlines()
+    positions = [i for i, line in enumerate(source_lines) if line.strip()]
+    lines = [source_lines[i].strip(' \r') for i in positions]
     def scalar(value):
         return value if plain else _visible_markdown_scalar(value)
     def key(value):
@@ -1807,6 +1809,10 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
         if mapping:
             row_index = index + 2 if delimiter == "|" and has_separator else index + 1
             while row_index < len(lines) and delimiter in lines[row_index]:
+                if delimiter == "|" and not has_separator and (
+                        positions[row_index] != positions[row_index - 1] + 1
+                        or not lines[row_index].startswith("|") or not lines[row_index].endswith("|")):
+                    break
                 if delimiter == "|" and _table_header_at(lines, row_index):
                     break
                 values = [value.strip() for value in (_pipe_cells(lines[row_index]) if delimiter == "|" else lines[row_index].split(delimiter))]

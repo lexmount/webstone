@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "915a3ab687464e12f822574fca8ed18e3b8c4b9311f167540400cbe6bf07cc25"
+          "after_sha256": "db481517e662913eb0b9cdac875ec59737615c79d3e2f96c2ba986000fa2a17f"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "2c11930f65de249316467770af8006726351f8a9f8211deafbea9bd78d774afa"
+          "after_sha256": "e637e96b27dc9c73c3cf5c80bc9ef557e4493276d8bff651925535e6a3e8e41e"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4734,7 +4734,15 @@
             "grid-trailing-cell-present",
             "grid-trailing-cell-absent",
             "grid-detached-token-unrelated",
-            "grid-detached-token-complete"
+            "grid-detached-token-complete",
+            "bounded-table-target",
+            "bounded-table-incomplete",
+            "bounded-table-enclosed-grid-pipe-complete-adjacent",
+            "bounded-table-enclosed-grid-pipe-complete-separated",
+            "bounded-table-enclosed-grid-pipe-complete-blank-enclosed",
+            "bounded-table-enclosed-grid-enclosed-bounded-adjacent",
+            "bounded-table-enclosed-grid-enclosed-bounded-separated",
+            "bounded-table-enclosed-grid-enclosed-bounded-blank-enclosed"
           ]
         }
       ],

@@ -96512,6 +96512,373 @@
         "answer_format": "plain_text"
       },
       "expected_task_pass": true
+    },
+    {
+      "id": "bounded-table-target",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Target$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nOther\tLondon\nEnd\nTarget\nName\tPlace\nAlice\tParis\nBo\tLondon\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "bounded-table-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Target$",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "Name\n\t\nPlace\nOther\tLondon\nEnd\nTarget\nName\tPlace\nAlice\tParis\nBo\t\nEnd",
+      "ok": true,
+      "metadata": {
+        "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-adjacent",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-separated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-pipe-complete-blank-enclosed",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "roster",
+              "kind": "table",
+              "minimum_records": 2,
+              "identity_column": "person",
+              "required_columns": [
+                {
+                  "id": "person",
+                  "aliases": [
+                    "Name"
+                  ],
+                  "kind": "text"
+                },
+                {
+                  "id": "place",
+                  "aliases": [
+                    "Place"
+                  ],
+                  "kind": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\n| Terms | Privacy |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-adjacent",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-separated",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\nTerms | Privacy",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "bounded-table-enclosed-grid-enclosed-bounded-blank-enclosed",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "record_identity_fields": [
+            "person"
+          ],
+          "minimum_records": 2,
+          "table_columns": [
+            {
+              "label": "Name",
+              "name": "person",
+              "type": "text"
+            },
+            {
+              "label": "Place",
+              "name": "place",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "root_index": 0,
+            "root_selector": "table",
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "(?=^\\| Name )",
+            "end_pattern": "^End$",
+            "plain_multiline_row_pattern": "(?P<person>[^\\n]+)\\n\\n(?P<place>City)",
+            "plain_row_pattern": "(?P<person>[^\\t]+)\\t(?P<place>[^\\t]+)"
+          }
+        }
+      },
+      "artifact": "| Name | Place |\n| Bo | London |\n\n| Terms | Privacy |",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
     }
   ],
   "web_search": {

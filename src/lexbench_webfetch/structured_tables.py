@@ -565,13 +565,22 @@ def parse_table_records(content, visible, contract, *, representation=None):
                         and len(_pipe_cells(following)) == len(labels)
                         and not all(re.fullmatch(r'\s*:?-+:?\s*', v) for v in _pipe_cells(following))):
                     lines[index] += '\n|' + '---|' * len(labels)
+                    # Only fully enclosed contiguous rows belong to this
+                    # inferred grid. Keep surrounding prose outside it.
+                    stop = index + 1
+                    while stop < len(lines) and lines[stop].strip().startswith('|') and lines[stop].strip().endswith('|'):
+                        stop += 1
+                    if stop < len(lines) and '|' in lines[stop]:
+                        lines[stop] = '\n' + lines[stop]
             visible = '\n'.join(lines)
         if plain and scope.get('plain_multiline_row_pattern'):
             # A tab between every header cell and a blank row delimiter
             # make multiline cells recoverable without guessing row starts.
             labels = [col['label'] for col in columns]
             heading = r'\n+\t\n*'.join(map(re.escape, labels))
-            headers = list(re.finditer(r'(?m)^' + heading + r'\n+', visible))
+            target = re.search(scope['start_pattern'], visible, re.M)
+            offset = target.start() if target else 0
+            headers = list(re.compile(r'(?m)^' + heading + r'\n+').finditer(visible, offset))
             if headers:
                 header = headers[0]
                 end = header.end()
@@ -579,8 +588,10 @@ def parse_table_records(content, visible, contract, *, representation=None):
                     end = headers[1].end()
                 body = visible[end:]
                 boundary = re.search(scope['end_pattern'], body, re.M)
+                suffix = body[boundary.start():] if boundary else ''
                 if boundary:
-                    body = body[:boundary.start()]
+                    body = body[:boundary.start()].rstrip('\n')
+                    suffix = '\n' + suffix
                 chunks = re.split(r'\n(?:[ ]*\n)+', body)
                 # Some renderers put the last token on its own line after
                 # an empty line. Require a repeated layout and a typed cell.
@@ -599,7 +610,7 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 for index, chunk in enumerate(chunks):
                     if chunk.count('\t') == len(columns) - 1:
                         chunks[index] = re.sub(r' *\n+ *', ' ', chunk)
-                visible = visible[:header.start()] + '\n'.join(labels) + '\n' + '\n\n'.join(chunks)
+                visible = visible[:header.start()] + '\n'.join(labels) + '\n' + '\n\n'.join(chunks) + suffix
         start = re.search(scope['start_pattern'], visible, re.M)
         if start:
             text = visible[start.end():]
@@ -688,6 +699,8 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 break
         pattern = re.compile(scope['plain_row_pattern'])
         for i, line in enumerate(lines):
+            if plain and line.strip() == '\t'.join(col['label'] for col in columns):
+                continue
             if i not in occupied and (match := pattern.fullmatch(line.strip())):
                 candidates.append(match.groupdict())
     expected = {tuple(_canonical(row[c['name']], c) for c in columns)
