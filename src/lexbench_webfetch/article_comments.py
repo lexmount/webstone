@@ -283,10 +283,19 @@ def _coverage_text_records(content, contract, *, representation=None):
             candidates = [j for j in range(previous, pos) if lines[j].strip()]
             if not candidates:
                 continue
-            # An empty profile link is the avatar after images are removed.
-            # The displayed name precedes any profile biography or join date.
-            avatar = next((j for j in reversed(candidates) if lines[j].strip().startswith('[](')), None)
-            index = next((j for j in candidates if avatar is not None and j > avatar), candidates[-1])
+            index = candidates[-1]
+            # Expanded profiles repeat the display name as a link before
+            # the biography and join date. A photo inside a reply cannot
+            # establish this boundary.
+            if re.fullmatch(r'[A-Za-z]{3} \d{1,2}, \d{4}', lines[index].strip()):
+                for j in range(len(candidates) - 2, 0, -1):
+                    link = lines[candidates[j]].strip()
+                    prior = lines[candidates[j - 1]].strip()
+                    if link.startswith('[') and visible(link).strip() == prior:
+                        index = candidates[j - 1]
+                        break
+                else:
+                    continue
             name = lines[index].strip()
             if re.fullmatch(r'[^\[\]#<>:]{1,100}', name):
                 permalink_authors[index] = (name, pos)
@@ -301,6 +310,11 @@ def _coverage_text_records(content, contract, *, representation=None):
                     current['text'] += '\n' + stripped
             continue
         marker = _section_marker_tokens(line, representation=representation)
+        # A declared closing notice can be followed by a sign-in link.
+        if not literal and end_markers and '[' in line:
+            links = markdown_links(line)
+            if links and _section_marker_tokens(line[:links[0].start]) in end_markers:
+                break
         if marker in end_markers:
             # Pagination can flank a list. Only skip a repeated leading
             # boundary when it introduces a numbered pingback list.
@@ -362,12 +376,12 @@ def _coverage_text_records(content, contract, *, representation=None):
         author, body, heading_authors, author_format = _text_author(
             stripped, heading, heading_authors, explicit_scope,
             current is None or previous_blank, representation=representation)
-        # In a timestamped reply, an ordinary URL on its own line or
-        # a sentence containing a colon can still be part of the body.
+        # A sentence introducing a linked URL and that URL belong to
+        # the same reply. A standalone linked name still starts a record.
         if profile_end >= 0 and current is not None and author is not None:
-            linked_line = stripped.startswith('[') and stripped.endswith(')')
             following = next((s.strip() for s in lines[offset + 1:] if s.strip()), '')
-            if linked_line or (author_format == 'colon' and (body or markdown_links(following))):
+            if (not author.strip() or (author_format == 'colon' and (body or markdown_links(following)))
+                    or (stripped.startswith('[') and current['text'].rstrip().endswith((':', '：')))):
                 author = None
         # Once the serializer establishes standalone "Author:" lines, inline
         # colon paragraphs belong to that author's body, not another record.

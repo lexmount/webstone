@@ -93250,6 +93250,256 @@
       "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\ndeleted\nReply",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-adjacent-cards-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "adjacent_cards",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+",
+          "hosts": [
+            "example.test"
+          ],
+          "entry_scope": {
+            "start_pattern": "^Catalog$",
+            "end_pattern": "^End$",
+            "html_selector": "main",
+            "title_selector": "h2",
+            "link_selector": "a",
+            "markdown_card_title_pattern": "^##\\s+(?P<title>.+)$"
+          },
+          "entry_context": "list_or_card",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "Catalog\n## Books\nPrinted editions\n[Learn more](/item/1)\n\n[](/item/2)\n\n## Maps\nComing soon\nEnd",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-adjacent-cards-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "adjacent_cards",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+",
+          "hosts": [
+            "example.test"
+          ],
+          "entry_scope": {
+            "start_pattern": "^Catalog$",
+            "end_pattern": "^End$",
+            "html_selector": "main",
+            "title_selector": "h2",
+            "link_selector": "a",
+            "markdown_card_title_pattern": "^##\\s+(?P<title>.+)$"
+          },
+          "entry_context": "list_or_card",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "Catalog\n## Books\nPrinted editions\n\n[](/item/2)\n\n## Maps\nComing soon\nEnd",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-comment-image-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "comment_image",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\n[![photo](photo.png)](https://example.test/photo)\nMy reply.\nBob\n[Dec 2 '26](https://example.test/post#comment-2)\nSecond reply.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-comment-image-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "comment_image",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\n[![photo](photo.png)](https://example.test/photo)\nBob\n[Dec 2 '26](https://example.test/post#comment-2)\nSecond reply.",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-linked-transition-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "linked_transition",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\nFirst reply.\n\n[Bob](https://example.test/bob)\nSecond reply.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-linked-transition-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "linked_transition",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 2,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\nSee this page:\n\n[example.test/site](https://example.test/site)\nMore information.",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "a9fb2af98a7d3ac2644664839a9c60032db7e7167da54ec6e6ac60789923c9c3"
+          "after_sha256": "c988b71a8f57d9ce6fefd103f73420a67ffb06313ad934db29aa23504989d952"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "bdf9b31191450b87fe0673d368518181f5b5589844ed8821c5fd663fb4b2e794"
+          "after_sha256": "9b15faa5045d09d60911d98142f2bed69bd16ceef26ffa358c70c8e163a30a49"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4596,7 +4596,13 @@
             "full-surface-comment-transition-present",
             "full-surface-comment-transition-missing",
             "full-surface-comment-heading",
-            "full-surface-comment-unavailable"
+            "full-surface-comment-unavailable",
+            "full-surface-adjacent-cards-present",
+            "full-surface-adjacent-cards-missing",
+            "full-surface-comment-image-present",
+            "full-surface-comment-image-missing",
+            "full-surface-linked-transition-present",
+            "full-surface-linked-transition-missing"
           ]
         }
       ],

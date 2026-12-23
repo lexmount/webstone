@@ -903,6 +903,12 @@ def _markdown_heading_card_items(content, contract, scope, base_url):
         for link in markdown_links(segment):
             if link.is_image:
                 continue
+            # A standalone empty link before the next heading can be
+            # that card's overlay. It cannot identify the preceding item.
+            if (block_boundary and not link.label.strip() and not segment[link.end:].strip()
+                    and not segment[segment.rfind('\n', 0, link.start) + 1:link.start].strip()
+                    and block_boundary[0].lstrip().startswith('#')):
+                continue
             candidate = _named_candidate(
                 link.destination, title, contract, base_url,
                 excluded_titles,
