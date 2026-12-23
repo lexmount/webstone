@@ -41,6 +41,12 @@ Use absolute imports at module level. Local imports are appropriate for optional
 
 Keep the [Chinese README](docs/README.zh-CN.md) aligned with setup and usage changes. Other guides need no duplicate translation. Reports use their [language contract](docs/report-hosting.md#report-languages).
 
+### Review and merge
+
+For code and Hugging Face dataset PRs, identify who wrote the change and who can merge it. An independent reviewer with merge authority can merge the reviewed revision once the required checks pass. The author must not approve their own work and may merge it only with explicit owner authorization for that revision. Changing accounts or roles does not make the author independent.
+
+Permission to submit a PR, publish a report or write to a repository does not by itself authorize a merge. Follow the [dataset revision rules](docs/benchmarks.md#historical-bindings-and-new-revisions) for dataset proposals.
+
 ### Text language
 
 Project-authored identifiers, comments, docs, logs, errors and report interfaces use English as their source. Chinese report text comes from language catalogs.

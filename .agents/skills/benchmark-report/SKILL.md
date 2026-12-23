@@ -15,7 +15,7 @@ Read the repository's `AGENTS.md` first. Project rules override this general ski
 
 For a new leaderboard method, follow [Add a method](../../../CONTRIBUTING.md#add-a-method). Maintainers run the comparison before registering the method and publishing its first result.
 
-Benchmark contributions use the public [dataset proposal workflow](../webstone/SKILL.md#update-datasets). Include independent references and accepted/rejected controls through the supported public preparation and scoring APIs.
+Benchmark contributions use the public [dataset proposal workflow](../webstone/SKILL.md#update-datasets). Include independent references and accepted/rejected controls through the supported public preparation and scoring APIs. Apply the [review and merge rules](../../../CONTRIBUTING.md#review-and-merge) to the dataset PR. Verify the merged input commit and Webstone pin before publishing official results.
 
 Before expensive collection, follow the shared [execution contract](../../../docs/benchmark-execution.md).
 Plan dependent stages and shared resources, measure a bounded readiness/throughput
