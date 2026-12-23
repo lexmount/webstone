@@ -225,7 +225,7 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     return None, '', False, None
 
 
-def _dated_replies(lines, controls, end_markers):
+def _dated_replies(lines, controls, end_markers, markers):
     """Read standalone authors with repeated date headers or footers."""
     visible = []
     for line in lines:
@@ -246,7 +246,14 @@ def _dated_replies(lines, controls, end_markers):
             headers.append((i - 2, i + 1))
     # Timestamps in the body of an explicitly named reply are not author boundaries.
     first_boundary = min([index for index, _ in headers] + footers, default=0)
-    if any(re.match(r"^[^:：]{1,80}(?::(?:\s|$)|：)", line) for line in visible[:first_boundary]):
+    # A body ending may precede publication metadata and then the actual
+    # discussion heading. Only the discussion can declare an author.
+    section = 0
+    for i, label in enumerate(visible[:first_boundary]):
+        heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
+        if _section_marker_tokens(heading, representation='plain_text') in markers:
+            section = i + 1
+    if any(re.match(r"^[^:：]{1,80}(?::(?:\s|$)|：)", line) for line in visible[section:first_boundary]):
         return []
     blocks = []
     if len(headers) >= 2:
@@ -254,7 +261,7 @@ def _dated_replies(lines, controls, end_markers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
     elif len(footers) >= 2:
-        start = 0
+        start = section
         for end in footers:
             blocks.append(visible[start:end])
             start = end + 1
@@ -307,7 +314,7 @@ def _coverage_text_records(content, contract, *, representation=None):
     controls = declared_labels(contract, "ignored_labels")
     dated = []
     if literal and explicit_scope:
-        dated = _dated_replies(lines[start:], controls, end_markers)
+        dated = _dated_replies(lines[start:], controls, end_markers, markers)
     rows, current = [], None
     heading_authors = False
     author_heading_level = None
