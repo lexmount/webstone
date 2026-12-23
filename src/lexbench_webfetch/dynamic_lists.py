@@ -193,6 +193,35 @@ def initial_page_html(content, *, exclude_controls):
             return ()
         return (' '.join(query.split()),)
 
+    def screen_cascades(responsive):
+        # Width conditions change only at their endpoints. Combine all rules
+        # active in each interval so disjoint breakpoints cannot share styles.
+        intervals = []
+        widths = {0.0}
+        for conditions, cascade in responsive.items():
+            bounds = [0.0, float('inf')]
+            for query in conditions:
+                match = re.fullmatch(
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)px *\)',
+                    query, re.I)
+                if not match:
+                    yield [cascade]
+                    break
+                width = float(match[2])
+                if match[1].lower() == 'min':
+                    bounds[0] = max(bounds[0], width)
+                else:
+                    bounds[1] = min(bounds[1], width)
+                widths.add(width)
+            else:
+                intervals.append((*bounds, cascade))
+        if intervals:
+            ordered = sorted(widths)
+            widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
+            widths.add(ordered[-1] + 1)
+            for width in sorted(widths):
+                yield [cascade for low, high, cascade in intervals if low <= width <= high]
+
     def rules(tokens, conditional=()):
         for rule in tokens:
             if rule.type == 'qualified-rule':
@@ -266,7 +295,7 @@ def initial_page_html(content, *, exclude_controls):
         # all its declarations together, including inline priority.
         def computed(overrides):
             style = dict(winners)
-            for key, rule in overrides.items():
+            for key, rule in (item for group in overrides for item in group.items()):
                 if key not in style or rule[0] > style[key][0]:
                     style[key] = rule
             return {key: value for key, (_, value) in style.items()}
@@ -275,8 +304,8 @@ def initial_page_html(content, *, exclude_controls):
             return props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
                 r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
 
-        props = computed({})
-        for overrides in responsive.values():
+        props = computed([])
+        for overrides in screen_cascades(responsive):
             alternative = computed(overrides)
             if (alternative.get('display') != 'none' and not clipped_box(alternative)
                     and alternative.get('visibility') not in {'hidden', 'collapse'}):
