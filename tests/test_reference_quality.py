@@ -275,3 +275,6 @@ def test_dated_headers_and_footers_respect_author_positions():
     assert count('Alice\nNote: this worked\nJanuary 1, 2026 at 10:00\nBob\nSecond reply\nJanuary 2, 2026 at 10:00') == 2
     assert count('Alice\n2026-01-01 10:00:00\nFirst reply\nBob:\nDeployment log\n2026-01-02 10:00:00\n'
                  'Started job\nRetry log\n2026-01-03 10:00:00\nFinished job') <= 2
+    assert count('Alice\nFirst reply\nJanuary 1, 2026 at 10:00\n12345\nSecond reply\nJanuary 2, 2026 at 10:00') == 2
+    assert count('Alice:\nDeployment log\nJanuary 1, 2026 at 10:00\nFirst phase\nStarted job\n'
+                 'January 2, 2026 at 10:00\nSecond phase\nFinished job\nJanuary 3, 2026 at 10:00') == 1

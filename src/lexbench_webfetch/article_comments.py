@@ -233,19 +233,19 @@ def _dated_replies(lines, controls, end_markers, markers):
             break
         if line.strip() and label_key(line, representation='plain_text') not in controls:
             visible.append(line.strip())
-    footers = []
+    footers = {}
     headers = []
     for i, line in enumerate(visible):
         if re.fullmatch(r'[A-Za-z]{3,9} \d{1,2}(?:st|nd|rd|th)?, \d{4} at \d{1,2}:\d{2}', line):
-            footers.append(i)
+            footers[i] = i + 1
         elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', line) and i + 1 < len(visible) and visible[i+1].isdecimal():
-            footers.append(i)
+            footers[i] = i + 2
         elif i and re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}', line):
             headers.append((i - 1, i + 1))
         elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
             headers.append((i - 2, i + 1))
     # Timestamps in the body of an explicitly named reply are not author boundaries.
-    first_boundary = min([index for index, _ in headers] + footers, default=0)
+    first_boundary = min([index for index, _ in headers] + list(footers), default=0)
     # A body ending may precede publication metadata and then the actual
     # discussion heading. Only the discussion can declare an author.
     section = 0
@@ -253,22 +253,21 @@ def _dated_replies(lines, controls, end_markers, markers):
         heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
         if _section_marker_tokens(heading, representation='plain_text') in markers:
             section = i + 1
+    # Explicit author lines own any embedded log entries in either layout.
+    if headers and any(re.fullmatch(r'[^:：]{1,80}[:：]', label) for label in visible[section:]):
+        return []
     blocks = []
     if len(headers) >= 2:
-        # A standalone attribution owns subsequent text, including log
-        # timestamps. Leave that mixed layout to the explicit author parser.
-        if any(re.fullmatch(r'[^:：]{1,80}[:：]', label) for label in visible[section:headers[-1][0]]):
-            return []
         for index, (author, start) in enumerate(headers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
     elif len(footers) >= 2:
         start = section
-        for end in footers:
+        for end, following in footers.items():
             blocks.append(visible[start:end])
-            start = end + 1
-            if start < len(visible) and visible[start].isdecimal():
-                start += 1
+            start = following
+    if any(block and re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', block[0]) for block in blocks):
+        return []
     return [{'author': block[0], 'text': '\n'.join(block[1:])}
             for block in blocks if len(block) >= 2 and len(block[0]) <= 80
             and not re.search(r':(?:\s|$)|：', block[0])]
