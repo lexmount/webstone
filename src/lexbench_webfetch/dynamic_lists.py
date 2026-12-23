@@ -183,9 +183,11 @@ def initial_page_html(content, *, exclude_controls):
     responsive = set()
     conditional = re.compile(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', re.I)
     simple = re.compile(
-        r'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?[.#][\w-]+(?:[ .#]+[\w-]+)*'
+        r'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?[.#][\w-]+(?: +(?:[.#])?[\w-]+|[.#][\w-]+)*'
     )
     for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
+        if style.find_parent(['template', 'noscript']):
+            continue
         css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
         # Without a viewport a conditional rule may reveal a hidden element.
         for block in conditional.finditer(css):
@@ -194,7 +196,7 @@ def initial_page_html(content, *, exclude_controls):
                 if display and display != 'none':
                     responsive.update(s.strip() for s in match[1].split(',') if simple.fullmatch(s.strip()))
         for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', conditional.sub('', css)):
-            if not re.search(r'(?:display|visibility|clip)\s*:', match[2], re.I):
+            if not re.search(r'(?:display|visibility|clip|position)\s*:', match[2], re.I):
                 continue
             for selector in match[1].split(','):
                 selector = selector.strip()
@@ -225,12 +227,19 @@ def initial_page_html(content, *, exclude_controls):
         for node in candidates:
             if matcher.match(node):
                 styles.setdefault(id(node), (node, []))[1].append(style)
+    responsive_rules = []
+    for selector in responsive:
+        try:
+            responsive_rules.append(soupsieve.compile(selector))
+        except SyntaxError:
+            continue
     for tag, declarations in styles.values():
         combined = ';'.join([*declarations, tag.get('style', '')])
         props = _inline_visibility_declarations(combined)
-        if props.get('display') == 'none' and any(soupsieve.match(s, tag) for s in responsive):
+        if props.get('display') == 'none' and any(rule.match(tag) for rule in responsive_rules):
             continue
-        clipped = re.fullmatch(r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
+        clipped = props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
+            r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
         if 'display' in props or 'visibility' in props or clipped:
             tag['style'] = combined
             if clipped:

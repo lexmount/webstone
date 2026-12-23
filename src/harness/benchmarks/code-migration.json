@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "9e5f33f5707dba052042bdabc94503a4839f3da701ac862488d2acd7cf197ca1"
+          "after_sha256": "9de136cd52fe998ba7295261aabe0652531ad103229c3ca291d2e830e29d2c70"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "d3ee15c243cf35ab3decdc4df26575b035f47dc393c929ee2f051c388d9c17e3"
+          "after_sha256": "9f44482173478f35cb3f1ff898e4f05d522722a3a47ef713f7f86d0dc3148ed4"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -4805,7 +4805,11 @@
             "visibility-contract-heading-true",
             "visibility-contract-frame-false",
             "visibility-contract-output-false",
-            "visibility-contract-heading-false"
+            "visibility-contract-heading-false",
+            "visibility-contract-clip-static",
+            "visibility-contract-template-css",
+            "visibility-contract-responsive-invalid",
+            "visibility-contract-template-base"
           ]
         }
       ],

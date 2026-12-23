@@ -1140,16 +1140,7 @@ def evaluate_content(
         # Keep raw HTML for records and links; score prose from visible text.
         from .dynamic_lists import visible_html_text
         if re.search(r'<base\s', prose_content, re.I):
-            from bs4 import BeautifulSoup
-            from .response_input import join_answer_url
-            base = BeautifulSoup(prose_content, 'html.parser').select_one('head base[href]')
-            if base:
-                try:
-                    resolved = join_answer_url(base_url, base['href'])
-                    if resolved.startswith(('https://', 'http://')):
-                        base_url = resolved
-                except ValueError:
-                    pass
+            base_url = _html_document_base(prose_content, base_url)
         prose_content = _inline_frame_text_source(prose_content, base_url)
         visible_content = visible_html_text(prose_content)
     elif not literal:
