@@ -956,6 +956,25 @@ def _terminal_card_label(content, links, index):
     lines = [line.strip() for line in content[start:link.start].splitlines() if line.strip()]
     if not lines or len(lines) > 20:
         return ''
+    # A leading marker starts the current item, before any title or price.
+    if len(lines) > 1 and re.fullmatch(r'[-*+]|\d+[.)]', lines[0]):
+        lines = lines[1:]
+    # Empty ordered markers do not interrupt a Markdown paragraph. An
+    # uninterrupted sequence of numbered prices belongs to the same card.
+    price = re.compile(r'(?:\*\*\s*)?(?:[A-Z]{0,2}\$|[¥￥€£])\s*\d')
+    if not re.search(r'\n[ \t]*\r?\n', content[start:link.start].strip()):
+        ordinal = 1
+        body = []
+        for pos, line in enumerate(lines):
+            if (line == f'{ordinal}.' and pos and pos + 1 < len(lines)
+                    and price.match(lines[pos + 1])):
+                ordinal += 1
+            else:
+                if ordinal == 1 and price.match(line):
+                    break
+                body.append(line)
+        else:
+            lines = body
     # A destination cannot inherit fields across a new Markdown block.
     if any(re.match(r'^(?:[-*+]|\d+[.)])(?:\s|$)|^>|^(?:\x60{3}|~{3})|^<(?:hr|li|ul|ol|article|section)\b', line, re.I)
            or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
@@ -970,7 +989,7 @@ def _terminal_card_label(content, links, index):
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
         return lines[1]
     for pos, line in enumerate(lines):
-        if re.match(r'(?:\*\*\s*)?(?:[A-Z]{0,2}\$|[¥￥€£])\s*\d', line):
+        if price.match(line):
             for candidate in reversed(lines[:pos]):
                 if candidate.endswith('.') and candidate[:-1].isdecimal():
                     continue
