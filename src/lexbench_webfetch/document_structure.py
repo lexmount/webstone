@@ -207,6 +207,10 @@ def _text_events(content, headings, key_function=_key, *, literal=False):
         if (not literal and heading_eligible and previous_text and lines and lines[-1] == previous_text
                 and eligible[-1] == (True, None)
                 and re.fullmatch(r'=+|-+', line)):
+            from .structured_tables import _table_header_at
+            if any(_table_header_at(lines, i) for i in range(paragraph_start, len(lines) - 1)):
+                paragraph_start = len(lines)
+                continue
             lines[paragraph_start:] = [' '.join(lines[paragraph_start:])]
             eligible[paragraph_start:] = [(True, 1 if line[0] == '=' else 2)]
             paragraph_start = len(lines)

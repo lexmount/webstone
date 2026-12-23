@@ -641,6 +641,8 @@ def _header_label(value, aliases):
     value = value.strip()
     # Sorting icons decorate a declared column; they are not part of its name.
     undecorated = re.sub(r'[\s↑↓↕⇅▲▼▴▾]+$', '', value)
+    if undecorated.casefold() not in aliases:
+        undecorated = re.sub(r'\s+Info$', '', undecorated)
     return undecorated if undecorated.casefold() in aliases else value
 
 def _table_header_at(lines: list[str], index: int) -> bool:
@@ -720,6 +722,35 @@ def grouped_table_surface(content, group, *, representation=None):
 
     if representation != 'plain_text' and _contains_rendered_html_table(content):
         soup = scoped_html(content)
+        # Some serializers retain spanning rows as HTML directly below
+        # a Markdown header. Require an adjacent header and one tbody.
+        if representation != 'html' and not soup.select(option['table_selector']):
+            for table in soup.find_all('table', attrs={'class': None}):
+                before = table.previous_sibling
+                if not isinstance(before, str):
+                    continue
+                prior = before.rstrip().splitlines()
+                if (len(prior) < 2 or not _table_header_at(prior, len(prior) - 2)
+                        or len(_pipe_cells(prior[-2])) != len(columns)
+                        or len(table.select('tbody')) != 1 or table.select('table, th, [rowspan]')):
+                    continue
+                rows = []
+                for row in table.select('tr'):
+                    cells = row.find_all('td', recursive=False)
+                    if len(cells) == 2 and cells[-1].get('colspan') == str(len(columns)):
+                        caption = cells[-1].get_text(" ", strip=True)
+                        if not value(caption):
+                            break
+                        rows.append(line([caption]))
+                    elif (rows and len(cells) == len(columns) + 1 and not owned_text(cells[0], table)
+                          and not row.select('[colspan]')):
+                        rows.append(line([owned_text(c, table) for c in cells[1:]]))
+                    else:
+                        break
+                else:
+                    if rows:
+                        before.replace_with(before.rstrip() + '\n')
+                        table.replace_with('\n'.join(rows) + '\n')
         expanded = {}
         replacements = []
 

@@ -91612,6 +91612,1032 @@
         "answer_format": "html"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-inline-link-present",
+      "failure_mode": "false-negative",
+      "category": "format-normalization",
+      "root_cause": "inline_link",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "编辑器Editor支持文本"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "编辑器[Editor](https://example.test/edit)支持文本",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-inline-link-missing",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "inline_link",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "编辑器Editor支持文本"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "编辑器[Editor](https://example.test/edit)\n\n支持文本",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-punctuation-present",
+      "failure_mode": "false-negative",
+      "category": "format-normalization",
+      "root_cause": "punctuation",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ],
+          "page_patterns": [
+            "看到了吗？"
+          ]
+        }
+      },
+      "artifact": "文章内容\n看到了吗\n\n？",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-punctuation-missing",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "punctuation",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ],
+          "page_patterns": [
+            "看到了吗？"
+          ]
+        }
+      },
+      "artifact": "文章内容\n看到了吗",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-table-section-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "table_section",
+      "case": {
+        "url": "https://example.test/",
+        "document_structure": {
+          "version": 1,
+          "headings": [
+            {
+              "level": 2,
+              "text": "Catalog"
+            }
+          ],
+          "minimum_body_chars": 10,
+          "minimum_heading_coverage": 1.0
+        }
+      },
+      "artifact": "## Catalog\n| Name | Price |\n| --- | --- |\n| Water bottle | $10 |\n---",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-table-section-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "table_section",
+      "case": {
+        "url": "https://example.test/",
+        "document_structure": {
+          "version": 1,
+          "headings": [
+            {
+              "level": 2,
+              "text": "Catalog"
+            }
+          ],
+          "minimum_body_chars": 10,
+          "minimum_heading_coverage": 1.0
+        }
+      },
+      "artifact": "## Catalog\n---\n## Other\nWater bottle $10",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-mixed-links-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "mixed_links",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "entry_scope": {
+            "html_selector": "table.list"
+          },
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "<table><tr><td>Menu</td></tr></table>\n\n| Mode | Name |\n| --- | --- |\n| 0644 | [Readers manual](https://example.test/item/7/) |",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-mixed-links-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "mixed_links",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "entry_scope": {
+            "html_selector": "table.list"
+          },
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "<table><tr><td>Menu</td></tr></table>\n\n| Mode | Name |\n| --- | --- |\n| 0644 | [Readers manual](https://example.test/item/7/other) |",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-scope-exclusion-present",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "scope_exclusion",
+      "case": {
+        "url": "https://example.test/",
+        "scoring_scope": "full",
+        "content_scopes": {
+          "version": 1,
+          "main": {
+            "requirements": {
+              "task_prompt": "Extract the article",
+              "acceptance_contract": {
+                "version": 1,
+                "schema": "body_text",
+                "minimum_records": 0,
+                "stable_text_role": "required",
+                "stable_text_anchors": [
+                  {
+                    "id": "phrase",
+                    "alternatives": [
+                      "文章内容"
+                    ]
+                  }
+                ]
+              },
+              "excluded_phrases": []
+            },
+            "evidence": {
+              "scope": "main",
+              "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "full": {
+            "requirements": {
+              "task_prompt": "Extract the article",
+              "acceptance_contract": {
+                "version": 1,
+                "schema": "body_text",
+                "minimum_records": 0,
+                "stable_text_role": "required",
+                "stable_text_anchors": [
+                  {
+                    "id": "phrase",
+                    "alternatives": [
+                      "文章内容"
+                    ]
+                  }
+                ]
+              },
+              "excluded_phrases": [
+                "Partner promotion"
+              ]
+            },
+            "evidence": {
+              "scope": "full",
+              "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "artifact": "文章内容",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-scope-exclusion-missing",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "scope_exclusion",
+      "case": {
+        "url": "https://example.test/",
+        "scoring_scope": "full",
+        "content_scopes": {
+          "version": 1,
+          "main": {
+            "requirements": {
+              "task_prompt": "Extract the article",
+              "acceptance_contract": {
+                "version": 1,
+                "schema": "body_text",
+                "minimum_records": 0,
+                "stable_text_role": "required",
+                "stable_text_anchors": [
+                  {
+                    "id": "phrase",
+                    "alternatives": [
+                      "文章内容"
+                    ]
+                  }
+                ]
+              },
+              "excluded_phrases": []
+            },
+            "evidence": {
+              "scope": "main",
+              "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          },
+          "full": {
+            "requirements": {
+              "task_prompt": "Extract the article",
+              "acceptance_contract": {
+                "version": 1,
+                "schema": "body_text",
+                "minimum_records": 0,
+                "stable_text_role": "required",
+                "stable_text_anchors": [
+                  {
+                    "id": "phrase",
+                    "alternatives": [
+                      "文章内容"
+                    ]
+                  }
+                ]
+              },
+              "excluded_phrases": [
+                "Partner promotion"
+              ]
+            },
+            "evidence": {
+              "scope": "full",
+              "source_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "artifact": "Partner promotion\n文章内容",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-numbered-pingback-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "numbered_pingback",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## 12 Comments\n1. Pingback: [Follow up](https://example.test/post)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-numbered-pingback-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "numbered_pingback",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## 12 Comments\n## More\n1. Pingback: [Follow up](https://example.test/post)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-timestamp-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "timestamp",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nSara\n\n• [May 20 '25](https://example.test/#comment-12)\n\nClear explanation.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-timestamp-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "timestamp",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nSara\n\n• [May 20 '25](https://example.test/#comment-12)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-subsection-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "subsection",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\n## Recent\n[Sam](/people/sam)\nClear explanation.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-subsection-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "subsection",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\n## More\n[Sam](/people/sam)\nClear explanation.",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-dated-card-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "dated_card",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "[June 4, 2026<br>Evening jazz<br>Central Hall Austin, TX](/event/12)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-dated-card-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "dated_card",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "[June 4, 2026<br>Evening jazz<br>Austin, TX](/event/12)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-repeated-card-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "repeated_card",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Evening jazz\nAustin, TX Central Hall\n[Book Evening jazz, Austin, TX Central Hall6/4/26](/event/12)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-repeated-card-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "repeated_card",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Evening jazz\nAustin, TX Central Hall\n[Book Afternoon jazz, Austin, TX Central Hall6/4/26](/event/12)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-image-variants-present",
+      "failure_mode": "false-negative",
+      "category": "acceptance-contract",
+      "root_cause": "image_variants",
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "resource",
+        "expected_resources": [
+          {
+            "id": "image",
+            "kind": "image",
+            "urls": [
+              "https://example.test/picture.png"
+            ],
+            "url_patterns": [
+              "^https://example\\.test/picture\\.png\\?w=\\d+$"
+            ]
+          }
+        ]
+      },
+      "artifact": "![Lake](https://example.test/picture.png?w=100)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-image-variants-missing",
+      "failure_mode": "false-positive",
+      "category": "acceptance-contract",
+      "root_cause": "image_variants",
+      "case": {
+        "url": "https://example.test/",
+        "task_kind": "resource",
+        "expected_resources": [
+          {
+            "id": "image",
+            "kind": "image",
+            "urls": [
+              "https://example.test/picture.png"
+            ],
+            "url_patterns": [
+              "^https://example\\.test/picture\\.png\\?w=\\d+$"
+            ]
+          }
+        ]
+      },
+      "artifact": "![Lake](https://example.test/other.png?w=100)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-caption-grid-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "caption_grid",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "orders",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "number",
+              "required_columns": [
+                {
+                  "id": "number",
+                  "kind": "integer",
+                  "aliases": [
+                    "Number"
+                  ]
+                },
+                {
+                  "id": "name",
+                  "kind": "text",
+                  "aliases": [
+                    "Name"
+                  ]
+                }
+              ],
+              "group_caption": {
+                "field": {
+                  "id": "zone",
+                  "kind": "text",
+                  "aliases": [
+                    "Zone"
+                  ]
+                },
+                "pattern": "Zone: (?P<value>[A-Z]+)",
+                "table_selector": "table.orders",
+                "row_selector": "tr.line",
+                "cell_selector": "td.value",
+                "caption_selector": "tr.group"
+              }
+            }
+          ]
+        }
+      },
+      "artifact": "| Number | Name |\n| --- | --- |\n\n<table><tbody><tr><td></td><td colspan=\"2\">Zone: EAST</td></tr><tr><td></td><td>82</td><td>Green pencils</td></tr></tbody></table>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-caption-grid-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "caption_grid",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "orders",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "number",
+              "required_columns": [
+                {
+                  "id": "number",
+                  "kind": "integer",
+                  "aliases": [
+                    "Number"
+                  ]
+                },
+                {
+                  "id": "name",
+                  "kind": "text",
+                  "aliases": [
+                    "Name"
+                  ]
+                }
+              ],
+              "group_caption": {
+                "field": {
+                  "id": "zone",
+                  "kind": "text",
+                  "aliases": [
+                    "Zone"
+                  ]
+                },
+                "pattern": "Zone: (?P<value>[A-Z]+)",
+                "table_selector": "table.orders",
+                "row_selector": "tr.line",
+                "cell_selector": "td.value",
+                "caption_selector": "tr.group"
+              }
+            }
+          ]
+        }
+      },
+      "artifact": "| Number | Name |\n| --- | --- |\n\n<table><tbody><tr><td></td><td colspan=\"2\">No area</td></tr><tr><td></td><td>82</td><td>Green pencils</td></tr></tbody></table>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-header-ornament-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "header_ornament",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "record_identity_fields": [
+            "name"
+          ],
+          "table_columns": [
+            {
+              "name": "name",
+              "label": "Name",
+              "type": "text"
+            },
+            {
+              "name": "color",
+              "label": "Color",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Inventory$",
+            "end_pattern": "^End$",
+            "plain_row_pattern": "(?P<name>\\w+) (?P<color>\\w+)"
+          }
+        }
+      },
+      "artifact": "Inventory\n| Name | Color Info |\n| --- | --- |\n| Pencil | Green |\nEnd",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-header-ornament-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "header_ornament",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "table_row",
+          "minimum_records": 1,
+          "stable_text_anchors": [],
+          "record_identity_fields": [
+            "name"
+          ],
+          "table_columns": [
+            {
+              "name": "name",
+              "label": "Name",
+              "type": "text"
+            },
+            {
+              "name": "color",
+              "label": "Color",
+              "type": "text"
+            }
+          ],
+          "table_scope": {
+            "row_selector": "tr",
+            "cell_selector": "td",
+            "start_pattern": "^Inventory$",
+            "end_pattern": "^End$",
+            "plain_row_pattern": "(?P<name>\\w+) (?P<color>\\w+)"
+          }
+        }
+      },
+      "artifact": "Inventory\n| Name | Color Code |\n| --- | --- |\n| Pencil | Green |\nEnd",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

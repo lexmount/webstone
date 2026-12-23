@@ -599,6 +599,16 @@ def _scope_named_content(content, scope, *, contract=None, base_url='', represen
         # Inline HTML does not turn a native Markdown answer into a document.
         # Require real visible Markdown links before taking the existing
         # Markdown route; script-only links cannot bypass a DOM scope.
+        # A leading HTML table can precede an independent Markdown table.
+        # Only the latter owns the Markdown links in this mixed serialization.
+        if not owners and representation != 'html' and re.match(r'\s*<table\b', content, re.I):
+            _, _, tail = content.partition('</table>')
+            if (re.match(r'\s*\|[^\n]+\|\s*\n\s*\|[ :|-]+\|', tail)
+                    and not re.search(r'<(?:table|html|body|script)\b', tail, re.I)
+                    and markdown_links(tail)):
+                content = tail
+            else:
+                return '', [], False
         if (representation == 'html' or owners or _document_html(content)
                 or (not scope.get("start_pattern")
                     and not markdown_links(visible_html_text(content)))):

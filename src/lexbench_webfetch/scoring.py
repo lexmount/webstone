@@ -188,6 +188,9 @@ def _score_attempt(
     task_kind = case.get("task_kind", "body")
     rule_review = case.get("rule_review") or {}
     scoring_values = {key: case[key] for key in keys if key in case}
+    profile = (case.get("content_scopes") or {}).get(case.get("content_scope"), {})
+    if phrases := profile.get("requirements", {}).get("excluded_phrases"):
+        scoring_values["forbidden_any"] = [*case.get("forbidden_any", []), *phrases]
     # An unresolved rule is still kept in the 100-case audit inventory, but it
     # is not an executable acceptance contract.  Score available diagnostics
     # without validating or applying that provisional contract, then mark the

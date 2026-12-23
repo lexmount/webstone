@@ -1935,6 +1935,9 @@ def evaluate_stable_task(content: str, contract: dict, base_url: str = "", eligi
                         for surface in text_surfaces] if patterns else []
     if patterns and unscoped_page_information(contract):
         pattern_surfaces.extend(information_texts)
+    if representation not in {'html', 'plain_text'}:
+        pattern_surfaces += [re.sub(r'(?<=[\u3400-\u9fff])\s+(?=[？！])', '', s)
+                             for s in pattern_surfaces if re.search(r'\s[？！]', s)]
     page_results = [{"pattern": p, "pass": any(re.search(p, surface, re.I | re.M)
                                                for surface in pattern_surfaces)} for p in patterns]
     content_errors = (["page_identity_mismatch"] if not all(r["pass"] for r in page_results) else [])

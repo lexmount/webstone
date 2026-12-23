@@ -30,6 +30,7 @@ REQUIREMENT_DEFAULTS = {
     "mutable_body_policy": {},
     "document_structure": {},
     "diagnostic_any": [],
+    "excluded_phrases": [],
 }
 
 
@@ -68,6 +69,9 @@ def select_content_scope(case: dict, scope: str | None = None) -> tuple[dict, st
         requirements, evidence = profile["requirements"], profile["evidence"]
         if not isinstance(requirements, dict):
             raise ValueError(f"{name} scope requirements must be an object")
+        phrases = requirements.get("excluded_phrases", [])
+        if not isinstance(phrases, list) or any(not isinstance(p, str) or not p.strip() for p in phrases):
+            raise ValueError("Scope exclusions must be nonempty phrases")
         threshold = requirements.get("fact_coverage_threshold", 1.0)
         if (requirements.get("required_facts") and (
                 type(threshold) not in (int, float) or not math.isfinite(threshold)
@@ -128,6 +132,7 @@ def select_content_scope(case: dict, scope: str | None = None) -> tuple[dict, st
     effective.update(deepcopy(REQUIREMENT_DEFAULTS))
     effective.update(deepcopy(profiles[selected]["requirements"]))
     effective["forbidden_any"] = deepcopy(forbidden)
+    effective.pop("excluded_phrases", None)
     effective["source_benchmark"] = deepcopy(profiles[selected]["requirements"].get("source_benchmark", original_identity))
     effective["content_scope"] = selected
     binding = hashlib.sha256(

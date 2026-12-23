@@ -1035,6 +1035,16 @@ def _named_link_group(content: str, group: dict, base_url: str, links: list | No
             context = "\n\n".join(pieces)
             context = _card_section_context(context, 0, len(context), max(0, link_start-line_start), identity, group, base_url)
             context = _unlabeled_text_table_context(context, identity, group, base_url, fields)
+            if (label and owner is None and representation != 'plain_text'
+                    and {field['id'] for field in fields} == {'date_or_time', 'venue', 'city_or_region'}):
+                begin = ordered[index - 1][6] if index else 0
+                card = _repeated_location_card(content[max(begin, link_start - 1500):link_start], label)
+                if not card:
+                    card = _dated_location_card(content[link_start:link_end])
+                if card:
+                    label, context = card
+                    if label in group.get('record_name_exclusions', []):
+                        continue
             if label and _required_fields(context, label, field_specs=fields, representation=representation, literal_text=literal_text):
                 record = {"url": destination, "title": label, "context": native_text(context)}
                 owned[identity] = record
@@ -1160,6 +1170,49 @@ def _value_matches_spec(value: str, spec: dict, *, whole_cell: bool = False, rep
         return bool(_VERSION.search(visible))
     minimum = spec.get("minimum_chars", 2)
     return len(visible) >= minimum and any(character.isalpha() for character in visible)
+
+
+def _dated_location_card(raw):
+    """Read a single link with a date, name and venue ending in a region."""
+    links = markdown_links(raw)
+    if len(links) != 1:
+        return None
+    parts = re.split(r'<br\s*/?>|\n', links[0].label, flags=re.I)
+    if len(parts) < 3:
+        return None
+    stamp, name, location = (s.strip() for s in parts[-3:])
+    if not name or _DATE_OR_TIME.fullmatch(name) or not _DATE_OR_TIME.search(stamp):
+        return None
+    match = re.fullmatch(r'(.+\s+\S+),\s*([A-Z]{2})', location)
+    if not match:
+        return None
+    return name, '\n'.join((name, stamp, match[1], match[2]))
+
+
+def _repeated_location_card(prefix, label):
+    """Recover a trailing action link only when it repeats the visible card.
+
+    The name and location must be separate lines immediately before the
+    link. A date in the same link keeps neighboring cards out of scope.
+    """
+    lines = [s.strip() for s in prefix.splitlines() if s.strip()]
+    for end in (len(lines), len(lines) - 1):
+        if end < 2:
+            continue
+        name, location = lines[end - 2:end]
+        if not name or markdown_links(name) or markdown_links(location):
+            continue
+        match = re.fullmatch(r'([^,]+, [A-Z]{2}) (\S.+)', location)
+        if not match:
+            continue
+        repeated = name + ', ' + location
+        _, found, suffix = label.partition(repeated)
+        if not found or (end < len(lines) and not suffix.endswith(lines[-1])):
+            continue
+        date = re.match(r'\s*(\d{1,2}/\d{1,2}/\d{2,4})\b', suffix)
+        if date:
+            return name, '\n'.join((name, match[1], match[2], date[1]))
+    return None
 
 
 def serialized_link_card_fields(link):

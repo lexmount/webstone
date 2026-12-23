@@ -180,6 +180,8 @@ def _coverage_text_start(lines, contract, *, representation=None):
         label = lines[index].strip()
         if representation != 'plain_text' and label.startswith('**') and label.endswith('**'):
             label = label[2:-2].strip()
+        if representation != 'plain_text':
+            label = re.sub(r'^#{1,6}\s+', '', label)
         count = re.fullmatch(r'(.+?)\s+\d+|\d+\s+(.+)', label) if '[' not in label else None
         counted = count and marker_tokens(count[1] or count[2]) in markers
         if not counted and marker_tokens(lines[index]) not in markers:
@@ -268,6 +270,7 @@ def _coverage_text_records(content, contract, *, representation=None):
     author_heading_level = None
     standalone_colon_authors = None
     speech_attribution_authors = False
+    suspended = False
     for offset, line in enumerate(lines[start:], start):
         previous_blank = offset == start or not lines[offset - 1].strip()
         stripped = line.strip()
@@ -275,11 +278,26 @@ def _coverage_text_records(content, contract, *, representation=None):
             if current is not None:
                     current['text'] += '\n' + stripped
             continue
-        if _section_marker_tokens(line, representation=representation) in end_markers:
+        marker = _section_marker_tokens(line, representation=representation)
+        if marker in end_markers:
+            # Pagination can flank a list. Only skip a repeated leading
+            # boundary when it introduces a numbered pingback list.
+            following = [s.strip() for s in lines[offset + 1:] if s.strip()][:2]
+            if (not literal and not rows and explicit_scope and len(following) == 2
+                    and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
+                    and re.match(r'1[.)]\s+Pingback:\s+', following[1])
+                    and any(_section_marker_tokens(s, representation=representation) == marker
+                            for s in lines[offset + 1:])):
+                continue
             break
         heading = None if literal else re.fullmatch(r'\s*(#{1,6})\s+(.+?)\s*', line)
         if heading and section_level and len(heading[1]) <= section_level:
-            break
+            if len(heading[1]) < section_level:
+                break
+            current = None
+            suspended = marker not in markers
+        if suspended:
+            continue
         if heading and author_heading_level is not None and len(heading[1]) > author_heading_level:
             if current is not None:
                 current['text'] += '\n' + visible(line)
@@ -295,11 +313,20 @@ def _coverage_text_records(content, contract, *, representation=None):
                 explicit_scope = True
             current = None
             continue
-        pingback = re.fullmatch(r'\s*Pingback:\s+(.+?)\s*', line)
+        prefix = '' if literal else r'(?:\d+[.)]\s+)?'
+        pingback = re.fullmatch(r'\s*' + prefix + r'Pingback:\s+(.+?)\s*', line)
         if pingback:
             label = visible(pingback[1])
             rows.append({'author': label, 'text': visible(line).strip()})
             current = None
+            continue
+        if (explicit_scope and not literal and re.fullmatch(
+                r'[•*-]?\s*\[[A-Za-z]{3} \d{1,2} [\x27’]?\d{2,4}\]\(https?://[^\s)]+#comment-[\w-]+\)', stripped)):
+            name = next((s.strip() for s in reversed(lines[start:offset]) if s.strip()), '')
+            if re.fullmatch(r'[^\[\]#<>:]{1,100}', name):
+                current = {'author': name, 'text': ''}
+                rows.append(current)
+                heading_authors = True
             continue
         if _comment_time_metadata(line, representation=representation):
             continue
