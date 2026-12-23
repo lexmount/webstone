@@ -264,8 +264,15 @@ def _dated_replies(lines, controls, end_markers, markers):
             attribution = re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index])
             if not attribution:
                 continue
-            if index < headers[0][0] or (index + section in paragraphs and index < headers[-2][0]):
+            if index < headers[0][0]:
                 return []
+            # Repeated numbered step labels after a paragraph attribution
+            # are a log within that reply, not separate authors.
+            if index + section in paragraphs:
+                labels = [visible[i].split() for i, _ in headers if i > index]
+                if (len(labels) > 1 and len(labels[0]) > 1
+                        and all(parts[:-1] == labels[0][:-1] for parts in labels)):
+                    return []
             if (visible[index].endswith((':', '：')) and any(
                     index + 1 == author for author, _ in headers[1:])):
                 return []
@@ -307,7 +314,7 @@ def _coverage_text_records(content, contract, *, representation=None):
         content = re.sub(r'(?m)^ {0,3}(\d+[.)]) \*\*[ \t]*\n[ \t]+([^\n*]+)\n[ \t]+\*\*(?=\s*\n[ \t]*>)',
                          r'\1 **\2**', content)
         content = re.sub(r'(?m)^ {0,3}(\d+[.)])[ \t]*\n(?=Pingback: )', r'\1 ', content)
-        content = re.sub(r'(?m)^[ \t]+(?=\d+[.)]\s+Pingback: \[)', '', content)
+        content = re.sub(r'(?m)^ {1,3}(?=\d+[.)]\s+Pingback: \[)', '', content)
         # A nested ordered reply is list content. Keep the quoted text
         # opaque, exposing only reply authors under a numbered parent.
         content = re.sub(

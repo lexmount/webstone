@@ -320,3 +320,18 @@ def test_paragraph_label_inside_dated_reply_keeps_the_next_author():
             'Note: additional details\nBob\n2026-01-03 10:00:00\nSecond reply')
     result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
     assert result['article_comment_count'] == 2
+
+
+def test_comment_examples_and_paragraph_labels_do_not_change_author_count():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    for fmt, thread, count in [
+        ('markdown', '    1. Pingback: [A](https://example.org/a)\n    2. Pingback: [B](https://example.org/b)', 0),
+        ('plain_text', 'Alice\n2026-01-01 10:00:00\nFirst\n\nNote: extra details\nBob\n2026-01-02 10:00:00\n'
+         'Second\nCarol\n2026-01-03 10:00:00\nThird', 3),
+    ]:
+        text = 'Benchmark page\nComments\n\n' + thread
+        result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': fmt})
+        assert result['article_comment_count'] == count
