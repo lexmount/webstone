@@ -1359,14 +1359,15 @@ CONTENT_SCHEMA = {
 
 def prepare_content_review(evidence, correction, work, *, provider):
     reject_evidence_symlinks(evidence)
-    reject_evidence_symlinks(correction)
+    if correction is not None:
+        reject_evidence_symlinks(correction)
     bindings = content_review_bindings(evidence, correction, provider)
     dataset = json.loads((evidence / "dataset.json").read_text(encoding="utf-8"))
     case_ids = [safe_identifier(case["id"]) for case in dataset["cases"]]
     if not case_ids or len(case_ids) != len(set(case_ids)):
         raise ValueError("Content review requires a nonempty unique frozen page inventory")
     rows = load_jsonl(evidence / "results.jsonl")
-    corrected = load_jsonl(correction / "results.jsonl")
+    corrected = load_jsonl(correction / "results.jsonl") if correction else []
     for population in (rows, corrected):
         keys = [(row["provider"], row["case_id"]) for row in population]
         if len(keys) != len(set(keys)) or any(key[1] not in case_ids for key in keys):
@@ -1434,7 +1435,7 @@ def prepare_content_review(evidence, correction, work, *, provider):
         "provider": provider,
         "input_bindings": bindings,
         "source_results_sha256": file_sha256(evidence / "results.jsonl"),
-        "case_correction_sha256": file_sha256(correction / "certificate.json"),
+        "case_correction_sha256": file_sha256(correction / "certificate.json") if correction else None,
         "scope": f"All {len(dataset['cases'])} frozen {provider} outputs, including machine passes; other methods are corroborating evidence, not truth.",
         "packets": [],
     }
@@ -1559,10 +1560,10 @@ def content_review_main(argv=None):
         description="Prepare and resume source-grounded full-population content reviews."
     )
     parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--correction", type=Path, required=True)
+    parser.add_argument("--correction", type=Path, help="Optional certified case replacements")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--provider", required=True,
-                        help="Evidence alias of the corrected method under review")
+                        help="Evidence alias of the method under review")
     parser.add_argument("--model", default="gpt-6-astra")
     parser.add_argument("--codex", default="codex")
     parser.add_argument("--workers", type=int, default=3)
@@ -1572,10 +1573,11 @@ def content_review_main(argv=None):
     if args.workers < 1 or args.workers > 8 or (args.limit is not None and args.limit < 1):
         parser.error("workers must be between 1 and 8; limit must be positive")
     args.evidence, args.work = execution_directories(args.evidence, args.work)
-    reject_evidence_symlinks(args.correction)
-    args.correction = args.correction.resolve()
-    if args.work == args.correction or args.work.is_relative_to(args.correction):
-        raise ValueError("Review workspace must be outside correction evidence")
+    if args.correction is not None:
+        reject_evidence_symlinks(args.correction)
+        args.correction = args.correction.resolve()
+        if args.work == args.correction or args.work.is_relative_to(args.correction):
+            raise ValueError("Review workspace must be outside correction evidence")
     args.work.mkdir(parents=True, exist_ok=True)
     manifest_path = args.work / "manifest.json"
     manifest = (
@@ -1626,14 +1628,13 @@ def content_review_bindings(evidence, correction, provider):
     return {
         "provider": provider,
         "evidence": str(evidence.resolve()),
-        "correction": str(correction.resolve()),
+        "correction": str(correction.resolve()) if correction else None,
         "files": {
             str(path.resolve()): file_sha256(path)
             for path in (
                 evidence / "dataset.json",
                 evidence / "results.jsonl",
-                correction / "results.jsonl",
-                correction / "certificate.json",
+                *((correction / "results.jsonl", correction / "certificate.json") if correction else ()),
             )
         },
     }

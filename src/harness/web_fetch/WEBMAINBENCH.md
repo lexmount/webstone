@@ -172,6 +172,22 @@ the registry for the intended comparison and assemble a new package using the
 unchanged original cohorts for other methods. Keep the previous package. Do
 not copy or edit an existing scored matrix to manufacture a replacement.
 
+### Review the results before publication
+
+When the owner requests a full independent review, run it after assembly.
+The reviewer compares each saved output with the source HTML and reference.
+Use a separate workspace for each provider.
+
+```sh
+webstone webfetch webmainbench-content-review --evidence "$ASSEMBLED" \
+  --provider "$PROVIDER" --work "$REVIEW_WORK" --prepare-only
+```
+
+Remove `--prepare-only` to start or resume the review. For a corrected run,
+pass `--correction` with the certified replacement directory on both calls.
+A change to the evidence or corrections requires a new workspace. Resolve
+disagreements before publication and report the reviewed and total page counts.
+
 ## Interpret the scores
 
 The deterministic official scorer evaluates `text_edit`, `code_edit`,

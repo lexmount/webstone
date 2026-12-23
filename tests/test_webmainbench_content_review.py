@@ -171,3 +171,19 @@ def test_input_drift_during_reviewer_execution_cannot_install_review(tmp_path):
         with pytest.raises(ValueError, match='Review input changed'):
             run_content_packet(item, work, 'synthetic-model', 'synthetic-reviewer')
     assert not (work / 'reviews' / Path(item['path']).name).exists()
+
+
+def test_first_review_needs_no_corrections_and_cannot_resume_with_replacements(tmp_path):
+    import json
+    import pytest
+    from harness.web_fetch.review_execution import content_review_main
+
+    evidence, correction = content_fixture(tmp_path)
+    work = tmp_path / 'first'
+    args = ['--evidence', str(evidence), '--work', str(work), '--provider', 'custom', '--prepare-only']
+    content_review_main(args)
+    manifest = json.loads((work / 'manifest.json').read_text())
+    assert manifest['case_count'] == 2
+    assert manifest['case_correction_sha256'] is None
+    with pytest.raises(ValueError, match='workspace does not match'):
+        content_review_main([*args, '--correction', str(correction)])

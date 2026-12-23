@@ -86,7 +86,7 @@ def freeze_cohort(root, profile_path, source, scorer, *, retry=False):
         write_rows(shard / "physical-attempts.jsonl", calls)
         write_json(
             shard / "dataset.json",
-            {"case_count": len(records), "case_ids": sorted(ids)},
+            {"dataset_id": "synthetic-full", "case_count": len(records), "case_ids": sorted(ids)},
         )
         ca_path = shard / "fixture-ca.pem"
         ca_path.write_text(root.name + "-ca", encoding="utf-8")
@@ -465,3 +465,15 @@ def test_correction_fixture_ca_is_bound_and_cannot_change_after_copy(evidence, m
     with pytest.raises(ValueError, match='changed during aggregation'):
         assemble(baseline, refused, source, profile, scorer=scorer)
     assert not refused.exists()
+
+
+def test_assembly_uses_certified_dataset_identity_when_profile_omits_it(tmp_path):
+    directory, _, source, scorer, profile = build_evidence(tmp_path)
+    settings = json.loads(profile.read_text())
+    expected = settings.pop("dataset_id")
+    write_json(profile, settings)
+    root = directory / "fresh"
+    freeze_cohort(root, profile, source, scorer)
+    output = directory / "assembled"
+    assemble(root, output, source, profile, scorer=scorer)
+    assert json.loads((output / "dataset.json").read_text())["id"] == expected
