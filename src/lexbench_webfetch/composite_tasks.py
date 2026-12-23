@@ -2034,12 +2034,16 @@ def evaluate_composite_acceptance(
                 if group.get('entry_identity_pattern') and not group.get('required_fields') and _document_html(source):
                     from .dynamic_lists import scoped_html
                     cards = scoped_html(source)
-                    for card in cards.select('article, li, [class$="-card"]'):
+                    owners = cards.select('article, li, [class$="-card"]')
+                    owner_ids = {id(node) for node in owners}
+                    for card in owners:
                         links_in_card = card.select('a[href]')
                         titles = card.select('h2, h3, h4, p[class$="-name"], [class$="-title"]')
                         if (len(links_in_card) == len(titles) == 1 and links_in_card[0].find('img')
                                 and not links_in_card[0].get_text(strip=True) and not titles[0].find_parent('a')):
-                            links_in_card[0].append(titles[0].get_text(' ', strip=True))
+                            nodes = (links_in_card[0], titles[0])
+                            if all(next(parent for parent in node.parents if id(parent) in owner_ids) is card for node in nodes):
+                                links_in_card[0].append(titles[0].get_text(' ', strip=True))
                     source = str(cards)
                 native_name_content = source
                 native_only = source_representation == 'html' or _document_html(source)

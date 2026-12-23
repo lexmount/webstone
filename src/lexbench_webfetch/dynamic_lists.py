@@ -961,6 +961,8 @@ def _terminal_card_label(content, links, index):
         return ''
     if heading:
         return heading[1]
+    if any(re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}|#{1,6}\s+.*|<hr\b.*>', line, re.I) for line in lines):
+        return ''
     if lines[0] in {'-', '*', '+'}:
         lines.pop(0)
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
@@ -984,7 +986,7 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     for link_index, link in enumerate(parsed_links):
         if (link.start, link.end) in excluded_spans:
             continue
-        if not scope or not scope.get('markdown_title_identity_pattern'):
+        if not scope or not (scope.get('markdown_title_identity_pattern') or scope.get('markdown_label_pattern')):
             label = _terminal_card_label(content, parsed_links, link_index)
             if label:
                 items.append(LocatedItem(link.destination, label, link.start))
