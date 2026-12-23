@@ -42,6 +42,10 @@ class Adapter:
     http_method: str = "POST"
     name: str = field(default="", kw_only=True)
 
+    def __post_init__(self):
+        if self.http_method not in {"GET", "POST"}:
+            raise ValueError("Unsupported search transport method")
+
     def capabilities(self):
         flags = {flag for flag, present in (
             ("telemetry", bool(self.telemetry)),
@@ -53,11 +57,8 @@ class Adapter:
 
     def implementation_identity(self):
         """Public transport settings; endpoints and versions belong to each method."""
-        identity = dict(adapter=self.name, authorization_header=self.authorization_header,
-                        capabilities=sorted(self.capabilities().flags))
-        if self.http_method != "POST":
-            identity["http_method"] = self.http_method
-        return identity
+        return dict(adapter=self.name, authorization_header=self.authorization_header,
+                    capabilities=sorted(self.capabilities().flags))
 
     def validate(self, method=None):
         """Problems with a method declaration for this transport; empty when it can run."""
@@ -227,11 +228,7 @@ def tinysearch_request(case, protocol, options=None):
     # TinySearch documents no result count; the protocol projects native slots.
     options = _query_locale(case, protocol, _string_options(options, {"location", "language"}),
                             keys=("location", "language"))
-    params = dict(query=case["query"], **options)
-    if case.get("source") and case.get("domains"):
-        # Documented domain filter; TinySearch documents no site: operator.
-        params["include_domains"] = ",".join(case["domains"])
-    return params
+    return dict(query=_serp_query(case), **options)
 
 
 def tinysearch_response(payload, *, top_k=None, project_slots=False, preserve_invalid_slots=False):
@@ -469,7 +466,7 @@ _register("tencent-wsa", tencent_wsa_request, response=tencent_wsa_response, pro
 
 _register("tinysearch", tinysearch_request, "X-API-Key", "", response=tinysearch_response,
           projection=tinysearch_response, output_fields=_fields(), provider_default_limit=True,
-          http_method="GET")
+          http_method="GET", failure=lambda p: isinstance(p, dict) and isinstance(p.get("error"), dict))
 
 
 def adapter_for(name):

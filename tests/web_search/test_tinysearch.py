@@ -19,12 +19,12 @@ ENDPOINT = "https://api.search.tinyfish.ai"
 
 def tinysearch_profile():
     return {"schema": "web-search/1", "title": "Synthetic TinySearch scenarios",
-            "protocol": {"top_k": 5, "normalize_top_k": True, "rounds": 1, "score_round": 0,
+            "protocol": {"top_k": 5, "normalize_top_k": True, "result_url_resolution": "request-url/2", "rounds": 1, "score_round": 0,
                          "concurrency": 1, "server_timeout_ms": 1000, "client_timeout_s": 2,
                          "interval_s": 0, "retry": False, "order": "complete provider batches",
                          "max_calls_per_method": 2},
             "methods": [{"id": "tinysearch", "label": "TinySearch", "adapter": "tinysearch",
-                         "endpoint": ENDPOINT, "key_env": "TINYSEARCH_KEY", "currency": "USD", "price_per_1000": None,
+                         "endpoint": ENDPOINT, "key_env": "TINYSEARCH_API_KEY", "currency": "USD", "price_per_1000": None,
                          "billing": "unknown"}],
             "cases": [{"id": f"fixture-{i}", "query": f"Synthetic query {i}", "family": "web",
                        "language": "en", "origin": "Synthetic fixture",
@@ -44,10 +44,11 @@ class TinySearchContracts(unittest.TestCase):
         self.assertEqual(request_body("tinysearch", {"query": query}, {"top_k": 5}), {"query": query})
         self.assertTrue(adapter_for("tinysearch").provider_default_limit)
 
-    def test_source_domains_use_the_documented_filter(self):
+    def test_source_domains_use_the_same_site_operators_as_other_serp_arms(self):
         case = {"query": "a source query", "source": "github", "domains": ["github.com", "gist.github.com"]}
         body = request_body("tinysearch", case, {"top_k": 5})
-        self.assertEqual(body, {"query": "a source query", "include_domains": "github.com,gist.github.com"})
+        self.assertEqual(body["query"], request_body("serper", case, {"top_k": 5})["q"])
+        self.assertEqual(set(body), {"query"})
 
     def test_locale_options_follow_the_query_language_policy(self):
         options = {"location": "US", "language": "en"}
@@ -64,13 +65,16 @@ class TinySearchContracts(unittest.TestCase):
         self.assertEqual([r["url"] for r in rows], [f"https://example.org/{i}" for i in range(5)])
         self.assertTrue(all(r["snippet"] == "text" and r["date"] == "2026-12-01" for r in rows))
         self.assertTrue(all(not r["content"] and not r["summary"] for r in rows))
-        protocol = {"top_k": 5, "normalize_top_k": True}
+        protocol = {"top_k": 5, "normalize_top_k": True, "result_url_resolution": "request-url/2"}
         tail = native(5)
         tail["results"].append(None)
         self.assertEqual(len(normalize_response(tail, {"adapter": "tinysearch"}, protocol)), 5)
 
     def test_errors_and_malformed_envelopes_are_not_scored_as_empty(self):
         self.assertEqual(normalize({"results": []}, "tinysearch", 5), [])
+        failure = adapter_for("tinysearch").failure
+        self.assertTrue(failure({"error": {"code": "QUOTA"}}))
+        self.assertFalse(failure(native(1)))
         error = {"error": {"code": "INVALID_API_KEY", "message": "Invalid API key", "request_id": "r"}}
         for invalid in ({}, {"results": None}, {"results": [None]}, error):
             with self.subTest(invalid=invalid), self.assertRaises(ValueError):
@@ -87,8 +91,8 @@ class TinySearchContracts(unittest.TestCase):
         self.assertEqual(parse_qs(urlsplit(url).query), {"query": ["a & b"], "include_domains": ["github.com"]})
         self.assertEqual(provider_request({"adapter": "serper", "endpoint": "https://s.invalid/search"}, {"q": "x"}),
                          ("https://s.invalid/search", {"q": "x"}))
-        self.assertEqual(adapter_for("tinysearch").implementation_identity()["http_method"], "GET")
-        self.assertNotIn("http_method", adapter_for("serper").implementation_identity())
+        self.assertEqual(adapter_for("tinysearch").http_method, "GET")
+        self.assertEqual(adapter_for("serper").http_method, "POST")
 
     def test_a_credentialed_get_does_not_follow_redirects(self):
         commands = []
@@ -125,7 +129,7 @@ class TinySearchContracts(unittest.TestCase):
 
             with patch("harness.web_search.runner.http_call", side_effect=http), \
                     patch("harness.web_search.runner.load_runtime_env"), \
-                    patch.dict(os.environ, {"TINYSEARCH_KEY": "test-tinysearch"}):
+                    patch.dict(os.environ, {"TINYSEARCH_API_KEY": "test-tinysearch"}):
                 run(path, root / "run", certified=True)
             _, rows, receipt = load_run(root / "run")
             self.assertEqual(calls, [{"query": [c["query"]]} for c in profile["cases"]])
