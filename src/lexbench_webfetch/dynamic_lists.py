@@ -289,8 +289,13 @@ def initial_page_html(content, *, exclude_controls):
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
 
         for width, height in product(widths, heights):
-            direction = 'landscape' if width > height else 'portrait'
-            for values in product(*features.values()):
+            # Equal interior samples represent two independent dimensions
+            # in the same open interval. Either orientation is possible.
+            if orientations and width == height and width not in ordered:
+                choices = ('portrait', 'landscape')
+            else:
+                choices = ('landscape' if width > height else 'portrait',)
+            for direction, *values in product(choices, *features.values()):
                 state = dict(zip(features, values))
                 def project(subset):
                     return matching({

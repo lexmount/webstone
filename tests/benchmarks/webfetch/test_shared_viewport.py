@@ -45,3 +45,15 @@ def test_repeated_cards_do_not_retain_a_tree_per_screen():
         tracemalloc.stop()
     assert visible_html_text(projected).count("Details") == 1000
     assert peak < 32 * 1024 * 1024
+
+
+@pytest.mark.parametrize("ceiling,expected", [("", True), ("200px", True), ("100px", False)])
+def test_landscape_inside_one_breakpoint_interval(ceiling, expected):
+    upper = f" and (max-width:{ceiling})" if ceiling else ""
+    page = f"""<html><head><style>
+        .card {{ display:none }}
+        @media (orientation:landscape){upper} {{ .card {{ display:block }} }}
+        @media (max-width:100px), (max-height:100px) {{ .card {{ display:none }} }}
+    </style></head><body><div class="card">Details</div></body></html>"""
+    projected = initial_page_html(page, exclude_controls=False)
+    assert ("Details" in visible_html_text(projected)) is expected
