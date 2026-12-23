@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "7ff33017dd457fb944c4a3de83683792ca8e7654969a8530a1101980bb531a7b"
+          "after_sha256": "d3520239c43a8e1e964c914c4def7bbe623a976c2165e8226e099f5722765362"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -4604,7 +4604,9 @@
             "full-surface-linked-transition-present",
             "full-surface-linked-transition-missing",
             "full-surface-heading-permalink-present",
-            "full-surface-heading-permalink-missing"
+            "full-surface-heading-permalink-missing",
+            "full-surface-permalink-ownership-present",
+            "full-surface-permalink-ownership-missing"
           ]
         }
       ],

@@ -273,6 +273,7 @@ def _coverage_text_records(content, contract, *, representation=None):
     # A linked timestamp identifies the record. Collapse the adjacent profile
     # (which may include a joined date) before assigning text to authors.
     permalink_authors = {}
+    timestamps = set()
     if explicit_scope and not literal:
         previous = start
         for pos in range(start, len(lines)):
@@ -280,6 +281,7 @@ def _coverage_text_records(content, contract, *, representation=None):
                     r"[•*-]?\s*\[[A-Za-z]{3} \d{1,2} ['’]?\d{2,4}(?:\s*•[^\]]+)?\]"
                     r"\(https?://[^\s)]+#comment-[\w-]+\)", lines[pos].strip()):
                 continue
+            timestamps.add(pos)
             candidates = [j for j in range(previous, pos) if lines[j].strip()]
             if not candidates:
                 continue
@@ -297,9 +299,14 @@ def _coverage_text_records(content, contract, *, representation=None):
                 else:
                     continue
             name = lines[index].strip()
-            if re.fullmatch(r'[^\[\]#<>:]{1,100}', name):
-                permalink_authors[index] = (name, pos)
-                previous = pos + 1
+            # Multiple words in prose are not an author signature. Require
+            # structural evidence for a display name beyond a single handle.
+            prior_index = candidates.index(index)
+            avatar = prior_index and lines[candidates[prior_index - 1]].strip().startswith('[](')
+            bold = re.fullmatch(r'\*\*([^*]+)\*\*', name)
+            if (avatar or bold or re.fullmatch(r'@?[\w-]+', name)) and name not in fences:
+                permalink_authors[index] = (bold[1] if bold else name, pos)
+            previous = pos + 1
     profile_end = -1
     suspended = False
     for offset, line in enumerate(lines[start:], start):
@@ -339,7 +346,7 @@ def _coverage_text_records(content, contract, *, representation=None):
             current = {'author': name, 'text': ''}
             rows.append(current)
             continue
-        if offset <= profile_end:
+        if offset <= profile_end or offset in timestamps:
             continue
         # An established author heading survives other record formats.
         # Only the current permalink reply may borrow the section depth.
@@ -384,7 +391,7 @@ def _coverage_text_records(content, contract, *, representation=None):
         # the same reply. A standalone linked name still starts a record.
         if profile_end >= 0 and current is not None and author is not None:
             following = next((s.strip() for s in lines[offset + 1:] if s.strip()), '')
-            if (not author.strip() or (author_format == 'colon' and (body or markdown_links(following)))
+            if (not author.strip() or (author_format == 'colon' and not body and markdown_links(following))
                     or (stripped.startswith('[') and current['text'].rstrip().endswith((':', '：')))):
                 author = None
         # Once the serializer establishes standalone "Author:" lines, inline
