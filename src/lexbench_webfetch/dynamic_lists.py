@@ -169,6 +169,44 @@ def _without_unsupported_declarations(content):
     return _UNSUPPORTED_DECLARATION.sub('', content)
 
 
+def initial_page_html(content, *, exclude_controls):
+    """Apply unconditional embedded visibility rules before discarding the head."""
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(content, 'html.parser')
+    if exclude_controls:
+        for tag in soup.select('button,select,textarea'):
+            tag.decompose()
+    # Restrict interpretation to simple static selectors. Interaction states,
+    # media queries and external styles do not establish initial visibility.
+    rules = {}
+    for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
+        css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
+        # Discard nested at-rules before reading unconditional rules.
+        css = re.sub(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', '', css, flags=re.I)
+        for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', css):
+            if not re.search(r'(?:display|visibility|clip)\s*:', match[2], re.I):
+                continue
+            for selector in match[1].split(','):
+                selector = selector.strip()
+                if re.fullmatch(r'(?:[.#][\w-]+)(?:[ .#]+[\w-]+)*', selector):
+                    rules[selector] = rules.get(selector, '') + ';' + match[2]
+    for selector, style in rules.items():
+        props = _inline_visibility_declarations(style)
+        if not (props.get('display') == 'none' or props.get('visibility') == 'hidden'
+                or re.fullmatch(r'rect\(([^,\s]+)(?:[,\s]+\1){3}\)', props.get('clip',''))):
+            continue
+        try:
+            nodes = soup.select(selector)
+        except SyntaxError:
+            continue
+        for tag in nodes:
+            tag['style'] = style + ';' + tag.get('style', '')
+            if 'clip' in props and _inline_visibility_declarations(tag['style']).get('clip') == props['clip']:
+                tag['hidden'] = ''
+    return str(soup)
+
+
 def scoped_html(content):
     """Exclude hidden nodes and image metadata without rendering external CSS."""
     from bs4 import BeautifulSoup
@@ -667,6 +705,9 @@ def _paired_markdown_items(content, scope):
     detail_pattern = re.compile(scope['markdown_detail_identity_pattern'])
     items = []
     offset = 0
+    # A single pipe-prefixed continuation cell can carry the playback
+    # title of the preceding detail cell. Both identifiers must agree.
+    content = re.sub(r'(?m)^(\s*\|[ \t]*\[[^\n]+?\]\([^\n]+\))[ \t]*\n(?=[ \t]*\|[ \t]*\[)', r'\1 ', content)
     for original in content.splitlines(keepends=True):
         line_offset, offset = offset, offset + len(original)
         line = original.rstrip('\r\n')
@@ -1000,14 +1041,21 @@ def _terminal_card_label(content, links, index, same_paragraph):
            or re.fullmatch(r'(?:-\s*){3,}|(?:_\s*){3,}|(?:\*\s*){3,}', line) for line in lines):
         return ''
     heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
+    if heading and (len(lines) == 1 or not index or links[index - 1].is_image):
+        return heading[1]
     if not index or not links[index - 1].is_image:
         return ''
-    if heading:
-        return heading[1]
+    titles = [m[1] for text in lines if (m := re.fullmatch(r'#{1,6}\s+(.+)', text))]
+    if len(titles) == 1 and titles[0] == links[index - 1].label.strip():
+        return titles[0]
     if any(re.match(r'#{1,6}(?:\s|$)|<(?:h[1-6]|section|article)\b', line, re.I) for line in lines):
         return ''
     if len(lines) >= 3 and lines[0] == lines[-1] == '**':
         return lines[1]
+    if len(lines) >= 3 and re.fullmatch(r'\d{4}(?:[./-]\d{1,2}[./-]\d{1,2}(?:\s*[（(].+?[）)])?)?', lines[1]):
+        return lines[0].strip('* ')
+    if len(lines) >= 3 and any(re.fullmatch(r'[\d,.]+\s*[円元₩]', t) for t in lines[1:]):
+        return lines[0].strip('* ')
     for pos, line in enumerate(lines):
         if price.match(line):
             for candidate in reversed(lines[:pos]):
@@ -1072,6 +1120,8 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
         line_links=markdown_links(line)
         linked_chars=sum(item.end-item.start for item in line_links)
         link_collection=(len(line_links) >= 3 and linked_chars >= 0.8 * len(line))
+        if (line.strip().endswith('|') and re.fullmatch(r'\|\s*\\?[-dl][rwxstST-]{9}\s*\|',prefix)):
+            prefix = ''
         # A complete typed date before one title link is card metadata.
         # Recommendation prose cannot substitute for that complete prefix.
         from .composite_tasks import _DATE_OR_TIME, serialized_link_card_fields

@@ -164,6 +164,11 @@ def _post_headers(lines, contract, url, *, representation=None):
         if len(links) > 1:
             first, last = links[0], links[-1]
             prefix, suffix = line[:first.start].strip(), line[last.end:].strip()
+            if (not prefix and index and len(links) == 2 and first.label.startswith('@')
+                    and first.destination.rstrip('/').endswith('/' + first.label[1:])
+                    and last.destination.startswith(first.destination.rstrip('/') + '/')
+                    and any(item.destination == first.destination for item in markdown_links(lines[index-1]))):
+                prefix = '-'
             if (not re.match(r'^(?:#{1,6}|[-*+]|\d+[.)])(?:\s|$)', prefix)
                     or suffix.strip(' |—–-:*_')):
                 if enclosing:

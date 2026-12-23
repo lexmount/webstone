@@ -1140,6 +1140,17 @@ def evaluate_content(
     if is_html:
         # Keep raw HTML for records and links; score prose from visible text.
         from .dynamic_lists import visible_html_text
+        if re.search(r'<base\s', prose_content, re.I):
+            from bs4 import BeautifulSoup
+            from .response_input import join_answer_url
+            base = BeautifulSoup(prose_content, 'html.parser').select_one('head base[href]')
+            if base:
+                try:
+                    resolved = join_answer_url(base_url, base['href'])
+                    if resolved.startswith(('https://', 'http://')):
+                        base_url = resolved
+                except ValueError:
+                    pass
         prose_content = _inline_frame_text_source(prose_content, base_url)
         visible_content = visible_html_text(prose_content)
     elif not literal:
@@ -1158,6 +1169,12 @@ def evaluate_content(
     from .stable_tasks import _stable_literal_match
     matched = [marker for marker in expected
                if _stable_literal_match(visible_content, marker, phrase_boundaries=True, representation=visible_representation)]
+    if literal and ground_truth_main_content and '\t' in prose_content:
+        # Split a fused table header only when the reference independently
+        # supplies both the header and the immediately following row key.
+        for header, first in re.findall(r'(?m)\b(\w+)\s*\n\s*([\w./-]+)[ \t]', ground_truth_main_content):
+            if header + first in prose_content:
+                prose_content = prose_content.replace('\t'+header+first+'\t', '\t'+header+'\n'+first+'\t')
     facts = required_facts or []
     from .dynamic_entry_matching import matching_entry_facts
     entry_hits = matching_entry_facts(content_folded, facts,
@@ -1180,6 +1197,14 @@ def evaluate_content(
         if scope not in {"body", "body_or_title"}:
             raise ValueError("Unknown required-fact matching scope")
         targets = [visible_content]
+        if not literal and not is_html and any('-' in alt for alt in alternatives):
+            for line in visible_content.splitlines():
+                if (r'\-' in line and '](' in line and len(line) <= 4096
+                        and any(alt and alt.split()[0].casefold() in line.casefold() for alt in alternatives)):
+                    from .reference_quality import visible_markdown_links
+                    targets.append(visible_markdown_links(line).replace(r'\-', '-'))
+        if literal and len(re.findall(r'(?m)\wedit$', visible_content)) >= 3:
+            targets.append(re.sub(r'(?m)(?<=\w)edit$', ' edit', visible_content))
         if labels is not None and any(" " in item for item in alternatives):
             targets.append(labels)
         if scope == "body_or_title":
@@ -1222,8 +1247,9 @@ def evaluate_content(
         block_hits = [hit for hit in block_hits if hit not in block_reference_exemptions]
     # Explicit forbidden text is a task requirement, not a challenge-page guess.
     # A reference mentioning it cannot silently remove the declared requirement.
+    folded_forbidden = re.sub(r'(©\s*\d{4})(?=[^\W\d_])', r'\1 ', folded)
     forbidden = [item for item in (forbidden_any or [])
-                 if (text := normalize_for_match(item, representation=visible_representation)) and forbidden_in_text(folded, text)]
+                 if (text := normalize_for_match(item, representation=visible_representation)) and (forbidden_in_text(folded, text) or forbidden_in_text(folded_forbidden, text))]
     lines = [re.sub(r"\s+", " ", line).strip().casefold() for line in answer_text.splitlines()]
     lines = [line for line in lines if line]
     unique_line_ratio = round(len(set(lines)) / len(lines), 4) if lines else 1.0

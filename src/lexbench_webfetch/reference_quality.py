@@ -999,6 +999,8 @@ def visible_markdown_links(text: str, *, include_image_alt: bool = False) -> str
         # Overflow]``). Restore only those unambiguous boundaries; ordinary
         # links embedded in a word (``pre[fix]`` / ``[read]able``) stay joined.
         gap = text[start:match.start]
+        if label and match.label.endswith(' ') and text[match.end:match.end+1].isalpha():
+            label += ' '
         if match.start == start and previous_label and label:
             # A numeric value may span links: never turn -10, 10.5 or 100
             # into a separately matchable positive 10 by adding whitespace.

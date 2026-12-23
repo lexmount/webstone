@@ -1152,7 +1152,16 @@ def _stable_literal_match(surface, value, registered_words=(), *, phrase_boundar
     if not rendered and representation not in {'plain_text', 'html'}:
         surface = re.sub(r'(?m)^(#{1,6}\s+[^\n]+?)https?://[^\s]+#[^\s]*[ \t]*$',
                          r'\1', surface)
+    if representation not in {'html', 'plain_text'}:
+        if ' ' in value and not literal and not value.startswith(('+', '-', '*')):
+            surface = re.sub(r'(?m)^[-*+] (?=\S)', '', surface)
+        surface = re.sub(r'(?<=\w)\\-(?=\w)', '-', surface)
+        surface = re.sub(r'<(https?://[^<>\s]+)>', r'\1', surface)
     folded = normalize_for_match(surface)
+    if '\u2060' in expected_value or '\u2060' in value:
+        def typography(text):
+            return re.sub(r'\s+\)', ')', re.sub(r'\(\s+', '(', text.replace('\u2060', '')))
+        folded, expected = typography(folded), typography(expected)
     from .reference_quality import separate_case_labels as camel
     alphabetic_boundaries = (not re.fullmatch(r'[A-Za-z]+', value)
                              and (phrase_boundaries or bool(re.search(r'[^\x00-\x7f]', value))))

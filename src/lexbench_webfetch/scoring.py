@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import json
 from pathlib import Path
 from typing import Any
@@ -208,6 +209,13 @@ def _score_attempt(
                 base_url = final_url
         except ValueError:
             pass
+    source = case.get('source_benchmark') or {}
+    annotation = source.get('stable_annotation') or {}
+    ordinary_text = 'task_related_visible_page_text' in annotation.get('stable_fields', [])
+    if (representation != 'plain_text' and (ordinary_text or source.get('mode') == 'ranked_domain_homepage')
+            and re.match(r'\s*(?:(?:<!doctype[^>]*>|<!--[^>]*-->)\s*)*<html\b', content, re.I)):
+        from .dynamic_lists import initial_page_html
+        content = initial_page_html(content, exclude_controls=ordinary_text)
     result.update(evaluate_content(
         content, case.get("expected_any", []), title=title,
         base_url=base_url, named_links=links, raw_content=content, representation=representation,
