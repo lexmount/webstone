@@ -225,7 +225,7 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     return None, '', False, None
 
 
-def _dated_replies(lines, controls, end_markers, markers):
+def _dated_replies(lines, controls, end_markers, markers, rows):
     """Read standalone authors with repeated date headers or footers."""
     visible = []
     paragraphs = set()
@@ -267,17 +267,16 @@ def _dated_replies(lines, controls, end_markers, markers):
             if (match and (i + section in paragraphs or not match[2])
                     and not re.fullmatch(r'notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.',
                                          match[1], re.I)):
-                if not explicit:
-                    headers = [(author, start) for author, start in headers if start <= i]
-                    footers = {end: after for end, after in footers.items() if after <= i}
-                    if not (headers or footers):
-                        return []
-                    cutoff = i
-                explicit.append({'author': match[1], 'text': match[2]})
-            elif explicit:
-                explicit[-1]['text'] += '\n' + line
-        if explicit:
-            visible = visible[:cutoff]
+                tail = next((pos for pos, row in enumerate(rows) if row['author'] == match[1].strip()), None)
+                if tail is None:
+                    continue
+                headers = [(author, start) for author, start in headers if start <= i]
+                footers = {end: after for end, after in footers.items() if after <= i}
+                if not (headers or footers):
+                    return []
+                explicit = rows[tail:]
+                visible = visible[:i]
+                break
     blocks = []
     if len(headers) >= 2 or (headers and explicit):
         for index, (author, start) in enumerate(headers):
@@ -341,9 +340,6 @@ def _coverage_text_records(content, contract, *, representation=None):
         return []
     end_markers = {_section_marker_tokens(x) for x in contract.get('text_scope', {}).get('end_markers', [])}
     controls = declared_labels(contract, "ignored_labels")
-    dated = []
-    if literal and explicit_scope:
-        dated = _dated_replies(lines[start:], controls, end_markers, markers)
     rows, current = [], None
     heading_authors = False
     author_heading_level = None
@@ -510,6 +506,12 @@ def _coverage_text_records(content, contract, *, representation=None):
         row['author'] = article_field_text(row['author'], restore_inline_code, representation=representation)
         row['text'] = article_field_text(row['text'], restore_inline_code, representation=representation,
                                          literal_blocks=fences)
+    dated = []
+    if literal and explicit_scope:
+        for row in rows:
+            if re.fullmatch(r'\s*\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}\s*', row['text']):
+                row['text'] = ''
+        dated = _dated_replies(lines[start:], controls, end_markers, markers, rows)
     if dated and len(valid_comment_records(dated, contract, representation=representation)) > len(
             valid_comment_records(rows, contract, representation=representation)):
         return dated
