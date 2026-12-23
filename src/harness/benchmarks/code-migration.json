@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "d735a5a18dc931873b40241dd384da158a74b1c774866b2006c882d94417678c"
+          "after_sha256": "495b0c757fa2dda05ceaf0aaeb74216ab62673be7d76a29d7041cd56220490c7"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -112,7 +112,7 @@
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "a869c072a1ee1d5c8e67a7bac0957ab98a667984641eed0808aa4c9f77e8bff2"
+          "after_sha256": "9ea8e825e351c6fd613ce5ca37c71a03f6891824c020f95c823aca5219c4898e"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4708,6 +4708,21 @@
             "owned-card-ordinal-sibling-ordered",
             "owned-card-ordinal-sibling-bullet",
             "owned-card-ordinal-sibling-nested"
+          ]
+        },
+        {
+          "modules": [
+            "composite_tasks.py",
+            "structured_tables.py"
+          ],
+          "root_cause": "Plain table conversions preserved explicit cell delimiters but omitted the Markdown separator or wrapped cells across lines.",
+          "regression_ids": [
+            "enclosed-grid-pipe-complete",
+            "enclosed-grid-pipe-missing",
+            "enclosed-grid-tab-complete",
+            "enclosed-grid-tab-missing",
+            "enclosed-grid-multiline-complete",
+            "enclosed-grid-multiline-missing"
           ]
         }
       ],

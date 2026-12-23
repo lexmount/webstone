@@ -538,6 +538,22 @@ def parse_table_records(content, visible, contract, *, representation=None):
         # This also normalizes headers before locating the target table.
         for pattern in scope.get('plain_text_ignored_patterns', []):
             visible = re.sub(pattern, '', visible, flags=re.M)
+        if plain and scope.get('plain_multiline_row_pattern'):
+            # A tab between every header cell and a blank row delimiter
+            # make multiline cells recoverable without guessing row starts.
+            labels = [col['label'] for col in columns]
+            heading = r'\n+\t\n*'.join(map(re.escape, labels))
+            headers = list(re.finditer(r'(?m)^' + heading + r'\n+', visible))
+            if headers:
+                header = headers[0]
+                end = header.end()
+                if len(headers) > 1 and headers[1].start() == end:
+                    end = headers[1].end()
+                chunks = re.split(r'(?<!\t)\n{2,}', visible[end:])
+                for index, chunk in enumerate(chunks):
+                    if chunk.count('\t') == len(columns) - 1:
+                        chunks[index] = re.sub(r' *\n+ *', ' ', chunk)
+                visible = visible[:header.start()] + '\n'.join(labels) + '\n' + '\n\n'.join(chunks)
         start = re.search(scope['start_pattern'], visible, re.M)
         if start:
             text = visible[start.end():]
@@ -572,6 +588,11 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 candidates.append(match.groupdict())
                 return '\n' * match.group().count('\n')
             text = re.sub(scope['plain_multiline_row_pattern'], capture, text)
+        if plain and scope.get('markdown_table_limit') == 1:
+            # A repeated tab-delimited header starts another example.
+            header = '\t'.join(col['label'] for col in columns)
+            if text.lstrip().startswith(header):
+                text = text[:len(text)-len(text.lstrip())] + header + text.lstrip()[len(header):].split('\n' + header, 1)[0]
         lines = text.splitlines()
         occupied = set()
         table_count = 0
