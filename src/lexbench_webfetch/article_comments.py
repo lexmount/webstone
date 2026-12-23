@@ -264,7 +264,7 @@ def _dated_replies(lines, controls, end_markers, markers):
             attribution = re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index])
             if not attribution:
                 continue
-            if index < headers[0][0] or index + section in paragraphs:
+            if index < headers[0][0] or (index + section in paragraphs and index < headers[-2][0]):
                 return []
             if (visible[index].endswith((':', '：')) and any(
                     index + 1 == author for author, _ in headers[1:])):
@@ -302,6 +302,12 @@ def _coverage_text_records(content, contract, *, representation=None):
     if literal:
         fences, restore_inline_code = {}, lambda value: value
     else:
+        # Rejoin split list markers and bold author labels only for
+        # serialized comment blocks, leaving the quoted body untouched.
+        content = re.sub(r'(?m)^ {0,3}(\d+[.)]) \*\*[ \t]*\n[ \t]+([^\n*]+)\n[ \t]+\*\*(?=\s*\n[ \t]*>)',
+                         r'\1 **\2**', content)
+        content = re.sub(r'(?m)^ {0,3}(\d+[.)])[ \t]*\n(?=Pingback: )', r'\1 ', content)
+        content = re.sub(r'(?m)^[ \t]+(?=\d+[.)]\s+Pingback: \[)', '', content)
         # A nested ordered reply is list content. Keep the quoted text
         # opaque, exposing only reply authors under a numbered parent.
         content = re.sub(
@@ -490,6 +496,8 @@ def _coverage_text_records(content, contract, *, representation=None):
         elif current is not None:
             current['text'] += '\n' + visible(line)
     for row in rows:
+        if not literal and re.fullmatch(r'[>\s]+', row['text']):
+            row['text'] = ''
         row['author'] = article_field_text(row['author'], restore_inline_code, representation=representation)
         row['text'] = article_field_text(row['text'], restore_inline_code, representation=representation,
                                          literal_blocks=fences)

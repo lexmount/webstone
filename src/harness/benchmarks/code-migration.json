@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "208bb993ee983a874974deaf936a0b21942238c5d38becad71a8fe54d401fcaf"
+          "after_sha256": "1f1a802a8924f7b7e939152ac65a6f3a480c336c0763b04eef6bdcc290e47a59"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -4650,6 +4650,18 @@
             "literal-cards-time-missing",
             "literal-cards-frame-visible",
             "literal-cards-frame-hidden"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py"
+          ],
+          "root_cause": "Separated list markers, author emphasis and quote lines hid visible comments in serialized Markdown.",
+          "regression_ids": [
+            "serialized-discussion-quote-visible",
+            "serialized-discussion-quote-empty",
+            "serialized-discussion-pingback-visible",
+            "serialized-discussion-pingback-empty"
           ]
         }
       ],

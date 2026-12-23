@@ -309,3 +309,14 @@ def test_dated_body_paragraph_and_mixed_authorship():
         assert result['article_comment_count'] <= maximum
         if suffix.startswith('Details'):
             assert result['article_comments_pass']
+
+
+def test_paragraph_label_inside_dated_reply_keeps_the_next_author():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    text = ('Benchmark page\nComments\nAlice\n2026-01-02 10:00:00\nFirst reply\n\n'
+            'Note: additional details\nBob\n2026-01-03 10:00:00\nSecond reply')
+    result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
+    assert result['article_comment_count'] == 2
