@@ -182,7 +182,7 @@ def test_first_review_needs_no_corrections_and_cannot_resume_with_replacements(t
     work = tmp_path / 'first'
     args = ['--evidence', str(evidence), '--work', str(work), '--provider', 'custom', '--prepare-only']
     content_review_main(args)
-    manifest = json.loads((work / 'manifest.json').read_text())
+    manifest = json.loads((work / 'manifest.json').read_text(encoding="utf-8"))
     assert manifest['case_count'] == 2
     assert manifest['case_correction_sha256'] is None
     with pytest.raises(ValueError, match='workspace does not match'):

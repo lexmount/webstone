@@ -469,11 +469,11 @@ def test_correction_fixture_ca_is_bound_and_cannot_change_after_copy(evidence, m
 
 def test_assembly_uses_certified_dataset_identity_when_profile_omits_it(tmp_path):
     directory, _, source, scorer, profile = build_evidence(tmp_path)
-    settings = json.loads(profile.read_text())
+    settings = json.loads(profile.read_text(encoding="utf-8"))
     expected = settings.pop("dataset_id")
     write_json(profile, settings)
     root = directory / "fresh"
     freeze_cohort(root, profile, source, scorer)
     output = directory / "assembled"
     assemble(root, output, source, profile, scorer=scorer)
-    assert json.loads((output / "dataset.json").read_text())["id"] == expected
+    assert json.loads((output / "dataset.json").read_text(encoding="utf-8"))["id"] == expected
