@@ -194,12 +194,13 @@ def initial_page_html(content, *, exclude_controls):
         return (' '.join(query.split()),)
 
     def screen_cascades(responsive):
-        # Width conditions change only at their endpoints. Combine all rules
+        # Size conditions change only at their endpoints. Combine all rules
         # active in each interval so disjoint breakpoints cannot share styles.
         from itertools import combinations, product
 
         intervals = []
-        widths = {0.0}
+        edges = {0.0}
+        axes = set()
         optional = set()
         alternatives = set()
         # A comma separates alternatives within a rule, while nested
@@ -222,7 +223,7 @@ def initial_page_html(content, *, exclude_controls):
         for cascade in sorted(alternatives):
             condition = re.sub(r'^not\s+(?:screen|all)\s+and\s*', '', cascade, flags=re.I)
             negate = condition != cascade
-            bounds = [0.0, float('inf')]
+            bounds = {axis: [0.0, float('inf')] for axis in ('width', 'height')}
             directions = {'landscape', 'portrait'}
             opaque = set()
             preferences = {}
@@ -243,23 +244,29 @@ def initial_page_html(content, *, exclude_controls):
                     directions.intersection_update({orientation[1].lower()})
                     continue
                 match = re.fullmatch(
-                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
+                    r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-(width|height) *: *(\d+(?:\.\d+)?)(px|r?em) *\)',
                     query, re.I)
                 if not match:
                     atom = re.sub(r'^(?:only +)?(?:screen|all) +and *', '', query.lower())
                     opaque.add(atom)
                     optional.add(atom)
                     continue
-                width = float(match[2]) * (1 if match[3].lower() == "px" else 16)
+                axis = match[2].lower()
+                axes.add(axis)
+                size = float(match[3]) * (1 if match[4].lower() == 'px' else 16)
                 if match[1].lower() == 'min':
-                    bounds[0] = max(bounds[0], width)
+                    bounds[axis][0] = max(bounds[axis][0], size)
                 else:
-                    bounds[1] = min(bounds[1], width)
-                widths.add(width)
-            intervals.append((*bounds, directions, cascade, negate, preferences, opaque))
-        ordered = sorted(widths)
-        widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
-        widths.add(ordered[-1] + 1)
+                    bounds[axis][1] = min(bounds[axis][1], size)
+                edges.add(size)
+            intervals.append((*bounds['width'], *bounds['height'], directions, cascade, negate, preferences, opaque))
+        ordered = sorted(edges)
+        edges.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
+        edges.add(ordered[-1] + 1)
+        samples = sorted(edges)
+        orientations = any(len(item[4]) != 2 for item in intervals)
+        widths = samples if 'width' in axes or orientations else [1]
+        heights = samples if 'height' in axes or orientations else [1]
         # Single-valued preferences cannot have two distinct values in
         # one viewport. any-pointer, in contrast, can match several.
         requirements = {}
@@ -281,13 +288,14 @@ def initial_page_html(content, *, exclude_controls):
             return [value for conditions, value in responsive.items()
                     if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
 
-        for width in sorted(widths):
-            for direction, *values in product(('landscape', 'portrait'), *features.values()):
+        for width, height in product(widths, heights):
+            direction = 'landscape' if width > height else 'portrait'
+            for values in product(*features.values()):
                 state = dict(zip(features, values))
                 def project(subset):
                     return matching({
-                        cascade for low, high, directions, cascade, negate, prefs, opaque in intervals
-                        if (low <= width <= high and direction in directions
+                        cascade for low, high, bottom, top, directions, cascade, negate, prefs, opaque in intervals
+                        if (low <= width <= high and bottom <= height <= top and direction in directions
                             and prefs.items() <= state.items() and opaque <= subset) != negate
                     })
 
@@ -387,7 +395,7 @@ def initial_page_html(content, *, exclude_controls):
                     cascade[key] = rank, value
         # Evaluate a node and its ancestors at the same viewport. Display
         # and clipping suppress descendants, visibility may be overridden.
-        states = []
+        states = bytearray()
         for n, active in enumerate(screens):
             props = dict(winners)
             for scope in active:
@@ -395,7 +403,8 @@ def initial_page_html(content, *, exclude_controls):
                     if key not in props or rule[0] > props[key][0]:
                         props[key] = rule
             values = {key: value for key, (_, value) in props.items()}
-            blocked, hidden = parent[n] if parent else (False, False)
+            prior = parent[n] if parent else 0
+            blocked, hidden = prior & 2, prior & 1
             if values.get('position') in {'absolute', 'fixed'} and _empty_clip(values.get('clip', '')):
                 blocked = True
             visibility = values.get('visibility')
@@ -403,12 +412,12 @@ def initial_page_html(content, *, exclude_controls):
                 hidden = visibility in {'hidden', 'collapse'}
             if visibility == 'collapse' and tag.name in {'tr', 'thead', 'tbody', 'tfoot', 'col', 'colgroup'}:
                 blocked = True
-            states.append((blocked or values.get('display') == 'none', hidden))
+            states.append(2 if blocked or values.get('display') == 'none' else int(hidden))
         inherited[id(tag)] = states
-        if all(blocked for blocked, _ in states):
+        if all(state == 2 for state in states):
             tag['hidden'] = ''
         elif 'display' in winners or 'visibility' in winners or responsive or parent:
-            visibility = 'hidden' if all(blocked or hidden for blocked, hidden in states) else 'visible'
+            visibility = 'hidden' if all(states) else 'visible'
             tag['style'] = tag.get('style', '') + f';display:initial!important;visibility:{visibility}!important'
     return str(soup)
 

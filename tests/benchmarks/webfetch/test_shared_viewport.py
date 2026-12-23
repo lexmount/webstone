@@ -1,0 +1,38 @@
+"""Evidence from one page must be visible in one consistent viewport."""
+
+import tracemalloc
+
+import pytest
+
+from lexbench_webfetch.dynamic_lists import initial_page_html, visible_html_text
+
+
+@pytest.mark.parametrize("upper,expected", [("600px", False), ("50em", True), ("1000px", True)])
+def test_parent_and_child_share_viewport_height(upper, expected):
+    page = f"""<html><head><style>
+      @media (min-height:800px) {{ .parent {{ display:block!important }} }}
+      @media (max-height:{upper}) {{ .child {{ display:block!important }} }}
+    </style></head><body>
+      <div class="parent" style="display:none">
+        <div class="child" style="display:none">Details</div>
+      </div>
+    </body></html>"""
+    projected = initial_page_html(page, exclude_controls=False)
+    assert ("Details" in visible_html_text(projected)) is expected
+
+
+def test_repeated_cards_do_not_retain_a_tree_per_screen():
+    rules = "".join(
+        f"@media (min-height:{height}px) {{ .card {{display:block}} }}"
+        for height in range(200, 800, 100)
+    )
+    cards = '<div class="card">Details</div>' * 1000
+    page = f"<html><head><style>{rules}</style></head><body>{cards}</body></html>"
+    tracemalloc.start()
+    try:
+        projected = initial_page_html(page, exclude_controls=False)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert visible_html_text(projected).count("Details") == 1000
+    assert peak < 32 * 1024 * 1024
