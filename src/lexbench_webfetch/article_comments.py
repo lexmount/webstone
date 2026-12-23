@@ -322,14 +322,11 @@ def _coverage_text_records(content, contract, *, representation=None):
             continue
         if offset in permalink_authors:
             name, profile_end = permalink_authors[offset]
+            author_heading_level = section_level
             current = {'author': name, 'text': ''}
             rows.append(current)
             continue
-        if profile_end >= 0:
-            if heading:
-                current = None
-            if offset > profile_end and current is not None and not stripped.startswith('[]('):
-                current['text'] += '\n' + visible(line)
+        if offset <= profile_end:
             continue
         if heading and author_heading_level is not None and len(heading[1]) > author_heading_level:
             if current is not None:
@@ -365,6 +362,13 @@ def _coverage_text_records(content, contract, *, representation=None):
         author, body, heading_authors, author_format = _text_author(
             stripped, heading, heading_authors, explicit_scope,
             current is None or previous_blank, representation=representation)
+        # In a timestamped reply, an ordinary URL on its own line or
+        # a sentence containing a colon can still be part of the body.
+        if profile_end >= 0 and current is not None and author is not None:
+            linked_line = stripped.startswith('[') and stripped.endswith(')')
+            following = next((s.strip() for s in lines[offset + 1:] if s.strip()), '')
+            if linked_line or (author_format == 'colon' and (body or markdown_links(following))):
+                author = None
         # Once the serializer establishes standalone "Author:" lines, inline
         # colon paragraphs belong to that author's body, not another record.
         if standalone_colon_authors and body:
@@ -372,6 +376,7 @@ def _coverage_text_records(content, contract, *, representation=None):
         if speech_attribution_authors and author_format == 'colon' and author is not None and not re.fullmatch(r'.+\s+说', author):
             author = None
         if author is not None:
+            profile_end = -1
             if standalone_colon_authors is None:
                 standalone_colon_authors = bool(re.fullmatch(r'[^\n:：]+[:：]', stripped))
                 # Explicit "name says:" serialization distinguishes author

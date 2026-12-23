@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "776a4acf987d4b6f0dbc8a1770ce634e3683d6ec5cf931dc3071533f689be2ea"
+          "after_sha256": "a9fb2af98a7d3ac2644664839a9c60032db7e7167da54ec6e6ac60789923c9c3"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -4592,7 +4592,11 @@
             "full-surface-linked-avatar",
             "full-surface-ordinary-text-present",
             "full-surface-ordinary-text-missing",
-            "full-surface-ordinary-html"
+            "full-surface-ordinary-html",
+            "full-surface-comment-transition-present",
+            "full-surface-comment-transition-missing",
+            "full-surface-comment-heading",
+            "full-surface-comment-unavailable"
           ]
         }
       ],
