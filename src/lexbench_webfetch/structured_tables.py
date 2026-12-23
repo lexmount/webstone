@@ -538,6 +538,34 @@ def parse_table_records(content, visible, contract, *, representation=None):
         # This also normalizes headers before locating the target table.
         for pattern in scope.get('plain_text_ignored_patterns', []):
             visible = re.sub(pattern, '', visible, flags=re.M)
+        if not plain:
+            # Text-mode browsers can serialize complete pipe-enclosed rows
+            # without the visual rule. Require the declared column names.
+            lines = visible.splitlines()
+            for index in range(len(lines) - 1):
+                line = lines[index].strip()
+                if not line.endswith('|') or '|' not in line:
+                    continue
+                if re.match(r'^[^\w|][^| ]{0,2}\|', line):
+                    line = line[line.index('|'):]
+                    lines[index] = line
+                if '↦' in line and '↵' in line:
+                    line = re.sub(r'[↦↵](?=\s*\|)', '', line[line.index('|'):])
+                    lines[index] = line
+                if not line.startswith('|'):
+                    continue
+                labels = [aliases.get(_header_label(v, aliases).casefold()) for v in _pipe_cells(line)]
+                following = lines[index + 1].strip()
+                if (len(labels) == len(names) and set(labels) == set(names)
+                        and following.startswith('|') and following.endswith('|')
+                        and any(ch.isalnum() for ch in following)
+                        and not (index and '|' in lines[index - 1] and all(
+                            re.fullmatch(r'\s*:?-{3,}:?\s*', value)
+                            for value in _pipe_cells(lines[index - 1])))
+                        and len(_pipe_cells(following)) == len(labels)
+                        and not all(re.fullmatch(r'\s*:?-+:?\s*', v) for v in _pipe_cells(following))):
+                    lines[index] += '\n|' + '---|' * len(labels)
+            visible = '\n'.join(lines)
         if plain and scope.get('plain_multiline_row_pattern'):
             # A tab between every header cell and a blank row delimiter
             # make multiline cells recoverable without guessing row starts.

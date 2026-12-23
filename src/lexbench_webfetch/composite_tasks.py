@@ -165,6 +165,14 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         match = boundary(start, content)
         if match is None:
             return ""
+        if group['kind'] == 'table' and end:
+            # A contents list may repeat both boundary labels on adjacent
+            # lines. Skip only an empty pair, never a populated example.
+            first = re.match(start, content[match:], re.I | re.M)
+            if first and re.match(end, content[match + first.end():].lstrip(), re.I | re.M):
+                next_start = boundary(start, content[match + first.end():])
+                if next_start is not None:
+                    match += first.end() + next_start
         begin = match
     finish = len(content)
     if end:
