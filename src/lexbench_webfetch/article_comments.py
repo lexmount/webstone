@@ -278,7 +278,7 @@ def _coverage_text_records(content, contract, *, representation=None):
                 block = []
             elif line.strip():
                 block.append(line.strip())
-        if len(dated) >= 2 and not any(row['author'].endswith((':', '：')) for row in dated):
+        if len(dated) >= 2 and not any(re.search(r':(?:\s|$)|：', row['author']) for row in dated):
             return dated
     rows, current = [], None
     heading_authors = False

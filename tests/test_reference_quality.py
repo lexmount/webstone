@@ -215,3 +215,20 @@ def test_frame_limits_and_list_boundaries_in_plain_responses():
     assert passes('time-complete', lambda _: (
         'Benchmark page\nComments\nAlice:\nFirst reply\nJanuary 1, 2026 at 10:00\n'
         'Bob:\nSecond reply\nJanuary 2, 2026 at 10:00\nCarol:\nThird reply'), 3)
+    assert passes('time-complete', lambda _: (
+        'Benchmark page\nComments\nAlice: First reply\nContinuation\nJanuary 1, 2026 at 10:00\n\n'
+        'Bob: Second reply\nContinuation\nJanuary 2, 2026 at 10:00\n\nCarol: Third reply'), 3)
+
+
+def test_inline_frame_named_links_resolve_against_the_child_document():
+    from lexbench_webfetch.scoring import score_attempt
+    from lexbench_webfetch.metrics import task_passed
+
+    case = dict(url='https://shop.example/catalog', task_kind='body', min_content_chars=1,
+                acceptance_contract=dict(version=1, schema='named_link', minimum_records=1,
+                                         hosts=['shop.example'], entry_path='/item/1', stable_text_anchors=[]))
+    for host in ('shop.example', 'other.example'):
+        text = (f'<html><body><iframe data-frame-url="https://{host}/page" '
+                'srcdoc="&lt;a href=\'/item/1\'&gt;Widget&lt;/a&gt;"></iframe></body></html>')
+        result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'html'})
+        assert task_passed(True, result, 'body') == (host == 'shop.example')

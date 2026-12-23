@@ -10,7 +10,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import quote, unquote, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from .response_input import join_answer_url
 
@@ -414,6 +414,16 @@ def _html_document_resource_candidates(candidates, document: str, base_url: str)
     return resolved
 
 
+def _frame_base(document, declared_base, parent_base):
+    try:
+        declared_base_is_http = bool(
+            declared_base and urlsplit(declared_base).scheme in {'http', 'https'})
+    except ValueError:
+        declared_base_is_http = False
+    frame_base = declared_base if declared_base_is_http else parent_base
+    return _html_document_base(document, frame_base)
+
+
 def _inline_frame_candidates(
     content: str,
     *,
@@ -440,13 +450,7 @@ def _inline_frame_candidates(
             if frame_count > 100:
                 raise _InlineFrameLimitError(
                     'Inline frame resource discovery exceeds 100 visible documents')
-            try:
-                declared_base_is_http = bool(
-                    declared_base and urlsplit(declared_base).scheme in {'http', 'https'})
-            except ValueError:
-                declared_base_is_http = False
-            frame_base = declared_base if declared_base_is_http else parent_base
-            document_base = _html_document_base(document, frame_base)
+            document_base = _frame_base(document, declared_base, parent_base)
             if images_only:
                 raw_candidates = _image_content_candidates(document, representation='html')
             else:
@@ -1050,17 +1054,18 @@ def code_matching_blocks(content: str, *, representation=None) -> list[str]:
     return compact
 
 
-def _inline_frame_text_source(content):
+def _inline_frame_text_source(content, base_url):
     """Expose delivered child documents for visible prose without fetching URLs."""
     if not re.search(r'<iframe\b[^>]*\bsrcdoc\s*=', content, re.I):
         return content
     from .dynamic_lists import scoped_html
 
     root = scoped_html(content)
-    pending = list(root.select('iframe[srcdoc]'))
+    base = _html_document_base(content, base_url)
+    pending = [(frame, base) for frame in root.select('iframe[srcdoc]')]
     count = 0
     while pending:
-        frame = pending.pop()
+        frame, parent_base = pending.pop()
         if not frame.parent or not frame.get('srcdoc') or (
                 frame.get('width') == '0' and frame.get('height') == '0'):
             continue
@@ -1070,7 +1075,14 @@ def _inline_frame_text_source(content):
             return content
         child = scoped_html(frame['srcdoc'])
         body = child.body or child
-        pending.extend(body.select('iframe[srcdoc]'))
+        declared = frame.get('data-frame-url') or frame.get('data-moli-frame-url')
+        base = _frame_base(frame['srcdoc'], declared, parent_base)
+        pending.extend((nested, base) for nested in body.select('iframe[srcdoc]'))
+        for link in body.select('a[href]'):
+            try:
+                link['href'] = urljoin(base, link['href'])
+            except ValueError:
+                del link['href']
         section = root.new_tag('div')
         for node in list(body.contents):
             section.append(node)
@@ -1128,7 +1140,7 @@ def evaluate_content(
     if is_html:
         # Keep raw HTML for records and links; score prose from visible text.
         from .dynamic_lists import visible_html_text
-        prose_content = _inline_frame_text_source(prose_content)
+        prose_content = _inline_frame_text_source(prose_content, base_url)
         visible_content = visible_html_text(prose_content)
     elif not literal:
         from .reference_quality import visible_mixed_html_text
