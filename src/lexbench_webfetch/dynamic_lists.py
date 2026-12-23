@@ -186,17 +186,19 @@ def initial_page_html(content, *, exclude_controls):
         return any(not re.match(r'(?:print|speech|not\s+(?:screen|all))\b', part.strip(), re.I)
                    for part in query.split(','))
 
-    def conditional_media(query):
-        return not any(part.strip().lower() in {'', 'screen', 'all'} for part in query.split(','))
+    def media_scope(query):
+        if any(part.strip().lower() in {'', 'screen', 'all'} for part in query.split(',')):
+            return ()
+        return (query.strip(),)
 
-    def rules(tokens, conditional=False):
+    def rules(tokens, conditional=()):
         for rule in tokens:
             if rule.type == 'qualified-rule':
                 yield rule, conditional
             elif rule.type == 'at-rule' and rule.lower_at_keyword == 'media' and rule.content:
                 query = tinycss2.serialize(rule.prelude).strip()
                 if screen(query):
-                    yield from rules(tinycss2.parse_rule_list(rule.content), conditional or conditional_media(query))
+                    yield from rules(tinycss2.parse_rule_list(rule.content), conditional + media_scope(query))
 
     def declarations(tokens):
         for prop in tokens:
@@ -226,7 +228,7 @@ def initial_page_html(content, *, exclude_controls):
         css = style.get_text()
         if not re.search(r'(?:display|visibility|clip|position)\s*:', css, re.I):
             continue
-        for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), conditional_media(media)):
+        for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), media_scope(media)):
             props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
             if not props:
                 continue
@@ -251,19 +253,20 @@ def initial_page_html(content, *, exclude_controls):
         inline = tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)
         matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
         winners = {}
-        responsive = []
+        responsive = {}
         for specificity, index, conditional, props in matched:
             for key, value, important in props:
                 rank = important, specificity, index
                 if conditional:
-                    if key == 'display' and value != 'none':
-                        responsive.append(rank)
+                    if key == 'display' and (conditional not in responsive or rank >= responsive[conditional][0]):
+                        responsive[conditional] = rank, value
                 elif key not in winners or rank >= winners[key][0]:
                     winners[key] = rank, value
         # A conditional rule can reveal an element only if it outranks
         # the unconditional declaration. Do not assume a viewport width.
         props = {key: value for key, (_, value) in winners.items()}
-        if props.get('display') == 'none' and responsive and max(responsive) > winners['display'][0]:
+        if props.get('display') == 'none' and any(
+                value != 'none' and rank > winners['display'][0] for rank, value in responsive.values()):
             props['display'] = 'block'
         clipped = props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
             r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
