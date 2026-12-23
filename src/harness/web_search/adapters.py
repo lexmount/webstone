@@ -39,6 +39,7 @@ class Adapter:
     item: object = None
     method_rule: object = None
     provider_default_limit: bool = False
+    http_method: str = "POST"
     name: str = field(default="", kw_only=True)
 
     def capabilities(self):
@@ -52,8 +53,11 @@ class Adapter:
 
     def implementation_identity(self):
         """Public transport settings; endpoints and versions belong to each method."""
-        return dict(adapter=self.name, authorization_header=self.authorization_header,
-                    capabilities=sorted(self.capabilities().flags))
+        identity = dict(adapter=self.name, authorization_header=self.authorization_header,
+                        capabilities=sorted(self.capabilities().flags))
+        if self.http_method != "POST":
+            identity["http_method"] = self.http_method
+        return identity
 
     def validate(self, method=None):
         """Problems with a method declaration for this transport; empty when it can run."""
@@ -219,13 +223,40 @@ def serper_request(case, protocol, options=None):
                 **options)
 
 
-def _query_locale(case, protocol, options):
+def tinysearch_request(case, protocol, options=None):
+    # TinySearch documents no result count; the protocol projects native slots.
+    options = _query_locale(case, protocol, _string_options(options, {"location", "language"}),
+                            keys=("location", "language"))
+    params = dict(query=case["query"], **options)
+    if case.get("source") and case.get("domains"):
+        # Documented domain filter; TinySearch documents no site: operator.
+        params["include_domains"] = ",".join(case["domains"])
+    return params
+
+
+def tinysearch_response(payload, *, top_k=None, project_slots=False, preserve_invalid_slots=False):
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        raise ValueError("Search provider reported an error")
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Response must contain a results array")
+    pages = payload["results"]
+    if project_slots and top_k is not None:
+        pages = pages[:top_k]
+    if not preserve_invalid_slots and any(not isinstance(item, dict) for item in pages):
+        raise ValueError("Each result must be an object")
+    if preserve_invalid_slots:
+        pages = [item if isinstance(item, dict) else {} for item in pages]
+    return {"results": [dict(url=p.get("url"), title=p.get("title", ""), snippet=p.get("snippet", ""),
+                             date=p.get("date")) for p in pages]}
+
+
+def _query_locale(case, protocol, options, keys=("gl", "hl")):
     policy = protocol.get('locale_policy')
     if policy not in (None, 'query-language/1'):
         raise ValueError('Unsupported query locale policy')
     language = (case.get('language') or '').casefold().split('-')[0]
     if policy == 'query-language/1' and language and language != 'en':
-        return {k:v for k,v in options.items() if k not in ('gl','hl')}
+        return {k: v for k, v in options.items() if k not in keys}
     return options
 
 
@@ -435,6 +466,10 @@ _register("tencent-wsa", tencent_wsa_request, response=tencent_wsa_response, pro
           envelope=TencentEnvelope(), method_rule=tencent_wsa_method,
           output_fields=lambda m: _fields(extra=(m.get('output_options') or {}).get('edition', 'standard') != 'lite'),
           failure=lambda p: isinstance(p, dict) and isinstance(p.get("Response"), dict) and bool(p["Response"].get("Error")))
+
+_register("tinysearch", tinysearch_request, "X-API-Key", "", response=tinysearch_response,
+          projection=tinysearch_response, output_fields=_fields(), provider_default_limit=True,
+          http_method="GET")
 
 
 def adapter_for(name):

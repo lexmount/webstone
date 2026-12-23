@@ -15,6 +15,7 @@ import time
 import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import urlencode, urlsplit
 
 from harness.benchmark_execution import ExecutionPolicy, ExecutionStop, Job, run_jobs
 from harness.record_io import bytes_sha256, read_completed_records
@@ -270,7 +271,8 @@ def http_call(url, body=None, header=None, timeout=20):
                 "--data-binary",
                 "@" + str(request),
             ]
-        else:
+        elif not header:
+            # A redirect must not carry a provider credential to another host.
             command += ["--location", "--max-redirs", "5"]
         start = time.perf_counter()
         try:
@@ -306,6 +308,14 @@ def http_call(url, body=None, header=None, timeout=20):
             if len(fields) > 6
             else None,
         ), raw
+
+
+def provider_request(method, payload):
+    """URL and body for one provider call; GET adapters send the payload as query parameters."""
+    if adapter_for(method["adapter"]).http_method != "GET":
+        return method["endpoint"], payload
+    separator = "&" if urlsplit(method["endpoint"]).query else "?"
+    return method["endpoint"] + separator + urlencode(payload), None
 
 
 def capture_references(profile, output, phase):
@@ -706,9 +716,8 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
                     relative = f"calls/{identity}-attempt-{attempt_index + 1}.json"
                     reserve_attempt(output, relative, payload)
                     spent_calls[method["id"]] += 1
-                receipt, raw = http_call(
-                    method["endpoint"], payload, header, protocol["client_timeout_s"]
-                )
+                receipt, raw = http_call(*provider_request(method, payload), header,
+                                         protocol["client_timeout_s"])
                 made_call = True
                 if receipt["http_status"] in {401, 402} and (
                     profile.get("execution_policy")
