@@ -179,6 +179,17 @@ for raw_line in sys.stdin:
                 os.symlink(os.environ["FAKE_DITING_ESCAPE_PATH"], link_path)
                 out_path = link_path
                 size = 5
+            elif mode == "download_dir_symlink":
+                actual_dir = os.path.join(dl_dir, "actual")
+                os.makedirs(actual_dir, exist_ok=True)
+                actual_file = os.path.join(actual_dir, "sample.png")
+                raw_bytes = b"\\x89PNG\\r\\n\\x1a\\n" + b"FAKEPNGDATA" * 3
+                with open(actual_file, "wb") as handle:
+                    handle.write(raw_bytes)
+                link_dir = os.path.join(dl_dir, "link")
+                os.symlink(actual_dir, link_dir)
+                out_path = os.path.join(link_dir, "sample.png")
+                size = len(raw_bytes)
             elif mode == "download_oversized":
                 out_path = os.path.join(dl_dir, "big.bin")
                 with open(out_path, "wb") as handle:
@@ -806,7 +817,7 @@ def test_file_task_routes_through_diting_download_and_guards_path(
     outside = tmp_path / "secret.txt"
     outside.write_bytes(b"secret")
     monkeypatch.setenv("FAKE_DITING_ESCAPE_PATH", str(outside))
-    for mode in ("download_escape", "download_symlink"):
+    for mode in ("download_escape", "download_symlink", "download_dir_symlink"):
         monkeypatch.setenv("FAKE_DITING_MODE", mode)
         escaped = provider.fetch(file_case, timeout=10)
         assert escaped.ok is False

@@ -179,25 +179,34 @@ def _read_contained_download(
     data_dir: str, raw_path: str, limit: int
 ) -> tuple[bytes | None, str | None, str | None]:
     """Read a downloaded file strictly inside `data_dir` without symlink escape."""
-    root = Path(data_dir).resolve()
+    if not raw_path or any(ord(char) < 32 for char in raw_path):
+        return None, "worker_error", "Diting download returned an invalid path"
+    raw_root = Path(data_dir)
+    root = raw_root.resolve()
     candidate = Path(raw_path)
     if not candidate.is_absolute():
         return None, "worker_error", "Diting download returned a non-absolute path"
-    # Reject symlinks anywhere below `root`.
-    try:
-        resolved = candidate.resolve(strict=True)
-    except OSError:
-        return None, "worker_error", "Diting download file is missing"
-    try:
-        rel = resolved.relative_to(root)
-    except ValueError:
+    rel: Path | None = None
+    for prefix in (root, raw_root):
+        try:
+            rel = candidate.relative_to(prefix)
+            break
+        except ValueError:
+            continue
+    if rel is None or rel == Path(".") or ".." in rel.parts:
         return None, "worker_error", "Diting download path escaped temporary download directory"
+    # Inspect the original un-resolved components below the download root so
+    # intermediate directory symlinks (even targeting inside `root`) are rejected.
     cursor = root
     for part in rel.parts:
         cursor = cursor / part
         if cursor.is_symlink():
             return None, "worker_error", "Diting download path traversed a symlink"
-    if candidate.is_symlink() or not resolved.is_file():
+    try:
+        resolved = cursor.resolve(strict=True)
+    except OSError:
+        return None, "worker_error", "Diting download file is missing"
+    if not resolved.is_relative_to(root) or resolved == root or not resolved.is_file():
         return None, "worker_error", "Diting download path is not a regular file"
     size = resolved.stat().st_size
     if size > limit:
