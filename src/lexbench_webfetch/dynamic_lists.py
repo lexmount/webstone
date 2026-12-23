@@ -231,7 +231,7 @@ def initial_page_html(content, *, exclude_controls):
         if props.get('display') == 'none' and any(soupsieve.match(s, tag) for s in responsive):
             continue
         clipped = re.fullmatch(r'rect\(([^,\s]+)(?:[,\s]+\1){3}\)', props.get('clip',''))
-        if props.get('display') == 'none' or props.get('visibility') == 'hidden' or clipped:
+        if props.get('display') == 'none' or 'visibility' in props or clipped:
             tag['style'] = combined
             if clipped:
                 tag['hidden'] = ''

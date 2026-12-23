@@ -1218,8 +1218,13 @@ def _terminal_location_card(content, link):
         match = re.fullmatch(r'(.{2,}),\s*([A-Z]{2})', location)
         if not match or not _DATE_OR_TIME.search(stamp) or any(markdown_links(v) for v in lines[-3:]):
             return None
-        # Only a fused venue/city boundary supplies two distinct fields.
-        parts = re.fullmatch(r'(.+?(?:[a-z]|[A-Z]{2,}))([A-Z][a-z].*)', match[1])
+        # Capitalization alone cannot split a city name. A venue type in
+        # the visible location supplies a boundary without consulting URLs.
+        parts = re.fullmatch(
+            r'(.+?\s+(?i:arena|auditorium|ballroom|bar|center|centre|club|factory|field|forum|garden|hall|house|'
+            r'palace|pavilion|park|palladium|stadium|theater|theatre|venue)(?: [A-Z]{2,})?)([A-Z][a-z].*)',
+            match[1],
+        )
         if not parts:
             return None
         return name, '\n'.join((name, stamp, parts[1], parts[2] + ', ' + match[2]))
