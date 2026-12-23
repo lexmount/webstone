@@ -357,3 +357,14 @@ def test_explicit_paragraph_after_dated_thread_keeps_each_reply():
             'Bob\n2026-01-02 10:00:00\nSecond reply\n\nCarol: Third reply')
     result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
     assert result['article_comment_count'] == 3
+
+
+def test_explicit_paragraph_after_footer_dates_is_a_separate_reply():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+    text = ('Benchmark page\nComments\nAlice\nFirst reply\nJanuary 1, 2026 at 10:00\n'
+            'Bob\nSecond reply\nJanuary 2, 2026 at 10:00\n\nCarol: Third reply')
+    result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
+    assert result['article_comment_count'] == 3

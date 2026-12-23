@@ -259,17 +259,18 @@ def _dated_replies(lines, controls, end_markers, markers):
     # Explicit paragraph attribution ends the dated sequence. Later
     # timestamps in that author's prose do not establish new authors.
     explicit = []
-    if headers:
+    if headers or footers:
         for i, line in enumerate(visible):
             match = re.fullmatch(r'([^:：]{1,80})(?::(?:\s+|$)|：)(.*)', line)
-            if match and i < headers[0][0]:
+            if match and headers and i < headers[0][0]:
                 return []
             if (match and (i + section in paragraphs or not match[2])
                     and not re.fullmatch(r'notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.',
                                          match[1], re.I)):
                 if not explicit:
                     headers = [(author, start) for author, start in headers if start <= i]
-                    if not headers:
+                    footers = {end: after for end, after in footers.items() if after <= i}
+                    if not (headers or footers):
                         return []
                     cutoff = i
                 explicit.append({'author': match[1], 'text': match[2]})
@@ -282,7 +283,7 @@ def _dated_replies(lines, controls, end_markers, markers):
         for index, (author, start) in enumerate(headers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
-    elif len(footers) >= 2:
+    elif len(footers) >= 2 or (footers and explicit):
         start = 0
         for end, following in footers.items():
             blocks.append(visible[start:end])
