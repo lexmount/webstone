@@ -183,3 +183,12 @@ for brackets in ('[' * 20000, '[x](' * 5000):
         r={'attempt_id':'provider__case__r001','started_at':'2026-09-02T01:00:00Z'}
         self.assertEqual(execution_id(r),execution_id(dict(r)))
         self.assertNotEqual(execution_id(r),execution_id({**r,'started_at':'2026-09-02T02:00:00Z'}))
+
+
+def test_template_comments_before_inline_and_block_elements():
+    from lexbench_webfetch.reference_quality import is_html_document_or_fragment
+
+    prefix = '<!doctype html>\n' + '<!-- slot --><!---->' * 80
+    assert not is_html_document_or_fragment(prefix + '<a href="/">Home</a>')
+    assert is_html_document_or_fragment(prefix + '<!doctype html>\n<section>News</section>')
+    assert not is_html_document_or_fragment('<!-- unfinished <div>')

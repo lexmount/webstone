@@ -84,7 +84,7 @@
         },
         "reference_quality.py": {
           "before_sha256": "b381c5c8d303df9259fa2a7ddddd808de7a0974a36a895211a6aeae371b3a34c",
-          "after_sha256": "c9d9aeb4a587cf44a82a9e8ec0923f01d77e529a047a73d80928b5870cc2f3e8"
+          "after_sha256": "6a12c1fe7e687abf3fb1ddad2f8f1774447e67618d712e5b9ce76dc4b475bc54"
         },
         "required_components.py": {
           "before_sha256": "30ef963a179248ff9ce5addd9e2a3e26693508a921f42c5145477995a42f2e07",
