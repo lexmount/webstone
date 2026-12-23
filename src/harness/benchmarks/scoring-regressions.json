@@ -101220,6 +101220,282 @@
         "answer_format": "html"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-width",
+      "failure_mode": "false-negative",
+      "category": "format-normalization",
+      "root_cause": "Thumbnail identity must retain the original repository, file and path when delivery hosts or presentation widths change.",
+      "case": {
+        "id": "review-entry",
+        "name": "Visible record",
+        "url": "https://example.test/page",
+        "category": "web",
+        "expected_any": [],
+        "task_kind": "resource",
+        "content_score_applicable": false,
+        "expected_resources": [
+          {
+            "id": "download",
+            "urls": [
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/120px-Test.jpg?utm_source=example"
+            ]
+          }
+        ]
+      },
+      "artifact": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/480px-Test.jpg",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shared-surface-host",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "Thumbnail identity must retain the original repository, file and path when delivery hosts or presentation widths change.",
+      "case": {
+        "id": "review-entry",
+        "name": "Visible record",
+        "url": "https://example.test/page",
+        "category": "web",
+        "expected_any": [],
+        "task_kind": "resource",
+        "content_score_applicable": false,
+        "expected_resources": [
+          {
+            "id": "download",
+            "urls": [
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/120px-Test.jpg?utm_source=example"
+            ]
+          }
+        ]
+      },
+      "artifact": "https://unrelated.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/480px-Test.jpg",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-path",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "Thumbnail identity must retain the original repository, file and path when delivery hosts or presentation widths change.",
+      "case": {
+        "id": "review-entry",
+        "name": "Visible record",
+        "url": "https://example.test/page",
+        "category": "web",
+        "expected_any": [],
+        "task_kind": "resource",
+        "content_score_applicable": false,
+        "expected_resources": [
+          {
+            "id": "download",
+            "urls": [
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/120px-Test.jpg?utm_source=example"
+            ]
+          }
+        ]
+      },
+      "artifact": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ac/Test.jpg/480px-Test.jpg",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-file",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "Thumbnail identity must retain the original repository, file and path when delivery hosts or presentation widths change.",
+      "case": {
+        "id": "review-entry",
+        "name": "Visible record",
+        "url": "https://example.test/page",
+        "category": "web",
+        "expected_any": [],
+        "task_kind": "resource",
+        "content_score_applicable": false,
+        "expected_resources": [
+          {
+            "id": "download",
+            "urls": [
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/120px-Test.jpg?utm_source=example"
+            ]
+          }
+        ]
+      },
+      "artifact": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Other.jpg/480px-Other.jpg",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-query",
+      "failure_mode": "false-positive",
+      "category": "format-normalization",
+      "root_cause": "Thumbnail identity must retain the original repository, file and path when delivery hosts or presentation widths change.",
+      "case": {
+        "id": "review-entry",
+        "name": "Visible record",
+        "url": "https://example.test/page",
+        "category": "web",
+        "expected_any": [],
+        "task_kind": "resource",
+        "content_score_applicable": false,
+        "expected_resources": [
+          {
+            "id": "download",
+            "urls": [
+              "https://upload.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/120px-Test.jpg?utm_source=example"
+            ]
+          }
+        ]
+      },
+      "artifact": "https://thumb.wikimedia.org/wikipedia/commons/thumb/a/ab/Test.jpg/480px-Test.jpg?file=Other",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-heading-true",
+      "failure_mode": "false-negative",
+      "category": "acceptance-contract",
+      "root_cause": "Escaped punctuation in linked headings prevented matching a declared field boundary.",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "report",
+              "kind": "field_report",
+              "start_pattern": "Alpha \\(Part",
+              "end_pattern": "Beta",
+              "required_fields": [
+                {
+                  "id": "total",
+                  "kind": "integer",
+                  "aliases": [
+                    "Total"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "### [Alpha \\(Part ...](/one)\n\nTotal: 12\n### Beta",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shared-surface-nested-true",
+      "failure_mode": "false-negative",
+      "category": "acceptance-contract",
+      "root_cause": "A native linked heading acquired Markdown markers during projection and lost its own typed fields.",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "cards",
+              "kind": "named_link",
+              "entry_path": "/item/[^/]+",
+              "hosts": [
+                "example.test"
+              ],
+              "minimum_records": 1,
+              "required_fields": [
+                {
+                  "id": "description",
+                  "kind": "text",
+                  "minimum_chars": 10
+                },
+                {
+                  "id": "version",
+                  "kind": "version"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><a href=\"/item/one\"><h3>Garden Guide</h3><p>Seasonal planting advice</p><div>v2.5.0 • 15 Dec 2026</div></a></body></html>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shared-surface-heading-false",
+      "failure_mode": "false-positive",
+      "category": "acceptance-contract",
+      "root_cause": "Escaped punctuation in linked headings prevented matching a declared field boundary.",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "report",
+              "kind": "field_report",
+              "start_pattern": "Alpha \\(Part",
+              "end_pattern": "Beta",
+              "required_fields": [
+                {
+                  "id": "total",
+                  "kind": "integer",
+                  "aliases": [
+                    "Total"
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "### [Alpha \\(Part ...](/one)\n\n### Beta\nTotal: 12",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shared-surface-nested-false",
+      "failure_mode": "false-positive",
+      "category": "acceptance-contract",
+      "root_cause": "A native linked heading acquired Markdown markers during projection and lost its own typed fields.",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "cards",
+              "kind": "named_link",
+              "entry_path": "/item/[^/]+",
+              "hosts": [
+                "example.test"
+              ],
+              "minimum_records": 1,
+              "required_fields": [
+                {
+                  "id": "description",
+                  "kind": "text",
+                  "minimum_chars": 10
+                },
+                {
+                  "id": "version",
+                  "kind": "version"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><a href=\"/item/one\"><h3>Garden Guide</h3><p>Seasonal planting advice</p></a><a href=\"/item/two\">v2.5.0 • 15 Dec 2026</a></body></html>",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

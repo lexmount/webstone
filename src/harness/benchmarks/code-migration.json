@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "fd1042463981454ff76bfe873bfd9ded0a8e9ced33fc4e2667d6be17c815ea0b"
+          "after_sha256": "72434e79381e3d9a888a3b27c2b2fd1c39410ad13dd8d4c7e376578c16e23435"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "9f44482173478f35cb3f1ff898e4f05d522722a3a47ef713f7f86d0dc3148ed4"
+          "after_sha256": "140c6b08b55db26549a726c2b430baa07367f305cc28b5b175e548af18f50f06"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -4877,7 +4877,16 @@
             "visibility-contract-budget-15-true",
             "visibility-contract-budget-15-false",
             "visibility-contract-budget-16-true",
-            "visibility-contract-budget-16-false"
+            "visibility-contract-budget-16-false",
+            "shared-surface-width",
+            "shared-surface-host",
+            "shared-surface-path",
+            "shared-surface-file",
+            "shared-surface-query",
+            "shared-surface-heading-true",
+            "shared-surface-nested-true",
+            "shared-surface-heading-false",
+            "shared-surface-nested-false"
           ]
         }
       ],
