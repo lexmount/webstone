@@ -1769,7 +1769,7 @@ def _name_description_group(content: str, group: dict, base_url: str, *, represe
         # Never borrow a description from the next poster or its alt text.
         posters = []
         for block in re.split(r'(?m)^!\[\]\([^\n]+\)[ \t]*\n', content)[1:]:
-            lines = [v.strip() for v in block.splitlines()[:4] if v.strip()]
+            lines = [v.strip() for v in block.splitlines() if v.strip()][:4]
             if len(lines) < 3:
                 continue
             index = 0 if re.fullmatch(r'\d{1,2}\.\d', lines[0]) else 1

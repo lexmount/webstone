@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "72434e79381e3d9a888a3b27c2b2fd1c39410ad13dd8d4c7e376578c16e23435"
+          "after_sha256": "738433808fb5a80f957c4c3f6390ab0ba61e39e63521410d18cbb38601f7b406"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -108,11 +108,11 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "3cecefb55b0fefb5960791e20355db267d534cf5f9c1bb800801b5916b1d1ef3"
+          "after_sha256": "29a67b88879451fd016ef8265bcb54a312c62cd8997f155eff47c0600d815ccb"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "804437aee000c3c969eabd6acbab24824c0069f2cbf01fec2d7dea162f8b6abd"
+          "after_sha256": "43325da5cb8ee1af61276b4672ff02771633d81e6b505ebd9abaf569f7b1084c"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -4886,7 +4886,15 @@
             "shared-surface-heading-true",
             "shared-surface-nested-true",
             "shared-surface-heading-false",
-            "shared-surface-nested-false"
+            "shared-surface-nested-false",
+            "serialized-record-quake-complete",
+            "serialized-record-poster-complete",
+            "serialized-record-cells-complete",
+            "serialized-record-quake-incomplete",
+            "serialized-record-poster-incomplete",
+            "serialized-record-cells-incomplete",
+            "serialized-record-rating-complete",
+            "serialized-record-rating-incomplete"
           ]
         }
       ],

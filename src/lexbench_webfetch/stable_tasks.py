@@ -838,6 +838,8 @@ def _descriptions(text, *, literal=False):
         lines = [_line(line, literal=literal) for line in block.splitlines() if line.strip()]
         if len(lines) < 2:
             continue
+        if len(lines) >= 3 and re.fullmatch(r"\d{1,2}\.\d", lines[0]):
+            lines = lines[1:]
         fields = {"name": _field(lines[0], "name"),
                   "description": " ".join(_field(line, "description") for line in lines[1:])}
         records.append(_record(fields, "name_description"))
@@ -962,7 +964,16 @@ def _earthquakes(text, *, literal=False):
                 line,
             )
             if joined and _valid_field("time", joined[2]) and _text(joined[1]):
-                separated.extend((joined[1].strip(), joined[2]))
+                # A magnitude may precede a joined location and timestamp.
+                # A depth on the next line still belongs to this card.
+                prefix = joined[1].strip()
+                split = prefix.split(maxsplit=1)
+                if (len(split) == 2 and _valid_field('magnitude', split[0])
+                        and _text(split[1]) and not (separated and _valid_field('magnitude', separated[-1]))):
+                    separated.extend(split)
+                else:
+                    separated.append(prefix)
+                separated.append(joined[2])
             else:
                 separated.append(line)
         lines = separated
