@@ -199,7 +199,14 @@ def initial_page_html(content, *, exclude_controls):
         intervals = []
         widths = {0.0}
         optional = []
+        alternatives = set()
+        # A comma separates alternatives within a rule, while nested
+        # rules must all apply at the same width and orientation.
         for conditions, cascade in responsive.items():
+            for query in set(part.strip() for scope in conditions for part in scope.split(',')):
+                alternatives.add(query)
+        for cascade in sorted(alternatives):
+            conditions = (cascade,)
             bounds = [0.0, float('inf')]
             directions = {'landscape', 'portrait'}
             clauses = [part.strip() for query in conditions
@@ -228,13 +235,19 @@ def initial_page_html(content, *, exclude_controls):
         ordered = sorted(widths)
         widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
         widths.add(ordered[-1] + 1)
+        def matching(active):
+            return [value for conditions, value in responsive.items()
+                    if all(any(part.strip() in active for part in scope.split(',')) for scope in conditions)]
+
         for width in sorted(widths):
             for direction in ('landscape', 'portrait'):
                 active = [cascade for low, high, directions, cascade in intervals
                           if low <= width <= high and direction in directions]
-                yield active
-                for scope in optional:
-                    yield [*active, scope]
+                yield matching(active)
+                if optional:
+                    yield matching([*active, *optional])
+                    for scope in optional:
+                        yield matching([*active, scope])
 
     def rules(tokens, conditional=()):
         for rule in tokens:
