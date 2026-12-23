@@ -260,3 +260,18 @@ def test_dated_logs_inside_one_named_comment_are_not_extra_authors():
             'Started job\nRetry log\n2026-01-03 10:00:00\nFinished job')
     result = score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})
     assert result['article_comment_count'] == 1
+
+
+def test_dated_headers_and_footers_respect_author_positions():
+    from lexbench_webfetch.scoring_regressions import load_scoring_regressions
+    from lexbench_webfetch.scoring import score_attempt
+
+    case = load_scoring_regressions()['literal-cards-time-complete']['case']
+
+    def count(thread):
+        text = 'Benchmark page\nComments\n' + thread
+        return score_attempt(case, text.encode(), ok=True, metadata={'answer_format': 'plain_text'})['article_comment_count']
+
+    assert count('Alice\nNote: this worked\nJanuary 1, 2026 at 10:00\nBob\nSecond reply\nJanuary 2, 2026 at 10:00') == 2
+    assert count('Alice\n2026-01-01 10:00:00\nFirst reply\nBob:\nDeployment log\n2026-01-02 10:00:00\n'
+                 'Started job\nRetry log\n2026-01-03 10:00:00\nFinished job') <= 2

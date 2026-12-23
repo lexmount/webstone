@@ -253,10 +253,12 @@ def _dated_replies(lines, controls, end_markers, markers):
         heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
         if _section_marker_tokens(heading, representation='plain_text') in markers:
             section = i + 1
-    if any(re.match(r"^[^:：]{1,80}(?::(?:\s|$)|：)", line) for line in visible[section:first_boundary]):
-        return []
     blocks = []
     if len(headers) >= 2:
+        # A standalone attribution owns subsequent text, including log
+        # timestamps. Leave that mixed layout to the explicit author parser.
+        if any(re.fullmatch(r'[^:：]{1,80}[:：]', label) for label in visible[section:headers[-1][0]]):
+            return []
         for index, (author, start) in enumerate(headers):
             end = headers[index+1][0] if index+1 < len(headers) else len(visible)
             blocks.append([visible[author], *visible[start:end]])
