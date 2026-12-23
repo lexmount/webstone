@@ -101496,6 +101496,60 @@
       "artifact": "<html><body><a href=\"/item/one\"><h3>Garden Guide</h3><p>Seasonal planting advice</p></a><a href=\"/item/two\">v2.5.0 • 15 Dec 2026</a></body></html>",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "list-first-item-complete",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "A Markdown list marker can separate a heading from its required first item.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "web",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "(?i)\\bchapter\\s+(?:[-*+]\\s+)?chapter\\s+item\\s+0\\b"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "# Chapter\n\n- Chapter item 0\n- Chapter item 2",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "list-first-item-wrong",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "A Markdown list marker can separate a heading from its required first item.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "web",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "(?i)\\bchapter\\s+(?:[-*+]\\s+)?chapter\\s+item\\s+0\\b"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "# Chapter\n\n- Chapter item 1\n- Chapter item 2",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {
