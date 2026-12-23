@@ -1610,6 +1610,10 @@ def render_source_reviews(output, model):
     path = output/'review/index.html'
     page = BeautifulSoup(path.read_text(encoding='utf-8'), 'html.parser')
     main = page.find('main')
+    # The outer page has no review of its own. Its empty-state message
+    # does not describe the source reviews displayed below.
+    for lead in main.select(":scope > .hero .lead"):
+        lead.decompose()
     for child in list(main.children):
         if not isinstance(child, str) and (child.name == 'h1' or child.find('h1')):
             continue

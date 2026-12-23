@@ -1699,6 +1699,8 @@ def test_composition_retains_source_review_pages_under_shared_navigation(tmp_pat
     assert check_saved_matrix(output, spec_path=spec_path)['valid']
     page = BeautifulSoup((output/'review/index.html').read_text(encoding='utf-8'), 'html.parser')
     sections = page.select('[data-source-review]')
+    assert "No independent review record" not in page.select_one("main > .hero").get_text()
+    assert "本轮没有绑定独立核验记录" not in page.select_one("main > .hero").get_text()
     assert len(sections) == 2
     for index, (section, entry) in enumerate(zip(sections, entries, strict=True)):
         original = BeautifulSoup((Path(entry['root'])/'review/index.html').read_text(encoding='utf-8'), 'html.parser')
