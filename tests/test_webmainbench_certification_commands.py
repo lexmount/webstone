@@ -9,6 +9,7 @@ import pytest
 
 from harness.record_io import file_sha256
 from harness.web_fetch import webmainbench_certification as certification
+from harness.web_fetch.frozen_inputs import input_contract
 from harness.web_fetch.webmainbench_scoring import CORE_METRICS, aggregate
 from tests.webmainbench_case_fixture import certification_fixture, measured_shard, write_rows
 from tests.helpers import write_json
@@ -70,8 +71,29 @@ def test_declared_method_subset_and_caller_relative_paths(command_inputs, monkey
     certification.main(arguments())
     receipt = json.loads((root / "run/cohort-certificate.json").read_text(encoding="utf-8"))
     assert [row["provider"] for row in receipt["providers"]] == profile["providers"]
+    assert all("--preserve-original-origin" not in cmd for cmd in commands)
     assert len(commands) == 2
     assert receipt["preflight"] == receipt["postflight"]
+
+
+@pytest.mark.parametrize("served_at_origin", [True, False])
+def test_certified_original_origin_requires_matching_evidence(command_inputs, monkeypatch, served_at_origin):
+    root, profile, _ = command_inputs
+    write_json(root / "profile.json", {**profile, "preserve_original_origin": True})
+
+    def record_contract(root, provider):
+        path = root / "run" / provider / "dataset.json"
+        dataset = json.loads(path.read_text(encoding="utf-8"))
+        write_json(path, {**dataset, "input_contract": input_contract(served_at_origin)})
+
+    commands = install_child(command_inputs, monkeypatch, after=record_contract)
+    if served_at_origin:
+        certification.main(arguments())
+        assert commands and all("--preserve-original-origin" in cmd for cmd in commands)
+    else:
+        with pytest.raises(ValueError, match="origin"):
+            certification.main(arguments())
+        assert not (root / "run/cohort-certificate.json").exists()
 
 
 def test_explicit_profile_and_default_config_belong_to_caller_directory(command_inputs, monkeypatch):
@@ -90,6 +112,7 @@ def test_invalid_profile_stops_before_any_child(command_inputs, monkeypatch):
         {"providers": [*providers, providers[0]]},
         {"providers": [*providers, "unregistered"]},
         {"versions": {name: value for name, value in original["versions"].items() if name != "obscura"}},
+        {"preserve_original_origin": "false"},
         {"timeout_seconds": 0},
         {"max_failure_retries": -1},
     ):

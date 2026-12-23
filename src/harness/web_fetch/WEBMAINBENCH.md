@@ -96,6 +96,11 @@ Install the `headless-eval` and `webmainbench-eval` extras, prepare the declared
 browser binaries and obtain the pinned scorer checkout. Evaluation credentials
 come only from the repository's local `.env`. Provider runs may incur charges.
 
+Set `"preserve_original_origin": true` in the certified run profile to serve
+frozen pages at their original URLs through the loopback proxy. Certification
+checks the recorded input contract against this setting. Profiles that omit
+the field keep the direct loopback URL behavior.
+
 The supported complete-cohort commands are:
 
 - `uv run --frozen --extra headless-eval --extra webmainbench-eval python -m harness.web_fetch run --certified --benchmark webmainbench`: freeze and recheck source,
