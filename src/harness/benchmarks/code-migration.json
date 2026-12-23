@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "2097091320264c1c9f3744b3deec29c32d05274a056822b9821fa129b8808fea"
+          "after_sha256": "6076bb46c5c84b216f17144219e9fc1ee032a535b2a9b3e0a06e4c03c7d9f8aa"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "60988d2a64367cde44ddbfb58562440f965245f4e167a1cb5ec9ad6134a54035"
+          "after_sha256": "abbfe791c362898dd0b3d90fef9a9d021fe7feb77b2b5c9b88dba0e01aae33b3"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4779,7 +4779,13 @@
             "surface-boundaries-posters-complete",
             "surface-boundaries-posters-incomplete",
             "surface-boundaries-event-complete",
-            "surface-boundaries-event-incomplete"
+            "surface-boundaries-event-incomplete",
+            "event-multiword-city",
+            "initial-static-visible",
+            "initial-static-hidden",
+            "initial-static-cascade-hide",
+            "initial-static-cascade-show",
+            "initial-static-specificity"
           ]
         }
       ],

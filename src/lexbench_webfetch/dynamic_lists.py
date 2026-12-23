@@ -179,50 +179,46 @@ def initial_page_html(content, *, exclude_controls):
             tag.decompose()
     # Restrict interpretation to simple static selectors. Interaction states,
     # media queries and external styles do not establish initial visibility.
-    rules = {}
-    shown = set()
+    rules = []
+    responsive = set()
+    conditional = re.compile(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', re.I)
+    simple = re.compile(r'[.#][\w-]+(?:[ .#]+[\w-]+)*')
     for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
         css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
-        # A saved answer lacks a reliable viewport. Do not suppress a
-        # responsive element if a competing display rule can reveal it.
-        for match in re.finditer(r'([^{};]+)\{([^{}]*)\}', css):
-            if not re.search(r'display\s*:', match[2], re.I):
-                continue
-            display = _inline_visibility_declarations(match[2]).get('display')
-            if display and display != 'none':
-                for selector in match[1].split(','):
-                    if re.fullmatch(r'[.#][\w-]+(?:[ .#]+[\w-]+)*', selector.strip()):
-                        shown.add(selector.strip())
-        # Discard nested at-rules before reading unconditional rules.
-        css = re.sub(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', '', css, flags=re.I)
-        for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', css):
+        # Without a viewport a conditional rule may reveal a hidden element.
+        for block in conditional.finditer(css):
+            for match in re.finditer(r'([^{};]+)\{([^{}]*)\}', block[0]):
+                display = _inline_visibility_declarations(match[2]).get('display')
+                if display and display != 'none':
+                    responsive.update(s.strip() for s in match[1].split(',') if simple.fullmatch(s.strip()))
+        for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', conditional.sub('', css)):
             if not re.search(r'(?:display|visibility|clip)\s*:', match[2], re.I):
                 continue
             for selector in match[1].split(','):
                 selector = selector.strip()
-                if re.fullmatch(r'(?:[.#][\w-]+)(?:[ .#]+[\w-]+)*', selector):
-                    rules[selector] = rules.get(selector, '') + ';' + match[2]
-    by_class = {}
-    for selector in shown:
-        for name in re.findall(r'[.#]([\w-]+)', selector.split()[-1]):
-            by_class.setdefault(name, []).append(selector)
-    import soupsieve
-    for selector, style in rules.items():
-        props = _inline_visibility_declarations(style)
-        if not (props.get('display') == 'none' or props.get('visibility') == 'hidden'
-                or re.fullmatch(r'rect\(([^,\s]+)(?:[,\s]+\1){3}\)', props.get('clip',''))):
-            continue
+                if simple.fullmatch(selector):
+                    specificity = (selector.count('#'), selector.count('.'), len(re.findall(r' [\w-]', selector)))
+                    rules.append((specificity, selector, match[2]))
+    # Stable order preserves source order at equal specificity. Inline
+    # declarations come last. The declaration parser handles !important.
+    styles = {}
+    for _, selector, style in sorted(rules, key=lambda rule: rule[0]):
         try:
             nodes = soup.select(selector)
         except SyntaxError:
             continue
-        for tag in nodes:
-            if props.get('display') == 'none' and any(
-                    soupsieve.match(other, tag) for key in [*tag.get('class', []), tag.get('id')]
-                    for other in by_class.get(key, [])):
-                continue
-            tag['style'] = style + ';' + tag.get('style', '')
-            if 'clip' in props and _inline_visibility_declarations(tag['style']).get('clip') == props['clip']:
+        for node in nodes:
+            styles.setdefault(id(node), (node, []))[1].append(style)
+    import soupsieve
+    for tag, declarations in styles.values():
+        combined = ';'.join([*declarations, tag.get('style', '')])
+        props = _inline_visibility_declarations(combined)
+        if props.get('display') == 'none' and any(soupsieve.match(s, tag) for s in responsive):
+            continue
+        clipped = re.fullmatch(r'rect\(([^,\s]+)(?:[,\s]+\1){3}\)', props.get('clip',''))
+        if props.get('display') == 'none' or props.get('visibility') == 'hidden' or clipped:
+            tag['style'] = combined
+            if clipped:
                 tag['hidden'] = ''
     return str(soup)
 

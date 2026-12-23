@@ -97581,6 +97581,238 @@
         "answer_format": "markdown"
       },
       "expected_task_pass": false
+    },
+    {
+      "id": "event-multiword-city",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "![](/image)\nJune 4, 2026\nEvening jazz\nNew York, NY\n[https://example.test/event/12](https://example.test/event/12)",
+      "ok": true,
+      "metadata": {
+        "answer_format": "markdown"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "initial-static-hidden",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{visibility:hidden}.extra.open{visibility:visible}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-cascade-hide",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{display:block}.extra{display:none}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "initial-static-cascade-show",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra{display:none}.extra{display:block}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "initial-static-specificity",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.extra.open{visibility:visible}.extra{visibility:hidden}</style></head><body><div class=\"menu\">Options <div class=\"extra open\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
     }
   ],
   "web_search": {

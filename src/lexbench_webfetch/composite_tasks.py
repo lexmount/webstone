@@ -1216,10 +1216,13 @@ def _terminal_location_card(content, link):
             return None
         stamp, name, location = lines[-3:]
         match = re.fullmatch(r'(.{2,}),\s*([A-Z]{2})', location)
-        if (not match or not _DATE_OR_TIME.search(stamp) or any(markdown_links(v) for v in lines[-3:])
-                or not re.search(r'\s|[a-z][A-Z]', match[1])):
+        if not match or not _DATE_OR_TIME.search(stamp) or any(markdown_links(v) for v in lines[-3:]):
             return None
-        return name, '\n'.join((name, stamp, match[1], match[2]))
+        # Only a fused venue/city boundary supplies two distinct fields.
+        parts = re.fullmatch(r'(.+?(?:[a-z]|[A-Z]{2,}))([A-Z][a-z].*)', match[1])
+        if not parts:
+            return None
+        return name, '\n'.join((name, stamp, parts[1], parts[2] + ', ' + match[2]))
     # The information line repeats both the combined fields and the
     # individual values. This distinguishes a location from a title comma.
     label = re.sub(r'(?i)^find tickets\s*', '', link.label.strip())
