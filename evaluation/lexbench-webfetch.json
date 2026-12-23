@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "f0ddb11f6d8e07e04645a958f2be7f770c379df8",
+  "revision": "44d51be87d87ed53ba608426dc3c23f7774701ee",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -147,6 +147,74 @@
       "predecessor_suite": "category-balanced",
       "historical_directory": "evaluation/full-content-review",
       "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/full-content-review"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-initial-page-contracts",
+      "directory": "evaluation/initial-page-contracts",
+      "files": {
+        "annotation-provenance.json": "645a964409057cb066ac12b72cde95b394a2f8970066698b43756ecfe266b964",
+        "dataset-catalog.json": "698a8c2639434455ff1ec6844aaa56f3266695a43f38ce660b246ba681133b99",
+        "source-inputs.json": "b57ffca45a9d8ac7b0f5f078fdbe832d300e8db570d3801aaf8bc37652eeadf3",
+        "tasks.json": "10a9f0de0861f6da5d5de86a4f0027886d1002dac5cfd4451e3994c0ad90c6a8"
+      },
+      "id": "initial-page-contracts",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "f0ddb11f6d8e07e04645a958f2be7f770c379df8",
+      "predecessor_suite": "full-content-review",
+      "historical_directory": "evaluation/initial-page-contracts",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/initial-page-contracts"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-shared-content-requirements",
+      "directory": "evaluation/shared-content-requirements",
+      "files": {
+        "annotation-provenance.json": "862620d0a0cc2a44a52084e0f47ac53bc90df9d0e4dfed60893c230a538650d4",
+        "dataset-catalog.json": "1d1609ec194d55b86f14053ec79001270ec8bcfb4b3744be55caf088d77adca1",
+        "source-inputs.json": "f48a603a1d78e24eb07b4eae021e7083beef675f038d79f5943e9c970dbe40d1",
+        "tasks.json": "2304a645585a84773614f545fbb0e78fea6a55667267a47a2f4c0bae0ce30af5"
+      },
+      "id": "shared-content-requirements",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "e6f589942a5552d0f54f280766790ce8a46f2592",
+      "predecessor_suite": "initial-page-contracts",
+      "historical_directory": "evaluation/shared-content-requirements",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/shared-content-requirements"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-visible-list-boundaries",
+      "directory": "evaluation/visible-list-boundaries",
+      "files": {
+        "annotation-provenance.json": "185cb225778e60e2e64c705c358f0ac7360022dd884906144d4b79064dced37c",
+        "dataset-catalog.json": "d66c87e62ec330b5216d083c90fba41cfc89d0380706857476588277db909416",
+        "source-inputs.json": "04bb52ead4695e32e9344afd9b712e32147824162bc241cdec8add85da03027c",
+        "tasks.json": "be08ba9a16b7d84eb78595bfc23a9e5a0dab902cdb064082d78c7299ca77937b"
+      },
+      "id": "visible-list-boundaries",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "b9eaeaf80fc4c94652a8787a4cf451e5cbefd075",
+      "predecessor_suite": "shared-content-requirements",
+      "historical_directory": "evaluation/visible-list-boundaries",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/visible-list-boundaries"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-image-variants",
+      "directory": "evaluation/image-variants",
+      "files": {
+        "annotation-provenance.json": "adb17afb5279c2a3a87edcfbe0eae2563f43502f2c40d6a4a6b9f158dc5e746c",
+        "dataset-catalog.json": "17cdfea7fee078731cd03d0526c136317f7a46e45313a0053bdbeeb2ce4a1c48",
+        "source-inputs.json": "e49447848ff7a769aa3a4767ef0886d4846d89bceb72ad376309c66eb0b80dcf",
+        "tasks.json": "bec64c8dcbbe157fd38ed869ed00e2ea25d63901ae02cf6bc3f0cf9ebe9c1bb2"
+      },
+      "id": "image-variants",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "40d4e0293984a5af8c8102ec335cf4da499b0a78",
+      "predecessor_suite": "visible-list-boundaries",
+      "historical_directory": "evaluation/image-variants",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/image-variants"
     }
   ],
   "definition_files": {
@@ -175,5 +243,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "fe5d635a88fd1ff230263e7a9457f6b4e22bf6ac"
+  "source_revision": "a018192d2b68da3be0b1e7ecc949afa76f940169"
 }
