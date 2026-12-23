@@ -204,7 +204,8 @@ def initial_page_html(content, *, exclude_controls):
         # rules must all apply at the same width and orientation.
         for conditions, cascade in responsive.items():
             for query in set(part.strip() for scope in conditions for part in scope.split(',')):
-                alternatives.add(query)
+                if screen(query):
+                    alternatives.add(query)
         for cascade in sorted(alternatives):
             conditions = (cascade,)
             bounds = [0.0, float('inf')]
