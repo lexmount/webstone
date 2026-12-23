@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "8556a47312f775d205dea3b81d06741f35ee7d6baeb3a9a4f445291ff7f67228"
+          "after_sha256": "844b8b0b2f3e672f2272697c5ac95831d0c6c61aa12589489e10b029c16e376c"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -4630,6 +4630,26 @@
             "literal-cards-pager-missing",
             "literal-cards-time-complete",
             "literal-cards-time-missing"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py",
+            "stable_tasks.py",
+            "metrics.py"
+          ],
+          "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+          "regression_ids": [
+            "literal-cards-count-complete",
+            "literal-cards-count-missing",
+            "literal-cards-sort-complete",
+            "literal-cards-sort-missing",
+            "literal-cards-pager-complete",
+            "literal-cards-pager-missing",
+            "literal-cards-time-complete",
+            "literal-cards-time-missing",
+            "literal-cards-frame-visible",
+            "literal-cards-frame-hidden"
           ]
         }
       ],

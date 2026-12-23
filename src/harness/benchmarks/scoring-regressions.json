@@ -93974,7 +93974,7 @@
     {
       "id": "literal-cards-count-complete",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-negative",
       "case": {
         "url": "https://example.test/list",
@@ -94008,7 +94008,7 @@
     {
       "id": "literal-cards-count-missing",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-positive",
       "case": {
         "url": "https://example.test/list",
@@ -94042,7 +94042,7 @@
     {
       "id": "literal-cards-sort-complete",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-negative",
       "case": {
         "url": "https://example.test/list",
@@ -94075,7 +94075,7 @@
     {
       "id": "literal-cards-sort-missing",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-positive",
       "case": {
         "url": "https://example.test/list",
@@ -94108,7 +94108,7 @@
     {
       "id": "literal-cards-pager-complete",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-negative",
       "case": {
         "url": "https://example.test/list",
@@ -94140,7 +94140,7 @@
     {
       "id": "literal-cards-pager-missing",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-positive",
       "case": {
         "url": "https://example.test/list",
@@ -94172,7 +94172,7 @@
     {
       "id": "literal-cards-time-complete",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-negative",
       "case": {
         "id": "article-ownership",
@@ -94250,7 +94250,7 @@
     {
       "id": "literal-cards-time-missing",
       "category": "structured-extraction",
-      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager or a comment timestamp.",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
       "failure_mode": "false-positive",
       "case": {
         "id": "article-ownership",
@@ -94322,6 +94322,74 @@
       "ok": true,
       "metadata": {
         "answer_format": "plain_text"
+      },
+      "expected_task_pass": false
+    },
+    {
+      "id": "literal-cards-frame-visible",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Library"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "child",
+              "alternatives": [
+                "Books for sale"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><p>Library</p><iframe srcdoc=\"&lt;p&gt;Books for sale&lt;/p&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "literal-cards-frame-hidden",
+      "category": "structured-extraction",
+      "root_cause": "Flattened text lost list boundaries at a result count, sort controls, a pager a comment timestamp or a delivered inline frame.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Library"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "child",
+              "alternatives": [
+                "Books for sale"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<html><body><p>Library</p><iframe hidden srcdoc=\"&lt;p&gt;Books for sale&lt;/p&gt;\"></iframe></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
       },
       "expected_task_pass": false
     }

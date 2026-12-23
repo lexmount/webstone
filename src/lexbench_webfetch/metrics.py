@@ -1050,6 +1050,32 @@ def code_matching_blocks(content: str, *, representation=None) -> list[str]:
     return compact
 
 
+def _inline_frame_text_source(content):
+    """Expose delivered child documents for visible prose without fetching URLs."""
+    if not re.search(r'<iframe\b[^>]*\bsrcdoc\s*=', content, re.I):
+        return content
+    from .dynamic_lists import scoped_html
+
+    root = scoped_html(content)
+    pending = list(root.select('iframe[srcdoc]'))
+    count = 0
+    while pending:
+        frame = pending.pop()
+        if not frame.parent:
+            continue
+        count += 1
+        if count > 100:
+            raise _InlineFrameLimitError('Inline text exceeds 100 visible documents')
+        child = scoped_html(frame['srcdoc'])
+        body = child.body or child
+        pending.extend(body.select('iframe[srcdoc]'))
+        section = root.new_tag('div')
+        for node in list(body.contents):
+            section.append(node)
+        frame.replace_with(section)
+    return str(root)
+
+
 def evaluate_content(
     content: str,
     expected: list[str],
@@ -1100,6 +1126,7 @@ def evaluate_content(
     if is_html:
         # Keep raw HTML for records and links; score prose from visible text.
         from .dynamic_lists import visible_html_text
+        prose_content = _inline_frame_text_source(prose_content)
         visible_content = visible_html_text(prose_content)
     elif not literal:
         from .reference_quality import visible_mixed_html_text
