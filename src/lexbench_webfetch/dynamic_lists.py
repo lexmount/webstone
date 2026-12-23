@@ -183,13 +183,15 @@ def initial_page_html(content, *, exclude_controls):
     import tinycss2
 
     def screen(query):
-        return any(not re.match(r'(?:print|speech|not\s+(?:screen|all))\b', part.strip(), re.I)
-                   for part in query.split(','))
+        # A negation applies to the entire query, including its features.
+        return any(not re.fullmatch(r'(?:(?:only\s+)?(?:print|speech)\b.*|not\s+(?:screen|all))',
+                                    part.strip(), re.I | re.S) for part in query.split(','))
 
     def media_scope(query):
-        if any(part.strip().lower() in {'', 'screen', 'all'} for part in query.split(',')):
+        if any(re.fullmatch(r'(?:only\s+)?(?:screen|all)|not\s+(?:print|speech)|', part.strip(), re.I)
+               for part in query.split(',')):
             return ()
-        return (query.strip(),)
+        return (' '.join(query.split()),)
 
     def rules(tokens, conditional=()):
         for rule in tokens:
@@ -257,23 +259,35 @@ def initial_page_html(content, *, exclude_controls):
         for specificity, index, conditional, props in matched:
             for key, value, important in props:
                 rank = important, specificity, index
-                if conditional:
-                    if key == 'display' and (conditional not in responsive or rank >= responsive[conditional][0]):
-                        responsive[conditional] = rank, value
-                elif key not in winners or rank >= winners[key][0]:
-                    winners[key] = rank, value
-        # A conditional rule can reveal an element only if it outranks
-        # the unconditional declaration. Do not assume a viewport width.
-        props = {key: value for key, (_, value) in winners.items()}
-        if props.get('display') == 'none' and any(
-                value != 'none' and rank > winners['display'][0] for rank, value in responsive.values()):
-            props['display'] = 'block'
-        clipped = props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
-            r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
+                cascade = responsive.setdefault(conditional, {}) if conditional else winners
+                if key not in cascade or rank >= cascade[key][0]:
+                    cascade[key] = rank, value
+        # Keep a label if an applicable media query can reveal it. Resolve
+        # all its declarations together, including inline priority.
+        def computed(overrides):
+            style = dict(winners)
+            for key, rule in overrides.items():
+                if key not in style or rule[0] > style[key][0]:
+                    style[key] = rule
+            return {key: value for key, (_, value) in style.items()}
+
+        def clipped_box(props):
+            return props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
+                r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
+
+        props = computed({})
+        for overrides in responsive.values():
+            alternative = computed(overrides)
+            if (alternative.get('display') != 'none' and not clipped_box(alternative)
+                    and alternative.get('visibility') not in {'hidden', 'collapse'}):
+                if (props.get('display') == 'none' or clipped_box(props)
+                        or props.get('visibility') in {'hidden', 'collapse'}):
+                    props = alternative
+                break
         if 'display' in props or 'visibility' in props:
             tag['style'] = tag.get('style', '') + ''.join(
                 f';{key}:{value}!important' for key, value in props.items() if key in {'display', 'visibility'})
-        if clipped:
+        if clipped_box(props):
             tag['hidden'] = ''
     return str(soup)
 
