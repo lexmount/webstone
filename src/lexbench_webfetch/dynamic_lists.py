@@ -1069,6 +1069,16 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
                         and not re.search(r'<[^>]*>|^#{1,6}\s|^[-*+]\s', caption)
                         and any(character.isalpha() for character in caption)):
                     non_image_label = caption
+        if (not non_image_label.strip() and (contract.get('entry_identity_pattern') or (scope and scope.get('title_selector')))
+                and not content[line_start:link.start].strip()):
+            # A thumbnail can be missing from a lazy-loaded card. Require
+            # the whole caption, byline and two counters before the next link.
+            tail = content[link.end:link.end + 600]
+            card = re.match(
+                r'[ \t]*\r?\n\s*([^\n<>\[\]#]+?)\s*\n\s*([^\n<>\[\]#]+?)\s*\n\s*'
+                r'\d+(?:[.,]\d+)?[^\s\d]*[ \t]+\d+(?:[.,]\d+)?[^\s\d]*(?=\s|$)', tail)
+            if card and not markdown_links(card[0]):
+                non_image_label = card[1].strip()
         if not non_image_label.strip() and not link.label.strip():
             non_image_label = _owned_model_caption(content, parsed_links, link_index)
         if (not non_image_label.strip() if contract.get('name_validation') == 'nonempty'

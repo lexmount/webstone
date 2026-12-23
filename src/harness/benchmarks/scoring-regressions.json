@@ -94892,6 +94892,122 @@
       "artifact": "<main><h3>Winter coat</h3><a href=\"/item/1\"><img alt=\"Coat\"></a></main>",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-html-byline",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img alt=\"Metadata\"></a><h3>First episode</h3></article><h3>Next episode</h3></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-html-missing-title",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><article><a href=\"/item/1\"><img alt=\"Metadata\"></a></article><h3>Next episode</h3></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-markdown-byline",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n\nFirst episode\nBob\n\n123 45",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-markdown-missing-title",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "clips",
+              "kind": "named_link",
+              "hosts": [
+                "example.org"
+              ],
+              "minimum_records": 1,
+              "entry_path": "/item/[0-9]+",
+              "entry_identity_pattern": "/item/([0-9]+)"
+            }
+          ]
+        }
+      },
+      "artifact": "[![](thumb)](/item/1)\n\n\n\n123 45",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

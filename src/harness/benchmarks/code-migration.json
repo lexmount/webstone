@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "7b8e7a5fa49302cab2793535bc96e7e6028d23ec76b1e9bc29690b33c832bd57"
+          "after_sha256": "eaa5d9f6a3867fec464f91253c5e2d9d84177816cc004a53885b4f6f8a272a11"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "316c7f9b87c91f1f25e35e0855492f34b95fba1de18a3a14f27fa751b2dda487"
+          "after_sha256": "9911091666a4fdc2b0c7e95c1032786d20b87535b837f261527c497e764dde27"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4678,7 +4678,11 @@
             "owned-card-emphasis-visible",
             "owned-card-emphasis-unowned",
             "owned-card-nested-visible",
-            "owned-card-nested-unowned"
+            "owned-card-nested-unowned",
+            "owned-card-html-byline",
+            "owned-card-html-missing-title",
+            "owned-card-markdown-byline",
+            "owned-card-markdown-missing-title"
           ]
         }
       ],
