@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "920f8df44304cc9f54ec0a5a62ef0f9c7ce25eb1fda20fc50c3ff50c4048c750"
+          "after_sha256": "068144f7488b89641e6f5423cf43053953cb747a60b55d4815e7dbf6811ac27f"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4830,7 +4830,10 @@
             "visibility-contract-media-visibility-priority",
             "visibility-contract-media-clip-reveal",
             "visibility-contract-media-overlap",
-            "visibility-contract-media-separate"
+            "visibility-contract-media-separate",
+            "visibility-contract-parent-covered",
+            "visibility-contract-parent-exclusive",
+            "visibility-contract-parent-shared"
           ]
         }
       ],

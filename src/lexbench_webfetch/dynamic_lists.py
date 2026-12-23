@@ -170,7 +170,7 @@ def _without_unsupported_declarations(content):
 
 
 def initial_page_html(content, *, exclude_controls):
-    """Apply unconditional embedded visibility rules before discarding the head."""
+    """Project embedded screen styles before discarding the head."""
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(_without_unsupported_declarations(content), 'html.parser')
@@ -178,7 +178,7 @@ def initial_page_html(content, *, exclude_controls):
         for tag in soup.select('button,select,textarea'):
             tag.decompose()
     # Restrict interpretation to simple static selectors. Interaction states,
-    # media queries and external styles do not establish initial visibility.
+    # and external styles do not establish initial visibility.
     import soupsieve
     import tinycss2
 
@@ -198,6 +198,7 @@ def initial_page_html(content, *, exclude_controls):
         # active in each interval so disjoint breakpoints cannot share styles.
         intervals = []
         widths = {0.0}
+        optional = []
         for conditions, cascade in responsive.items():
             bounds = [0.0, float('inf')]
             for query in conditions:
@@ -205,7 +206,7 @@ def initial_page_html(content, *, exclude_controls):
                     r'(?:(?:only +)?(?:screen|all) +and *)?\( *(min|max)-width *: *(\d+(?:\.\d+)?)px *\)',
                     query, re.I)
                 if not match:
-                    yield [cascade]
+                    optional.append(cascade)
                     break
                 width = float(match[2])
                 if match[1].lower() == 'min':
@@ -215,12 +216,14 @@ def initial_page_html(content, *, exclude_controls):
                 widths.add(width)
             else:
                 intervals.append((*bounds, cascade))
-        if intervals:
-            ordered = sorted(widths)
-            widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
-            widths.add(ordered[-1] + 1)
-            for width in sorted(widths):
-                yield [cascade for low, high, cascade in intervals if low <= width <= high]
+        ordered = sorted(widths)
+        widths.update((a + b) / 2 for a, b in zip(ordered, ordered[1:]))
+        widths.add(ordered[-1] + 1)
+        for width in sorted(widths):
+            active = [cascade for low, high, cascade in intervals if low <= width <= high]
+            yield active
+            for scope in optional:
+                yield [*active, scope]
 
     def rules(tokens, conditional=()):
         for rule in tokens:
@@ -280,7 +283,16 @@ def initial_page_html(content, *, exclude_controls):
                 for node in candidates:
                     if matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
-    for tag, matched in styles.values():
+    scopes = {scope: scope for _, matched in styles.values() for _, _, scope, _ in matched if scope}
+    screens = list(screen_cascades(scopes))
+    inherited = {}
+    for tag in nodes:
+        parent = inherited.get(id(tag.parent))
+        if id(tag) not in styles and not tag.has_attr('style'):
+            if parent:
+                inherited[id(tag)] = parent
+            continue
+        matched = styles.get(id(tag), (tag, []))[1]
         inline = tinycss2.parse_declaration_list(tag.get('style', ''), skip_comments=True)
         matched.append(((1, 0, 0, 0), order + 1, False, declarations(inline)))
         winners = {}
@@ -291,33 +303,30 @@ def initial_page_html(content, *, exclude_controls):
                 cascade = responsive.setdefault(conditional, {}) if conditional else winners
                 if key not in cascade or rank >= cascade[key][0]:
                     cascade[key] = rank, value
-        # Keep a label if an applicable media query can reveal it. Resolve
-        # all its declarations together, including inline priority.
-        def computed(overrides):
-            style = dict(winners)
-            for key, rule in (item for group in overrides for item in group.items()):
-                if key not in style or rule[0] > style[key][0]:
-                    style[key] = rule
-            return {key: value for key, (_, value) in style.items()}
-
-        def clipped_box(props):
-            return props.get('position') in {'absolute', 'fixed'} and re.fullmatch(
-                r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
-
-        props = computed([])
-        for overrides in screen_cascades(responsive):
-            alternative = computed(overrides)
-            if (alternative.get('display') != 'none' and not clipped_box(alternative)
-                    and alternative.get('visibility') not in {'hidden', 'collapse'}):
-                if (props.get('display') == 'none' or clipped_box(props)
-                        or props.get('visibility') in {'hidden', 'collapse'}):
-                    props = alternative
-                break
-        if 'display' in props or 'visibility' in props:
-            tag['style'] = tag.get('style', '') + ''.join(
-                f';{key}:{value}!important' for key, value in props.items() if key in {'display', 'visibility'})
-        if clipped_box(props):
+        # Evaluate a node and its ancestors at the same viewport. Display
+        # and clipping suppress descendants, visibility may be overridden.
+        states = []
+        for n, active in enumerate(screens):
+            props = dict(winners)
+            for scope in active:
+                for key, rule in responsive.get(scope, {}).items():
+                    if key not in props or rule[0] > props[key][0]:
+                        props[key] = rule
+            values = {key: value for key, (_, value) in props.items()}
+            blocked, hidden = parent[n] if parent else (False, False)
+            if values.get('position') in {'absolute', 'fixed'} and re.fullmatch(
+                    r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', values.get('clip', '')):
+                blocked = True
+            visibility = values.get('visibility')
+            if visibility in {'hidden', 'collapse', 'visible', 'initial'}:
+                hidden = visibility in {'hidden', 'collapse'}
+            states.append((blocked or values.get('display') == 'none', hidden))
+        inherited[id(tag)] = states
+        if all(blocked for blocked, _ in states):
             tag['hidden'] = ''
+        elif 'display' in winners or 'visibility' in winners or responsive or parent:
+            visibility = 'hidden' if all(blocked or hidden for blocked, hidden in states) else 'visible'
+            tag['style'] = tag.get('style', '') + f';display:initial!important;visibility:{visibility}!important'
     return str(soup)
 
 
