@@ -253,9 +253,15 @@ def _dated_replies(lines, controls, end_markers, markers):
         heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
         if _section_marker_tokens(heading, representation='plain_text') in markers:
             section = i + 1
-    # Explicit author lines own any embedded log entries in either layout.
-    if headers and any(re.fullmatch(r'[^:：]{1,80}[:：]', label) for label in visible[section:]):
-        return []
+    # A reply must have body text before another attribution can
+    # begin. A label on the first body line belongs to the current author.
+    if headers:
+        first_body = {start for _, start in headers}
+        for index in range(section, headers[-1][0]):
+            if index in first_body:
+                continue
+            if re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', visible[index]):
+                return []
     blocks = []
     if len(headers) >= 2:
         for index, (author, start) in enumerate(headers):
