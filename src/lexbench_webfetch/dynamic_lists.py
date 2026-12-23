@@ -941,6 +941,41 @@ def _markdown_heading_card_items(content, contract, scope, base_url):
     return items, owned_link_spans
 
 
+def _terminal_card_label(content, links, index):
+    """Recover a visible heading or priced image card before its URL-only link."""
+    link = links[index]
+    if link.is_image or link.label.strip() != link.destination.strip():
+        return ''
+    if content[content.rfind('\n', 0, link.start) + 1:link.start].strip():
+        return ''
+    if not re.compile(r'[ \t]*(?:\r?\n|$)').match(content, link.end):
+        return ''
+    start = links[index - 1].end if index else 0
+    if link.start - start > 1200:
+        return ''
+    lines = [line.strip() for line in content[start:link.start].splitlines() if line.strip()]
+    if not lines or len(lines) > 20:
+        return ''
+    heading = re.fullmatch(r'#{1,6}\s+(.+)', lines[-1])
+    if not index or not links[index - 1].is_image:
+        return ''
+    if heading:
+        return heading[1]
+    if lines[0] in {'-', '*', '+'}:
+        lines.pop(0)
+    if len(lines) >= 3 and lines[0] == lines[-1] == '**':
+        return lines[1]
+    for pos, line in enumerate(lines):
+        if re.match(r'(?:\*\*\s*)?(?:[A-Z]{0,2}\$|[¥￥€£])\s*\d', line):
+            for candidate in reversed(lines[:pos]):
+                if candidate.endswith('.') and candidate[:-1].isdecimal():
+                    continue
+                label = candidate.strip('* ').split('****', 1)[0]
+                if label and any(ch.isalpha() for ch in label):
+                    return label
+    return ''
+
+
 def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     """Extract explicit named Markdown links without treating prose as a list."""
     from .reference_quality import markdown_links, visible_markdown_links
@@ -949,6 +984,10 @@ def _markdown_named_items(content, contract, scope, excluded_spans=frozenset()):
     for link_index, link in enumerate(parsed_links):
         if (link.start, link.end) in excluded_spans:
             continue
+        if not scope or not scope.get('markdown_title_identity_pattern'):
+            label = _terminal_card_label(content, parsed_links, link_index)
+            if label:
+                items.append(LocatedItem(link.destination, label, link.start))
         destination = link.destination.strip()
         try:
             target = urlsplit(destination)

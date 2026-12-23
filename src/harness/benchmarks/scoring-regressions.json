@@ -4286,7 +4286,7 @@
         "resource_candidate_urls": [
           "https://example.test/download?a=1&b=2"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -11867,7 +11867,7 @@
         "resource_candidate_urls": [
           "https://shop.example/target.png"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -11931,7 +11931,7 @@
         "resource_candidate_urls": [
           "https://example.test/target.png?a=1&b=2"
         ],
-        "resource_precision": 1.0
+        "resource_precision": 1
       }
     },
     {
@@ -18323,8 +18323,8 @@
         "body_requirements": {
           "version": 3,
           "unit": "region_compact_hexagram_recall",
-          "minimum_coverage": 1.0,
-          "minimum_floor": 1.0,
+          "minimum_coverage": 1,
+          "minimum_floor": 1,
           "minimum_region_passes": 1,
           "regions": [
             {
@@ -18350,8 +18350,8 @@
         "body_requirements": {
           "version": 3,
           "unit": "region_compact_hexagram_recall",
-          "minimum_coverage": 1.0,
-          "minimum_floor": 1.0,
+          "minimum_coverage": 1,
+          "minimum_floor": 1,
           "minimum_region_passes": 1,
           "regions": [
             {
@@ -47982,7 +47982,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48018,7 +48018,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48046,7 +48046,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48082,7 +48082,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48110,7 +48110,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48138,7 +48138,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48166,7 +48166,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48194,7 +48194,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48222,7 +48222,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48250,7 +48250,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48278,7 +48278,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48314,7 +48314,7 @@
       "expected_task_pass": false,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 0.0
+        "word_recall": 0
       }
     },
     {
@@ -48342,7 +48342,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -48378,7 +48378,7 @@
       "expected_task_pass": true,
       "expected_task_measured": true,
       "expected_metrics": {
-        "word_recall": 1.0
+        "word_recall": 1
       }
     },
     {
@@ -49016,7 +49016,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 3,
-        "fact_coverage": 0.0,
+        "fact_coverage": 0,
         "fact_coverage_pass": false,
         "content_pass": false
       }
@@ -49057,7 +49057,7 @@
       "expected_metrics": {
         "fact_hits": 3,
         "fact_total": 3,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49079,7 +49079,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 0,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49619,7 +49619,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 3,
-        "fact_coverage": 0.0,
+        "fact_coverage": 0,
         "fact_coverage_pass": false,
         "content_pass": false
       }
@@ -49673,7 +49673,7 @@
       "expected_metrics": {
         "fact_hits": 3,
         "fact_total": 3,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -49708,7 +49708,7 @@
       "expected_metrics": {
         "fact_hits": 0,
         "fact_total": 0,
-        "fact_coverage": 1.0,
+        "fact_coverage": 1,
         "fact_coverage_pass": true,
         "content_pass": true
       }
@@ -72878,7 +72878,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72912,7 +72912,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72946,7 +72946,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -72980,7 +72980,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73014,7 +73014,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73048,7 +73048,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73082,7 +73082,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73116,7 +73116,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73150,7 +73150,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73184,7 +73184,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73218,7 +73218,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73252,7 +73252,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73286,7 +73286,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73320,7 +73320,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73354,7 +73354,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73388,7 +73388,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73428,7 +73428,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73468,7 +73468,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73508,7 +73508,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73548,7 +73548,7 @@
       },
       "expected_task_pass": true,
       "expected_metrics": {
-        "fact_coverage": 1.0
+        "fact_coverage": 1
       }
     },
     {
@@ -73588,7 +73588,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -73628,7 +73628,7 @@
       },
       "expected_task_pass": false,
       "expected_metrics": {
-        "fact_coverage": 0.0
+        "fact_coverage": 0
       }
     },
     {
@@ -87958,7 +87958,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
       "ok": true,
@@ -87984,7 +87984,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "Note: If you wish to also install Sunflower IDE, you can omit installing the standalone compiler.",
       "ok": true,
@@ -88010,7 +88010,7 @@
             ]
           }
         ],
-        "fact_coverage_threshold": 1.0
+        "fact_coverage_threshold": 1
       },
       "artifact": "Sunflower IDE installation overview.",
       "ok": true,
@@ -89018,7 +89018,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89043,7 +89043,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89068,7 +89068,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89093,7 +89093,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89118,7 +89118,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -89143,7 +89143,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90335,7 +90335,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90360,7 +90360,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90385,7 +90385,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90410,7 +90410,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -90435,7 +90435,7 @@
               "level": 2
             }
           ],
-          "minimum_heading_coverage": 1.0,
+          "minimum_heading_coverage": 1,
           "minimum_body_chars": 5
         }
       },
@@ -91739,7 +91739,7 @@
             }
           ],
           "minimum_body_chars": 10,
-          "minimum_heading_coverage": 1.0
+          "minimum_heading_coverage": 1
         }
       },
       "artifact": "## Catalog\n| Name | Price |\n| --- | --- |\n| Water bottle | $10 |\n---",
@@ -91762,7 +91762,7 @@
             }
           ],
           "minimum_body_chars": 10,
-          "minimum_heading_coverage": 1.0
+          "minimum_heading_coverage": 1
         }
       },
       "artifact": "## Catalog\n---\n## Other\nWater bottle $10",
@@ -94690,6 +94690,206 @@
         }
       },
       "artifact": "Benchmark page\n## Comments\n\n1.  \nPingback: ",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-priced-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\nWinter coat\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-priced-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![Winter coat](/cover)\n$20\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-heading-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n## Blue edition\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-heading-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "## Unrelated heading\n![](/cover)\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-emphasis-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n**\nWinter coat\nNewest\n**\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-emphasis-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "hosts": [
+            "example.org"
+          ],
+          "entry_path": "/item/[0-9]+",
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "![](/cover)\n**\nWinter coat\n**\n![](/next)\n[https://example.org/item/1](https://example.org/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "owned-card-nested-visible",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "hosts": [
+                "example.org"
+              ],
+              "entry_path": "/item/[0-9]+"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><a href=\"/item/1\"><h3>Winter coat</h3><p>Warm lining</p></a></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "owned-card-nested-unowned",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+      "case": {
+        "url": "https://example.org",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "inventory",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "hosts": [
+                "example.org"
+              ],
+              "entry_path": "/item/[0-9]+"
+            }
+          ]
+        }
+      },
+      "artifact": "<main><h3>Winter coat</h3><a href=\"/item/1\"><img alt=\"Coat\"></a></main>",
       "ok": true,
       "expected_task_pass": false
     }

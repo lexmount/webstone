@@ -558,6 +558,12 @@ def _html_field_surface(content: str, group: dict, base_url: str, *, literal_tex
     from .dynamic_lists import scoped_html, visible_html_text
 
     soup = scoped_html(content)
+    # A heading inside a link labels that destination. Keep the words
+    # inside the link instead of starting a new Markdown section.
+    for heading in (() if group.get('required_fields') else soup.select('a[href] :is(h1,h2,h3,h4,h5,h6)')):
+        heading.insert_before(' ')
+        heading.insert_after(' ')
+        heading.unwrap()
     identity_cache = {}
     def target_identities(node):
         if id(node) not in identity_cache:

@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "96de7a31ae867c5cc08546c938e6942fc136348a79842a3bc0d50314b72a3022"
+          "after_sha256": "7b8e7a5fa49302cab2793535bc96e7e6028d23ec76b1e9bc29690b33c832bd57"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "9b15faa5045d09d60911d98142f2bed69bd16ceef26ffa358c70c8e163a30a49"
+          "after_sha256": "316c7f9b87c91f1f25e35e0855492f34b95fba1de18a3a14f27fa751b2dda487"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -4662,6 +4662,23 @@
             "serialized-discussion-quote-empty",
             "serialized-discussion-pingback-visible",
             "serialized-discussion-pingback-empty"
+          ]
+        },
+        {
+          "modules": [
+            "composite_tasks.py",
+            "dynamic_lists.py"
+          ],
+          "root_cause": "Nested headings and Markdown cards with URL-only labels lost visible titles across layout boundaries.",
+          "regression_ids": [
+            "owned-card-priced-visible",
+            "owned-card-priced-unowned",
+            "owned-card-heading-visible",
+            "owned-card-heading-unowned",
+            "owned-card-emphasis-visible",
+            "owned-card-emphasis-unowned",
+            "owned-card-nested-visible",
+            "owned-card-nested-unowned"
           ]
         }
       ],
