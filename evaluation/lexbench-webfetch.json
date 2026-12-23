@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "huggingface_benchmark_binding",
   "repository": "https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch",
-  "revision": "40d4e0293984a5af8c8102ec335cf4da499b0a78",
+  "revision": "44d51be87d87ed53ba608426dc3c23f7774701ee",
   "ownership": {
     "benchmark": "Task populations, task model, acceptance scoring, file checks, compiler and frozen definitions",
     "harness": "Execution, reference lifecycle, evidence and reports"
@@ -198,6 +198,23 @@
       "predecessor_suite": "shared-content-requirements",
       "historical_directory": "evaluation/visible-list-boundaries",
       "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/visible-list-boundaries"
+    },
+    {
+      "case_count": 532,
+      "dataset_id": "webfetch-image-variants",
+      "directory": "evaluation/image-variants",
+      "files": {
+        "annotation-provenance.json": "adb17afb5279c2a3a87edcfbe0eae2563f43502f2c40d6a4a6b9f158dc5e746c",
+        "dataset-catalog.json": "17cdfea7fee078731cd03d0526c136317f7a46e45313a0053bdbeeb2ce4a1c48",
+        "source-inputs.json": "e49447848ff7a769aa3a4767ef0886d4846d89bceb72ad376309c66eb0b80dcf",
+        "tasks.json": "bec64c8dcbbe157fd38ed869ed00e2ea25d63901ae02cf6bc3f0cf9ebe9c1bb2"
+      },
+      "id": "image-variants",
+      "kind": "annotation_cohort",
+      "predecessor_revision": "40d4e0293984a5af8c8102ec335cf4da499b0a78",
+      "predecessor_suite": "visible-list-boundaries",
+      "historical_directory": "evaluation/image-variants",
+      "benchmark_directory": "src/lexbench_webfetch/definitions/evaluation/image-variants"
     }
   ],
   "definition_files": {
@@ -226,5 +243,5 @@
     "annotation-revisions/serialization-20261021.json": "e0fe42179e584abb73782cbc459f521cab9cb09d3442de1ec4a6ff54d1b1235a",
     "benchmark-release.json": "c80a1e8cedc371b15c247957ebb99f4b523cf91a598c40b8d2b75086ed0492b1"
   },
-  "source_revision": "7b5581a7bc0f3b93f090060706b07a6392653573"
+  "source_revision": "a018192d2b68da3be0b1e7ecc949afa76f940169"
 }
