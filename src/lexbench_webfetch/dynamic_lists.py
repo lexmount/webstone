@@ -196,6 +196,8 @@ def initial_page_html(content, *, exclude_controls):
     def screen_cascades(responsive):
         # Width conditions change only at their endpoints. Combine all rules
         # active in each interval so disjoint breakpoints cannot share styles.
+        from itertools import combinations
+
         intervals = []
         widths = {0.0}
         optional = []
@@ -244,11 +246,15 @@ def initial_page_html(content, *, exclude_controls):
             for direction in ('landscape', 'portrait'):
                 active = [cascade for low, high, directions, cascade in intervals
                           if low <= width <= high and direction in directions]
-                yield matching(active)
-                if optional:
-                    yield matching([*active, *optional])
-                    for scope in optional:
-                        yield matching([*active, scope])
+                # Opaque screen features are independent possibilities. Bound
+                # expansion on arbitrary stylesheets, retaining small mixtures
+                # and their complements for larger sets of unknown features.
+                sizes = range(len(optional) + 1) if len(optional) <= 6 else (0, 1, 2)
+                for size in sizes:
+                    for subset in combinations(optional, size):
+                        yield matching(set(active).union(subset))
+                        if len(optional) > 6:
+                            yield matching(set(active).union(set(optional).difference(subset)))
 
     def rules(tokens, conditional=()):
         for rule in tokens:
@@ -309,7 +315,7 @@ def initial_page_html(content, *, exclude_controls):
                     if matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
     scopes = {scope: scope for _, matched in styles.values() for _, _, scope, _ in matched if scope}
-    screens = list(screen_cascades(scopes))
+    screens = list(dict.fromkeys(tuple(group) for group in screen_cascades(scopes)))
     inherited = {}
     for tag in nodes:
         parent = inherited.get(id(tag.parent))
