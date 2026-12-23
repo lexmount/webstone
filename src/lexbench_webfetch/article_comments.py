@@ -270,6 +270,28 @@ def _coverage_text_records(content, contract, *, representation=None):
     author_heading_level = None
     standalone_colon_authors = None
     speech_attribution_authors = False
+    # A linked timestamp identifies the record. Collapse the adjacent profile
+    # (which may include a joined date) before assigning text to authors.
+    permalink_authors = {}
+    if explicit_scope and not literal:
+        previous = start
+        for pos in range(start, len(lines)):
+            if not re.fullmatch(
+                    r"[•*-]?\s*\[[A-Za-z]{3} \d{1,2} ['’]?\d{2,4}(?:\s*•[^\]]+)?\]"
+                    r"\(https?://[^\s)]+#comment-[\w-]+\)", lines[pos].strip()):
+                continue
+            candidates = [j for j in range(previous, pos) if lines[j].strip()]
+            if not candidates:
+                continue
+            # An empty profile link is the avatar after images are removed.
+            # The displayed name precedes any profile biography or join date.
+            avatar = next((j for j in reversed(candidates) if lines[j].strip().startswith('[](')), None)
+            index = next((j for j in candidates if avatar is not None and j > avatar), candidates[-1])
+            name = lines[index].strip()
+            if re.fullmatch(r'[^\[\]#<>:]{1,100}', name):
+                permalink_authors[index] = (name, pos)
+                previous = pos + 1
+    profile_end = -1
     suspended = False
     for offset, line in enumerate(lines[start:], start):
         previous_blank = offset == start or not lines[offset - 1].strip()
@@ -298,6 +320,17 @@ def _coverage_text_records(content, contract, *, representation=None):
             suspended = marker not in markers
         if suspended:
             continue
+        if offset in permalink_authors:
+            name, profile_end = permalink_authors[offset]
+            current = {'author': name, 'text': ''}
+            rows.append(current)
+            continue
+        if profile_end >= 0:
+            if heading:
+                current = None
+            if offset > profile_end and current is not None and not stripped.startswith('[]('):
+                current['text'] += '\n' + visible(line)
+            continue
         if heading and author_heading_level is not None and len(heading[1]) > author_heading_level:
             if current is not None:
                 current['text'] += '\n' + visible(line)
@@ -320,16 +353,15 @@ def _coverage_text_records(content, contract, *, representation=None):
             rows.append({'author': label, 'text': visible(line).strip()})
             current = None
             continue
-        if (explicit_scope and not literal and re.fullmatch(
-                r'[•*-]?\s*\[[A-Za-z]{3} \d{1,2} [\x27’]?\d{2,4}\]\(https?://[^\s)]+#comment-[\w-]+\)', stripped)):
-            name = next((s.strip() for s in reversed(lines[start:offset]) if s.strip()), '')
-            if re.fullmatch(r'[^\[\]#<>:]{1,100}', name):
-                current = {'author': name, 'text': ''}
-                rows.append(current)
-                heading_authors = True
-            continue
         if _comment_time_metadata(line, representation=representation):
             continue
+        # A serializer may escape only the opening bracket in a display
+        # name. Repair it only when a preceding avatar links to the same URL.
+        if not literal and stripped.startswith('[*') and r'\[' in stripped:
+            previous_line = next((s.strip() for s in reversed(lines[start:offset]) if s.strip()), '')
+            if (previous_line.startswith('[](') and '](' in stripped
+                    and previous_line.endswith('](' + stripped.rsplit('](', 1)[1])):
+                stripped = re.sub(r'\\\[([^\[\]\\]+)\](?=\*\]\()', r'\\[\1\\]', stripped)
         author, body, heading_authors, author_format = _text_author(
             stripped, heading, heading_authors, explicit_scope,
             current is None or previous_blank, representation=representation)

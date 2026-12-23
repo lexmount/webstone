@@ -1043,7 +1043,7 @@ def _named_link_group(content: str, group: dict, base_url: str, links: list | No
                     card = _dated_location_card(content[link_start:link_end])
                 if card:
                     label, context = card
-                    if label in group.get('record_name_exclusions', []):
+                    if _key(label) in exclusions:
                         continue
             if label and _required_fields(context, label, field_specs=fields, representation=representation, literal_text=literal_text):
                 record = {"url": destination, "title": label, "context": native_text(context)}
@@ -1206,8 +1206,10 @@ def _repeated_location_card(prefix, label):
         if not match:
             continue
         repeated = name + ', ' + location
-        _, found, suffix = label.partition(repeated)
-        if not found or (end < len(lines) and not suffix.endswith(lines[-1])):
+        prefix, found, suffix = label.partition(repeated)
+        if not found or not re.fullmatch(r'(?:(?:book|find tickets|buy tickets)\s+)?', prefix, re.I):
+            continue
+        if end < len(lines) and not suffix.endswith(lines[-1]):
             continue
         date = re.match(r'\s*(\d{1,2}/\d{1,2}/\d{2,4})\b', suffix)
         if date:

@@ -722,6 +722,14 @@ def grouped_table_surface(content, group, *, representation=None):
 
     if representation != 'plain_text' and _contains_rendered_html_table(content):
         soup = scoped_html(content)
+        captions = {id(row) for table in soup.select(option['table_selector'])
+                    if table.name == 'table' for row in table.select(option['caption_selector'])
+                    if row.find_parent('table') is table}
+        blocked = _spanning_rows(soup, allowed_colspan_rows=captions)
+        if exclude := group.get('table_scope', {}).get('exclude_selector'):
+            for node in list(soup.select(exclude)):
+                if node.parent is not None:
+                    node.decompose()
         # Some serializers retain spanning rows as HTML directly below
         # a Markdown header. Require an adjacent header and one tbody.
         if representation != 'html' and not soup.select(option['table_selector']):
@@ -732,7 +740,8 @@ def grouped_table_surface(content, group, *, representation=None):
                 prior = before.rstrip().splitlines()
                 if (len(prior) < 2 or not _table_header_at(prior, len(prior) - 2)
                         or len(_pipe_cells(prior[-2])) != len(columns)
-                        or len(table.select('tbody')) != 1 or table.select('table, th, [rowspan]')):
+                        or len(table.select(':scope > tbody')) != 1
+                        or table.select('table, thead, tfoot, th, [rowspan], :scope > tr')):
                     continue
                 rows = []
                 for row in table.select('tr'):
@@ -761,14 +770,6 @@ def grouped_table_surface(content, group, *, representation=None):
             expanded[token] = text
             return token
 
-        captions = {id(row) for table in soup.select(option['table_selector'])
-                    if table.name == 'table' for row in table.select(option['caption_selector'])
-                    if row.find_parent('table') is table}
-        blocked = _spanning_rows(soup, allowed_colspan_rows=captions)
-        if exclude := group.get('table_scope', {}).get('exclude_selector'):
-            for node in list(soup.select(exclude)):
-                if node.parent is not None:
-                    node.decompose()
         for table in list(soup.select(option['table_selector'])):
             if table.name != 'table':
                 continue

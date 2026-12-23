@@ -92638,6 +92638,430 @@
       "artifact": "Inventory\n| Name | Color Code |\n| --- | --- |\n| Pencil | Green |\nEnd",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-uppercase-table",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "uppercase_table",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "entry_scope": {
+            "html_selector": "table.list"
+          },
+          "stable_text_anchors": []
+        }
+      },
+      "artifact": "<TABLE><tr><td>Menu</td></tr></TABLE >\n\n| Mode | Name |\n| --- | --- |\n| 0644 | [Readers manual](https://example.test/item/7/) |",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-caption-footer",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "caption_footer",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "orders",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "number",
+              "required_columns": [
+                {
+                  "id": "number",
+                  "kind": "integer",
+                  "aliases": [
+                    "Number"
+                  ]
+                },
+                {
+                  "id": "name",
+                  "kind": "text",
+                  "aliases": [
+                    "Name"
+                  ]
+                }
+              ],
+              "group_caption": {
+                "field": {
+                  "id": "zone",
+                  "kind": "text",
+                  "aliases": [
+                    "Zone"
+                  ]
+                },
+                "pattern": "Zone: (?P<value>[A-Z]+)",
+                "table_selector": "table.orders",
+                "row_selector": "tr.line",
+                "cell_selector": "td.value",
+                "caption_selector": "tr.group"
+              }
+            }
+          ]
+        }
+      },
+      "artifact": "| Number | Name |\n| --- | --- |\n\n<table><tbody><tr><td></td><td colspan=\"2\">Zone: EAST</td></tr></tbody><tfoot><tr><td></td><td>82</td><td>Green pencils</td></tr></tfoot></table>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-caption-exclusion",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "caption_exclusion",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "orders",
+              "kind": "table",
+              "minimum_records": 1,
+              "identity_column": "number",
+              "required_columns": [
+                {
+                  "id": "number",
+                  "kind": "integer",
+                  "aliases": [
+                    "Number"
+                  ]
+                },
+                {
+                  "id": "name",
+                  "kind": "text",
+                  "aliases": [
+                    "Name"
+                  ]
+                }
+              ],
+              "group_caption": {
+                "field": {
+                  "id": "zone",
+                  "kind": "text",
+                  "aliases": [
+                    "Zone"
+                  ]
+                },
+                "pattern": "Zone: (?P<value>[A-Z]+)",
+                "table_selector": "table.orders",
+                "row_selector": "tr.line",
+                "cell_selector": "td.value",
+                "caption_selector": "tr.group"
+              },
+              "table_scope": {
+                "exclude_selector": ".promo"
+              }
+            }
+          ]
+        }
+      },
+      "artifact": "| Number | Name |\n| --- | --- |\n\n<table><tbody><tr><td></td><td colspan=\"2\">Zone: EAST</td></tr><tr class=\"promo\"><td></td><td>82</td><td>Green pencils</td></tr></tbody></table>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-unrelated-name",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "unrelated_name",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "Expo\nAustin, TX Hall\n[Other Expo, Austin, TX Hall 1/2/2026](/event/12)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-excluded-name",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "excluded_name",
+      "case": {
+        "url": "https://example.test/",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "shows",
+              "kind": "named_link",
+              "minimum_records": 1,
+              "entry_path": "/event/[0-9]+",
+              "hosts": [
+                "example.test"
+              ],
+              "required_fields": [
+                {
+                  "id": "date_or_time",
+                  "kind": "date_or_time"
+                },
+                {
+                  "id": "venue",
+                  "kind": "text",
+                  "minimum_chars": 2
+                },
+                {
+                  "id": "city_or_region",
+                  "kind": "text",
+                  "minimum_chars": 2
+                }
+              ],
+              "record_name_exclusions": [
+                "Expo"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "expo\nAustin, TX Hall\n[expo, Austin, TX Hall 1/2/2026](/event/12)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-empty-replies",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "empty_replies",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\nAlice\n[Jan 1 2026](https://example.test/#comment-1)\n\nBob\n[Jan 2 2026](https://example.test/#comment-2)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-linked-avatar",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "linked_avatar",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 1,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\n[](https://example.test/user)\n[*Sam\\[NW]*](https://example.test/user)\nThoughtful review.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-ordinary-text-present",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "ordinary_text",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "stable_text_anchors": [
+            {
+              "id": "brand",
+              "match_scope": "non_record_lines",
+              "alternatives": [
+                "North Press"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "html_selectors": [
+              "img"
+            ]
+          }
+        }
+      },
+      "artifact": "[North Press](/)\n- [Daily news](/item/1)",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-ordinary-text-missing",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "ordinary_text",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "stable_text_anchors": [
+            {
+              "id": "brand",
+              "match_scope": "non_record_lines",
+              "alternatives": [
+                "North Press"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "html_selectors": [
+              "img"
+            ]
+          }
+        }
+      },
+      "artifact": "[![North Press](/logo.svg)](/)\n- [Daily news](/item/1)",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-ordinary-html",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "ordinary_html",
+      "case": {
+        "url": "https://example.test/",
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "named_link",
+          "minimum_records": 1,
+          "entry_path": "/item/[0-9]+/?",
+          "hosts": [
+            "example.test"
+          ],
+          "name_validation": "nonempty",
+          "stable_text_anchors": [
+            {
+              "id": "brand",
+              "match_scope": "non_record_lines",
+              "alternatives": [
+                "North Press"
+              ]
+            }
+          ],
+          "text_exclusions": {
+            "html_selectors": [
+              "img"
+            ]
+          }
+        }
+      },
+      "artifact": "<a href=\"/\"><img alt=\"North Press\" src=\"/logo.svg\"></a><a href=\"/item/1\">Daily news</a>",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

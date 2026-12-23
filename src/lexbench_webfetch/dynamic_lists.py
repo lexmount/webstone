@@ -602,7 +602,8 @@ def _scope_named_content(content, scope, *, contract=None, base_url='', represen
         # A leading HTML table can precede an independent Markdown table.
         # Only the latter owns the Markdown links in this mixed serialization.
         if not owners and representation != 'html' and re.match(r'\s*<table\b', content, re.I):
-            _, _, tail = content.partition('</table>')
+            closing = re.search(r'</table\s*>', content, re.I)
+            tail = content[closing.end():] if closing else ''
             if (re.match(r'\s*\|[^\n]+\|\s*\n\s*\|[ :|-]+\|', tail)
                     and not re.search(r'<(?:table|html|body|script)\b', tail, re.I)
                     and markdown_links(tail)):

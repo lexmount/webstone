@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "e03a4d9574eff57b95ed74e1b5ffc356ffa3f8f8750e773b556fe01d94028077"
+          "after_sha256": "776a4acf987d4b6f0dbc8a1770ce634e3683d6ec5cf931dc3071533f689be2ea"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -44,11 +44,11 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "664586085e342dc5cc6a3f5be6618ab6e8c78bbae36832621f1edc12b996855f"
+          "after_sha256": "96de7a31ae867c5cc08546c938e6942fc136348a79842a3bc0d50314b72a3022"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
-          "after_sha256": "ded260f3b361dfdc37ea2c5d4d29bb59469fb4fe49606333c64a630c993503a2"
+          "after_sha256": "a1e39b3a515c9a2c902b8cea1375ae93304145469a31eb4516beb4d531a7f3d8"
         },
         "dynamic_entry_matching.py": {
           "before_sha256": "206f483bac2f11280f2ecc04f8d6aeb61ea68a2a1b47ac2abee3ded219f3e4d3",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "cd42204feac875059e7f91af7ca57e3c749ed5eea3514d51ceee87c2615886de"
+          "after_sha256": "bdf9b31191450b87fe0673d368518181f5b5589844ed8821c5fd663fb4b2e794"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -100,7 +100,7 @@
         },
         "scoring.py": {
           "before_sha256": "ea2602b5e2310886dc70c097ce783e2f88be7c88220e9dbf0715a723b3aff567",
-          "after_sha256": "2586967d1eb6efd131327e11fb83a0288e548a565527ccaa7c24eb23646cbfc4"
+          "after_sha256": "a8120b011feebdb65ead32016f6ab6a6969e75e581f95145d872d603cea380ad"
         },
         "scoring_regressions.py": {
           "before_sha256": "a9dc2c0a86628e90bf5a23c9611adb48c9cf72c0f4941c6ed6412a5f95b37df9",
@@ -108,11 +108,11 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "51a973ad4d59e9e84e1915f8795ece66049f1c4fe994cf2e24f5d38cd73552dd"
+          "after_sha256": "d05a337f76ba8c4844286cd66a76c5f2244fed724e80b15566d0319859ab37b4"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
-          "after_sha256": "b52064dffb8c458e4a2a71ccc715767871529395cc1788460019a92b88479a59"
+          "after_sha256": "a869c072a1ee1d5c8e67a7bac0957ab98a667984641eed0808aa4c9f77e8bff2"
         },
         "versions.py": {
           "before_sha256": "be877ddbdefb9df073483b63400400301c59a05a86cffbd6efc721575149cd0f",
@@ -124,7 +124,7 @@
         },
         "content_scopes.py": {
           "before_sha256": "d9e1031b75639b957e0308a6cda65b4f18f94ffccb230ebc35ee79f71f6e8bbf",
-          "after_sha256": "3ca89548257447c8e8c1488ad22829d9bba19436359c0036dfc7c953c8e4fed8"
+          "after_sha256": "ea207b2865e1773aed0c530ebc446573a37fe8b7b4f2664cdd5e8c9dd0841af7"
         }
       },
       "corrections": [
@@ -4542,6 +4542,57 @@
             "direct-text-markdown-empty-section",
             "direct-text-html-complete",
             "direct-text-html-empty-section"
+          ]
+        },
+        {
+          "modules": [
+            "article_comments.py",
+            "composite_tasks.py",
+            "content_scopes.py",
+            "document_structure.py",
+            "dynamic_lists.py",
+            "scoring.py",
+            "stable_tasks.py",
+            "structured_tables.py"
+          ],
+          "root_cause": "Mixed Markdown and HTML lost record boundaries. Scope-specific exclusions were missing and linked image labels could satisfy ordinary text requirements.",
+          "regression_ids": [
+            "full-surface-inline-link-present",
+            "full-surface-inline-link-missing",
+            "full-surface-punctuation-present",
+            "full-surface-punctuation-missing",
+            "full-surface-table-section-present",
+            "full-surface-table-section-missing",
+            "full-surface-mixed-links-present",
+            "full-surface-mixed-links-missing",
+            "full-surface-scope-exclusion-present",
+            "full-surface-scope-exclusion-missing",
+            "full-surface-numbered-pingback-present",
+            "full-surface-numbered-pingback-missing",
+            "full-surface-timestamp-present",
+            "full-surface-timestamp-missing",
+            "full-surface-subsection-present",
+            "full-surface-subsection-missing",
+            "full-surface-dated-card-present",
+            "full-surface-dated-card-missing",
+            "full-surface-repeated-card-present",
+            "full-surface-repeated-card-missing",
+            "full-surface-image-variants-present",
+            "full-surface-image-variants-missing",
+            "full-surface-caption-grid-present",
+            "full-surface-caption-grid-missing",
+            "full-surface-header-ornament-present",
+            "full-surface-header-ornament-missing",
+            "full-surface-uppercase-table",
+            "full-surface-caption-footer",
+            "full-surface-caption-exclusion",
+            "full-surface-unrelated-name",
+            "full-surface-excluded-name",
+            "full-surface-empty-replies",
+            "full-surface-linked-avatar",
+            "full-surface-ordinary-text-present",
+            "full-surface-ordinary-text-missing",
+            "full-surface-ordinary-html"
           ]
         }
       ],

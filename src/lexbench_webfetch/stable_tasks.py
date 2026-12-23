@@ -1100,7 +1100,9 @@ def _non_record_visible(content, contract, records, base_url, *, representation=
         # its alt text for page-level anchors after owned record links are
         # removed. Record parsing still uses ``_visible`` above, so image alt
         # text cannot manufacture a named-link record title.
-        return _visible(visible_markdown_links(visible_mixed_html_text(content), include_image_alt=True))
+        selectors = contract.get('text_exclusions', {}).get('html_selectors', [])
+        allow_alt = not any(selector.strip().lower() == 'img' for selector in selectors)
+        return _visible(visible_markdown_links(visible_mixed_html_text(content), include_image_alt=allow_alt))
     # Plain text has no URL ownership; retain the conservative fallback.
     return None
 
