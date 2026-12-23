@@ -96955,6 +96955,80 @@
       "expected_task_pass": false
     },
     {
+      "id": "surface-boundaries-responsive-complete",
+      "category": "structured-extraction",
+      "failure_mode": "false-negative",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){.menu .extra{display:block}}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": true
+    },
+    {
+      "id": "surface-boundaries-responsive-incomplete",
+      "category": "structured-extraction",
+      "failure_mode": "false-positive",
+      "root_cause": "Serialized page boundaries can hide visible labels, admit collapsed content or pair a name with another record.",
+      "case": {
+        "url": "https://example.org/start",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "Details"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><head><style media=\"screen\">.menu .extra{display:none}@media(min-width: 800px){.menu .extra{display:none}}</style></head><body><div class=\"menu\">Options <div class=\"extra\">Details</div></div></body></html>",
+      "ok": true,
+      "metadata": {
+        "answer_format": "html"
+      },
+      "expected_task_pass": false
+    },
+    {
       "id": "surface-boundaries-path-complete",
       "category": "structured-extraction",
       "failure_mode": "false-negative",

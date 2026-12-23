@@ -180,8 +180,19 @@ def initial_page_html(content, *, exclude_controls):
     # Restrict interpretation to simple static selectors. Interaction states,
     # media queries and external styles do not establish initial visibility.
     rules = {}
+    shown = set()
     for style in soup.select('style:not([media]),style[media="screen"],style[media="all"]'):
         css = re.sub(r'/\*.*?\*/', '', style.get_text(), flags=re.S)
+        # A saved answer lacks a reliable viewport. Do not suppress a
+        # responsive element if a competing display rule can reveal it.
+        for match in re.finditer(r'([^{};]+)\{([^{}]*)\}', css):
+            if not re.search(r'display\s*:', match[2], re.I):
+                continue
+            display = _inline_visibility_declarations(match[2]).get('display')
+            if display and display != 'none':
+                for selector in match[1].split(','):
+                    if re.fullmatch(r'[.#][\w-]+(?:[ .#]+[\w-]+)*', selector.strip()):
+                        shown.add(selector.strip())
         # Discard nested at-rules before reading unconditional rules.
         css = re.sub(r'@(?:media|supports|container|keyframes)[^{}]*\{(?:[^{}]|\{[^{}]*\})*\}', '', css, flags=re.I)
         for match in re.finditer(r'([^{}]+)\{([^{}]*)\}', css):
@@ -191,6 +202,11 @@ def initial_page_html(content, *, exclude_controls):
                 selector = selector.strip()
                 if re.fullmatch(r'(?:[.#][\w-]+)(?:[ .#]+[\w-]+)*', selector):
                     rules[selector] = rules.get(selector, '') + ';' + match[2]
+    by_class = {}
+    for selector in shown:
+        for name in re.findall(r'[.#]([\w-]+)', selector.split()[-1]):
+            by_class.setdefault(name, []).append(selector)
+    import soupsieve
     for selector, style in rules.items():
         props = _inline_visibility_declarations(style)
         if not (props.get('display') == 'none' or props.get('visibility') == 'hidden'
@@ -201,6 +217,10 @@ def initial_page_html(content, *, exclude_controls):
         except SyntaxError:
             continue
         for tag in nodes:
+            if props.get('display') == 'none' and any(
+                    soupsieve.match(other, tag) for key in [*tag.get('class', []), tag.get('id')]
+                    for other in by_class.get(key, [])):
+                continue
             tag['style'] = style + ';' + tag.get('style', '')
             if 'clip' in props and _inline_visibility_declarations(tag['style']).get('clip') == props['clip']:
                 tag['hidden'] = ''
