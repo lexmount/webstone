@@ -93500,6 +93500,100 @@
       "artifact": "文章内容\n## Comments\nAlice\n[Dec 1 '26](https://example.test/post#comment-1)\nSee this page:\n\n[example.test/site](https://example.test/site)\nMore information.",
       "ok": true,
       "expected_task_pass": false
+    },
+    {
+      "id": "full-surface-heading-permalink-present",
+      "failure_mode": "false-negative",
+      "category": "structured-extraction",
+      "root_cause": "heading_permalink",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 3,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\n### Anne\nFirst response.\nBob\n[Jan 2 '26](https://example.test/post#comment-2)\nSecond response.\n### Carla\nLast response.",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "full-surface-heading-permalink-missing",
+      "failure_mode": "false-positive",
+      "category": "structured-extraction",
+      "root_cause": "heading_permalink",
+      "case": {
+        "url": "https://example.test/",
+        "source_benchmark": {
+          "comment_contract": {
+            "version": 2,
+            "minimum_comments": 3,
+            "section_markers": [
+              "Comments",
+              "Recent"
+            ],
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".text",
+            "id_attribute": "data-id",
+            "ignored_labels": [
+              "reply",
+              "like"
+            ],
+            "unavailable_notices": [
+              "deleted"
+            ]
+          }
+        },
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_role": "required",
+          "stable_text_anchors": [
+            {
+              "id": "phrase",
+              "alternatives": [
+                "文章内容"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "文章内容\n## Comments\n### Anne\nFirst response.\nBob\n[Jan 2 '26](https://example.test/post#comment-2)\nSecond response.\n#### Background\nContinuation.",
+      "ok": true,
+      "expected_task_pass": false
     }
   ],
   "web_search": {

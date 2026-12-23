@@ -336,13 +336,17 @@ def _coverage_text_records(content, contract, *, representation=None):
             continue
         if offset in permalink_authors:
             name, profile_end = permalink_authors[offset]
-            author_heading_level = section_level
             current = {'author': name, 'text': ''}
             rows.append(current)
             continue
         if offset <= profile_end:
             continue
-        if heading and author_heading_level is not None and len(heading[1]) > author_heading_level:
+        # An established author heading survives other record formats.
+        # Only the current permalink reply may borrow the section depth.
+        level = author_heading_level
+        if level is None and profile_end >= 0 and current is not None:
+            level = section_level
+        if heading and level is not None and len(heading[1]) > level:
             if current is not None:
                 current['text'] += '\n' + visible(line)
             continue
