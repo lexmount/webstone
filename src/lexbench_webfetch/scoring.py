@@ -211,6 +211,7 @@ def _score_attempt(
             pass
     source = case.get('source_benchmark') or {}
     annotation = source.get('stable_annotation') or {}
+    raw_content = content
     ordinary_text = 'task_related_visible_page_text' in annotation.get('stable_fields', [])
     if (representation != 'plain_text' and (ordinary_text or source.get('mode') == 'ranked_domain_homepage')
             and re.match(r'\s*(?:(?:<!doctype[^>]*>|<!--[^>]*-->)\s*)*<html\b', content, re.I)):
@@ -218,7 +219,7 @@ def _score_attempt(
         content = initial_page_html(content, exclude_controls=ordinary_text)
     result.update(evaluate_content(
         content, case.get("expected_any", []), title=title,
-        base_url=base_url, named_links=links, raw_content=content, representation=representation,
+        base_url=base_url, named_links=links, raw_content=raw_content, representation=representation,
         direct_text_document=bool(case.get('document_structure')) and _direct_text_document(case),
         records=(metadata or {}).get('records', []),
         page_information=(metadata or {}).get('page_information'),

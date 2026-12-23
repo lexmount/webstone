@@ -173,7 +173,7 @@ def initial_page_html(content, *, exclude_controls):
     """Apply unconditional embedded visibility rules before discarding the head."""
     from bs4 import BeautifulSoup
 
-    soup = BeautifulSoup(content, 'html.parser')
+    soup = BeautifulSoup(_without_unsupported_declarations(content), 'html.parser')
     if exclude_controls:
         for tag in soup.select('button,select,textarea'):
             tag.decompose()
@@ -199,7 +199,7 @@ def initial_page_html(content, *, exclude_controls):
             for selector in match[1].split(','):
                 selector = selector.strip()
                 if simple.fullmatch(selector):
-                    specificity = (selector.count('#'), selector.count('.'), len(re.findall(r' [\w-]', selector)))
+                    specificity = (selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
                     rules.append((specificity, selector, match[2]))
     # Stable order preserves source order at equal specificity. Inline
     # declarations come last. The declaration parser handles !important.
@@ -230,8 +230,8 @@ def initial_page_html(content, *, exclude_controls):
         props = _inline_visibility_declarations(combined)
         if props.get('display') == 'none' and any(soupsieve.match(s, tag) for s in responsive):
             continue
-        clipped = re.fullmatch(r'rect\(([^,\s]+)(?:[,\s]+\1){3}\)', props.get('clip',''))
-        if props.get('display') == 'none' or 'visibility' in props or clipped:
+        clipped = re.fullmatch(r'rect\(\s*0(?:px)?(?:[,\s]+0(?:px)?){3}\s*\)', props.get('clip', ''))
+        if 'display' in props or 'visibility' in props or clipped:
             tag['style'] = combined
             if clipped:
                 tag['hidden'] = ''

@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "5308bc5e5f67e3cb931af9a80f6c71b948a2c0e8b9514cedb817d51b070ccec7"
+          "after_sha256": "9e5f33f5707dba052042bdabc94503a4839f3da701ac862488d2acd7cf197ca1"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -72,7 +72,7 @@
         },
         "metrics.py": {
           "before_sha256": "f9281d535fd8830069019fcc918f4a02a60471ee20f2e61069ee3d1696ba51ba",
-          "after_sha256": "44facdcb6e9305397d7bdf64ef92f72a2af1e6fd7a66ba96b98be7d1796757b6"
+          "after_sha256": "d3ee15c243cf35ab3decdc4df26575b035f47dc393c929ee2f051c388d9c17e3"
         },
         "models.py": {
           "before_sha256": "1900f2691f29a87696bcdd13a226b7e6f4f1c593ec20cae120c844b1963c96fe",
@@ -100,7 +100,7 @@
         },
         "scoring.py": {
           "before_sha256": "ea2602b5e2310886dc70c097ce783e2f88be7c88220e9dbf0715a723b3aff567",
-          "after_sha256": "2d1635e2e7c5b5975872228c8ec395f71ba98001d4b017bb422905a200319903"
+          "after_sha256": "97de7f6e6f2ea04eda2114a0765c844b62be6beb1c5c54fd0fc7906fa6980809"
         },
         "scoring_regressions.py": {
           "before_sha256": "a9dc2c0a86628e90bf5a23c9611adb48c9cf72c0f4941c6ed6412a5f95b37df9",
@@ -4793,7 +4793,19 @@
             "event-fused-region",
             "visible-child-restored",
             "visible-child-inherited",
-            "visible-child-display-none"
+            "visible-child-display-none",
+            "visibility-contract-type",
+            "visibility-contract-important",
+            "visibility-contract-inline",
+            "visibility-contract-clip-auto",
+            "visibility-contract-clip-zero",
+            "visibility-contract-opaque",
+            "visibility-contract-frame-true",
+            "visibility-contract-output-true",
+            "visibility-contract-heading-true",
+            "visibility-contract-frame-false",
+            "visibility-contract-output-false",
+            "visibility-contract-heading-false"
           ]
         }
       ],

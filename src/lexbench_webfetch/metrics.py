@@ -1061,8 +1061,7 @@ def _inline_frame_text_source(content, base_url):
     from .dynamic_lists import scoped_html
 
     root = scoped_html(content)
-    base = _html_document_base(content, base_url)
-    pending = [(frame, base) for frame in root.select('iframe[srcdoc]')]
+    pending = [(frame, base_url) for frame in root.select('iframe[srcdoc]')]
     count = 0
     while pending:
         frame, parent_base = pending.pop()
@@ -1203,8 +1202,12 @@ def evaluate_content(
                         and any(alt and alt.split()[0].casefold() in line.casefold() for alt in alternatives)):
                     from .reference_quality import visible_markdown_links
                     targets.append(visible_markdown_links(line).replace(r'\-', '-'))
-        if literal and len(re.findall(r'(?m)\wedit$', visible_content)) >= 3:
-            targets.append(re.sub(r'(?m)(?<=\w)edit$', ' edit', visible_content))
+        if literal and any(' ' in alt for alt in alternatives):
+            # Some text renderers concatenate a repeated section action
+            # with headings. Only recover complete multiword headings.
+            headings = set(re.findall(r'(?m)^([^\n]+\w)edit$', visible_content))
+            if len(headings) >= 3:
+                targets.extend(heading for heading in headings if heading in alternatives)
         if labels is not None and any(" " in item for item in alternatives):
             targets.append(labels)
         if scope == "body_or_title":
