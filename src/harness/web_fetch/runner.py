@@ -29,7 +29,7 @@ from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, load_list_reference
 
 from harness.reporting.versions import collection_identity
 from harness.benchmark_execution import ExecutionPolicy, ExecutionStop, Job, run_jobs, validate_capacity
-from harness.record_io import bytes_sha256, load_jsonl, optional_file_sha256, write_json
+from harness.record_io import bytes_sha256, json_bytes, load_jsonl, optional_file_sha256, write_json
 from harness.reporting.privacy import WEB_FETCH_DIAGNOSTIC
 from harness.reporting.versions import software_identity
 from harness.runtime_env import load_runtime_env
@@ -57,6 +57,7 @@ from harness.web_fetch.native_projection import (
 )
 from harness.web_fetch.native_routes import (
     NativeRouteLedger,
+    native_input,
     declared_input_media_kind,
     native_cases_by_id,
     verify_native_route_contract,
@@ -596,7 +597,7 @@ def run_evaluation(
             if runs != 1:
                 raise ValueError("fixed native calls require one run")
             for case in cases:
-                provider.check_native_call(case)
+                provider.check_native_call(native_input(case))
                 declared_input_media_kind(case)
         safe_identifier(provider.name)
     for case in cases:
@@ -808,8 +809,25 @@ def run_evaluation(
                             caught_exception = None
                             diagnostics = None
                             if provider.config.get("log_level") == "debug":
-                                diagnostics = CallDiagnostics(output_dir / "private_artifacts" / "live-logs" / provider.name / case.id / f"run-{run_number:03d}-physical-{physical_attempt:03d}.jsonl", attempt_id)
-                                diagnostics.emit("caller", "call_started", provider=provider.name, case_id=case.id, url=case.url, timeout_seconds=timeout)
+                                log_root = output_dir / "private_artifacts" / "live-logs" / provider.name
+                                if provider.config.get("uniform_native_parameters"):
+                                    # Commit the private link before transport, even if no result survives.
+                                    mapping = json_bytes(dict(nonce=uuid.uuid4().hex, provider=provider.name,
+                                                              case_id=case.id, attempt_id=attempt_id,
+                                                              physical_attempt=physical_attempt))
+                                    call_id = bytes_sha256(mapping)
+                                    link = output_dir / "private_artifacts" / "call-identities" / f"{call_id}.json"
+                                    link.parent.mkdir(parents=True, exist_ok=True)
+                                    with link.open("xb") as stream:
+                                        stream.write(mapping)
+                                    diagnostics = CallDiagnostics(log_root / f"{call_id}.jsonl", call_id)
+                                    identity = {}
+                                else:
+                                    filename = f"run-{run_number:03d}-physical-{physical_attempt:03d}.jsonl"
+                                    diagnostics = CallDiagnostics(log_root / case.id / filename, attempt_id)
+                                    identity = {"case_id": case.id}
+                                diagnostics.emit("caller", "call_started", provider=provider.name,
+                                                 url=case.url, timeout_seconds=timeout, **identity)
                             provider.call_diagnostics = diagnostics
                             if native_routes is not None and provider.name in native_routes.providers:
                                 native_routes.begin_attempt(provider, case, physical_attempt)

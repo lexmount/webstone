@@ -49,11 +49,11 @@
   },
   "cowagent_builtin:defaults": {
     "cells": 192,
-    "sha256": "281a6726a7cf4bdc85bcc231242d184ff529c26b5ff121818fac1153a490f964"
+    "sha256": "be7c7c147ca9cf1ed36d6f05effa3c1c7cbc6a0fe87d3bddec68d76093d065ae"
   },
   "cowagent_builtin:configured": {
     "cells": 192,
-    "sha256": "49a0580bebdc035c51d41df70982c0387b1dcb8dabb2f241d56843d27b197354"
+    "sha256": "8f72c7e0da91f75fec39fdd0987203fff673b22f9cfb51386d87d024106398cc"
   },
   "crawl4ai_cloud:defaults": {
     "cells": 192,
@@ -73,11 +73,19 @@
   },
   "diting:defaults": {
     "cells": 192,
-    "sha256": "45d077662a7ce541078b8192ec5b1a0f0ef8c7777b6c2b71f3ca14787ea49191"
+    "sha256": "b68e8bf5588e4297f91f03fa49b1d704d9f8184e6055cba73aa85339f7c1b413"
   },
   "diting:configured": {
     "cells": 192,
-    "sha256": "1f7c5466a5443ac4fb04d94ce5061becb6d2555013d4820dbdaf06f6ddfe29c6"
+    "sha256": "d3fcab2b6c7fde477d5e9d45f489c9e293af936a5eed2fe170095fe141f79e85"
+  },
+  "everyinfra_read:defaults": {
+    "cells": 192,
+    "sha256": "eace1aa10118308b300b625da84a93393a78eda8415472c598a03fc7b9515c9e"
+  },
+  "everyinfra_read:configured": {
+    "cells": 192,
+    "sha256": "9955977161683dde94315dc265e97f535968346fcd985a88554c1e9659d98a2f"
   },
   "exa_contents:defaults": {
     "cells": 192,
@@ -129,19 +137,19 @@
   },
   "moli_webfetch:defaults": {
     "cells": 192,
-    "sha256": "51a77d5ed1e5bd02fa09ca423a18f8893d86e8f0161b1ae4b957a450b23abf32"
+    "sha256": "6f7314cb67bfaf4db594d6a918bd4a062b413cced4284a2f22ce9cdcc2e3cf37"
   },
   "moli_webfetch:configured": {
     "cells": 192,
-    "sha256": "d5b0611816433b21d5eabda09b0385df7b8ed3352832af571271b6a20a704664"
+    "sha256": "f82cd087f5e6c56ce84acbfd7ee06a7335c52952843c24b44ac2f1d9f68b5d26"
   },
   "subprocess_jsonl:defaults": {
     "cells": 192,
-    "sha256": "1e23e32fac67f863e5fdc75c1814bb5d8fb21c3fbffecd0bddaa99c20ae09146"
+    "sha256": "847b67e54df2d5c1d72c8899590f673568edcfe9d57ac7e6d8e77b8fefc33c79"
   },
   "subprocess_jsonl:configured": {
     "cells": 192,
-    "sha256": "9beaf2a1a02c90bc8cb0e0fc7ec1b395a1f0975faef7aae0905b5ebc20b55cad"
+    "sha256": "1287d49cd6c03bae360b2e34a22e83e48f0938442d5f82bdcefc6616ac458e48"
   },
   "tavily_extract:defaults": {
     "cells": 192,

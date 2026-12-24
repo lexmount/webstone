@@ -3,7 +3,7 @@
 `webstone webfetch run` automatically selects the recommended
 `lexbench-web-fetch-v5.0.0-moli` parameter profile when its Moli adapter reads a
 registered v5.0.0 category-balanced input and the provider configuration declares
-`expected_reported_version: "moli 1.1.31"`, without explicitly disabling native
+`expected_reported_version: "moli 1.1.35"`, without explicitly disabling native
 mode or complete diagnostic logs. The registry binds exact dataset
 hashes, including the original input and its historical Main-content execution
 copy, rather than a filename or dataset display name. Certified runs retain the
@@ -65,7 +65,7 @@ For the current recommendation, bind the actual binary in a provider configurati
     "moli-webfetch": {
       "type": "moli_webfetch",
       "binary": "/absolute/path/to/moli",
-      "expected_reported_version": "moli 1.1.31",
+      "expected_reported_version": "moli 1.1.35",
       "expected_binary_sha256": "<sha256-of-your-binary>"
     }
   }
@@ -77,6 +77,10 @@ mode and native DNS-library preparation remain explicit environment settings;
 see the [native browser routes](HEADLESS.md#native-browser-routes). The source
 experiment used macOS and public DoH. Do not infer its complete environment from
 the CLI arguments alone.
+
+For an exact replay of the source experiment, use the
+[historical runner and profile](https://github.com/lexmount/webstone/tree/b80425b1f036be9e0ca17a3c087bad626693108f/src/harness/web_fetch)
+with the matching original binary. The current profile requires Moli 1.1.35.
 
 ```sh
 webstone webfetch run \
@@ -137,7 +141,7 @@ Choose parameters before collection and keep each category uniform.
 Set `parameter_profile` to `none` to disable automatic recommendations, or to
 `lexbench-web-fetch-v5.0.0-moli` to explicitly select the profile for an execution
 copy whose byte hash differs after local preparation. Explicit selection still
-requires the declared Moli 1.1.31 identity and the profile's native/logging modes;
+requires the declared Moli 1.1.35 identity and the profile's native/logging modes;
 validation rejects incompatible settings before collection. The adapter also verifies the actual binary version and
 SHA-256 against the configuration. Explicit provider fields
 win over profile defaults; category dictionaries merge and argument arrays

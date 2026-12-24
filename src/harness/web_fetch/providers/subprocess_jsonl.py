@@ -16,7 +16,7 @@ from lexbench_webfetch.models import EvalCase
 from harness.record_io import canonical_json_sha256
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.native_projection import json_object, native_answer_projection
-from harness.web_fetch.native_routes import NativeRoute, declared_input_media_kind
+from harness.web_fetch.native_routes import NativeRoute, checked_url_slot, declared_input_media_kind
 from harness.web_fetch.network_dns import validate_dns_mode
 from harness.web_fetch.providers.base import Provider
 from harness.web_fetch.providers.runtime_identity import validate_runtime_identity
@@ -276,7 +276,7 @@ class SubprocessJsonlProvider(Provider):
             str(self._active_diagnostics.path) if self._active_diagnostics else None,
             input_media, retrieval_plan)
         if native_route_ledger is not None:
-            projected = {**request, 'url': '<input-url>',
+            projected = {**request, 'url': checked_url_slot(case, request.get('url')),
                          'diagnostic_path': '<diagnostic-output>' if request['diagnostic_path'] else None}
             self.capture_native_request(case, native_route_ledger=native_route_ledger, transport='jsonl', interface='native_worker_command',
                 parameters={'request': projected,

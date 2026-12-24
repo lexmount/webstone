@@ -247,6 +247,37 @@ def tinysearch_response(payload, *, top_k=None, project_slots=False, preserve_in
                              date=p.get("date")) for p in pages]}
 
 
+def everyinfra_request(case, protocol, options=None):
+    options = _query_locale(case, protocol, _string_options(options, {"location"}), keys=("location",))
+    params = dict(q=_serp_query(case), num=protocol["top_k"], **options)
+    return dict(tool="web", params=params)
+
+
+def everyinfra_response(payload, *, top_k=None, project_slots=False, preserve_invalid_slots=False):
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        raise ValueError("Search provider reported an error")
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Response must contain a results array")
+    pages = payload["results"]
+    if project_slots and top_k is not None:
+        pages = pages[:top_k]
+    if not preserve_invalid_slots and any(not isinstance(item, dict) for item in pages):
+        raise ValueError("Each result must be an object")
+    if preserve_invalid_slots:
+        pages = [item if isinstance(item, dict) else {} for item in pages]
+    return {
+        "results": [
+            dict(
+                url=p.get("url"),
+                title=p.get("title", ""),
+                snippet=p.get("snippet", ""),
+                date=p.get("published") if p.get("published") is not None else p.get("date"),
+            )
+            for p in pages
+        ]
+    }
+
+
 def _query_locale(case, protocol, options, keys=("gl", "hl")):
     policy = protocol.get('locale_policy')
     if policy not in (None, 'query-language/1'):
@@ -467,6 +498,9 @@ _register("tencent-wsa", tencent_wsa_request, response=tencent_wsa_response, pro
 _register("tinysearch", tinysearch_request, "X-API-Key", "", response=tinysearch_response,
           projection=tinysearch_response, output_fields=_fields(), provider_default_limit=True,
           http_method="GET", failure=lambda p: isinstance(p, dict) and isinstance(p.get("error"), dict))
+_register("everyinfra", everyinfra_request, response=everyinfra_response,
+          projection=everyinfra_response, output_fields=_fields(),
+          failure=lambda p: isinstance(p, dict) and isinstance(p.get("error"), dict))
 
 
 def adapter_for(name):
