@@ -48,6 +48,13 @@
       "dns_mode": "system",
       "uniform_native_parameters": true
     },
+    "everyinfra-read": {
+      "type": "everyinfra_read",
+      "log_level": "debug",
+      "api_key": "${EVERYINFRA_API_KEY}",
+      "dns_mode": "system",
+      "uniform_native_parameters": true
+    },
     "zai-reader": {
       "type": "zai_reader",
       "log_level": "debug",
