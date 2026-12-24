@@ -71,6 +71,14 @@
     "cells": 192,
     "sha256": "6b55fbd936bfbf51186c8ebde92b44c3c233f87603d627216e050c954309edb8"
   },
+  "diting:defaults": {
+    "cells": 192,
+    "sha256": "45d077662a7ce541078b8192ec5b1a0f0ef8c7777b6c2b71f3ca14787ea49191"
+  },
+  "diting:configured": {
+    "cells": 192,
+    "sha256": "1f7c5466a5443ac4fb04d94ce5061becb6d2555013d4820dbdaf06f6ddfe29c6"
+  },
   "exa_contents:defaults": {
     "cells": 192,
     "sha256": "cd16946a9dc6a086ed146baad4ea06f505300ef6be5786194552430751ba0a91"
