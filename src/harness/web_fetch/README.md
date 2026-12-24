@@ -7,9 +7,10 @@ both methods reuse the shared scorer and saved-report pipeline.
 
 For Moli on LexBench-Web-Fetch v5.0.0, see the
 [recommended category parameters](MOLI.md). Registered inputs select the profile
-automatically for `moli 1.1.31` and `moli 1.1.35` with native mode and complete
-diagnostic logs enabled. Provider configuration can replace whole-category
-options or disable the recommendation. The selected profile and effective native commands
+automatically when the provider configuration declares `moli 1.1.35` and does
+not disable native mode or complete diagnostic logs;
+provider configuration can replace whole-category options or
+disable the recommendation. The selected profile and effective native commands
 are retained with the existing run evidence.
 
 For Diting on LexBench-Web-Fetch v5.0.0, see the

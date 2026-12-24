@@ -16,15 +16,9 @@ PROFILE_PATH = Path(__file__).with_name('data') / 'method-profiles.json'
 
 
 def _identity_errors(profile: dict, config: dict) -> list[str]:
-    """Each registry field accepts one exact value or a list of alternatives."""
-    errors = []
-    for key, expected in profile.get('provider_identity', {}).items():
-        allowed = expected if isinstance(expected, list) else [expected]
-        actual = config.get(key, profile['provider_defaults'].get(key))
-        if actual not in allowed:
-            choices = ' or '.join(map(str, allowed))
-            errors.append(f"parameter_profile {profile['id']} requires {key}={choices}")
-    return errors
+    return [f"parameter_profile {profile['id']} requires {key}={value}"
+            for key, value in profile.get('provider_identity', {}).items()
+            if config.get(key, profile['provider_defaults'].get(key)) != value]
 
 
 def profile_configuration_errors(provider_type: str, config: dict) -> list[str]:
