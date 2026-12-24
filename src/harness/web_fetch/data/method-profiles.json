@@ -12,7 +12,8 @@
       "dataset_sha256": [
         "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
         "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
-        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06",
+        "168409b2cfb4a9bca53056f19f68b2b9bf1c61cacb74df6e5efb455c6582bd1e"
       ],
       "source": {
         "dataset_repository": "Lexmount/LexBench-Web-Fetch",
@@ -174,7 +175,8 @@
       "dataset_sha256": [
         "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
         "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
-        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06",
+        "168409b2cfb4a9bca53056f19f68b2b9bf1c61cacb74df6e5efb455c6582bd1e"
       ],
       "source": {
         "dataset_repository": "Lexmount/LexBench-Web-Fetch",

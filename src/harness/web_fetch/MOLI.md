@@ -84,12 +84,11 @@ webstone webfetch run \
 Ordinary runs are diagnostic. Use the [existing certified workflow](README.md#certified-cohorts-and-report-builds)
 for formal cohorts; its Main scope is carried in the prepared dataset. The
 recommendation changes neither references nor certification requirements.
-In particular, public v5.0.0 inputs omit `input_media_kind` for
-`access-restrictions--stackoverflow-sorted-array-question` and
-`dynamic-content--quotes-js-page-2`. A complete fixed-native cohort still needs
-independently declared media metadata for those tasks. The source experiment's
-prepared Main input supplies it. Keep that execution copy and its hash for exact
-reproduction. The public historical
+The pinned category-balanced input declares a media type for every task.
+The original v5.0.0 input omitted the HTML declarations for the Stack Overflow
+sorted-array question and the second JavaScript quotes page. For exact
+reproduction of the original experiment, keep its prepared Main input and hash.
+The public historical
 [`prepare_dataset` implementation](https://github.com/lexmount/moli/blob/a0f6a509211b7fef4c3343c97ba401160d58f1a8/moli-benchmark/moli_benchmark/lexbench_web_fetch.py)
 reconstructs that execution copy from the
 [original input commit](https://huggingface.co/datasets/Lexmount/LexBench-Web-Fetch/tree/31fd629749024d2c44d10c00c45d56146af2a1d6).
