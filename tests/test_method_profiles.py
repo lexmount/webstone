@@ -65,6 +65,7 @@ def test_recommended_commands_match_the_eight_source_families():
 @pytest.mark.parametrize(('kind', 'identity'), [
     ('diting', {'expected_version': '0.18.5'}),
     ('moli_webfetch', {'expected_reported_version': 'moli 1.1.31'}),
+    ('moli_webfetch', {'expected_reported_version': 'moli 1.1.35'}),
 ])
 def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, identity):
     binding = data.binding('webfetch')
@@ -89,7 +90,7 @@ def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, 
     assert method_profiles.prepare_provider(build_provider('fixture', {'type': 'fixture'}), dataset, path)[0].config == {'type': 'fixture'}
 
 
-@pytest.mark.parametrize('version', [None, 'moli 1.1.15', 'moli 1.1.32'])
+@pytest.mark.parametrize('version', [None, 'moli 1.1.15', 'moli 1.1.32', 'moli 1.1.350'])
 def test_auto_profile_preserves_defaults_for_untested_versions(synthetic_profile, version):
     path, dataset, _ = synthetic_profile
     config = {'type': 'moli_webfetch'}
@@ -129,7 +130,7 @@ def test_explicit_profile_rejects_incompatible_version_before_execution(syntheti
     assert timeout == 45
     monkeypatch.setattr(resolved, '_resolve_binary', lambda: sys.executable)
     errors = resolved.validate()
-    assert errors == [f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.31']
+    assert errors == [f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.31 or moli 1.1.35']
     assert not hasattr(resolved, '_reported_version')
 
 
@@ -192,15 +193,16 @@ def test_case_assistance_and_invalid_options_are_rejected(argv):
         MoliWebFetchProvider._validate_category_arguments(argv)
 
 
-def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_profile, tmp_path):
+@pytest.mark.parametrize('version', ['moli 1.1.31', 'moli 1.1.35'])
+def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_profile, tmp_path, version):
     path, dataset, profile = synthetic_profile
     binary = tmp_path / 'moli'
     binary.write_text('#!' + sys.executable + '\nimport sys\n'
-                      'if sys.argv[1:] == ["--version"]: print("moli 1.1.31"); raise SystemExit(0)\n'
+                      f'if sys.argv[1:] == ["--version"]: print({version!r}); raise SystemExit(0)\n'
                       'assert "--timeout-ms" in sys.argv and "--http-timeout" not in sys.argv\n'
                       'print("<html><body>A complete synthetic body</body></html>")\n', encoding="utf-8")
     binary.chmod(0o700)
-    configured = provider({'binary': str(binary),
+    configured = provider({'binary': str(binary), 'expected_reported_version': version,
                            'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()})
     meta, cases = load_dataset(path)
     output = tmp_path / 'run'
@@ -215,6 +217,7 @@ def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_p
     assert manifest['providers'][0]['parameter_profile'] == PROFILE_ID
     assert len(manifest['providers'][0]['parameter_profile_sha256']) == 64
     assert len(records) == 1 and records[0]['ok']
+    assert records[0]['provider_metadata']['reported_version'] == version
     assert records[0]['provider_metadata']['native_readiness_timeout_ms'] == 45000
     assert records[0]['provider_metadata']['log_level'] == 'info'
     saved = json.loads((output / 'native-route-contract.json').read_text(encoding="utf-8"))

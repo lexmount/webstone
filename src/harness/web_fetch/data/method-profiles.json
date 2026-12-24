@@ -5,7 +5,10 @@
       "id": "lexbench-web-fetch-v5.0.0-moli",
       "provider_type": "moli_webfetch",
       "provider_identity": {
-        "expected_reported_version": "moli 1.1.31",
+        "expected_reported_version": [
+          "moli 1.1.31",
+          "moli 1.1.35"
+        ],
         "uniform_native_parameters": true,
         "retain_complete_diagnostic_log": true
       },

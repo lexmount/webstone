@@ -2,9 +2,9 @@
 
 `webstone webfetch run` automatically selects the recommended
 `lexbench-web-fetch-v5.0.0-moli` parameter profile when its Moli adapter reads a
-registered v5.0.0 category-balanced input and the provider configuration declares
-`expected_reported_version: "moli 1.1.31"`, without explicitly disabling native
-mode or complete diagnostic logs. The registry binds exact dataset
+registered v5.0.0 category-balanced input and `expected_reported_version` is
+`moli 1.1.31` or `moli 1.1.35`. Keep native mode and complete diagnostic logs
+enabled. The registry binds exact dataset
 hashes, including the original input and its historical Main-content execution
 copy, rather than a filename or dataset display name. Certified runs retain the
 original source identity through preparation. Other dataset editions and Moli
@@ -131,9 +131,10 @@ Choose parameters before collection and keep each category uniform.
 Set `parameter_profile` to `none` to disable automatic recommendations, or to
 `lexbench-web-fetch-v5.0.0-moli` to explicitly select the profile for an execution
 copy whose byte hash differs after local preparation. Explicit selection still
-requires the declared Moli 1.1.31 identity and the profile's native/logging modes;
-validation rejects incompatible settings before collection. The adapter also verifies the actual binary version and
-SHA-256 against the configuration. Explicit provider fields
+requires one supported version and the profile's native and logging modes.
+Validation rejects incompatible settings before collection. Each run pins one
+exact version string and the SHA-256 of that binary. The adapter checks both
+against the installed binary. Explicit provider fields
 win over profile defaults; category dictionaries merge and argument arrays
 replace as a unit. The selected profile ID/hash is saved in the run manifest;
 effective category arguments, configuration hashes and physical command receipts
