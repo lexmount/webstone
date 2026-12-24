@@ -57,6 +57,7 @@ from harness.web_fetch.native_projection import (
 )
 from harness.web_fetch.native_routes import (
     NativeRouteLedger,
+    native_input,
     declared_input_media_kind,
     native_cases_by_id,
     verify_native_route_contract,
@@ -596,7 +597,7 @@ def run_evaluation(
             if runs != 1:
                 raise ValueError("fixed native calls require one run")
             for case in cases:
-                provider.check_native_call(case)
+                provider.check_native_call(native_input(case))
                 declared_input_media_kind(case)
         safe_identifier(provider.name)
     for case in cases:

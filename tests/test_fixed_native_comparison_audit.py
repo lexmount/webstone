@@ -34,7 +34,7 @@ class NativeFixture(MoliWebFetchProvider):
             parameters={'argv': ['<native-binary>', *command[1:-1], '<input-url>'],
                         'binary_sha256': self.config['expected_binary_sha256']},
             native_route_ledger=native_route_ledger)
-        diagnostic = (self.name + "/" + case.id + " debug\n").encode()
+        diagnostic = (self.name + "/" + case.track + " debug\n").encode()
         metadata = {
             "route": "dynamic_native_markdown" if case.track == "dynamic" else "ordinary_markdown",
             "output": "markdown",
@@ -68,12 +68,13 @@ class NativeFixture(MoliWebFetchProvider):
                     },
                 },
             )
-        if self.name == "moli-stack-1432" and case.id == "timeout":
+        # Simulate distinct origin responses without access to benchmark identifiers.
+        if self.name == "moli-stack-1432" and case.url == "https://93.184.216.34/timeout":
             return ProviderResult(False, "", error_type="timeout", error_message="deadline",
                                   metadata=metadata)
         content = (
             "missing"
-            if self.name == "moli-stack-1432" and case.id == "web"
+            if self.name == "moli-stack-1432" and case.url == "https://93.184.216.34/web"
             else "anchor"
         )
         return ProviderResult(True, content, metadata={**metadata,

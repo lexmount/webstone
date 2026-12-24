@@ -1237,6 +1237,13 @@ cross-provider fallback, injected extraction algorithms, and answer synthesis ar
 prohibited. The exact dynamic marker `{"version": 3, "mode": "native"}` declares
 no per-case assistance and is allowed with a stable acceptance contract.
 
+A dataset hash selects one preset for the whole cohort. Adapters may vary
+options by track, task kind and declared input media. They receive the target
+URL for retrieval, but no task identity, prompt, reference or scoring rules.
+Preflight builds a second request for a neutral URL in each class without
+sending it. Routes and options must match even for a class with one task.
+The harness keeps the original task IDs for scoring and audit receipts.
+
 Moli's fixed-native request builder uses Markdown for webpage text, HTML for
 resource discovery, and original bytes for declared direct PDF, DOCX, and file
 inputs. Its ordinary native task-family interface supports native Markdown with

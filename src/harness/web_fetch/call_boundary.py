@@ -9,6 +9,7 @@ from lexbench_webfetch.response_input import answer_input
 
 from harness.call_diagnostics import diagnostic_context, emit
 from harness.web_fetch.models import ProviderResult
+from harness.web_fetch.native_routes import native_input
 from harness.web_fetch.providers.base import ProcessCleanupError
 
 
@@ -56,6 +57,9 @@ def fetch_with_deadline(provider, case, timeout, *, native_route_ledger=None):
     unexecuted. It does not silently run concurrent abandoned paid requests.
     """
     response_only = bool(provider.config.get("uniform_native_parameters"))
+    request = native_input(case) if response_only else case
+    if native_route_ledger is not None:
+        native_route_ledger = native_route_ledger.for_call(provider, case)
     output = queue.Queue(maxsize=1)
     provider.begin_call()
     begin = time.perf_counter()
@@ -65,7 +69,7 @@ def fetch_with_deadline(provider, case, timeout, *, native_route_ledger=None):
                 emit("provider_invoked", url=case.url, timeout_seconds=timeout)
                 fetch_options = ({'native_route_ledger': native_route_ledger}
                                  if native_route_ledger is not None else {})
-                fetched = provider.fetch(case, timeout, **fetch_options)
+                fetched = provider.fetch(request, timeout, **fetch_options)
                 if response_only:
                     output.put((time.perf_counter(), fetched))
                     return
