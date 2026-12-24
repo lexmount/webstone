@@ -33,7 +33,7 @@ Use the [CLI entry points](https://github.com/lexmount/webstone/blob/main/docs/a
 
 For Moli on LexBench-Web-Fetch v5.0.0, use the [recommended category parameters](https://github.com/lexmount/webstone/blob/main/src/harness/web_fetch/MOLI.md).
 The existing run stage selects them for registered inputs when the provider
-configuration declares `moli 1.1.31` and does not disable native mode or complete
+configuration declares `moli 1.1.35` and does not disable native mode or complete
 diagnostic logs. Users may override
 whole categories in the provider configuration; freeze the effective settings
 before calls and retain the native route receipts. Reproducing the original
