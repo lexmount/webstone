@@ -1283,3 +1283,58 @@ def test_parameter_report_requires_authorized_native_execution(tmp_path, defect)
             _parameter_execution(tmp_path, record, asdict(case), contract, _SourceBindings(tmp_path))
     else:
         _parameter_execution(tmp_path, record, asdict(case), contract, _SourceBindings(tmp_path))
+
+
+def test_diagnostic_fetch_and_frozen_transport_hide_grading_inputs(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from harness.web_fetch.call_boundary import fetch_with_deadline
+    from harness.web_fetch.frozen_inputs import fetch_frozen
+    from harness.web_fetch.models import ProviderResult
+
+    provider, cases, *_ = _route_http_fixture(tmp_path)
+    provider.config["uniform_native_parameters"] = False
+    case = replace(cases[0], expected_any=["secret"], reference_answer="secret",
+                   acceptance_contract={"schema": "named_link"}, expected_resources=[{"kind": "video-link"}])
+    seen = []
+
+    def capture(item, *args):
+        seen.append(item)
+        return ProviderResult(True, "response")
+
+    monkeypatch.setattr(provider, "fetch", capture)
+    monkeypatch.setattr(provider, "fetch_html", capture, raising=False)
+    fetch_with_deadline(provider, case, 45)
+    fetch_frozen(provider, None, case, "<html></html>", 45)
+    fetch_frozen(None, provider, case, "<html></html>", 45)
+    assert len(seen) == 3
+    for item in seen:
+        assert item.url == case.url and item.id != case.id
+        assert not (item.acceptance_contract or item.expected_resources or item.expected_any
+                    or item.reference_answer)
+
+
+def test_live_dynamic_calls_do_not_forward_page_specific_plans(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from harness.web_fetch.call_boundary import fetch_with_deadline
+    from harness.web_fetch.models import ProviderResult
+    from harness.web_fetch.providers.base import build_provider
+
+    _, cases, *_ = _route_http_fixture(tmp_path)
+    provider = build_provider("test", {"type": "tavily_extract"})
+    seen = []
+
+    def capture(case, timeout):
+        seen.append(case)
+        return ProviderResult(True, "response")
+
+    monkeypatch.setattr(provider, "fetch", capture)
+    for case, hints in zip(cases, [
+        {"version": 3, "mode": "native", "contract": "private-contract"},
+        {"version": 1, "completion": {"selector": ".specific-item"}},
+    ], strict=True):
+        item = replace(case, track="dynamic", retrieval_hints=hints)
+        fetch_with_deadline(provider, item, 45)
+        assert item.retrieval_hints == hints
+    assert len(seen) == 2
+    assert seen[0].id == seen[1].id
+    assert all(row.retrieval_hints == {"version": 3, "mode": "native"} for row in seen)

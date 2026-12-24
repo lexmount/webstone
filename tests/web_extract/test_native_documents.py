@@ -320,7 +320,7 @@ def test_native_document_public_pipeline_preserves_bytes_url_query_schema(
         assert "completed trials" in options["prompt"]
         result = {"organization": "Harbor Lab", "trials": 40}
         if unit == "page":
-            result = {"research": result}
+            result = {"field_1": result}
         return dict(
             state="response_received",
             http_status=200,

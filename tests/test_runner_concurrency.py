@@ -371,7 +371,7 @@ class RunnerConcurrencyTest(unittest.TestCase):
             def capacity_credits_for_cases(
                 self, cases, *, runs, max_failure_retries
             ):
-                calls.append(("estimate", [case.id for case in cases], runs,
+                calls.append(("estimate", [(c.track, c.task_kind) for c in cases], runs,
                               max_failure_retries))
                 return 19
 
@@ -397,7 +397,7 @@ class RunnerConcurrencyTest(unittest.TestCase):
         )
 
         self.assertEqual(calls, [
-            ("estimate", ["one", "two"], 2, 1),
+            ("estimate", [("web", "body")] * 2, 2, 1),
             ("preflight", 8, 7, 19),
         ])
 
@@ -545,12 +545,12 @@ class RunnerConcurrencyTest(unittest.TestCase):
 
         class Unstoppable(Provider):
             def fetch(self, case, timeout):
-                calls.append(case.id)
+                calls.append(case.url)
                 release.wait(2)
                 finished.set()
                 return ProviderResult(True, 'late answer')
 
-        cases = [EvalCase(f'case-{i}', 'Case', 'https://example.com', 'static', []) for i in range(2)]
+        cases = [EvalCase(f'case-{i}', 'Case', f'https://example.com/{i}', 'static', []) for i in range(2)]
         try:
             with tempfile.TemporaryDirectory() as directory:
                 run_dir = Path(directory)
@@ -560,7 +560,7 @@ class RunnerConcurrencyTest(unittest.TestCase):
                         cases=cases, providers=[Unstoppable('slow', {})],
                         provider_config_path=Path('providers.json'), runs=2, timeout=.02, delay=0)
                 records = [json.loads(line) for line in (run_dir/'results.jsonl').read_text(encoding='utf-8').splitlines()]
-                self.assertEqual(calls, ['case-0'])
+                self.assertEqual(calls, ['https://example.com/0'])
                 self.assertEqual(len(records), 1)
                 self.assertEqual(records[0]['error_type'], 'timeout')
                 self.assertFalse(records[0]['ok'])
@@ -617,14 +617,14 @@ class RunnerConcurrencyTest(unittest.TestCase):
                 self.release.clear()
 
             def fetch(self, case, timeout):
-                calls.append(case.id)
+                calls.append(case.url)
                 self.release.wait(1)
                 raise TimeoutError('cancelled')
 
             def cancel(self):
                 self.release.set()
 
-        cases = [EvalCase(f'case-{i}', 'Case', 'https://example.com', 'static', []) for i in range(2)]
+        cases = [EvalCase(f'case-{i}', 'Case', f'https://example.com/{i}', 'static', []) for i in range(2)]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             records, _ = run_evaluation(
@@ -633,7 +633,7 @@ class RunnerConcurrencyTest(unittest.TestCase):
                 providers=[Cancellable('slow', {})], provider_config_path=Path('providers.json'),
                 runs=1, timeout=.02, delay=0,
             )
-        self.assertEqual(calls, ['case-0', 'case-0', 'case-1', 'case-1'])
+        self.assertEqual(calls, ['https://example.com/0'] * 2 + ['https://example.com/1'] * 2)
         self.assertEqual([record['error_type'] for record in records], ['timeout', 'timeout'])
         self.assertTrue(all(record['elapsed_ms'] < 100 for record in records))
 

@@ -12,6 +12,7 @@ from harness.benchmarks.data import canonical_source_name
 from harness.record_io import bytes_sha256
 from harness.web_extract.dataset import benchmark_config
 from harness.web_extract.pipeline import (
+    fixture_key,
     fixture_url,
     qualify_fixture,
     read_json,
@@ -163,11 +164,11 @@ def build(homes, output, *, huggingface):
         "datasets": {},
     }
     for name, home, version, files, profile, license_path in prepared:
-        prefix = f"{name}/{version}"
+        prefix = f"{name}/pages-{version}"
         folder = output / prefix
         folder.mkdir(parents=True, exist_ok=True)
         for case in files:
-            (folder / f"{case}.html").write_bytes(
+            (folder / f"{fixture_key(prefix, case)}.html").write_bytes(
                 (home / "dataset/html" / f"{case}.html").read_bytes()
             )
         assets = resource_inventory(home)
@@ -210,7 +211,8 @@ def build(homes, output, *, huggingface):
         paths = (
             [("/" + item["path"] + "/*", next(iter(execution.values())))]
             if len(execution) == len(item["cases"]) and len(set(execution.values())) == 1
-            else [("/" + item["path"] + "/" + cid + suffix, execution[cid])
+            else [("/" + item["path"] + "/" + fixture_key(item["path"], cid) + suffix,
+                   execution[cid])
                   for cid in sorted(execution) for suffix in ("", ".html")]
         )
         overrides.extend(paths)
@@ -448,7 +450,7 @@ def publication_metadata(home, binding, verification):
     selected = select(home, binding)
     version, cases = inventory(home)
     expected = {
-        (case, value, selected["fixture_base"] + "/" + case) for case, value in cases.items()
+        (case, value, fixture_url(selected["fixture_base"], case)) for case, value in cases.items()
     }
     actual = [
         (row["case_id"], row["sha256"], row["url"])
@@ -552,7 +554,7 @@ def publish(home, binding, verification, *, revision):
     section = marker + (
         "\n[snapshots.json](snapshots.json) binds every page ID to its SHA-256 and an "
         "immutable public deployment. Native extraction APIs receive "
-        "`fixture_base + '/' + id`; the original HTML files remain in this repository.\n\n"
+        "the URL from Webstone’s `fixture_url`. This repository retains the original HTML.\n\n"
         "Original files are authoritative. Publication verifies the declared dataset version "
         "and complete input inventory before adding this binding. Changed HTML requires "
         "a new deployment and a new "
@@ -935,7 +937,7 @@ def host(
                 save_json(output, pending)
             finally:
                 print(json.dumps(pending), flush=True)
-            binding = bind(deployment["url"].rstrip("/") + "/" + name + "/" + version)
+            binding = bind(deployment["url"].rstrip("/") + "/" + name + "/pages-" + version)
             receipt = check_manifest(home, deployment["url"], hf_identity)
             binding["snapshot_manifest"] = receipt
             state = "deployed_new_input_version"
@@ -994,9 +996,11 @@ def check_manifest(home, origin, hf_identity):
     if item.get("resources", {}) != resources:
         raise ValueError("Snapshot resource inventory differs from selected HF dataset")
     path = item.get("path", "")
-    if not re.fullmatch(r"[a-z0-9-]+/" + version, path):
+    if not re.fullmatch(r"[a-z0-9-]+/(?:pages-)?" + version, path):
         raise ValueError("Snapshot path does not identify the declared input version")
-    expected_html = {path + "/" + case + ".html": value for case, value in cases.items()}
+    expected_html = {
+        path + "/" + fixture_key(path, case) + ".html": value for case, value in cases.items()
+    }
     declared_html = {
         name: value
         for name, value in manifest.get("files", {}).items()
@@ -1131,7 +1135,7 @@ def deployment_proof(home, binding, fixture_base):
             raise ValueError("Snapshot verification cache differs from the immutable deployment")
 
         def check_page(cid):
-            url = fixture_base + "/" + cid
+            url = fixture_url(fixture_base, cid)
             response = snapshot_request(
                 url,
                 headers={"Accept-Encoding": "identity"},

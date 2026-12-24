@@ -18,6 +18,7 @@ import uuid
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -113,7 +114,8 @@ def preflight_declared_capacity(
             continue
         checked.add(provider.name)
         required_credits = (provider.capacity_credits_for_cases(
-            cases, runs=runs, max_failure_retries=max_failure_retries)
+            [SimpleNamespace(track=c.track, task_kind=c.task_kind) for c in cases],
+            runs=runs, max_failure_retries=max_failure_retries)
             if cases is not None else None)
         if required_credits is None:
             provider.preflight_capacity(declared_calls, timeout=timeout)
@@ -810,24 +812,18 @@ def run_evaluation(
                             diagnostics = None
                             if provider.config.get("log_level") == "debug":
                                 log_root = output_dir / "private_artifacts" / "live-logs" / provider.name
-                                if provider.config.get("uniform_native_parameters"):
-                                    # Commit the private link before transport, even if no result survives.
-                                    mapping = json_bytes(dict(nonce=uuid.uuid4().hex, provider=provider.name,
-                                                              case_id=case.id, attempt_id=attempt_id,
-                                                              physical_attempt=physical_attempt))
-                                    call_id = bytes_sha256(mapping)
-                                    link = output_dir / "private_artifacts" / "call-identities" / f"{call_id}.json"
-                                    link.parent.mkdir(parents=True, exist_ok=True)
-                                    with link.open("xb") as stream:
-                                        stream.write(mapping)
-                                    diagnostics = CallDiagnostics(log_root / f"{call_id}.jsonl", call_id)
-                                    identity = {}
-                                else:
-                                    filename = f"run-{run_number:03d}-physical-{physical_attempt:03d}.jsonl"
-                                    diagnostics = CallDiagnostics(log_root / case.id / filename, attempt_id)
-                                    identity = {"case_id": case.id}
+                                # Commit the private link before transport, even if no result survives.
+                                mapping = json_bytes(dict(nonce=uuid.uuid4().hex, provider=provider.name,
+                                                          case_id=case.id, attempt_id=attempt_id,
+                                                          physical_attempt=physical_attempt))
+                                call_id = bytes_sha256(mapping)
+                                link = output_dir / "private_artifacts" / "call-identities" / f"{call_id}.json"
+                                link.parent.mkdir(parents=True, exist_ok=True)
+                                with link.open("xb") as stream:
+                                    stream.write(mapping)
+                                diagnostics = CallDiagnostics(log_root / f"{call_id}.jsonl", call_id)
                                 diagnostics.emit("caller", "call_started", provider=provider.name,
-                                                 url=case.url, timeout_seconds=timeout, **identity)
+                                                 url=case.url, timeout_seconds=timeout)
                             provider.call_diagnostics = diagnostics
                             if native_routes is not None and provider.name in native_routes.providers:
                                 native_routes.begin_attempt(provider, case, physical_attempt)
@@ -1279,7 +1275,7 @@ def run_frozen_cohort(benchmark, args) -> None:
     local method fetches them from the loopback fixture inside an OS sandbox.
     """
     from harness.web_fetch.frozen_inputs import (
-        check_reported_version, fetch_frozen, hosted_html_route, input_contract,
+        check_reported_version, fetch_frozen, fixture_path, hosted_html_route, input_contract,
         public_metadata, verify_loopback_sandbox,
     )
 
@@ -1349,7 +1345,7 @@ def run_frozen_cohort(benchmark, args) -> None:
             total_elapsed = 0.0
             for retry in range(args.max_failure_retries + 1):
                 target_url = (record["url"] if args.preserve_original_origin or hosted is not None
-                              else f"{fixture_endpoint}/case/{record['track_id']}")
+                              else fixture_endpoint + fixture_path(record["track_id"]))
                 call_started = utc_now()
                 clock = time.monotonic()
                 response = fetch_frozen(provider, hosted, benchmark.case(record, target_url),

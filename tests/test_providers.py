@@ -1400,8 +1400,8 @@ class ProviderTest(unittest.TestCase):
             "https://example.com/video/BV1234567890",
         ])
         self.assertEqual(json.loads(result.content), mock_request.return_value.json()['result'])
-        self.assertEqual(mock_request.call_args.kwargs["json_body"]["elements"],
-                         [{"selector": "a[href]"}])
+        selectors = {e["selector"] for e in mock_request.call_args.kwargs["json_body"]["elements"]}
+        self.assertTrue({"video", "video source", "iframe", "a[href]"} <= selectors)
 
     @patch("harness.web_fetch.providers.cloudflare.time.monotonic")
     @patch("harness.web_fetch.providers.cloudflare.urllib.request.build_opener")

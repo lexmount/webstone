@@ -39,7 +39,10 @@ def request_cost(method, status, transport_exit, payload):
 
 
 def request_body(adapter, case, protocol, options=None):
-    return adapter_for(adapter).request(case, protocol, options)
+    # Only the public search intent and declared filters belong in a request.
+    fields = ("query", "source", "domains", "family", "language")
+    inputs = {key: case[key] for key in fields if key in case}
+    return adapter_for(adapter).request(inputs, protocol, options)
 
 
 def method_contract(method):

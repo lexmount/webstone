@@ -69,8 +69,8 @@ RESOURCE_PAGE_EXPRESSION = r"""
 
 
 def resource_detail_links(case):
-    """Read only the public resource kind; expected URLs never reach the browser."""
-    return case.track == 'video' and any(item.get('kind') == 'video-link' for item in getattr(case, 'expected_resources', []))
+    """Every video task gets both embedded media and detail links."""
+    return case.track == 'video'
 
 
 def resource_expression(track, detail_links=False):
@@ -79,7 +79,7 @@ def resource_expression(track, detail_links=False):
                  'video':'video,video source,audio,audio source,iframe,a[href]'}
     if track not in selectors:
         raise ValueError('Unsupported resource task family')
-    selector = 'a[href]' if track == 'video' and detail_links else selectors[track]
+    selector = selectors[track]
     return (RESOURCE_PAGE_EXPRESSION.replace('__RESOURCE_SELECTOR__', json.dumps(selector))
             .replace('__VIDEO_TASK__', 'true' if track == 'video' else 'false')
             .replace('__DETAIL_LINKS__', 'true' if detail_links else 'false'))

@@ -375,12 +375,14 @@ def compile_cases(dataset, unit="query", *, max_schema_bytes=None):
                     ).hexdigest()[:24]
                 )
             else:
-                schema = page_schema(queries)
+                # Provider-visible output names are local to this request.
+                slots = [dict(q, id=f"field_{i}") for i, q in enumerate(queries, 1)]
+                schema = page_schema(slots)
                 instruction = (
                     "Answer every named task independently on this one page. Preserve each task's "
-                    "scope and filter. Return a single JSON object keyed by the exact task IDs. "
+                    "scope and filter. Return a single JSON object keyed by the field names below. "
                     "Do not merge answer fields across tasks.\n\n"
-                    + "\n\n".join("Task " + q["id"] + ":\n" + q["query"] for q in queries)
+                    + "\n\n".join(q["id"] + ":\n" + q["query"] for q in slots)
                 )
                 case_id = page["id"]
             Draft202012Validator.check_schema(schema)
@@ -417,7 +419,8 @@ def score(truth, predictions, **options):
         if unit == "query":
             valid = validate_query(queries[0], answer)["schema_valid"]
         else:
-            schema = page_schema(queries)
+            # Historical page requests used query IDs as their output keys.
+            schema = page_schema([dict(q, id=q.get("output_key", q["id"])) for q in queries])
             valid = Validator(scoring_schema(schema)).is_valid(answer)
         accepted = []
         for query in queries:
@@ -425,7 +428,8 @@ def score(truth, predictions, **options):
             if key in seen:
                 raise ValueError("Every page query must be scored exactly once")
             seen.add(key)
-            if unit == "page" and (not isinstance(answer, dict) or query["id"] not in answer):
+            field = query.get("output_key", query["id"])
+            if unit == "page" and (not isinstance(answer, dict) or field not in answer):
                 verdict = {
                     "query_id": query["id"],
                     "schema_valid": False,
@@ -433,7 +437,7 @@ def score(truth, predictions, **options):
                     "accepted": False,
                 }
             else:
-                value = answer if unit == "query" else answer[query["id"]]
+                value = answer if unit == "query" else answer[field]
                 verdict = validate_query(query, value)
             verdict.update(page_id=task["page_id"], case_id=case_id)
             rows.append(verdict)

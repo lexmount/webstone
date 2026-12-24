@@ -145,6 +145,19 @@ Two tracks may share steps through the shared packages, but they are not
 required to share one skeleton: a fetch call and an agent episode have different
 shapes.
 
+## What a method may see
+
+Choose settings for the whole run or a declared task family. A method may
+use the public task input, such as a target URL, search query, output schema,
+browser objective or replay action. Keep benchmark identifiers, references,
+grading rules and other attempts in the harness. Never select settings or
+reuse answers by matching a particular URL, question, page or task ID.
+
+Check the request, worker input and debug logs with two cases that differ
+only in private fields. Changing those fields must leave the method's
+inputs unchanged. The offline installation fixture simulates responses
+from test data and is ineligible for comparison.
+
 ## Extension points
 
 These are the only places where code specific to one method, benchmark or track

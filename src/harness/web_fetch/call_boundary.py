@@ -57,7 +57,10 @@ def fetch_with_deadline(provider, case, timeout, *, native_route_ledger=None):
     unexecuted. It does not silently run concurrent abandoned paid requests.
     """
     response_only = bool(provider.config.get("uniform_native_parameters"))
-    request = native_input(case) if response_only else case
+    # Only offline test doubles may simulate the answer from the test fixture.
+    synthetic = "synthetic_fixture" in getattr(type(provider), "capability_flags", ())
+    request = (case if synthetic and not response_only
+               else native_input(case, diagnostic=not response_only))
     if native_route_ledger is not None:
         native_route_ledger = native_route_ledger.for_call(provider, case)
     output = queue.Queue(maxsize=1)

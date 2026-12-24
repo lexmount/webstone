@@ -100,7 +100,7 @@ def home(tmp_path, monkeypatch):
         "qualify_fixture",
         lambda home, base, case: {
             "case_id": case,
-            "url": base + "/" + case,
+            "url": snapshots.fixture_url(base, case),
             "sha256": digest(html),
             "http_status": 200,
         },
@@ -110,7 +110,7 @@ def home(tmp_path, monkeypatch):
         "check_manifest",
         lambda home, origin, hf: {
             "mode": "dataset_manifest",
-            "fixture_base": origin + "/example/" + snapshots.inventory(home)[0],
+            "fixture_base": origin + "/example/pages-" + snapshots.inventory(home)[0],
             "manifest_sha256": "f" * 64,
             "manifest_url": origin + "/snapshots.json",
             "huggingface": hf,
@@ -176,12 +176,16 @@ def test_public_package_contains_only_identical_html_and_source_notices(home, tm
     value = binding(home, tmp_path)
     item = value["datasets"]["example"]
     root = tmp_path / "site"
-    assert (root / item["path"] / "case-a.html").read_bytes() == (
+    url = snapshots.fixture_url(item["fixture_base"], "case-a")
+    assert "case-a" not in url
+    assert snapshots.fixture_url("https://example.org/legacy", "case-a").endswith("/case-a")
+    filename = url.rsplit("/", 1)[-1] + ".html"
+    assert (root / item["path"] / filename).read_bytes() == (
         home / "dataset/html/case-a.html"
     ).read_bytes()
     assert not any("ground-truth" in str(p) for p in root.rglob("*"))
     assert {p.name for p in (root / item["path"]).iterdir()} == {
-        "case-a.html",
+        filename,
         "LICENSE.txt",
         "NOTICE.json",
     }
@@ -230,10 +234,11 @@ def test_execution_policy_changes_version_without_changing_html(home, tmp_path):
     built = build_snapshot({"example": home}, site)
     item = built["datasets"]["example"]
     assert item["execution"] == {"case-a": "javascript"}
+    active, static = [snapshots.fixture_key(item["path"], k) for k in ("case-a", "case-b")]
     headers = (site / "_headers").read_text(encoding="utf-8")
-    assert f'/{item["path"]}/case-a\n  ! Content-Security-Policy\n' in headers
-    assert f'/{item["path"]}/case-a.html\n  ! Content-Security-Policy\n' in headers
-    assert f'/{item["path"]}/case-b.html\n  ! Content-Security-Policy\n' not in headers
+    assert f'/{item["path"]}/{active}\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/{active}.html\n  ! Content-Security-Policy\n' in headers
+    assert f'/{item["path"]}/{static}.html\n  ! Content-Security-Policy\n' not in headers
     assert "script-src 'unsafe-inline'" in headers and "unsafe-eval" not in headers
     # Altering just the public execution metadata cannot grant script execution.
     manifest["snapshot_execution"] = {"case-a": "javascript", "case-b": "javascript"}
@@ -407,7 +412,7 @@ def test_publication_requires_complete_same_version_online_verification(home, tm
             {
                 "case_id": "case-a",
                 "sha256": item["cases"]["case-a"],
-                "url": item["fixture_base"] + "/case-a",
+                "url": snapshots.fixture_url(item["fixture_base"], "case-a"),
                 "http_status": 200,
             }
         ]
@@ -623,7 +628,7 @@ def test_hf_cache_symlinks_are_read_but_changed_originals_block_publication(
             {
                 "case_id": "case-a",
                 "sha256": item["cases"]["case-a"],
-                "url": item["fixture_base"] + "/case-a",
+                "url": snapshots.fixture_url(item["fixture_base"], "case-a"),
                 "http_status": 200,
             }
         ]
@@ -1015,7 +1020,8 @@ def test_entire_snapshot_is_identified_by_one_version_manifest(home, tmp_path, m
             metadata["datasets"]["example"]["html_inventory_sha256"] = "wrong"
         else:
             metadata["files"][
-                next(name for name in metadata["files"] if name.endswith("/case-a.html"))
+                next(name for name in metadata["files"]
+                     if name.startswith("example/") and name.endswith(".html"))
             ] = "wrong"
         response.json.return_value = metadata
         with patch("requests.get", return_value=response), pytest.raises(ValueError):
@@ -1048,7 +1054,8 @@ def test_external_hosting_remains_usable_without_cloudflare_manifest(home, tmp_p
     base = hosted["datasets"]["example"]["fixture_base"]
     verified = {
         "pages": [
-            {"case_id": cid, "sha256": sha, "url": base + "/" + cid, "http_status": 200}
+            {"case_id": cid, "sha256": sha,
+             "url": snapshots.fixture_url(base, cid), "http_status": 200}
             for cid, sha in cases.items()
         ]
     }
@@ -1116,7 +1123,7 @@ def test_external_host_manifest_output_is_usable_as_record_preview(
             {
                 "case_id": "case-a",
                 "sha256": digest((home / "dataset/html/case-a.html").read_bytes()),
-                "url": base + "/case-a",
+                "url": snapshots.fixture_url(base, "case-a"),
                 "http_status": 200,
             }
         ]

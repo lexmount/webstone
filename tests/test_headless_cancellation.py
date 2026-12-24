@@ -248,7 +248,7 @@ else:
 
             class Unkillable(HeadlessProvider):
                 def fetch(self, case, timeout):
-                    calls.append(case.id)
+                    calls.append(case.url)
                     raise ProcessCleanupError('Worker process 1 is still running after a best-effort kill')
 
             provider = Unkillable('local', {'type': 'headless_markdown', 'engine': 'obscura', 'binary': sys.executable})
@@ -262,7 +262,7 @@ else:
                     providers=[provider], provider_config_path=root / 'providers.json',
                     runs=1, timeout=5, delay=0)
             # Neither a retry nor the next case may overlap a live worker.
-            self.assertEqual(calls, ['first'])
+            self.assertEqual(calls, ['https://example.test/first'])
             records = [json.loads(line) for line in (root / 'run' / 'results.jsonl').read_text(encoding='utf-8').splitlines()]
             self.assertEqual([row['case_id'] for row in records], ['first'])
             self.assertIn('ProcessCleanupError', records[0]['error_message'])

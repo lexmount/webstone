@@ -215,7 +215,7 @@ def collect(*, dataset: Path, manifest: Path, profile: Path, output: Path,
                 first = 'release' if (index + round_number) % 2 == 0 else 'pr'
                 for order, method in enumerate((first, 'pr' if first == 'release' else 'release'), 1):
                     start = time.monotonic()
-                    url = f"{base}/case/{record['track_id']}"
+                    url = base + frozen_inputs.fixture_path(record["track_id"])
                     response = frozen_inputs.fetch_frozen(
                         providers[method], None, BENCHMARKS.get('wcxb').case(record, url),
                         record['html'], authority['timeout_seconds'])

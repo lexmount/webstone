@@ -8,6 +8,7 @@ else. Nothing here depends on which benchmark supplied the pages.
 from __future__ import annotations
 
 import json
+import secrets
 import select
 import shutil
 import socket
@@ -99,7 +100,10 @@ def fetch_frozen(provider, hosted, case, html: str, timeout: float) -> ProviderR
     A hosted method receives the frozen bytes directly; a local method fetches
     ``case.url`` from the fixture.
     """
+    from harness.web_fetch.native_routes import native_input
+
     try:
+        case = native_input(case)
         if hosted is not None:
             return hosted.fetch_html(case, html, timeout)
         return provider.fetch(case, timeout)
@@ -137,6 +141,15 @@ def _request_origin(scheme: str, netloc: str) -> tuple[str, str, int | None] | N
         return None
 
 
+# Both the server and its callers run in the harness process. A fresh secret
+# prevents a stable benchmark identifier from appearing in local fixture URLs.
+_FIXTURE_NONCE = secrets.token_bytes(32)
+
+
+def fixture_path(track_id):
+    return "/case/" + bytes_sha256(_FIXTURE_NONCE + track_id.encode("utf-8"))
+
+
 @contextmanager
 def fixture_server(records: list[dict], preserve_original_origin: bool = False):
     bodies = {}
@@ -146,7 +159,7 @@ def fixture_server(records: list[dict], preserve_original_origin: bool = False):
     tunnels = set()
     for record in records:
         if not preserve_original_origin:
-            bodies["/case/" + record["track_id"]] = record["html"].encode("utf-8")
+            bodies[fixture_path(record["track_id"])] = record["html"].encode("utf-8")
             continue
         parsed = urlsplit(record["url"])
         host = parsed.hostname
@@ -293,7 +306,7 @@ def verify_loopback_sandbox(endpoint: str, ca_cert: Path, record: dict,
     parsed = urlsplit(endpoint)
     origin = urlsplit(record["url"])
     path = ((origin.path or "/") + ("?" + origin.query if origin.query else "")
-            if preserve_original_origin else "/case/" + record["track_id"])
+            if preserve_original_origin else fixture_path(record["track_id"]))
     direct_probe = (
         "import errno,hashlib,json,socket,ssl,sys;"
         "host,port,path,expected,ca=sys.argv[1],int(sys.argv[2]),sys.argv[3],sys.argv[4],sys.argv[5];"

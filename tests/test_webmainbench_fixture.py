@@ -4,7 +4,7 @@ from urllib.error import HTTPError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener, urlopen
 
 from harness.platform_capabilities import sandbox_exec_available
-from harness.web_fetch.frozen_inputs import fixture_server, verify_loopback_sandbox
+from harness.web_fetch.frozen_inputs import fixture_path, fixture_server, verify_loopback_sandbox
 
 
 class FrozenFixtureTests(unittest.TestCase):
@@ -13,7 +13,11 @@ class FrozenFixtureTests(unittest.TestCase):
                   "url": "https://source.example.test/article"}
         with fixture_server([record]) as (base, ca_cert):
             context = ssl.create_default_context(cafile=str(ca_cert))
-            with urlopen(base + "/case/case-one?nocdn=true", context=context, timeout=5) as response:
+            self.assertNotIn(record["track_id"], fixture_path(record["track_id"]))
+            with self.assertRaises(HTTPError) as rejected:
+                urlopen(base + "/case/case-one", context=context, timeout=5)
+            self.assertEqual(rejected.exception.code, 404)
+            with urlopen(base + fixture_path(record["track_id"]) + "?nocdn=true", context=context, timeout=5) as response:
                 self.assertEqual(response.read().decode(), record["html"])
 
     def test_inline_query_navigation_keeps_the_same_frozen_page(self):
