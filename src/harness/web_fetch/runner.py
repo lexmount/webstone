@@ -29,7 +29,7 @@ from lexbench_webfetch.scoring import SCORING_SOURCE_SHA256, load_list_reference
 
 from harness.reporting.versions import collection_identity
 from harness.benchmark_execution import ExecutionPolicy, ExecutionStop, Job, run_jobs, validate_capacity
-from harness.record_io import bytes_sha256, load_jsonl, optional_file_sha256, write_json
+from harness.record_io import bytes_sha256, json_bytes, load_jsonl, optional_file_sha256, write_json
 from harness.reporting.privacy import WEB_FETCH_DIAGNOSTIC
 from harness.reporting.versions import software_identity
 from harness.runtime_env import load_runtime_env
@@ -811,7 +811,15 @@ def run_evaluation(
                             if provider.config.get("log_level") == "debug":
                                 log_root = output_dir / "private_artifacts" / "live-logs" / provider.name
                                 if provider.config.get("uniform_native_parameters"):
-                                    call_id = uuid.uuid4().hex
+                                    # Commit the private link before transport, even if no result survives.
+                                    mapping = json_bytes(dict(nonce=uuid.uuid4().hex, provider=provider.name,
+                                                              case_id=case.id, attempt_id=attempt_id,
+                                                              physical_attempt=physical_attempt))
+                                    call_id = bytes_sha256(mapping)
+                                    link = output_dir / "private_artifacts" / "call-identities" / f"{call_id}.json"
+                                    link.parent.mkdir(parents=True, exist_ok=True)
+                                    with link.open("xb") as stream:
+                                        stream.write(mapping)
                                     diagnostics = CallDiagnostics(log_root / f"{call_id}.jsonl", call_id)
                                     identity = {}
                                 else:

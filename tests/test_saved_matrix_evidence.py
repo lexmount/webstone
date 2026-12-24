@@ -2340,3 +2340,70 @@ def test_public_native_stderr_preserves_source_and_measurements(tmp_path):
     assert public['metrics'] == record['metrics']
     assert public['elapsed_ms'] == record['elapsed_ms']
     assert public['artifact_path'] == record['artifact_path']
+
+def test_interrupted_native_log_recovers_only_its_own_call(tmp_path, monkeypatch):
+    from dataclasses import asdict
+    from datetime import datetime
+    import shutil
+    from harness.call_diagnostics import emit
+    from harness.http_client import HttpResponse
+    from harness.web_fetch.providers.base import build_provider
+    from harness.web_fetch.runner import run_evaluation
+    from lexbench_webfetch.models import EvalCase
+
+    spec, _, _, raw = fixture(tmp_path)
+    case = EvalCase('same', 'Example', 'https://example.test/', 'test', ['answer'],
+                    source_benchmark={'input_media_kind': 'html_page'})
+    dataset = {'tool': 'web_fetch', 'id': 'fixture', 'cases': [asdict(case)]}
+    write(tmp_path/'input.json', dataset)
+    provider = build_provider('method', {'type': 'tavily_extract', 'api_key': 'fixture',
+                                        'uniform_native_parameters': True, 'log_level': 'debug'})
+    run = tmp_path/'run'
+    snapshot = tmp_path/'interrupted'
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 10, 27, tzinfo=tz)
+
+    def request(endpoint, **kwargs):
+        emit('http_request_started', url=endpoint)
+        # Only files present at dispatch survive an interruption.
+        shutil.copytree(run/'private_artifacts', snapshot)
+        return HttpResponse(200, endpoint, {}, b'{"results":[{"raw_content":"answer"}]}')
+
+    monkeypatch.setattr('harness.web_fetch.diagnostics.datetime', Clock)
+    monkeypatch.setattr('harness.web_fetch.providers.tavily.request', request)
+    run_evaluation(output_dir=run, dataset_meta=dataset, dataset_path=tmp_path/'input.json',
+                   cases=[case], providers=[provider], provider_config_path=tmp_path/'providers.json',
+                   runs=1, timeout=45, delay=0, reference_policy='frozen_existing')
+    path, = snapshot.glob('live-logs/method/*.jsonl')
+    assert case.id not in path.read_text(encoding='utf-8')
+    log = {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+    receipt = write(tmp_path/'receipt.json', dict(suite='first', provider='method', case_id='same',
+                    state='called_but_uncommitted', elapsed_ms=None))
+    launch = write(tmp_path/'launch.json', dict(started_at='2026-10-28T00:00:00Z',
+                   case_ids=['same'], provider='method', total_authorized_physical_calls_per_case=2,
+                   first_uncommitted=dict(case_id='same', sha256=log['sha256'])))
+    spec['retry_continuations'] = [dict(suite='first', provider='method', case_id='same',
+        launch_contract=launch, current_record_sha256=hashlib.sha256(raw).hexdigest(),
+        prior_uncommitted=receipt, prior_log=log)]
+    build(tmp_path, spec, 'continuation')
+    spec.pop('retry_continuations')
+    spec['sources'] = []
+    spec['missing'] = [dict(suite='first', provider='method', case_id='same', status='uncommitted',
+                            reason='Interrupted', receipt=receipt, diagnostic_sources=[log])]
+    build(tmp_path, spec, 'missing')
+    link, = snapshot.glob('call-identities/*.json')
+    original = link.read_bytes()
+    link.rename(snapshot/'detached')
+    with pytest.raises(ValueError, match='Unmapped'):
+        build(tmp_path, spec, 'unknown')
+    link.write_bytes(original.replace(b'same', b'other'))
+    with pytest.raises(ValueError, match='Source hash differs'):
+        build(tmp_path, spec, 'tampered')
+    # A genuine log for another task must also fail, even with an intact binding.
+    link.write_bytes(original)
+    from harness.web_fetch.report_saved_matrix import _SourceBindings
+    with pytest.raises(ValueError, match='another invocation'):
+        _SourceBindings(tmp_path).diagnostic(path, ('first', 'method', 'different'))

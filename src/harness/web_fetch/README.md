@@ -1243,6 +1243,10 @@ URL for retrieval, but no task identity, prompt, reference or scoring rules.
 Preflight builds a second request for a neutral URL in each class without
 sending it. Routes and options must match even for a class with one task.
 The harness keeps the original task IDs for scoring and audit receipts.
+For interrupted debug calls, preserve both `private_artifacts/live-logs` and
+`private_artifacts/call-identities` together. The log ID is the SHA-256 of
+the private mapping written before dispatch. Saved-matrix recovery verifies
+that mapping when reading `prior_log` or `diagnostic_sources`.
 
 Moli's fixed-native request builder uses Markdown for webpage text, HTML for
 resource discovery, and original bytes for declared direct PDF, DOCX, and file
