@@ -44,11 +44,11 @@ def provider(config=None):
                           'expected_reported_version': 'moli 1.1.31', **(config or {})})
 
 
-def test_recommended_commands_match_the_eight_source_families():
+def test_recommended_commands_cover_the_eight_moli_categories():
     args = recommendation()['provider_defaults']['native_arguments_by_category']
     extras = {
         'web': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --disable-css --disable-js',
-        'dynamic': '--dump html --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x6000 --with-frames --with-base --delay-ms 1500',
+        'dynamic': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x6000 --with-frames --with-base --delay-ms 6000',
         'risk_control': '--dump html --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x12000 --disable-css --with-frames --with-base --delay-ms 5000',
         'document': '--wait-until done --timeout-ms 45000 --fail-with-body',
         'web_media': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 1500',

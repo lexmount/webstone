@@ -13,17 +13,16 @@ when selected alongside this profile they share its caller deadline, as describe
 below. The repository's example configurations remain pinned to Moli 1.1.15 and
 do not automatically receive this recommendation.
 
-This recommendation reproduces the eight native command sets selected in the
-Moli v1.1.31 conservative reliability experiment. It was tuned on this benchmark;
-it is not a held-out performance claim. The source file hash and input revision
-are recorded in [`data/method-profiles.json`](data/method-profiles.json), alongside
-the complete arguments. Live results also depend on the binary, network, time
-and target sites.
+This recommendation builds on the eight native commands from the Moli v1.1.31
+conservative reliability experiment. The `source` entry in
+[`data/method-profiles.json`](data/method-profiles.json) identifies that experiment.
+The current category arguments include follow-up changes tested on this benchmark.
+Live results also depend on the binary, network, time and target sites.
 
 | Category | Tasks | Output | Completion | Category options |
 | --- | ---: | --- | --- | --- |
 | `web` | 102 | HTML | done | mock, disable CSS and JS |
-| `dynamic` | 100 | HTML | domstable | realtime, 1920×6000, frames, base, 1500 ms delay |
+| `dynamic` | 100 | HTML | done | realtime, 1920×6000, frames, base, 6000 ms delay |
 | `risk_control` | 100 | HTML | domstable | realtime, 1920×12000, disable CSS, frames, base, 5000 ms delay |
 | `document` | 10 | native | done | fail with body |
 | `web_media` | 17 | HTML | done | mock, frames, base, 1500 ms delay |
@@ -41,6 +40,10 @@ the final physical call authoritative. Use `--timeout 45 --max-failure-retries 1
 to state the original protocol explicitly. Explicit caller options are retained
 in run evidence; changing them constitutes a different protocol.
 
+Dynamic pages can update continuously or insert content after a quiet interval.
+The `dynamic` command starts a six-second delay when Moli reaches `done`. The delay
+counts toward the caller deadline and adds time even on pages that finish early.
+
 The Moli adapter classifies by declared `track` and `task_kind`: `file` becomes
 `media_file`; other image/video tasks become `web_media`; other tracks retain
 their names. One argument list applies to every task in a category. URLs,
@@ -50,8 +53,11 @@ expected answers and observed outcomes do not select parameters.
 
 Prepare the public inputs and your approved matching reference copy through the
 [existing dataset workflow](../../../docs/benchmarks.md#use-benchmark-inputs).
-Select Main content to reproduce the source experiment. Bind the actual binary
-in an ordinary provider configuration, for example:
+To reproduce the original experiment, select Main content and copy
+`provider_defaults.native_arguments_by_category` from the
+[original command sets](https://github.com/lexmount/webstone/blob/b80425b1f036be9e0ca17a3c087bad626693108f/src/harness/web_fetch/data/method-profiles.json)
+into the Moli provider as [category overrides](#change-category-parameters).
+For the current recommendation, bind the actual binary in a provider configuration.
 
 ```json
 {

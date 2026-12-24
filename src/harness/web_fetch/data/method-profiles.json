@@ -51,7 +51,7 @@
             "--dump",
             "html",
             "--wait-until",
-            "domstable",
+            "done",
             "--timeout-ms",
             "45000",
             "--fail-with-body",
@@ -61,7 +61,7 @@
             "--with-frames",
             "--with-base",
             "--delay-ms",
-            "1500",
+            "6000",
             "--block-private-networks",
             "--log-level",
             "info"
