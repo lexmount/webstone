@@ -166,11 +166,19 @@ def validate_fixture_base(base):
     return base
 
 
+def fixture_key(base, case_id):
+    """New deployments use edition-scoped paths. Frozen earlier URLs stay valid."""
+    edition = base.rstrip("/").rsplit("/", 1)[-1]
+    if re.fullmatch(r"pages-[0-9a-f]{64}", edition):
+        return digest(f"{edition}/{case_id}".encode())
+    return case_id
+
+
 def fixture_url(base, case_id, suffix=""):
     validate_fixture_base(base)
     if suffix not in ("", ".html"):
         raise ValueError("Frozen fixture requires HTTPS and a declared path suffix")
-    return f"{base.rstrip('/')}/{case_id}{suffix}"
+    return f"{base.rstrip('/')}/{fixture_key(base, case_id)}{suffix}"
 
 
 def qualify_fixture(home, base, case_id, *, suffix="", timeout=60):

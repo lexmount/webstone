@@ -182,9 +182,9 @@ def test_original_media_public_prepare_live_and_json_acceptance(
     assert accepted is control["expected"]
     monkeypatch.setattr(shutil, "which", lambda _: str(wrappers[0]))
     assert queries.qualify_live(home, [cid])[0]["reference_values_verified"] == len(answer)
-    prediction = answer if unit == "query" else {question["id"]: answer}
+    prediction = answer if unit == "query" else {"field_1": answer}
     assert queries.score(truth, {cid: prediction})["query_accuracy"]["accepted"] == 1
-    negative = wrong if unit == "query" else {question["id"]: wrong}
+    negative = wrong if unit == "query" else {"field_1": wrong}
     assert queries.score(truth, {cid: negative})["query_accuracy"]["accepted"] == 0
     altered = png(width=18) if kind == "png" else b"<html>access denied</html>"
     monkeypatch.setattr(

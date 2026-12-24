@@ -151,11 +151,12 @@ class NetworkPreflightTests(unittest.TestCase):
             calls=[]
             class GuardedFixture(Provider):
                 def fetch(self, case, timeout, calls=calls):
-                    calls.append(case.id)
-                    return ProviderResult(ok=case.id=='resolved',
-                        content='public body' if case.id=='resolved' else '',
-                        error_type=None if case.id=='resolved' else 'dns',
-                        error_message=None if case.id=='resolved' else 'name resolution failed',metadata={})
+                    calls.append(case.url)
+                    resolved = case.url == "https://public.example/"
+                    return ProviderResult(ok=resolved,
+                        content='public body' if resolved else '',
+                        error_type=None if resolved else 'dns',
+                        error_message=None if resolved else 'name resolution failed',metadata={})
             provider=GuardedFixture('guarded',{'type':'openclaw_builtin','dns_mode':mode})
             def resolve(host,*args,mode=mode,**kwargs):
                 if host=='unresolved.example':raise socket.gaierror('failure')
@@ -170,7 +171,7 @@ class NetworkPreflightTests(unittest.TestCase):
                     providers=[provider],provider_config_path=Path('fixture-providers.json'),
                     runs=1,timeout=45,delay=0,max_failure_retries=0)
                 audit=__import__('json').loads((output/'network-preflight.json').read_text(encoding='utf-8'))
-                self.assertEqual(calls,['resolved','unresolved'])
+                self.assertEqual(calls,['https://public.example/','https://unresolved.example/'])
                 self.assertEqual([row['error_type'] for row in rows],[None,'dns'])
                 self.assertEqual(audit['unresolved_hosts'],['unresolved.example'])
 

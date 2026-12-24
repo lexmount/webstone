@@ -234,7 +234,6 @@ class CloudflareMarkdownProvider(Provider):
         self._prepare_timeouts = self._native_timeouts if native else self._diagnostic_timeouts
         self._completion = self._native_completion if native else self._diagnostic_completion
         self._convert_document = self._native_document_route if native else self._diagnostic_document_route
-        self._prepare_media = self._native_media if native else self._diagnostic_media
 
     @staticmethod
     def _native_timeouts(body, timeout_ms):
@@ -269,15 +268,6 @@ class CloudflareMarkdownProvider(Provider):
 
     def _diagnostic_document_route(self, case):
         return self.config.get('browser') != 'kitesurf' and _uses_direct_document_route(case)
-
-    @staticmethod
-    def _native_media(body, include_video_page_links, timeout_ms):
-        return None
-
-    def _diagnostic_media(self, body, include_video_page_links, timeout_ms):
-        if include_video_page_links and not self.config.get('scrape_selectors'):
-            body['elements'] = [{'selector': 'a[href]'}]
-        self._diagnostic_timeouts(body, timeout_ms)
 
     @staticmethod
     def native_answer_selection(selection):
@@ -531,13 +521,10 @@ class CloudflareMarkdownProvider(Provider):
     ) -> ProviderResult:
         service_timeout_ms = min(max(1, int(http_timeout * 1000)), 60_000)
         native = self._native_mode
-        include_video_page_links = case.track == "video" and (native or any(
-            isinstance(resource, dict) and resource.get("kind") == "video-link"
-            for resource in case.expected_resources
-        ))
         endpoint, arguments = self._http_arguments(case, http_timeout, '/scrape')
         request_body = arguments['json_body']
-        self._prepare_media(request_body, include_video_page_links, service_timeout_ms)
+        if not native:
+            self._diagnostic_timeouts(request_body, service_timeout_ms)
         disclosed_timeout_ms = None if native else service_timeout_ms
         selectors = [item['selector'] for item in request_body['elements']]
         response = self.native_http_request(case, request, endpoint, native_route_ledger=native_route_ledger, **arguments)

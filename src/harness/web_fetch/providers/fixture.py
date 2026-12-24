@@ -13,6 +13,8 @@ from harness.web_fetch.providers.base import Provider
 
 class FixtureProvider(Provider):
     """Deterministic provider used to verify a fresh installation offline."""
+    capability_flags = frozenset({"synthetic_fixture"})
+
     @staticmethod
     def native_answer_selection(selection):
         """Pre-call answer selection; part of the frozen policy identity."""
