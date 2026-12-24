@@ -27,8 +27,11 @@ Live results also depend on the binary, network, time and target sites.
 | `document` | 10 | native | done | fail with body |
 | `web_media` | 17 | HTML | done | mock, frames, base, 1500 ms delay |
 | `media_file` | 3 | native bytes | native default | native file delivery |
-| `challenge` | 100 | HTML | domcontentloaded | mock, disable CSS, frames, base, 5000 ms delay |
+| `challenge` | 100 | HTML | domcontentloaded | mock, CSS enabled, frames, base, 5000 ms delay |
 | `articles` | 100 | HTML | domcontentloaded | mock, disable CSS, frames, base, 1500 ms delay |
+
+The `challenge` category keeps stylesheets enabled because some sites wait for
+stylesheet loads before rendering content. Mock layout stays enabled.
 
 All commands set `--timeout-ms 45000`, `--block-private-networks` and
 `--log-level info`. All non-file categories also set `--fail-with-body`.
