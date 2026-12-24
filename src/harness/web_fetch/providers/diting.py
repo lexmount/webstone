@@ -22,7 +22,7 @@ from harness.platform_capabilities import sandbox_exec_available, sandbox_exec_c
 from harness.record_io import canonical_json_sha256
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.native_projection import native_answer_projection
-from harness.web_fetch.native_routes import NativeRoute
+from harness.web_fetch.native_routes import NativeRoute, checked_url_slot
 from harness.web_fetch.network_dns import (
     native_process_dns_environment,
     validate_dns_mode,
@@ -462,10 +462,11 @@ class DitingProvider(Provider):
     ) -> dict[str, Any]:
         del diagnostic_path
         tool_name, args = self._mcp_tool_request(case, timeout)
-        normalized_args = {
-            key: ("<input-url>" if key == "url" else value)
-            for key, value in args.items()
-        }
+        return self._request_record(case, tool_name, args)
+
+    @staticmethod
+    def _request_record(case, tool_name, args):
+        normalized_args = {**args, "url": checked_url_slot(case, args.get("url"))}
         return {
             "tool": tool_name,
             "url": case.url,
@@ -794,7 +795,7 @@ class DitingProvider(Provider):
 
         if native_route_ledger is not None:
             route = self.native_route(case)
-            normalized_request = self.native_worker_request(case, timeout)
+            normalized_request = self._request_record(case, tool_name, tool_args)
             normalized_request["url"] = "<input-url>"
             self.capture_native_request(
                 case,

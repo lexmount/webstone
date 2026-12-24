@@ -7,7 +7,7 @@ both methods reuse the shared scorer and saved-report pipeline.
 
 For Moli on LexBench-Web-Fetch v5.0.0, see the
 [recommended category parameters](MOLI.md). Registered inputs select the profile
-automatically when the provider configuration declares `moli 1.1.31` and does
+automatically when the provider configuration declares `moli 1.1.35` and does
 not disable native mode or complete diagnostic logs;
 provider configuration can replace whole-category options or
 disable the recommendation. The selected profile and effective native commands
@@ -1238,6 +1238,17 @@ budget leaves product timers at their native defaults. Per-case extraction hints
 cross-provider fallback, injected extraction algorithms, and answer synthesis are
 prohibited. The exact dynamic marker `{"version": 3, "mode": "native"}` declares
 no per-case assistance and is allowed with a stable acceptance contract.
+
+A dataset hash selects one preset for the whole cohort. Adapters may vary
+options by track, task kind and declared input media. They receive the target
+URL for retrieval, but no task identity, prompt, reference or scoring rules.
+Preflight builds a second request for a neutral URL in each class without
+sending it. Routes and options must match even for a class with one task.
+The harness keeps the original task IDs for scoring and audit receipts.
+For interrupted debug calls, preserve both `private_artifacts/live-logs` and
+`private_artifacts/call-identities` together. The log ID is the SHA-256 of
+the private mapping written before dispatch. Saved-matrix recovery verifies
+that mapping when reading `prior_log` or `diagnostic_sources`.
 
 Moli's fixed-native request builder uses Markdown for webpage text, HTML for
 resource discovery, and original bytes for declared direct PDF, DOCX, and file

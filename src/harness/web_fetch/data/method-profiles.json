@@ -5,19 +5,20 @@
       "id": "lexbench-web-fetch-v5.0.0-moli",
       "provider_type": "moli_webfetch",
       "provider_identity": {
-        "expected_reported_version": "moli 1.1.31",
+        "expected_reported_version": "moli 1.1.35",
         "uniform_native_parameters": true,
         "retain_complete_diagnostic_log": true
       },
       "dataset_sha256": [
         "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
         "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
-        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06",
+        "168409b2cfb4a9bca53056f19f68b2b9bf1c61cacb74df6e5efb455c6582bd1e"
       ],
       "source": {
         "dataset_repository": "Lexmount/LexBench-Web-Fetch",
         "original_input_revision": "31fd629749024d2c44d10c00c45d56146af2a1d6",
-        "tested_moli_version": "1.1.31",
+        "tested_moli_version": "1.1.35",
         "parameter_file_sha256": "8c420b459715751e490786500352de964a20797ebc29167fd17d0ec45544da67"
       },
       "timeout_seconds": 45,
@@ -174,7 +175,8 @@
       "dataset_sha256": [
         "15e7ce0b7b9ee3d1a07dd881501d89b82772b340086bd24840b793fcd6280c4a",
         "fdaf58dec871ca60ca1d13741eac0c2f60dd41f915d226b01f50da534fd366c3",
-        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06"
+        "d74ddd64fdd38af47e6aa4765b551ab7b46a3233ad818cb0762fc786cd65da06",
+        "168409b2cfb4a9bca53056f19f68b2b9bf1c61cacb74df6e5efb455c6582bd1e"
       ],
       "source": {
         "dataset_repository": "Lexmount/LexBench-Web-Fetch",
