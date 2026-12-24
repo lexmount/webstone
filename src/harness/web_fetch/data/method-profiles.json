@@ -5,7 +5,7 @@
       "id": "lexbench-web-fetch-v5.0.0-moli",
       "provider_type": "moli_webfetch",
       "provider_identity": {
-        "expected_reported_version": "moli 1.1.31",
+        "expected_reported_version": "moli 1.1.35",
         "uniform_native_parameters": true,
         "retain_complete_diagnostic_log": true
       },
@@ -18,7 +18,7 @@
       "source": {
         "dataset_repository": "Lexmount/LexBench-Web-Fetch",
         "original_input_revision": "31fd629749024d2c44d10c00c45d56146af2a1d6",
-        "tested_moli_version": "1.1.31",
+        "tested_moli_version": "1.1.35",
         "parameter_file_sha256": "8c420b459715751e490786500352de964a20797ebc29167fd17d0ec45544da67"
       },
       "timeout_seconds": 45,
