@@ -18,7 +18,7 @@ from harness.platform_capabilities import sandbox_exec_available
 from harness.web_fetch.benchmarks import WebMainBench
 from harness.web_fetch.cli import main
 from harness.web_fetch.config import load_provider_config
-from harness.web_fetch.frozen_inputs import check_reported_version, fixture_server
+from harness.web_fetch.frozen_inputs import check_reported_version, fixture_path, fixture_server
 from harness.web_fetch.providers import build_provider
 from harness.web_fetch.providers.diting import DitingProvider
 from lexbench_webfetch.models import EvalCase
@@ -451,7 +451,7 @@ def test_fetch_frozen_fixture_direct_and_proxy(
             config["http_proxy"] = endpoint
             target_url = FROZEN_RECORD["url"]
         else:
-            target_url = f"{endpoint}/case/{FROZEN_RECORD['track_id']}"
+            target_url = endpoint + fixture_path(FROZEN_RECORD["track_id"])
         if sandbox_exec_available():
             config["network_policy"] = "loopback_only"
 
@@ -704,7 +704,7 @@ def test_diting_live_frozen_html_smoke(preserve_original_origin: bool):
             config["http_proxy"] = endpoint
             target_url = FROZEN_RECORD["url"]
         else:
-            target_url = f"{endpoint}/case/{FROZEN_RECORD['track_id']}"
+            target_url = endpoint + fixture_path(FROZEN_RECORD["track_id"])
         if sandbox_exec_available():
             config["network_policy"] = "loopback_only"
 

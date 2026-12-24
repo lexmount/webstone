@@ -512,7 +512,7 @@ def paired_tail_main(argv=None) -> None:
                             "45000",
                             "--http-timeout",
                             "45000",
-                            f"{base}/case/{case_id}",
+                            base + frozen_inputs.fixture_path(case_id),
                         ]
                         start = time.monotonic()
                         try:

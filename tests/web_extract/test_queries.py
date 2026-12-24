@@ -453,7 +453,7 @@ def test_query_verdicts_survive_packaging_and_wrong_sibling(tmp_path, unit):
     target = next(
         cid for cid, case in truth.items() if case["task"]["queries"][0]["id"] == "research"
     )
-    bad = predictions[target] if unit == "query" else predictions[target]["research"]
+    bad = predictions[target] if unit == "query" else predictions[target]["field_1"]
     bad["trials"] = 0
     result = queries.score(truth, predictions)
     assert result["query_accuracy"] == {"accepted": 2, "total": 3, "rate": 2 / 3}
@@ -819,8 +819,9 @@ def synthetic_request(method, html, source_url, fixture_url, **options):
         "trials": query_contract.strict_json(tree.xpath("string(//p[@id='trials'])")),
     }
     properties = options["schema"]["properties"]
-    if "research" in properties:
-        answer = {"research": fact, "contact": {"email": None}}
+    if "field_1" in properties:
+        answer = {key: fact if "organization" in child["properties"] else {"email": None}
+                  for key, child in properties.items()}
     elif "organization" in properties:
         answer = fact
     else:
@@ -977,7 +978,7 @@ def test_existing_collector_delivers_task_queries_and_scores_without_new_runner(
             predictions = {cid: copy.deepcopy(case["values"]) for cid, case in truth.items()}
             assert frozen["score"](truth, predictions)["query_accuracy"]["rate"] == 1
             for prediction in predictions.values():
-                candidate = prediction.get("research", prediction)
+                candidate = prediction.get("field_1", prediction)
                 if "trials" in candidate:
                     candidate["trials"] = 1.0
             scored = frozen["score"](truth, predictions)
@@ -1062,7 +1063,7 @@ def test_local_schema_references_work_in_both_request_units(tmp_path, unit):
     cid = next(iter(truth))
     bad = copy.deepcopy(predictions)
     if unit == "page":
-        bad[cid]["research"]["trials"] = 0
+        bad[cid]["field_1"]["trials"] = 0
     else:
         bad[cid]["trials"] = 0
     assert queries.score(truth, bad)["query_accuracy"]["rate"] < 1
@@ -2486,7 +2487,8 @@ def test_executable_snapshot_keeps_original_url_and_native_json_contract(tmp_pat
     assert "script-src 'unsafe-inline'" in (root / "_headers").read_text(encoding="utf-8")
     assert "unsafe-eval" not in (root / "_headers").read_text(encoding="utf-8")
     for cid in truth:
-        assert (root / item["path"] / (cid + ".html")).read_bytes() == (
+        page = root / item["path"] / (snapshots.fixture_key(item["path"], cid) + ".html")
+        assert page.read_bytes() == (
             tmp_path / "static.html"
         ).read_bytes()
 
@@ -3799,3 +3801,15 @@ def test_named_entry_controls_use_public_scorer(unit, control):
         prediction = {query["id"]: prediction}
     result = queries.score(truth, {"case": prediction})
     assert bool(result["query_accuracy"]["accepted"]) is control["expected"]
+
+
+def test_page_request_is_invariant_to_private_query_ids(tmp_path):
+    source = catalog(tmp_path)
+    data = pipeline.read_json(source)
+    before = query_contract.compile_cases(data, "page")
+    for page in data["pages"]:
+        for index, query in enumerate(page["queries"]):
+            query["id"] = f"private-question-{index}"
+    after = query_contract.compile_cases(data, "page")
+    assert [row["input"] for row in after] == [row["input"] for row in before]
+    assert after[0]["query_ids"] != before[0]["query_ids"]

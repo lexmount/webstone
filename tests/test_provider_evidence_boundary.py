@@ -189,10 +189,10 @@ def make_run(root, provider, dataset, *, certify=True):
         calls = {}
 
         def fetch(self, case, timeout):
-            self.calls[case.id] = self.calls.get(case.id, 0) + 1
-            answer = 'Expected fixture' if self.calls[case.id] == 2 else 'Wrong'
+            self.calls[case.url] = self.calls.get(case.url, 0) + 1
+            answer = 'Expected fixture' if self.calls[case.url] == 2 else 'Wrong'
             private = json.dumps({'synthetic_private_response': True, 'content': answer}).encode()
-            return ProviderResult(True, 'Expected fixture' if self.calls[case.id] == 2 else 'Wrong',
+            return ProviderResult(True, answer,
                 metadata={'native_answer_projection': {'schema_version': 1,
                               'content_pointer': ['content'], 'content_format': 'text'},
                           '_rendered_html': '<main>fixture</main>',

@@ -36,7 +36,11 @@ from harness.web_fetch.reference_lifecycle import (
     requires_browser_observation,
     requires_fresh_reference,
 )
-from harness.web_fetch.retrieval_hints import native_fetch_dataset, parse_retrieval_hints
+from harness.web_fetch.retrieval_hints import (
+    NATIVE_RETRIEVAL_HINTS,
+    native_fetch_dataset,
+    parse_retrieval_hints,
+)
 from harness.web_fetch.risk_control import main as risk_control_main
 from harness.web_fetch.webmainbench_correction import certify_case_correction as correction_main
 from lexbench_webfetch.metrics import normalize_for_match
@@ -231,7 +235,7 @@ def main(argv: list[str] | None = None) -> None:
         "--retrieval-mode",
         choices=("declared", "native"),
         default="declared",
-        help="Explicitly select ordinary native fetch instead of selector-guided dynamic execution",
+        help="Use native to replace historical per-page hints with one dynamic family policy",
     )
     parser.add_argument(
         "--diagnostic",
@@ -321,6 +325,8 @@ def main(argv: list[str] | None = None) -> None:
         parse_retrieval_hints(
             case.get("track", "web"), case.get("retrieval_hints"), identifier=case["id"]
         )
+        if case.get("retrieval_hints") and case["retrieval_hints"] != NATIVE_RETRIEVAL_HINTS:
+            raise ValueError("Certified runs prohibit per-page hints. Use --retrieval-mode native")
     source_ids = ",".join(case["id"] for case in dataset["cases"]
                           if case["id"] in case_ids and requires_fresh_reference(case))
     args.work_root.mkdir(parents=True)

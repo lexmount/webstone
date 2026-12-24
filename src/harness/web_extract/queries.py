@@ -1077,9 +1077,14 @@ def prepare(home: Path, source: Path, *, distribution=None, unit="query", draft=
         requested = [
             query for query in page["queries"] if query["id"] in compiled_case["query_ids"]
         ]
-        reference = (
-            requested[0]["answer"] if unit == "query" else {q["id"]: q["answer"] for q in requested}
-        )
+        if unit == "page":
+            fields = compiled_case["input"]["schema"]["required"]
+            requested = [
+                dict(q, output_key=field) for q, field in zip(requested, fields, strict=True)
+            ]
+            reference = {q["output_key"]: q["answer"] for q in requested}
+        else:
+            reference = requested[0]["answer"]
         source_receipt = dict(page["source"])
         encoding = (
             source_receipt.get("encoding", "utf-8") if live_recheck else sources[page["id"]][1]

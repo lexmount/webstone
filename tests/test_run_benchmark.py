@@ -229,8 +229,8 @@ class BenchmarkSelectionTests(unittest.TestCase):
             def fetch(self, case, timeout):
                 if timeout != 30:
                     raise AssertionError('CLI deadline did not reach provider')
-                calls.append((self.name, case.id))
-                return ProviderResult(True, f"content {self.name} {case.id}")
+                calls.append((self.name, case.url))
+                return ProviderResult(True, f"content {self.name} {case.url}")
 
         config = self.root / 'configs/providers.example.json'
         with patch.object(run_benchmark, 'build_provider', side_effect=ObservedProvider):
@@ -240,14 +240,14 @@ class BenchmarkSelectionTests(unittest.TestCase):
                 '--workers', '1', '--call-order', 'case-alternating', '--measure-only', '--timeout', '30',
             ])
         self.assertEqual(calls, [
-            ('fixture-one', 'web-a'), ('fixture-two', 'web-a'),
-            ('fixture-two', 'dynamic-a'), ('fixture-one', 'dynamic-a'),
-            ('fixture-one', 'dynamic-b'), ('fixture-two', 'dynamic-b'),
+            ('fixture-one', 'https://example.com/web-a'), ('fixture-two', 'https://example.com/web-a'),
+            ('fixture-two', 'https://example.com/dynamic-a'), ('fixture-one', 'https://example.com/dynamic-a'),
+            ('fixture-one', 'https://example.com/dynamic-b'), ('fixture-two', 'https://example.com/dynamic-b'),
         ])
         records = [json.loads(line) for line in (self.output / 'results.jsonl').read_text(encoding='utf-8').splitlines()]
         self.assertEqual(len(records), 6)
         for record in records:
-            expected = f"content {record['provider']} {record['case_id']}"
+            expected = f"content {record['provider']} {record['url']}"
             self.assertEqual((self.output / record['artifact_path']).read_text(encoding='utf-8'), expected)
         execution = json.loads((self.output / 'execution.json').read_text(encoding='utf-8'))
         self.assertEqual(execution['aggregate']['call_order'], 'case-alternating')
@@ -284,7 +284,7 @@ class BenchmarkSelectionTests(unittest.TestCase):
 
         class BlockingProvider(Provider):
             def fetch(self, case, timeout):
-                calls.append((self.name, case.id))
+                calls.append((self.name, case.url))
                 if self.name == 'blocked':
                     try:
                         release.wait(5)
@@ -305,7 +305,7 @@ class BenchmarkSelectionTests(unittest.TestCase):
         finally:
             release.set()
             self.assertTrue(finished.wait(2))
-        self.assertEqual(calls, [('blocked', 'web-a')])
+        self.assertEqual(calls, [('blocked', 'https://example.com/web-a')])
         manifest = json.loads((self.output / 'manifest.json').read_text(encoding='utf-8'))
         self.assertEqual(manifest['attempt_count'], 1)
         self.assertTrue(manifest['unexecuted'])

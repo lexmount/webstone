@@ -108,7 +108,7 @@ class ExaContentsProvider(Provider):
         body = arguments['json_body']
         body['livecrawlTimeout'] = min(int(self.config.get('livecrawl_timeout_ms', 15_000)),
                                        max(1, int(timeout * 1000)))
-        if case.acceptance_contract.get('schema') == 'named_link':
+        if case.task_kind == 'structure':
             body.setdefault('extras', {})['richLinks'] = int(self.config.get('rich_links_limit', 100))
         return endpoint, arguments
 

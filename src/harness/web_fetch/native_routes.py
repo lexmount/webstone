@@ -121,12 +121,15 @@ def declared_input_media_kind(case, *, required=True):
 
 # Native parameter values come from the immutable provider configuration and its
 # pinned implementation, not a case URL, expected text, or provider outcome.
-def native_input(case):
+def native_input(case, *, diagnostic=False):
     """Keep benchmark identity, prompts and scoring evidence on the harness side."""
     media = declared_input_media_kind(case, required=False)
     hints = dict(NATIVE_RETRIEVAL_HINTS) if native_default_case(case) else {}
     if getattr(case, 'retrieval_hints', None) and not hints:
-        raise ValueError('fixed native calls prohibit per-case retrieval hints; expected a default retrieval declaration')
+        if not diagnostic or case.track != 'dynamic':
+            raise ValueError('fixed native calls prohibit per-case retrieval hints; expected a default retrieval declaration')
+        # Guided hints belong to historical inputs, never to a new provider call.
+        hints = dict(NATIVE_RETRIEVAL_HINTS)
     return EvalCase('native-input', '', getattr(case, 'url', ''), case.track, [], track=case.track,
                     task_kind=case.task_kind, retrieval_hints=hints,
                     source_benchmark={'input_media_kind': media} if media else {})

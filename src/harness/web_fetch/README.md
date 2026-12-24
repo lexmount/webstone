@@ -467,14 +467,11 @@ hints, including registered contracts. Retrieval hints on a non-dynamic case
 are rejected. The marker selects each provider's ordinary completion without
 injecting selectors, extraction hints or extra waits. Schema-3 dataset assembly
 applies the same normalization.
-Outside this mode and schema-3 assembly, the version-3 marker of a small number
-of independently qualified page shapes may add only
-`"contract": "<registered-name>"`. The shared registry in
-`evaluation/native-retrieval-contracts.json` binds each name to one case and one
-hash-verified source observation. Dataset rows cannot carry selectors, counts,
-delays or answer text directly; unknown names and names used by another case fail
-closed. The runner validates either form through the same strict parser.
-Version 1/2 selector-guided contracts keep their existing meaning.
+Certified runs reject page-specific hints in declared mode. Use
+`--retrieval-mode native` to convert an older dataset before collection.
+The live runner supplies the same native marker for all guided dynamic
+inputs. The harness retains the original declarations for audit. Historical
+readers still validate registered contracts against their task and source.
 Schema-1/2 assembly definitions reproduce their recorded bytes with the earlier
 rule: they reject selector-guided hints instead of dropping them, keep an
 existing version-3 marker or contract unchanged, and add the marker only where a

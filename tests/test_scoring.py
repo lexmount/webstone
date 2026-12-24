@@ -963,7 +963,7 @@ class ScoringPipelineTests(unittest.TestCase):
         self.provider.config = {}
         self.provider.name, self.provider.type, self.provider.min_interval_seconds = "p", "fixture", 0
         self.provider.validate.return_value = []
-        def response(c, timeout):
+        def response(c):
             fields = {'images': [{'src': '/image.png'}], 'request_id': 'original-'+c.id}
             native_url = 'https://new.example.test/news/' if c.id == 'redirected' else c.url
             raw = json.dumps({'content': texts[c.id], 'metadata': fields, 'final_url': native_url}).encode()
@@ -977,7 +977,7 @@ class ScoringPipelineTests(unittest.TestCase):
                         'content_format': 'text', 'result_fields': {'final_url': {'pointer': ['final_url']}},
                         'answer_fields': {'images': {
                             'pointer': ['metadata', 'images'], 'format': 'identity'}}}})
-        self.provider.fetch.side_effect = response
+        self.provider.fetch.side_effect = [response(c) for c in self.cases]
 
     def live(self):
         with redirect_stdout(io.StringIO()):

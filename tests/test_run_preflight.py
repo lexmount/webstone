@@ -21,7 +21,7 @@ class ObservedProvider(Provider):
         return []
 
     def fetch(self, case, timeout):
-        self.events.append(case.id)
+        self.events.append(case.url)
         return ProviderResult(True, 'Expected content', status_code=200)
 
 
@@ -100,7 +100,7 @@ def test_valid_repeated_execution_keeps_every_call(tmp_path):
     events = []
     records, _ = execute(tmp_path, events, runs=2, timeout=1.0, delay=0.0,
                          provider_concurrency=2, max_failure_retries=0)
-    assert events == ['validate', 'one', 'one']
+    assert events == ['validate', 'https://example.invalid/', 'https://example.invalid/']
     assert len(records) == 2
     assert [row['run'] for row in records] == [1, 2]
     assert all(row['ok'] and row['metrics']['content_pass'] for row in records)

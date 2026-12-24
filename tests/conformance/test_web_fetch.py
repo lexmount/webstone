@@ -39,11 +39,11 @@ class ConformanceProvider(Provider):
         return NativeRoute("conformance", "synthetic_conformance", ("content", "title"))
 
     def fetch(self, case, timeout, *, native_route_ledger=None) -> ProviderResult:
-        if case.id.endswith("failure"):
+        if case.url.endswith("/failure"):
             return ProviderResult(ok=False, content="", status_code=502, final_url=case.url,
                                   error_type="synthetic_failure", error_message="Synthetic failure")
-        return ProviderResult(ok=True, content=f"# {case.name}\n\n{MARKER}", status_code=200,
-                              final_url=case.url, title=case.name)
+        return ProviderResult(ok=True, content=f"# Synthetic case\n\n{MARKER}", status_code=200,
+                              final_url=case.url, title="Synthetic case")
 
 
 def synthetic_benchmark(root: Path) -> LiveSuite:

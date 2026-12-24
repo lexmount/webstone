@@ -44,6 +44,7 @@ from harness.web_extract.pipeline import (
     PROFILE,
     digest,
     execution_identity,
+    fixture_url,
     load_run,
     normalize,
     read_json,
@@ -5853,13 +5854,13 @@ def _record_pages(evidence, language, writer):
         else:
             source += (
                 '<p><a href="'
-                + esc(snapshot_base + "/" + cid)
+                + esc(fixture_url(snapshot_base, cid))
                 + '">'
                 + t("download")
                 + '</a></p><iframe sandbox class="frozen-preview" loading="lazy" title="'
                 + t("preview")
                 + '" src="'
-                + esc(snapshot_base + "/" + cid)
+                + esc(fixture_url(snapshot_base, cid))
                 + '"></iframe>'
             )
         write(
@@ -6564,7 +6565,7 @@ def _check_record_cohort(output, *, release=False, visual_receipt=None):
             if case is None:
                 raise ValueError("Source page lacks its dataset case identity")
             cid = case["data-source-case"]
-            expected = preview["fixture_base"] + "/" + cid
+            expected = fixture_url(preview["fixture_base"], cid)
             if (
                 frame.get("src") != expected
                 or soup.select_one('a[href="' + expected + '"]') is None
