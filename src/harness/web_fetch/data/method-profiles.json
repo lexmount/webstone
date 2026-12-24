@@ -134,7 +134,6 @@
             "45000",
             "--fail-with-body",
             "--mock",
-            "--disable-css",
             "--with-frames",
             "--with-base",
             "--delay-ms",

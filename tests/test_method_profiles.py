@@ -53,7 +53,7 @@ def test_recommended_commands_cover_the_eight_moli_categories():
         'document': '--wait-until done --timeout-ms 45000 --fail-with-body',
         'web_media': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 1500',
         'media_file': '--timeout-ms 45000',
-        'challenge': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 5000',
+        'challenge': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 5000',
         'articles': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 1500',
     }
     assert args == {key: ['fetch', *value.split(), '--block-private-networks', '--log-level', 'info']
