@@ -225,6 +225,77 @@ def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragra
     return None, '', False, None
 
 
+def _dated_replies(lines, controls, end_markers, markers, rows):
+    """Read standalone authors with repeated date headers or footers."""
+    visible = []
+    paragraphs = set()
+    for line in lines:
+        if _section_marker_tokens(line, representation='plain_text') in end_markers:
+            break
+        if not line.strip():
+            paragraphs.add(len(visible))
+        elif label_key(line, representation='plain_text') not in controls:
+            visible.append(line.strip())
+    # A body ending may precede publication metadata and then the actual
+    # discussion heading. Only the discussion can declare an author.
+    section = 0
+    for i, label in enumerate(visible):
+        heading = re.sub(r'^(?:\d+\s+)|(?:\s+\(?\d+\)?)$', '', label)
+        if _section_marker_tokens(heading, representation='plain_text') in markers:
+            section = i + 1
+            break
+    visible = visible[section:]
+    footers = {}
+    headers = []
+    for i, line in enumerate(visible):
+        if re.fullmatch(r'[A-Za-z]{3,9} \d{1,2}(?:st|nd|rd|th)?, \d{4} at \d{1,2}:\d{2}', line):
+            footers[i] = i + 1
+        elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', line) and i + 1 < len(visible) and visible[i+1].isdecimal():
+            footers[i] = i + 2
+        elif i and re.fullmatch(r'\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}', line):
+            headers.append((i - 1, i + 1))
+        elif i >= 2 and visible[i-1] == '•' and re.fullmatch(r"[A-Za-z]{3} \d{1,2} ['’]\d{2}", line):
+            headers.append((i - 2, i + 1))
+    # Explicit paragraph attribution ends the dated sequence. Later
+    # timestamps in that author's prose do not establish new authors.
+    explicit = []
+    if headers or footers:
+        for i, line in enumerate(visible):
+            match = re.fullmatch(r'([^:：]{1,80})(?::(?:\s+|$)|：)(.*)', line)
+            if match and headers and i < headers[0][0]:
+                return []
+            if footers and not headers and i < max(footers.values()):
+                continue
+            if (match and (i + section in paragraphs or not match[2])
+                    and not re.fullmatch(r'notes?|details?|warnings?|examples?|updates?|edit|ps|p\.s\.',
+                                         match[1], re.I)):
+                tail = next((pos for pos, row in enumerate(rows) if row['author'] == match[1].strip()), None)
+                if tail is None:
+                    continue
+                headers = [(author, start) for author, start in headers if start <= i]
+                footers = {end: after for end, after in footers.items() if after <= i}
+                if not (headers or footers):
+                    return []
+                explicit = rows[tail:]
+                visible = visible[:i]
+                break
+    blocks = []
+    if len(headers) >= 2 or (headers and explicit):
+        for index, (author, start) in enumerate(headers):
+            end = headers[index+1][0] if index+1 < len(headers) else len(visible)
+            blocks.append([visible[author], *visible[start:end]])
+    elif len(footers) >= 2 or (footers and explicit):
+        start = 0
+        for end, following in footers.items():
+            blocks.append(visible[start:end])
+            start = following
+    if any(block and re.match(r'^[^:：]{1,80}(?::(?:\s|$)|：)', block[0]) for block in blocks):
+        return []
+    return [{'author': block[0], 'text': '\n'.join(block[1:])}
+            for block in blocks if len(block) >= 2 and len(block[0]) <= 80
+            and not re.search(r':(?:\s|$)|：', block[0])] + explicit
+
+
 def _coverage_text_records(content, contract, *, representation=None):
     """Read explicit author/body formatting without a frozen author list.
 
@@ -241,6 +312,12 @@ def _coverage_text_records(content, contract, *, representation=None):
     if literal:
         fences, restore_inline_code = {}, lambda value: value
     else:
+        # Rejoin split list markers and bold author labels only for
+        # serialized comment blocks, leaving the quoted body untouched.
+        content = re.sub(r'(?m)^ {0,3}(\d+[.)]) \*\*[ \t]*\n[ \t]+([^\n*]+)\n[ \t]+\*\*(?=\s*\n[ \t]*>)',
+                         r'\1 **\2**', content)
+        content = re.sub(r'(?m)^ {0,3}(\d+[.)])[ \t]*\n(?=Pingback: )', r'\1 ', content)
+        content = re.sub(r'(?m)^ {1,3}(?=\d+[.)]\s+Pingback: \[)', '', content)
         # A nested ordered reply is list content. Keep the quoted text
         # opaque, exposing only reply authors under a numbered parent.
         content = re.sub(
@@ -326,9 +403,11 @@ def _coverage_text_records(content, contract, *, representation=None):
             # Pagination can flank a list. Only skip a repeated leading
             # boundary when it introduces a numbered pingback list.
             following = [s.strip() for s in lines[offset + 1:] if s.strip()][:2]
-            if (not literal and not rows and explicit_scope and len(following) == 2
-                    and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
-                    and re.match(r'1[.)]\s+Pingback:\s+', following[1])
+            if (not rows and explicit_scope and len(following) == 2
+                    and ((literal and re.fullmatch(r'(Older|Newer) comments', following[0], re.I)
+                          and following[1].startswith('Pingback: '))
+                         or (not literal and re.fullmatch(r'\[[^]]+\]\([^)]+\)', following[0])
+                             and re.match(r'1[.)]\s+Pingback:\s+', following[1])))
                     and any(_section_marker_tokens(s, representation=representation) == marker
                             for s in lines[offset + 1:])):
                 continue
@@ -424,9 +503,20 @@ def _coverage_text_records(content, contract, *, representation=None):
         elif current is not None:
             current['text'] += '\n' + visible(line)
     for row in rows:
+        if not literal and re.fullmatch(r'[>\s]+', row['text']):
+            row['text'] = ''
         row['author'] = article_field_text(row['author'], restore_inline_code, representation=representation)
         row['text'] = article_field_text(row['text'], restore_inline_code, representation=representation,
                                          literal_blocks=fences)
+    dated = []
+    if literal and explicit_scope:
+        for row in rows:
+            if re.fullmatch(r'\s*\d{4}-\d{2}-\d{2} \d{1,2}:\d{2}:\d{2}\s*', row['text']):
+                row['text'] = ''
+        dated = _dated_replies(lines[start:], controls, end_markers, markers, rows)
+    if dated and len(valid_comment_records(dated, contract, representation=representation)) > len(
+            valid_comment_records(rows, contract, representation=representation)):
+        return dated
     return rows
 
 

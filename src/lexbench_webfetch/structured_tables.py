@@ -538,6 +538,79 @@ def parse_table_records(content, visible, contract, *, representation=None):
         # This also normalizes headers before locating the target table.
         for pattern in scope.get('plain_text_ignored_patterns', []):
             visible = re.sub(pattern, '', visible, flags=re.M)
+        if not plain:
+            # Text-mode browsers can serialize complete pipe-enclosed rows
+            # without the visual rule. Require the declared column names.
+            lines = visible.splitlines()
+            for index in range(len(lines) - 1):
+                line = lines[index].strip()
+                if not line.endswith('|') or '|' not in line:
+                    continue
+                if re.match(r'^[^\w|][^| ]{0,2}\|', line):
+                    line = line[line.index('|'):]
+                    lines[index] = line
+                if '↦' in line and '↵' in line:
+                    line = re.sub(r'[↦↵](?=\s*\|)', '', line[line.index('|'):])
+                    lines[index] = line
+                if not line.startswith('|'):
+                    continue
+                labels = [aliases.get(_header_label(v, aliases).casefold()) for v in _pipe_cells(line)]
+                following = lines[index + 1].strip()
+                if (len(labels) == len(names) and set(labels) == set(names)
+                        and following.startswith('|') and following.endswith('|')
+                        and any(ch.isalnum() for ch in following)
+                        and not (index and '|' in lines[index - 1] and all(
+                            re.fullmatch(r'\s*:?-{3,}:?\s*', value)
+                            for value in _pipe_cells(lines[index - 1])))
+                        and len(_pipe_cells(following)) == len(labels)
+                        and not all(re.fullmatch(r'\s*:?-+:?\s*', v) for v in _pipe_cells(following))):
+                    lines[index] += '\n|' + '---|' * len(labels)
+                    # Only fully enclosed contiguous rows belong to this
+                    # inferred grid. Keep surrounding prose outside it.
+                    stop = index + 1
+                    while stop < len(lines) and lines[stop].strip().startswith('|') and lines[stop].strip().endswith('|'):
+                        stop += 1
+                    if stop < len(lines) and '|' in lines[stop]:
+                        lines[stop] = '\n' + lines[stop]
+            visible = '\n'.join(lines)
+        if plain and scope.get('plain_multiline_row_pattern'):
+            # A tab between every header cell and a blank row delimiter
+            # make multiline cells recoverable without guessing row starts.
+            labels = [col['label'] for col in columns]
+            heading = r'\n+\t\n*'.join(map(re.escape, labels))
+            target = re.search(scope['start_pattern'], visible, re.M)
+            offset = target.start() if target else 0
+            headers = list(re.compile(r'(?m)^' + heading + r'\n+').finditer(visible, offset))
+            if headers:
+                header = headers[0]
+                end = header.end()
+                if len(headers) > 1 and headers[1].start() == end:
+                    end = headers[1].end()
+                body = visible[end:]
+                boundary = re.search(scope['end_pattern'], body, re.M)
+                suffix = body[boundary.start():] if boundary else ''
+                if boundary:
+                    body = body[:boundary.start()].rstrip('\n')
+                    suffix = '\n' + suffix
+                chunks = re.split(r'\n(?:[ ]*\n)+', body)
+                # Some renderers put the last token on its own line after
+                # an empty line. Require a repeated layout and a typed cell.
+                last = columns[-1]
+                if last['type'] == 'token' and last.get('pattern'):
+                    continuations = [
+                        i for i, row in enumerate(chunks[:-1])
+                        if row.endswith('\t') and row.count('\t') == len(columns) - 1
+                        and not re.search(r'[\t\n]', chunks[i + 1].strip('\n'))
+                        and re.fullmatch(last['pattern'], chunks[i + 1].strip())
+                    ]
+                    if len(continuations) >= 2:
+                        for i in continuations:
+                            chunks[i] += chunks[i + 1].strip()
+                            chunks[i + 1] = ''
+                for index, chunk in enumerate(chunks):
+                    if chunk.count('\t') == len(columns) - 1:
+                        chunks[index] = re.sub(r' *\n+ *', ' ', chunk)
+                visible = visible[:header.start()] + '\n'.join(labels) + '\n' + '\n\n'.join(chunks) + suffix
         start = re.search(scope['start_pattern'], visible, re.M)
         if start:
             text = visible[start.end():]
@@ -565,6 +638,13 @@ def parse_table_records(content, visible, contract, *, representation=None):
         end = re.search(scope['end_pattern'], text, re.M)
         if end:
             text = text[:end.start()]
+        # Some text serializers put each separator tab on its own line.
+        # Join only tab-delimited cells under the complete declared header.
+        if not scope.get('plain_multiline_row_pattern') and '\n\t\n' in text:
+            header = '\n\t\n'.join(col['label'] for col in columns)
+            prefix, found, body = text.partition(header + '\n')
+            if found:
+                text = prefix + found + body.replace('\n\t\n', '\t')
         if scope.get('plain_multiline_row_pattern'):
             # Only a declared, bounded row shape may join lines. Never flatten
             # the document and borrow missing values from the following row.
@@ -572,6 +652,11 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 candidates.append(match.groupdict())
                 return '\n' * match.group().count('\n')
             text = re.sub(scope['plain_multiline_row_pattern'], capture, text)
+        if plain and scope.get('markdown_table_limit') == 1:
+            # A repeated tab-delimited header starts another example.
+            header = '\t'.join(col['label'] for col in columns)
+            if text.lstrip().startswith(header):
+                text = text[:len(text)-len(text.lstrip())] + header + text.lstrip()[len(header):].split('\n' + header, 1)[0]
         lines = text.splitlines()
         occupied = set()
         table_count = 0
@@ -621,6 +706,8 @@ def parse_table_records(content, visible, contract, *, representation=None):
                 break
         pattern = re.compile(scope['plain_row_pattern'])
         for i, line in enumerate(lines):
+            if plain and line.strip() == '\t'.join(col['label'] for col in columns):
+                continue
             if i not in occupied and (match := pattern.fullmatch(line.strip())):
                 candidates.append(match.groupdict())
     expected = {tuple(_canonical(row[c['name']], c) for c in columns)
@@ -818,6 +905,38 @@ def grouped_table_surface(content, group, *, representation=None):
             content = content.replace(token, markdown)
 
     lines = content.splitlines()
+    # Some grids serialize the column header and the grouped rows as
+    # separate tables. Require declared columns, a caption and matching
+    # repeated group values in every row.
+    labels = [spec['aliases'][0] for spec in columns] + [label]
+    for pos, raw in enumerate(lines):
+        if not raw.strip().startswith('|'):
+            continue
+        caption = [c.strip() for c in _pipe_cells(raw) if c.strip() and not c.strip().startswith('[](')]
+        context = value(caption[0]) if len(caption) == 1 else ''
+        if not context:
+            continue
+        before = '\n'.join(lines[max(0,pos-20):pos])
+        if not re.search(r'\s*\|\s*'.join(re.escape(k)+r'[^|]*' for k in labels), before):
+            continue
+        j = pos+1
+        if j < len(lines) and re.fullmatch(r'[ |:-]+', lines[j]):
+            j += 1
+        if j >= len(lines) or not lines[j].strip().startswith('|'):
+            continue
+        first = [c.strip() for c in _pipe_cells(lines[j])]
+        if len(first) != len(labels)+1 or first[0] or first[-1] != context:
+            continue
+        if j == pos+2:
+            lines[j-1] = line(['---'] * len(labels))
+        lines[pos] = line(labels) if j == pos+2 else line(labels) + '\n' + line(['---'] * len(labels))
+        while j < len(lines) and lines[j].strip().startswith('|'):
+            row = [c.strip() for c in _pipe_cells(lines[j])]
+            if len(row) != len(labels)+1 or row[0] or row[-1] != context:
+                break
+            lines[j] = line(row[1:])
+            j += 1
+    lines = '\n'.join(lines).splitlines()
     out = []
     index = 0
     while index < len(lines):

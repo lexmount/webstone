@@ -226,8 +226,11 @@ def is_html_document_or_fragment(text: str) -> bool:
     a leading document or block element selects the HTML projection path.
     """
     elements = "|".join(sorted(HTML_BLOCK_ELEMENTS | {"html", "body"}))
+    # One wildcard already spans any intervening comments and declarations.
+    # Repeating it explores exponentially many partitions on a non-block tag.
+    declarations = r"(?:<!doctype\s+html\b[^>]*>\s*)*"
     return bool(re.match(
-        rf"\s*(?:(?:<!--.*?-->|<!doctype\s+html\b[^>]*>)\s*)*<(?:{elements})\b",
+        rf"\s*{declarations}(?:<!--.*?-->\s*{declarations})?<(?:{elements})\b",
         text,
         re.I | re.S,
     ))
@@ -996,6 +999,8 @@ def visible_markdown_links(text: str, *, include_image_alt: bool = False) -> str
         # Overflow]``). Restore only those unambiguous boundaries; ordinary
         # links embedded in a word (``pre[fix]`` / ``[read]able``) stay joined.
         gap = text[start:match.start]
+        if label and match.label.endswith(' ') and text[match.end:match.end+1].isalpha():
+            label += ' '
         if match.start == start and previous_label and label:
             # A numeric value may span links: never turn -10, 10.5 or 100
             # into a separately matchable positive 10 by adding whitespace.

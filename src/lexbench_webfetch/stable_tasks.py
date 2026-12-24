@@ -286,7 +286,16 @@ def _visible(text, schema=None, *, normalized_html=False, representation=None, a
     if body_view and anchor_layout:
         # Preserve explicit hard breaks before escape decoding and visible
         # projection erase their trailing-space/backslash syntax.
-        text = re.sub(r'(?: {2,}|\\{1,2})[ \t]*\n', '\n\n', text)
+        # Scan each trailing whitespace run once. Long inline padding used
+        # to retry every split between the two overlapping space matches.
+        def hard_break(match):
+            suffix = match[0]
+            if suffix.startswith('\\'):
+                return '\n\n'
+            first = suffix.find('  ')
+            return suffix if first < 0 else suffix[:first] + '\n\n'
+
+        text = re.sub(r'\\{1,2}[ \t]*\n|(?<![ \t])[ \t]+\n', hard_break, text)
     from .reference_quality import _markdown_unescape
     def rendered_literal(match):
         raw = match[0]
@@ -539,6 +548,8 @@ def _product_start(lines, index, schema, levels):
     """Recognize the same supported title/price layouts at every card boundary."""
     if re.match(r"description\s*:", lines[index], re.I):
         return None
+    if schema == "catalog_product" and re.fullmatch(r"[0-9,]+ (?:items?|results?)", lines[index], re.I):
+        return None
     current = _field(lines[index], "price")
     price_first = bool(re.fullmatch(_MONEY, current, re.I))
     inline = None if price_first else re.fullmatch(rf"(.+?)\s*\|?\s+({_MONEY})", lines[index], re.I)
@@ -711,7 +722,7 @@ def _reviews(lines, *, literal=False):
                 break
             text.append(_field(following, "text"))
             j += 1
-        pager = not literal and any(part.casefold() == "load more" for part in text)
+        pager = any(part.casefold() == "load more" for part in text)
         fields["text"] = ("\n" if pager else " ").join(text)
         records.append(_record(fields, "review"))
         i = j
@@ -827,6 +838,8 @@ def _descriptions(text, *, literal=False):
         lines = [_line(line, literal=literal) for line in block.splitlines() if line.strip()]
         if len(lines) < 2:
             continue
+        if len(lines) >= 3 and re.fullmatch(r"\d{1,2}\.\d", lines[0]):
+            lines = lines[1:]
         fields = {"name": _field(lines[0], "name"),
                   "description": " ".join(_field(line, "description") for line in lines[1:])}
         records.append(_record(fields, "name_description"))
@@ -951,7 +964,16 @@ def _earthquakes(text, *, literal=False):
                 line,
             )
             if joined and _valid_field("time", joined[2]) and _text(joined[1]):
-                separated.extend((joined[1].strip(), joined[2]))
+                # A magnitude may precede a joined location and timestamp.
+                # A depth on the next line still belongs to this card.
+                prefix = joined[1].strip()
+                split = prefix.split(maxsplit=1)
+                if (len(split) == 2 and _valid_field('magnitude', split[0])
+                        and _text(split[1]) and not (separated and _valid_field('magnitude', separated[-1]))):
+                    separated.extend(split)
+                else:
+                    separated.append(prefix)
+                separated.append(joined[2])
             else:
                 separated.append(line)
         lines = separated
@@ -1141,7 +1163,16 @@ def _stable_literal_match(surface, value, registered_words=(), *, phrase_boundar
     if not rendered and representation not in {'plain_text', 'html'}:
         surface = re.sub(r'(?m)^(#{1,6}\s+[^\n]+?)https?://[^\s]+#[^\s]*[ \t]*$',
                          r'\1', surface)
+    if representation not in {'html', 'plain_text'}:
+        if ' ' in value and not literal and not value.startswith(('+', '-', '*')):
+            surface = re.sub(r'(?m)^[-*+] (?=\S)', '', surface)
+        surface = re.sub(r'(?<=\w)\\-(?=\w)', '-', surface)
+        surface = re.sub(r'<(https?://[^<>\s]+)>', r'\1', surface)
     folded = normalize_for_match(surface)
+    if '\u2060' in expected_value or '\u2060' in value:
+        def typography(text):
+            return re.sub(r'\s+\)', ')', re.sub(r'\(\s+', '(', text.replace('\u2060', '')))
+        folded, expected = typography(folded), typography(expected)
     from .reference_quality import separate_case_labels as camel
     alphabetic_boundaries = (not re.fullmatch(r'[A-Za-z]+', value)
                              and (phrase_boundaries or bool(re.search(r'[^\x00-\x7f]', value))))
@@ -1432,6 +1463,26 @@ def _structured_record_view(content, contract, *, representation=None,
         records = ([] if schema in {'body_text', 'page_identity'} else _parse_records(
             visible, schema, allow_closed_title_cards=allow_closed_title_cards,
             literal=native or representation == 'plain_text'))
+    if schema == 'name_description' and contract.get('source_membership', {}).get('kind') == 'fixed':
+        # Search and sort labels precede the list and do not describe an item.
+        controls = re.search(r'(?im)^\s*search:\s+sort by:\s+', visible)
+        if controls:
+            records = [record for record in records if record['fields'].get('name', '').lower() != 'search:']
+        if representation == 'plain_text':
+            # innerText can put a blank line between every field. Only accept
+            # an unbroken sequence of complete, independently frozen pairs.
+            membership = contract['source_membership']
+            lines = [line.strip() for line in visible.splitlines() if line.strip()]
+            n = len(membership['record_hashes'])
+            if n and len(lines) >= 2 * n:
+                tail = lines[-2 * n:]
+                pairs = [dict(name=name, description=body) for name, body in zip(tail[::2], tail[1::2])]
+                if {source_record_hash(pair, membership['fields'], schema) for pair in pairs} == set(
+                        membership['record_hashes']) and (len(lines) == len(tail) or (
+                            controls and controls.start() == 0 and len(lines) > len(tail) + 1
+                            and all(re.fullmatch(r'price|alphabetical|newest|oldest|relevance', label, re.I)
+                                    for label in lines[2:-len(tail)]))):
+                    records = [_record(pair, schema) for pair in pairs]
     return (native_tables[0] if native_tables is not None else []) + records
 
 

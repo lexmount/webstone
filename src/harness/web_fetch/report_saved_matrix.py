@@ -74,7 +74,8 @@ def _require_public_json(receipt, *, label="Missing receipt"):
             web_route = (isinstance(value.get('hosts'), list) and bool(value['hosts'])
                          and all(isinstance(host, str) and host for host in value['hosts']))
             operation_route = (tuple('*' if isinstance(part, int) else part for part in path)
-                               == ('metrics', 'stable_records', '*', 'fields')
+                               in {('metrics', 'stable_records', '*', 'fields'),
+                                   ('metrics', 'stable_source_mismatched_records', '*', 'fields')}
                                and value.get('method') in ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS', 'TRACE', 'CONNECT'))
             try:
                 canonical = urlsplit(value.get('canonical_url') or '') if isinstance(value.get('canonical_url'), str) else None

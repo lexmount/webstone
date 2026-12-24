@@ -2275,10 +2275,11 @@ def test_family_rerun_compares_native_requests_by_input_class():
     assert not any(d['selected_new'] for d in _parameter_group_decisions(inputs, candidates).values())
 
 
-def test_scored_http_operation_paths_are_source_content_not_host_paths():
+@pytest.mark.parametrize('collection', ['stable_records', 'stable_source_mismatched_records'])
+def test_scored_http_operation_paths_are_source_content_not_host_paths(collection):
     from harness.web_fetch.report_saved_matrix import _require_public_json
     def record(path):
-        return {'metrics': {'stable_records': [{'fields': {'method': 'GET', 'path': path}}]}}
+        return {'metrics': {collection: [{'fields': {'method': 'GET', 'path': path}}]}}
     _require_public_json(record('/pet/{petId}'))
     for path in ['/Users/private/run', '//internal-host/file']:
         with pytest.raises(ValueError, match='private content'):

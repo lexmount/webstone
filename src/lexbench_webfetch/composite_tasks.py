@@ -149,7 +149,10 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         for line in re.finditer(r'(?m)^.*$', value):
             if not literal_decode and re.match(r'^ {0,3}#{1,6}\s+', line[0]):
                 heading = re.sub(r'^ {0,3}#{1,6}\s+', '', line[0])
-                if re.fullmatch(pattern, visible_markdown_links(heading).strip(), re.I):
+                heading = re.sub(r'\\([-()])', r'\1', heading)
+                label = visible_markdown_links(heading).strip()
+                if (re.fullmatch(pattern, label, re.I) or
+                        (group['kind'] == 'field_report' and re.match(pattern, label, re.I))):
                     return line.start()
             spaced = re.sub(r'(?<=\])(?=(?:\\)?\[)', ' ', line[0])
             spaced = re.sub(r'[ \t]+', ' ', spaced)
@@ -165,6 +168,14 @@ def _scope(content: str, group: dict, *, literal_decode=None) -> str:
         match = boundary(start, content)
         if match is None:
             return ""
+        if group['kind'] == 'table' and end:
+            # A contents list may repeat both boundary labels on adjacent
+            # lines. Skip only an empty pair, never a populated example.
+            first = re.match(start, content[match:], re.I | re.M)
+            if first and re.match(end, content[match + first.end():].lstrip(), re.I | re.M):
+                next_start = boundary(start, content[match + first.end():])
+                if next_start is not None:
+                    match += first.end() + next_start
         begin = match
     finish = len(content)
     if end:
@@ -558,6 +569,12 @@ def _html_field_surface(content: str, group: dict, base_url: str, *, literal_tex
     from .dynamic_lists import scoped_html, visible_html_text
 
     soup = scoped_html(content)
+    # A heading inside a link labels that destination. Keep the words
+    # inside the link instead of starting a new Markdown section.
+    for heading in (() if group.get('required_fields') else soup.select('a[href] :is(h1,h2,h3,h4,h5,h6)')):
+        heading.insert_before(' ')
+        heading.insert_after(' ')
+        heading.unwrap()
     identity_cache = {}
     def target_identities(node):
         if id(node) not in identity_cache:
@@ -740,6 +757,11 @@ def _named_link_group(content: str, group: dict, base_url: str, links: list | No
         for link in markdown_links(content):
             identity = _link_identity(_link_url(base_url, link.destination), group)
             key = (identity, _label_key(native_text(link.label), representation='html'))
+            if key not in native_pairs and group.get('required_fields'):
+                # HTML headings become Markdown during field projection. Match
+                # the original anchor before admitting the projected card.
+                plain = re.sub(r'(?m)^ *#{1,6} +', '', native_text(link.label))
+                key = (identity, _label_key(plain, representation='html'))
             if (not link.is_image and key in native_pairs
                     and (native_only or native_text(link.label) != link.label)):
                 scoped_entries[identity] = native_pairs[key]
@@ -1067,6 +1089,24 @@ def _named_link_group(content: str, group: dict, base_url: str, links: list | No
                 else:
                     owned[identity] = {"url": entry["url"], "title": label,
                                        "context": native_text(context), "context_basis": "native_table_owner"}
+        if (not native_html and representation != 'plain_text'
+                and {f['id'] for f in fields} == {'date_or_time', 'venue', 'city_or_region'}):
+            for link in source_links:
+                if link.is_image:
+                    continue
+                destination = _link_url(group.get("link_base_url", base_url), link.destination)
+                identity = _link_identity(destination, group)
+                if not identity:
+                    continue
+                card = _terminal_location_card(content, link)
+                if not card:
+                    continue
+                label, context = card
+                if (_key(label) in exclusions or not _required_fields(context, label, field_specs=fields,
+                                                                        representation=representation)):
+                    continue
+                if _named_candidate(destination, label, standard, base_url, []):
+                    allowed_rows[identity] = owned[identity] = dict(url=destination, title=label, context=context)
         records = [row for identity, row in owned.items() if identity in allowed_rows]
     else:
         records = entries
@@ -1170,6 +1210,46 @@ def _value_matches_spec(value: str, spec: dict, *, whole_cell: bool = False, rep
         return bool(_VERSION.search(visible))
     minimum = spec.get("minimum_chars", 2)
     return len(visible) >= minimum and any(character.isalpha() for character in visible)
+
+
+def _terminal_location_card(content, link):
+    """Bind an event URL to its own dated image card or repeated listing."""
+    before = content[max(0,link.start-1500):link.start]
+    if before.rsplit('\n',1)[-1].strip():
+        return None
+    if link.label.strip() == link.destination:
+        lines = [line.strip() for line in before.splitlines() if line.strip()]
+        if len(lines) < 4 or not any(line.startswith('![') for line in lines[-5:-3]):
+            return None
+        stamp, name, location = lines[-3:]
+        match = re.fullmatch(r'(.{2,}),\s*([A-Z]{2})', location)
+        if not match or not _DATE_OR_TIME.search(stamp) or any(markdown_links(v) for v in lines[-3:]):
+            return None
+        # Capitalization alone cannot split a city name. A venue type in
+        # the visible location supplies a boundary without consulting URLs.
+        parts = re.fullmatch(
+            r'(.+?\s+(?i:arena|auditorium|ballroom|bar|center|centre|club|factory|field|forum|garden|hall|house|'
+            r'palace|pavilion|park|palladium|stadium|theater|theatre|venue)(?: [A-Z]{2,})?)([A-Z][a-z].*)',
+            match[1],
+        )
+        if not parts:
+            return None
+        return name, '\n'.join((name, stamp, parts[1], parts[2] + ', ' + match[2]))
+    # The information line repeats both the combined fields and the
+    # individual values. This distinguishes a location from a title comma.
+    label = re.sub(r'(?i)^find tickets\s*', '', link.label.strip())
+    match = re.fullmatch(r'(.+), ([^,]+), ([A-Z]{2}) (.+?)(\d{1,2}/\d{1,2}/\d{2,4}), .+', label)
+    if not match:
+        return None
+    name, city, region, venue, stamp = match.groups()
+    previous = before.rstrip().splitlines()[-2:] or ['']
+    if len(previous) == 2 and not re.fullmatch(r'(?i)cancelled|canceled|postponed|sold out', previous[-1]):
+        previous = previous[-1:]
+    if name + ', ' + city + ', ' + region + ' ' + venue + stamp not in previous[0]:
+        return None
+    if name + city + ', ' + region + venue not in previous[0]:
+        return None
+    return name, '\n'.join((name, city + ', ' + region, venue, stamp))
 
 
 def _dated_location_card(raw):
@@ -1684,6 +1764,20 @@ def _native_description_scope(content: str, group: dict, *, representation=None)
 def _name_description_group(content: str, group: dict, base_url: str, *, representation=None) -> dict:
     from .stable_tasks import evaluate_stable_task
 
+    if representation not in {'html','plain_text'}:
+        # A poster, rating, name and description form a self-contained card.
+        # Never borrow a description from the next poster or its alt text.
+        posters = []
+        for block in re.split(r'(?m)^!\[\]\([^\n]+\)[ \t]*\n', content)[1:]:
+            lines = [v.strip() for v in block.splitlines() if v.strip()][:4]
+            if len(lines) < 3:
+                continue
+            index = 0 if re.fullmatch(r'\d{1,2}\.\d', lines[0]) else 1
+            if (len(lines) > index+2 and re.fullmatch(r'\d{1,2}\.\d', lines[index])
+                    and not any('](' in v for v in lines[:index+3])):
+                posters.append('- ' + lines[index+1] + '\n  ' + lines[index+2])
+        if len(posters) >= group["minimum_records"]:
+            content = '\n'.join(posters)
     result = evaluate_stable_task(
         content,
         {
@@ -1741,8 +1835,16 @@ def _distinct_column_owners(mapping: dict) -> bool:
 
 
 def _table_group(content: str, group: dict, *, representation=None) -> dict:
-    lines = [line.strip() for line in clean_reference_text(table_text_surface(content, representation=representation)).splitlines() if line.strip()]
+    surface = clean_reference_text(table_text_surface(content, representation=representation))
     plain = representation == 'plain_text'
+    if plain:
+        # An isolated tab is an explicit cell boundary, including a blank
+        # final cell. Preserve the blank line between rows.
+        surface = re.sub(r'(?m)(?<=\S)\n\t\n(?=\S)', '\t', surface)
+        surface = re.sub(r'(?m)(?<=\S)\n\t(?=\n|$)', '\t', surface)
+    source_lines = surface.splitlines()
+    positions = [i for i, line in enumerate(source_lines) if line.strip()]
+    lines = [source_lines[i].strip(' \r') for i in positions]
     def scalar(value):
         return value if plain else _visible_markdown_scalar(value)
     def key(value):
@@ -1755,10 +1857,13 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
             continue
         headers = [key(value) for value in (_pipe_cells(lines[index]) if delimiter == "|" else lines[index].split(delimiter))]
         separator = (_pipe_cells(lines[index + 1]) if delimiter == "|" else lines[index + 1].split(delimiter))
-        if delimiter == "|" and (len(separator) != len(headers) or not all(
-            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator
-        )):
-            continue
+        has_separator = len(separator) == len(headers) and all(
+            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator)
+        if delimiter == "|" and not has_separator:
+            # Some text serializers emit enclosed rows without a Markdown rule.
+            if (len(headers) < 2 or not all(line.startswith('|') and line.endswith('|')
+                    for line in lines[index:index + 2]) or len(separator) != len(headers)):
+                continue
         candidates = {spec['id']: [
             index for index, header in enumerate(headers)
             if header in {_field_key(alias, representation='plain_text') for alias in spec['aliases']}
@@ -1782,12 +1887,16 @@ def _table_group(content: str, group: dict, *, representation=None) -> dict:
                 or not _distinct_column_owners(mapping)):
             continue
         if mapping:
-            row_index = index + 2 if delimiter == "|" else index + 1
+            row_index = index + 2 if delimiter == "|" and has_separator else index + 1
             while row_index < len(lines) and delimiter in lines[row_index]:
+                if delimiter == "|" and not has_separator and (
+                        positions[row_index] != positions[row_index - 1] + 1
+                        or not lines[row_index].startswith("|") or not lines[row_index].endswith("|")):
+                    break
                 if delimiter == "|" and _table_header_at(lines, row_index):
                     break
                 values = [value.strip() for value in (_pipe_cells(lines[row_index]) if delimiter == "|" else lines[row_index].split(delimiter))]
-                if delimiter == "\t" and [key(value) for value in values] == headers:
+                if [key(value) for value in values] == headers:
                     break
                 if len(values) == len(headers):
                     row = {}
@@ -1841,10 +1950,13 @@ def _linked_table_group(content: str, group: dict, base_url: str) -> dict:
         headers = [_field_key(_visible_markdown_scalar(value), representation='plain_text')
                    for value in _pipe_cells(lines[index])]
         separator = _pipe_cells(lines[index + 1])
-        if (len(separator) != len(headers)
-                or not all(re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator)):
+        rule = len(separator) == len(headers) and all(
+            re.fullmatch(r"\s*:?-{3,}:?\s*", value) for value in separator)
+        if not rule and (len(separator) != len(headers) or not all(
+                row.strip().startswith('|') and row.strip().endswith('|') for row in lines[index:index+2])):
             continue
-        finish = index + 2
+        first_row = index + (2 if rule else 1)
+        finish = first_row
         while finish < len(lines) and "|" in lines[finish]:
             if _table_header_at(lines, finish):
                 break
@@ -1855,7 +1967,7 @@ def _linked_table_group(content: str, group: dict, base_url: str) -> dict:
             if header in {_field_key(value, representation='plain_text') for value in spec['aliases']}
         ] for spec in required})
         if mapping is not None:
-            row_index = index + 2
+            row_index = first_row
             while row_index < len(lines) and "|" in lines[row_index]:
                 if _table_header_at(lines, row_index):
                     break
@@ -1864,6 +1976,9 @@ def _linked_table_group(content: str, group: dict, base_url: str) -> dict:
                     row = {field: values[column] for field, column in mapping.items()}
                     cell = row[group["link_column"]]
                     candidates = [link for link in markdown_links(cell) if not link.is_image]
+                    if len(candidates) > 1 and group.get('table_scope', {}).get('exclude_selector'):
+                        candidates = [link for link in candidates if named_record(
+                            _link_url(group.get("link_base_url", base_url), link.destination), link.label) is not None]
                     if len(candidates) == 1 and all(
                         _value_matches_spec(row[spec["id"]], spec, whole_cell=True)
                         for spec in required
@@ -2025,6 +2140,21 @@ def evaluate_composite_acceptance(
             from .dynamic_lists import _document_html
             if ((group.get('required_fields') and _document_html(source))
                     or re.search(r'<a\b[^>]*\bhref\s*=', source, re.I)):
+                if group.get('entry_identity_pattern') and not group.get('required_fields') and _document_html(source):
+                    from .dynamic_lists import scoped_html
+                    cards = scoped_html(source)
+                    owners = cards.select('article, li, [class$="-card"]')
+                    boundaries = cards.select('aside, nav, table, section, header, footer, [role="article"], [role="listitem"], [role="navigation"]')
+                    owner_ids = {id(node) for node in (*owners, *boundaries)}
+                    for card in owners:
+                        links_in_card = card.select('a[href]')
+                        titles = card.select('h2, h3, h4, p[class$="-name"], [class$="-title"]')
+                        if (len(links_in_card) == len(titles) == 1 and links_in_card[0].find('img')
+                                and not links_in_card[0].get_text(strip=True) and not titles[0].find_parent('a')):
+                            nodes = (links_in_card[0], titles[0])
+                            if all(next(parent for parent in node.parents if id(parent) in owner_ids) is card for node in nodes):
+                                links_in_card[0].append(titles[0].get_text(' ', strip=True))
+                    source = str(cards)
                 native_name_content = source
                 native_only = source_representation == 'html' or _document_html(source)
                 literal_text = {}

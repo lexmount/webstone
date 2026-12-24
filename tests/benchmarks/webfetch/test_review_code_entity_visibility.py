@@ -95,3 +95,11 @@ def scoring_controls():
                    'root_cause': 'Literal Markdown code is shielded through prose entity, escape, hard-break and formatting transforms.',
                    'case': case(value), 'artifact': source, 'metadata': {'answer_format': representation},
                    'ok': True, 'expected_task_pass': expected}
+
+
+@pytest.mark.parametrize('label, expected', [('Daily', True), ('Dailybreak', False)])
+def test_markdown_headings_with_long_inline_padding(label, expected):
+    contract = {'url': 'https://example.test/', 'acceptance_contract': {'version': 1, 'schema': 'body_text',
+        'minimum_records': 0, 'stable_text_anchors': [{'id': 'label', 'alternatives': ['Daily']}]}}
+    source = '# News\n\n<span>Today</span>' + ' ' * 8192 + label + '  \nMore'
+    assert evaluate_response(contract, source.encode(), metadata={'answer_format': 'markdown'})['passed'] is expected
