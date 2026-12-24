@@ -282,6 +282,7 @@ for _type, _entry in {
     "deepseek_fetch": ("hosted_fetch", "DeepSeekFetchProvider"),
     "kimi_fetch": ("hosted_fetch", "KimiFetchProvider"),
     "zai_reader": ("hosted_fetch", "ZaiReaderProvider"),
+    "everyinfra_read": ("everyinfra", "EveryInfraFetchProvider"),
     "claude_web_fetch": ("claude_fetch", "ClaudeFetchProvider"),
     "crawl4ai_cloud": ("hosted_fetch", "Crawl4aiCloudProvider"),
     "headless_html": ("headless", "HeadlessProvider"),

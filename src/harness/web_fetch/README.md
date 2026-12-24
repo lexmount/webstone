@@ -60,8 +60,10 @@ does not claim to reproduce the private export's byte hash.
 
 ### Hosted fetch APIs
 
-The existing hosted adapter supports `kimi_fetch` (international URL-only Fetch)
-and `zai_reader` (international Web Reader). Example configurations are optional
+The existing hosted adapter supports `kimi_fetch` (international URL-only Fetch),
+`zai_reader` (international Web Reader), and `everyinfra_read` (EveryInfra URL-only
+Read via `POST https://api.everyinfra.com/api/v1/search` with `tool: "read"` and
+`EVERYINFRA_API_KEY`). Example configurations are optional
 entries in `configs/providers.example.json`; they are not added to its default
 cohort. Z.AI's `embedded_media_keep_img_data_url` applies to image/video web tasks
 only, including body tasks; direct files keep the ordinary setting.

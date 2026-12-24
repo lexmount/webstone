@@ -469,6 +469,15 @@
         "en": "Read the native body; fixed configuration controls cache, images, and output format."
       }
     },
+    "everyinfra_read": {
+      "extends": "hosted_fetch_adapter",
+      "endpoint": "POST https://api.everyinfra.com/api/v1/search",
+      "interface_method": "everyinfra-read",
+      "contract": {
+        "zh": "通过 tool=\"read\" 发送目标网址；保留原生 Markdown 正文，标题和最终网址单独记录。",
+        "en": "Send the target URL via tool=\"read\"; retain native Markdown content, with title and final URL recorded separately."
+      }
+    },
     "claude_web_fetch": {
       "extends": "hosted_fetch_adapter",
       "endpoint": "POST https://api.anthropic.com/v1/messages",
@@ -6270,6 +6279,58 @@
       },
       "capabilities": {
         "scope": "POST https://api.z.ai/api/paas/v4/reader"
+      }
+    },
+    "everyinfra-read": {
+      "extends": "hosted_fetch",
+      "label": {
+        "zh": "EveryInfra Read",
+        "en": "EveryInfra Read"
+      },
+      "source_url": "https://everyinfra.com/en/market/search-seo",
+      "adapter_types": [
+        "everyinfra_read"
+      ],
+      "access": {
+        "env_vars": [
+          "EVERYINFRA_API_KEY"
+        ],
+        "links": [
+          [
+            {
+              "zh": "公开工具目录与定价",
+              "en": "Public tool catalog and pricing"
+            },
+            "https://api.everyinfra.com/api/v1/search/tools"
+          ],
+          [
+            {
+              "zh": "官方说明",
+              "en": "Official overview"
+            },
+            "https://everyinfra.com/en/market/search-seo"
+          ]
+        ]
+      },
+      "interface": {
+        "entry": "POST https://api.everyinfra.com/api/v1/search",
+        "auth": "Authorization: Bearer <API_KEY>",
+        "fields": [
+          [
+            "results[].content; results[].title; results[].url",
+            "string",
+            {
+              "zh": "仅通过 tool=\"read\" 发送目标网址；保留原生正文、标题和最终网址。",
+              "en": "Send only the target URL via tool=\"read\"; retain native content, title, and final URL."
+            }
+          ]
+        ],
+        "request": {
+          "tool": "read"
+        }
+      },
+      "capabilities": {
+        "scope": "POST https://api.everyinfra.com/api/v1/search"
       }
     },
     "claude-web-fetch": {
