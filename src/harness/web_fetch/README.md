@@ -16,7 +16,7 @@ are retained with the existing run evidence.
 For Diting on LexBench-Web-Fetch v5.0.0, see the
 [recommended Diting category parameters](DITING.md). Registered inputs select
 `lexbench-web-fetch-v5.0.0-diting` automatically when the provider configuration
-declares `expected_version: "0.18.3"` without disabling `uniform_native_parameters`.
+declares `expected_version: "0.18.4"` without disabling `uniform_native_parameters`.
 
 ## Main and full content
 
