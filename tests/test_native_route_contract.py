@@ -258,17 +258,20 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
     from harness.web_fetch.providers.base import build_provider
     from harness.http_client import HttpResponse
     from harness.web_fetch.runner import run_evaluation
-    cases = [EvalCase(label, label, 'https://example.test/'+label, 'control', [],
+    cases = [EvalCase('hidden-task-' + label, label, 'https://example.test/'+label, 'control', [],
                       source_benchmark={'input_media_kind': 'html_page'}) for label in ('one', 'two')]
     dataset = {'tool': 'web_fetch', 'id': 'fixture', 'cases': [asdict(c) for c in cases]}
     source = tmp_path/'dataset.json'
     source.write_text(json.dumps(dataset), encoding='utf-8')
     provider = build_provider('tavily', {'type': 'tavily_extract', 'api_key': 'fixture',
-                                        'uniform_native_parameters': True})
+                                        'uniform_native_parameters': True, 'log_level': 'debug'})
     output = tmp_path/'run'
+    observed = []
     def call(endpoint, **kwargs):
         frozen = json.loads((output/'native-route-contract.json').read_text(encoding='utf-8'))
         assert frozen['pre_call_frozen'] and len(frozen['cases']) == 2
+        sink = provider.call_diagnostics
+        observed.append((sink.call_id, str(sink.path), sink.path.read_text()))
         target = kwargs['json_body']['urls'][0]
         return HttpResponse(200, endpoint, {}, json.dumps({'results': [
             {'url': target, 'raw_content': 'complete answer'}]}).encode())
@@ -278,6 +281,9 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
                                    runs=1, timeout=45, delay=0, reference_policy='frozen_existing')
     assert transport.call_count == 2
     assert len(records) == 2
+    assert {r['case_id'] for r in records} == {c.id for c in cases}
+    assert len({row[0] for row in observed}) == 2
+    assert all(c.id not in str(observed) for c in cases)
     manifest = json.loads((output/'manifest.json').read_text(encoding='utf-8'))
     assert manifest['native_routes_required'] and not manifest['native_route_errors']
     assert all(r['provider_metadata']['native_route_receipt']['requests'] for r in records)

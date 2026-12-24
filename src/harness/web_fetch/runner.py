@@ -809,8 +809,17 @@ def run_evaluation(
                             caught_exception = None
                             diagnostics = None
                             if provider.config.get("log_level") == "debug":
-                                diagnostics = CallDiagnostics(output_dir / "private_artifacts" / "live-logs" / provider.name / case.id / f"run-{run_number:03d}-physical-{physical_attempt:03d}.jsonl", attempt_id)
-                                diagnostics.emit("caller", "call_started", provider=provider.name, case_id=case.id, url=case.url, timeout_seconds=timeout)
+                                log_root = output_dir / "private_artifacts" / "live-logs" / provider.name
+                                if provider.config.get("uniform_native_parameters"):
+                                    call_id = uuid.uuid4().hex
+                                    diagnostics = CallDiagnostics(log_root / f"{call_id}.jsonl", call_id)
+                                    identity = {}
+                                else:
+                                    filename = f"run-{run_number:03d}-physical-{physical_attempt:03d}.jsonl"
+                                    diagnostics = CallDiagnostics(log_root / case.id / filename, attempt_id)
+                                    identity = {"case_id": case.id}
+                                diagnostics.emit("caller", "call_started", provider=provider.name,
+                                                 url=case.url, timeout_seconds=timeout, **identity)
                             provider.call_diagnostics = diagnostics
                             if native_routes is not None and provider.name in native_routes.providers:
                                 native_routes.begin_attempt(provider, case, physical_attempt)
