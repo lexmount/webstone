@@ -271,7 +271,7 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
         frozen = json.loads((output/'native-route-contract.json').read_text(encoding='utf-8'))
         assert frozen['pre_call_frozen'] and len(frozen['cases']) == 2
         sink = provider.call_diagnostics
-        observed.append((sink.call_id, str(sink.path), sink.path.read_text()))
+        observed.append((sink.call_id, str(sink.path), sink.path.read_text(encoding="utf-8")))
         target = kwargs['json_body']['urls'][0]
         return HttpResponse(200, endpoint, {}, json.dumps({'results': [
             {'url': target, 'raw_content': 'complete answer'}]}).encode())
