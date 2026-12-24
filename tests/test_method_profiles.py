@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from harness.benchmarks import data
 from harness.web_fetch import method_profiles
 from harness.web_fetch.config import load_dataset
 from harness.web_fetch.providers import build_provider
@@ -59,6 +60,20 @@ def test_recommended_commands_match_the_eight_source_families():
                     for key, value in extras.items()}
     for argv in args.values():
         assert '--http-timeout' not in argv and '--http-connect-timeout' not in argv
+
+
+@pytest.mark.parametrize(('kind', 'identity'), [
+    ('diting', {'expected_version': '0.18.5'}),
+    ('moli_webfetch', {'expected_reported_version': 'moli 1.1.31'}),
+])
+def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, identity):
+    binding = data.binding('webfetch')
+    suite = binding['datasets'][binding['default_dataset']]
+    path = 'definitions/' + suite['path'].rsplit('/', 1)[0] + '/dataset.json'
+    digest = binding['files'][path]['sha256']
+    prepared = {'comparison': {'input_dataset_sha256': digest}}
+    config, _ = method_profiles.resolve_method_profile(kind, identity, prepared, tmp_path / 'dataset.json')
+    assert config['uniform_native_parameters'] is True
 
 
 def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, tmp_path):
