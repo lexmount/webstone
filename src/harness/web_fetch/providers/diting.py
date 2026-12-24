@@ -129,14 +129,23 @@ def _is_valid_viewport(value: Any) -> bool:
 
 def _validate_fetch_options(options: dict[str, Any], *, prefix: str = "") -> list[str]:
     errors: list[str] = []
-    if "render_tier" in options and options["render_tier"] not in _RENDER_TIERS:
+    if "render_tier" in options and (
+        not isinstance(options["render_tier"], str)
+        or options["render_tier"] not in _RENDER_TIERS
+    ):
         errors.append(f"{prefix}render_tier")
-    if "format" in options and options["format"] not in _OUTPUT_FORMATS:
+    if "format" in options and (
+        not isinstance(options["format"], str)
+        or options["format"] not in _OUTPUT_FORMATS
+    ):
         errors.append(f"{prefix}format")
     if (
         "wait_until" in options
         and options["wait_until"] is not None
-        and options["wait_until"] not in _WAIT_UNTIL_VALUES
+        and (
+            not isinstance(options["wait_until"], str)
+            or options["wait_until"] not in _WAIT_UNTIL_VALUES
+        )
     ):
         errors.append(f"{prefix}wait_until")
     if "wait_ms" in options and options["wait_ms"] is not None:
@@ -493,10 +502,11 @@ class DitingProvider(Provider):
                 validate_native_dns_library(self.config.get("native_dns_library"))
         except ValueError as error:
             errors.append(str(error))
-        if self.config.get("network_policy", "unrestricted") not in _NETWORK_POLICIES:
+        network_policy = self.config.get("network_policy", "unrestricted")
+        if not isinstance(network_policy, str) or network_policy not in _NETWORK_POLICIES:
             errors.append("network_policy")
         elif (
-            self.config.get("network_policy") == "loopback_only"
+            network_policy == "loopback_only"
             and not sandbox_exec_available()
         ):
             errors.append("macos sandbox-exec for loopback_only network policy")
@@ -531,7 +541,7 @@ class DitingProvider(Provider):
                         errors.append(f"category_options.{category}")
                         continue
                     allowed = set() if category == "media_file" else _CATEGORY_FETCH_KEYS
-                    unknown = sorted(set(options) - allowed)
+                    unknown = sorted(str(k) for k in set(options) - allowed)
                     if unknown:
                         errors.append(
                             f"category_options.{category} unsupported keys: {', '.join(unknown)}"

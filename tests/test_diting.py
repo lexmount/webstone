@@ -1077,3 +1077,27 @@ def test_diting_method_profile_resolution_and_override(
     resolved_wrong, _ = method_profiles.prepare_provider(wrong_ver, dataset, dataset_path)
     errors = resolved_wrong.validate()
     assert any("expected_version=0.18.4" in err for err in errors)
+
+
+def test_diting_validate_rejects_unhashable_malformed_category_values(fake_diting: Path):
+    provider = build_provider(
+        "diting",
+        {
+            "type": "diting",
+            "binary": str(fake_diting),
+            "uniform_native_parameters": True,
+            "network_policy": ["unrestricted"],
+            "category_options": {
+                "web": {
+                    "format": [],
+                    "render_tier": {"tier": "auto"},
+                    "wait_until": ["done"],
+                }
+            },
+        },
+    )
+    errors = provider.validate()
+    assert "network_policy" in errors
+    assert "category_options.web.format" in errors
+    assert "category_options.web.render_tier" in errors
+    assert "category_options.web.wait_until" in errors
