@@ -109,6 +109,74 @@ def _route_http_fixture(tmp_path):
     return provider, cases, ledger, manifest, {'cases': [asdict(c) for c in cases]}
 
 
+def test_single_task_cannot_select_parameters_by_target_url(tmp_path, monkeypatch):
+    from harness.web_fetch.native_routes import NativeRouteLedger
+
+    provider, cases, *_ = _route_http_fixture(tmp_path)
+    build = provider.native_http_arguments
+
+    def tune_for_known_page(case, timeout):
+        endpoint, args = build(case, timeout)
+        if case.url == cases[0].url:
+            args['json_body']['extract_depth'] = 'basic'
+        return endpoint, args
+
+    monkeypatch.setattr(provider, 'native_http_arguments', tune_for_known_page)
+    with pytest.raises(ValueError, match='URL'):
+        NativeRouteLedger(cases[:1], [provider])
+
+
+@pytest.mark.parametrize('method', ['moli_webfetch', 'diting'])
+def test_native_target_substitution_is_rejected_before_normalization(tmp_path, monkeypatch, method):
+    from harness.web_fetch.native_routes import NativeRouteLedger
+    from harness.web_fetch.providers.base import build_provider
+
+    _, cases, *_ = _route_http_fixture(tmp_path)
+    provider = build_provider(method, {'type': method, 'uniform_native_parameters': True})
+    wrong = 'https://example.test/substitute'
+    if method == 'moli_webfetch':
+        monkeypatch.setattr(provider, 'native_cli_command', lambda case: ['moli', 'fetch', wrong])
+    else:
+        monkeypatch.setattr(provider, '_mcp_tool_request', lambda case, timeout: ('diting_fetch', {'url': wrong}))
+    with pytest.raises(ValueError, match='target differs'):
+        NativeRouteLedger(cases, [provider])
+
+
+def test_fixed_native_adapters_receive_only_routing_inputs(tmp_path, monkeypatch):
+    from dataclasses import replace
+    from harness.web_fetch.call_boundary import fetch_with_deadline
+    from harness.web_fetch.native_routes import NativeRouteLedger
+    from harness.http_client import HttpResponse
+
+    provider, cases, *_ = _route_http_fixture(tmp_path)
+    case = replace(cases[0], category='specific-category', expected_any=['answer'],
+                   task_prompt='specific prompt', reference_answer='reference',
+                   source_benchmark={'input_media_kind': 'html_page', 'notes': 'private'})
+    seen = []
+    for name in ('native_route', 'native_http_arguments', 'fetch'):
+        original = getattr(provider, name)
+
+        def capture(item, *args, method=original, **kwargs):
+            seen.append(item)
+            return method(item, *args, **kwargs)
+
+        monkeypatch.setattr(provider, name, capture)
+    ledger = NativeRouteLedger([case], [provider], timeout_seconds=45)
+    (tmp_path / "private").mkdir()
+    ledger.write(tmp_path / "private", dataset_sha256="dataset", runtime_source_sha256="runtime")
+    monkeypatch.setattr('harness.web_fetch.providers.tavily.request',
+                        lambda endpoint, **kw: HttpResponse(200, endpoint, {}, b'{"results":[{"raw_content":"ok"}]}'))
+    result, _ = fetch_with_deadline(provider, case, 45, native_route_ledger=ledger)
+    assert result.ok, result.error_message
+    assert ledger.receipt(provider, case)["transport_state"] == "started"
+    assert any(item.url == case.url for item in seen)
+    for item in seen:
+        assert item.id != case.id and item.name != case.name and item.category != case.category
+        assert not (item.expected_any or item.task_prompt or item.reference_answer)
+        assert item.source_benchmark == {'input_media_kind': 'html_page'}
+        assert (item.track, item.task_kind) == (case.track, case.task_kind)
+
+
 def test_actual_native_http_requests_are_locked_before_transport(tmp_path):
     import json
     from datetime import datetime, timezone
@@ -190,17 +258,20 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
     from harness.web_fetch.providers.base import build_provider
     from harness.http_client import HttpResponse
     from harness.web_fetch.runner import run_evaluation
-    cases = [EvalCase(label, label, 'https://example.test/'+label, 'control', [],
+    cases = [EvalCase('hidden-task-' + label, label, 'https://example.test/'+label, 'control', [],
                       source_benchmark={'input_media_kind': 'html_page'}) for label in ('one', 'two')]
     dataset = {'tool': 'web_fetch', 'id': 'fixture', 'cases': [asdict(c) for c in cases]}
     source = tmp_path/'dataset.json'
     source.write_text(json.dumps(dataset), encoding='utf-8')
     provider = build_provider('tavily', {'type': 'tavily_extract', 'api_key': 'fixture',
-                                        'uniform_native_parameters': True})
+                                        'uniform_native_parameters': True, 'log_level': 'debug'})
     output = tmp_path/'run'
+    observed = []
     def call(endpoint, **kwargs):
         frozen = json.loads((output/'native-route-contract.json').read_text(encoding='utf-8'))
         assert frozen['pre_call_frozen'] and len(frozen['cases']) == 2
+        sink = provider.call_diagnostics
+        observed.append((sink.call_id, str(sink.path), sink.path.read_text(encoding="utf-8")))
         target = kwargs['json_body']['urls'][0]
         return HttpResponse(200, endpoint, {}, json.dumps({'results': [
             {'url': target, 'raw_content': 'complete answer'}]}).encode())
@@ -210,6 +281,9 @@ def test_runner_freezes_route_matrix_before_mocked_provider_calls(tmp_path):
                                    runs=1, timeout=45, delay=0, reference_policy='frozen_existing')
     assert transport.call_count == 2
     assert len(records) == 2
+    assert {r['case_id'] for r in records} == {c.id for c in cases}
+    assert len({row[0] for row in observed}) == 2
+    assert all(c.id not in str(observed) for c in cases)
     manifest = json.loads((output/'manifest.json').read_text(encoding='utf-8'))
     assert manifest['native_routes_required'] and not manifest['native_route_errors']
     assert all(r['provider_metadata']['native_route_receipt']['requests'] for r in records)

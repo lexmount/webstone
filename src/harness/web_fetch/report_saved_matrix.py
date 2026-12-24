@@ -258,6 +258,40 @@ class _SourceBindings:
             raise ValueError('Evidence requires a nonempty SHA-256 digest')
         return self.bind(value['path'], digest)
 
+    def diagnostic(self, path, key, *, lines=False):
+        """Resolve opaque live logs only through their pre-call identity commitment."""
+        raw = path.read_bytes()
+        if not lines:
+            try:
+                events = json.loads(raw)
+            except json.JSONDecodeError:
+                lines = True
+        if lines:
+            events = [json.loads(line) for line in raw.splitlines() if line.strip()]
+        rows = events if isinstance(events, list) else [events]
+        for row in rows:
+            opaque = row.get('call_id') if isinstance(row, dict) else None
+            if not isinstance(opaque, str) or not re.fullmatch('[a-f0-9]{64}', opaque):
+                continue
+            if path.name != opaque + '.jsonl' or path.parent.parent.name != 'live-logs':
+                raise ValueError('Unmapped native diagnostic log')
+            link = path.parents[2] / 'call-identities' / (opaque + '.json')
+            if not link.is_file():
+                raise ValueError('Unmapped native diagnostic log')
+            mapping = _json(self.bind(link, opaque))
+            attempt = mapping.get('attempt_id')
+            physical = mapping.get('physical_attempt')
+            if (mapping.get('provider') != key[1] or mapping.get('case_id') != key[2]
+                    or not isinstance(attempt, str)
+                    or not re.fullmatch(re.escape(key[1]+'__'+key[2])+r'__r[0-9]{3}', attempt)
+                    or type(physical) is not int or not 1 <= physical <= 999):
+                raise ValueError('Native diagnostic log identifies another invocation')
+            if any(not isinstance(event, dict) or event.get('call_id') != opaque for event in rows):
+                raise ValueError('Conflicting diagnostic invocation identities')
+            return [{**event, 'call_id': f'{attempt}__p{physical:03d}'} for event in rows]
+        return events
+
+
 def _execution_policy(binding, sources):
     """Read a frozen policy shared by adoption and replacement admission."""
     policy = _json(sources.binding(binding))
@@ -681,7 +715,7 @@ def _load_saved_matrix(spec_path, approved_policies=None):
             receipt = binding(entry['prior_uncommitted'])
             old = _json(receipt)
             log = binding(entry['prior_log'])
-            events = [json.loads(line) for line in log.read_bytes().splitlines() if line.strip()]
+            events = sources.diagnostic(log, key, lines=True)
             if (not _receipt_covers(old, *key, 'uncommitted') or old.get('elapsed_ms') is not None
                     or sum(x.get('event') == 'http_request_started' for x in events) != 1
                     or launch.get('first_uncommitted', {}).get('sha256') != tracked[log]
@@ -756,12 +790,7 @@ def _load_saved_matrix(spec_path, approved_policies=None):
         receipt = binding(entry['receipt'])
         evidence = [_json(receipt)]
         for diagnostic_source in entry.get('diagnostic_sources', []):
-            diagnostic = binding(diagnostic_source)
-            raw = diagnostic.read_bytes()
-            try:
-                evidence.append(json.loads(raw))
-            except json.JSONDecodeError:
-                evidence.append([json.loads(line) for line in raw.splitlines() if line.strip()])
+            evidence.append(sources.diagnostic(binding(diagnostic_source), key))
         if (not _receipt_covers(_json(receipt), *key, entry['status'])
                 or not _receipt_covers(evidence, *key, entry['status'])):
             raise ValueError('Missing receipt does not identify the declared cell')
@@ -1107,11 +1136,7 @@ def _matrix_execution_settings(inputs, candidates, decisions, adoptions):
         if validated:
             evidence.append(dict(suite=suite, provider=provider, case_id=cid, **validated))
         for binding in entry.get('diagnostic_sources', []):
-            raw = sources.binding(binding).read_bytes()
-            try:
-                evidence.append(json.loads(raw))
-            except json.JSONDecodeError:
-                evidence.append([json.loads(line) for line in raw.splitlines() if line.strip()])
+            evidence.append(sources.diagnostic(sources.binding(binding), (suite, provider, cid)))
         observations = []
         _receipt_covers(evidence, suite, provider, cid, 'uncommitted', observations=observations)
         starts = {}

@@ -25,7 +25,7 @@ from harness.web_fetch.native_projection import (
     main_document_url_from_fetch_log as _diagnostic_main_document_url,
 )
 from harness.web_fetch.native_projection import native_answer_projection, native_fetch_diagnostics
-from harness.web_fetch.native_routes import NativeRoute, declared_input_media_kind
+from harness.web_fetch.native_routes import NativeRoute, checked_url_slot, declared_input_media_kind
 from harness.web_fetch.network_dns import validate_dns_mode, validate_native_dns_library
 from harness.web_fetch.providers.base import (
     Provider, await_owned_process_exit, terminate_owned_process_tree,
@@ -794,9 +794,12 @@ class MoliWebFetchProvider(Provider):
                 process_environment = dns_broker.environment(library)
                 metadata["native_dns_binding"] = binding
             try:
-                self.capture_native_request(case, native_route_ledger=native_route_ledger, transport='cli', interface=route,
-                    parameters={'argv': ['<native-binary>', *command[1:-1], '<input-url>'],
-                                'binary_sha256': getattr(self, '_binary_sha256', None)})
+                if native_route_ledger is not None:
+                    target = checked_url_slot(case, command[-1])
+                    self.capture_native_request(
+                        case, native_route_ledger=native_route_ledger, transport='cli', interface=route,
+                        parameters={'argv': ['<native-binary>', *command[1:-1], target],
+                                    'binary_sha256': getattr(self, '_binary_sha256', None)})
                 process = subprocess.Popen(
                     command,
                     stdin=subprocess.DEVNULL,

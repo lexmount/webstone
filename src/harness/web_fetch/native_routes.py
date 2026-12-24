@@ -6,13 +6,14 @@ import re
 import shutil
 import threading
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from urllib.parse import quote, urlsplit
 
 import idna
 
 from lexbench_webfetch.file_acceptance import evaluate_files
+from lexbench_webfetch.models import EvalCase
 from lexbench_webfetch.paths import contained_path
 
 from harness.record_io import canonical_json_sha256, file_sha256, parse_utf8_json
@@ -26,7 +27,7 @@ from harness.web_fetch.native_projection import (
     require_native_projection_schema,
 )
 from harness.reporting.publication_privacy import read_evidence_binding
-from harness.web_fetch.retrieval_hints import native_default_case
+from harness.web_fetch.retrieval_hints import NATIVE_RETRIEVAL_HINTS, native_default_case
 
 INPUT_MEDIA_KINDS = frozenset({
     'html_page', 'direct_pdf', 'direct_docx', 'direct_text',
@@ -120,8 +121,20 @@ def declared_input_media_kind(case, *, required=True):
 
 # Native parameter values come from the immutable provider configuration and its
 # pinned implementation, not a case URL, expected text, or provider outcome.
+def native_input(case):
+    """Keep benchmark identity, prompts and scoring evidence on the harness side."""
+    media = declared_input_media_kind(case, required=False)
+    hints = dict(NATIVE_RETRIEVAL_HINTS) if native_default_case(case) else {}
+    if getattr(case, 'retrieval_hints', None) and not hints:
+        raise ValueError('fixed native calls prohibit per-case retrieval hints; expected a default retrieval declaration')
+    return EvalCase('native-input', '', getattr(case, 'url', ''), case.track, [], track=case.track,
+                    task_kind=case.task_kind, retrieval_hints=hints,
+                    source_benchmark={'input_media_kind': media} if media else {})
+
+
 def native_route_cell(provider, case, *, timeout_seconds=DEFAULT_CALL_TIMEOUT_SECONDS):
     media = declared_input_media_kind(case)
+    case = native_input(case)
     kind, track = case.task_kind, case.track
     key = (provider.name, track, kind, media)
     config, method = provider.config, provider.type
@@ -143,8 +156,15 @@ def native_route_cell(provider, case, *, timeout_seconds=DEFAULT_CALL_TIMEOUT_SE
     return key, cell
 
 
+def checked_url_slot(case, target):
+    if target != case.url:
+        raise ValueError('Native request target differs from the task URL')
+    return '<input-url>'
+
+
 def _request_parameters(provider, case, cell, timeout_seconds):
     """Explicit pre-call transport contract, separately checked against adapters."""
+    case = native_input(case)
     if cell['transport'] == 'http':
         endpoint, arguments = provider.native_http_arguments(case, timeout_seconds)
         if canonical_json_sha256(endpoint) != cell['endpoint_sha256']:
@@ -152,12 +172,12 @@ def _request_parameters(provider, case, cell, timeout_seconds):
         return normalized_http_parameters(provider, case, arguments)
     if cell['transport'] == 'cli':
         command = provider.native_cli_command(case)
-        return {'argv': ['<native-binary>', *command[1:-1], '<input-url>'],
+        return {'argv': ['<native-binary>', *command[1:-1], checked_url_slot(case, command[-1])],
                 'binary_sha256': provider.config.get('expected_binary_sha256')}
     if cell['transport'] == 'jsonl':
         request = provider.native_worker_request(case, timeout_seconds,
             '<diagnostic-output>' if provider.config.get('log_level') == 'debug' else None)
-        request['url'] = '<input-url>'
+        request['url'] = checked_url_slot(case, request.get('url'))
         command = [provider._resolve_token(part) for part in provider.config.get('command', [])]
         return {'request': request, 'command_sha256': canonical_json_sha256(command)}
     return {}
@@ -235,6 +255,13 @@ class NativeRouteLedger:
                     if not native_default_case(case):
                         raise ValueError('Native dynamic inputs require a default retrieval declaration')
                 cell['request_parameters'] = _request_parameters(provider, case, cell, timeout_seconds)
+                if key not in self.cells:
+                    # A singleton class must obey the same rule as a large cohort.
+                    neutral = replace(native_input(case), url='https://example.invalid/')
+                    _, expected = native_route_cell(provider, neutral, timeout_seconds=timeout_seconds)
+                    expected['request_parameters'] = _request_parameters(provider, neutral, expected, timeout_seconds)
+                    if expected != cell:
+                        raise ValueError('Native route or parameters depend on the task URL')
                 if key in self.cells and self.cells[key] != cell:
                     raise ValueError('Native route intent differs within its declared class')
                 self.cells[key] = cell
@@ -265,6 +292,21 @@ class NativeRouteLedger:
         path.write_bytes(raw)
         self.binding = {'path': path.name, 'sha256': hashlib.sha256(raw).hexdigest()}
         return self.binding
+
+    def for_call(self, provider, case):
+        """Expose only the two receipt operations for the current invocation."""
+        ledger = self
+
+        class Recorder:
+            def observe(self, caller, request, **details):
+                if caller is not provider or request.url != case.url:
+                    ledger.reject(provider, case, 'Native request target changed')
+                ledger.observe(provider, case, **details)
+
+            def reject(self, caller, request, reason):
+                ledger.reject(provider, case, reason)
+
+        return Recorder()
 
     def reject(self, provider, case, reason):
         with self.lock:
