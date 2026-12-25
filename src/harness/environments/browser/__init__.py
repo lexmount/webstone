@@ -41,6 +41,8 @@ FULL_CDP = (MULTIPLE_PAGES, NETWORK_RESET_CDP, STORAGE_CDP)
 
 # Launch one local browser: (binary, CDP port, profile directory, host resolver rules).
 LocalCommand = Callable[[str, int, str, "str | None"], list[str]]
+# Environment overrides for one local browser (`None` clears an inherited variable).
+LocalEnv = Callable[[int, str, "str | None"], dict[str, "str | None"]]
 # Hosted CDP: credential values -> (endpoint, headers, credential-free public binding).
 HostedCdp = Callable[[dict[str, str]], "tuple[str, dict[str, str], dict[str, object]]"]
 
@@ -60,6 +62,7 @@ class BrowserAdapter:
     # Command that prints the version inside the container image.
     version_command: tuple[str, ...] | None = None
     local_command: LocalCommand | None = None
+    local_env: LocalEnv | None = None
     # Public, non-secret launch settings that must stay fixed across a resume.
     local_runtime_env: tuple[str, ...] = ()
     # Local binary discovery: an environment variable naming the binary, then
@@ -270,6 +273,7 @@ def cleanup_browser_runtime(
 # Adapters register themselves on import; each module names only its own engine.
 from harness.environments.browser import (  # noqa: E402
     chromium,  # noqa: F401
+    diting,  # noqa: F401
     kitesurf,  # noqa: F401
     lightpanda,  # noqa: F401
     moli,  # noqa: F401
