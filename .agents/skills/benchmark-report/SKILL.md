@@ -36,12 +36,21 @@ Track-specific report rules live in the guides that `AGENTS.md` lists: Web Fetch
 
 ## Web Fetch scope selection
 
-Before a new Web Fetch evaluation, explicitly present **Full content (default)**
-and **Main content** and ask the user to select one. Full content checks the
-complete task contract; main content checks its independently annotated body and
-core records. Do not collect new calls while this choice is pending. If the user
-already selected a scope, or is resuming a frozen run, use that selection without
-asking again. Non-interactive skill invocations select full content unless explicitly configured.
+Confirm the scope before collection and in the final response. State the target
+edition, the acquisition and scoring scopes, and the evidence for the choice.
+Full content checks the complete task contract. Main content checks the
+independently annotated body and core records.
+
+- Honor an explicit choice. A resumed run keeps its frozen acquisition and retry
+  rules. Treat an incompatible request as a separate run or scoring view.
+- When adding a method to a leaderboard, check the target table and its linked
+  report or frozen inputs. Reuse the matching task population and unambiguous
+  scope without asking. Check acquisition separately from the displayed score.
+  A default tab alone cannot establish how failures were retried.
+- Ask only if a required choice remains open or the sources conflict. Explain
+  the available options and wait before affected calls. For a standalone
+  unattended run, default to Full content. Never guess a missing comparison
+  contract or mix incompatible scores in one ranking.
 
 For scope-annotated inputs, pass the choice explicitly: `--content-scope full --score-scope full` or
 `--content-scope main --score-scope main`. Compute both only when requested with
