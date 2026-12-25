@@ -604,6 +604,15 @@ def _scan_publication_risk(data):
         elif isinstance(value, str):
             if secret and value and not _secret_placeholder(value):
                 return 'sensitive field value'
+            # HTTP diagnostics can store a JSON body as a string. Inspect
+            # decoded fields so escaped newlines do not extend header values.
+            if value.lstrip().startswith(('{', '[')):
+                try:
+                    nested = parse_utf8_json(value.encode('utf-8'))
+                except (ValueError, RecursionError):
+                    pass
+                else:
+                    return inspect(nested)
             return _plain_publication_risk(value.encode('utf-8'))
         return None
 

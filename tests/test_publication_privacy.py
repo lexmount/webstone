@@ -1093,3 +1093,14 @@ def test_numeric_shaped_hash_with_unrepresentable_exponent_remains_text():
     assert json.loads(public)["digest"] == value
     assert b"synthetic-token" not in public
     assert project_file("metadata.json", value.encode()) == (value.encode(), None)
+
+
+def test_diagnostic_json_body_scans_decoded_headers_and_nested_fields():
+    def log(body):
+        return json.dumps({"body": json.dumps(body)}).encode()
+
+    policy = "Example Access-Control-Allow-Credentials: true\n\nMore text"
+    assert publication_risk(log({"content": policy})) is None
+    assert publication_risk(log({"content": policy, "token": "PRIVATE_CANARY"}))
+    assert publication_risk(log({"content": policy + "\nAuthorization: Bearer PRIVATE_CANARY"}))
+    assert publication_risk(log({"content": "Access-Control-Allow-Credentials: PRIVATE_CANARY"}))
