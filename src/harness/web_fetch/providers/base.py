@@ -67,6 +67,7 @@ class Provider(ABC):
     #                                   including evidence saved before that error type
     #   ignores_minimum_text_fragments  the call never sends completion text fragments
     capability_flags: frozenset[str] = frozenset()
+    drain_http_timeout = False
 
     # Hosted adapters declare stable response headers that identify the
     # measured service build. The shared helper keeps the exact observed

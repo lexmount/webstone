@@ -174,3 +174,38 @@ def test_cleanup_events_and_native_logs_are_retained_before_retry(run_task, tmp_
     assert first['elapsed_ms'] < (provider.finished - datetime.fromisoformat(first['started_at'])).total_seconds() * 1000
     call = json.loads((tmp_path/first['call_log']['path']).read_bytes())
     assert call['timing']['completed_at'] == first['completed_at']
+
+
+@pytest.mark.parametrize('retries', [0, 1])
+def test_hosted_timeout_drains_before_retry_or_next_task(tmp_path, monkeypatch, retries):
+    import time
+
+    from harness.http_client import HttpResponse
+    from harness.web_fetch.providers import build_provider
+
+    provider = build_provider('reader', {'type': 'everyinfra_read', 'api_key': 'fixture',
+                                         'uniform_native_parameters': True})
+    cases = [EvalCase(name, name, 'https://example.com/' + name, 'static', ['Expected'],
+                      source_benchmark={'input_media_kind': 'html_page'}) for name in ('slow', 'fast')]
+    events = []
+
+    def request(endpoint, **kwargs):
+        url = kwargs['json_body']['params']['url']
+        events.append(('start', url))
+        if url == cases[0].url:
+            time.sleep(1.35)
+        events.append(('end', url))
+        return HttpResponse(200, endpoint, {}, json.dumps({'results': [
+            {'url': url, 'title': 'Example', 'content': 'Expected'}]}).encode())
+
+    monkeypatch.setattr('harness.web_fetch.providers.hosted_fetch.request', request)
+    rows, _ = run_evaluation(
+        output_dir=tmp_path, dataset_meta={'id': 'queue', 'cases': [asdict(c) for c in cases]},
+        dataset_path=tmp_path/'dataset.json', cases=cases, providers=[provider],
+        provider_config_path=tmp_path/'providers.json', runs=1, timeout=.2, delay=0,
+        max_failure_retries=retries)
+    assert events == [(event, c.url) for c in [cases[0]] * (1 + retries) + [cases[1]]
+                      for event in ('start', 'end')]
+    assert rows[0]['error_type'] == 'timeout' and rows[0]['elapsed_ms'] < 1000
+    assert not (tmp_path/rows[0]['artifact_path']).read_bytes()
+    assert rows[1]['ok']
