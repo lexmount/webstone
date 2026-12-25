@@ -1104,3 +1104,11 @@ def test_diagnostic_json_body_scans_decoded_headers_and_nested_fields():
     assert publication_risk(log({"content": policy, "token": "PRIVATE_CANARY"}))
     assert publication_risk(log({"content": policy + "\nAuthorization: Bearer PRIVATE_CANARY"}))
     assert publication_risk(log({"content": "Access-Control-Allow-Credentials: PRIVATE_CANARY"}))
+
+
+def test_duplicate_json_fields_cannot_hide_sensitive_values():
+    for body in ('{"token":"PRIVATE_CANARY","token":""}',
+                 r'[{"to\u006ben":"PRIVATE_CANARY","token":""}]',
+                 '{"data":{"token":"PRIVATE_CANARY"},"data":null}'):
+        assert publication_risk(body.encode())
+        assert publication_risk(json.dumps({"body": body}).encode())

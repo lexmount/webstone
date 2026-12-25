@@ -1,27 +1,27 @@
 {
   "brightdata_unlocker:defaults": {
     "cells": 192,
-    "sha256": "796e1f8884990f946d020726a24aa733c2cf567b0a9cf76a47d89f41474a0bf9"
+    "sha256": "3d1e3be5929c62e6eca80f8dcd0090168974578a4e70bce11421c286aeeec66c"
   },
   "brightdata_unlocker:configured": {
     "cells": 192,
-    "sha256": "f9f2b04dc8805c2e66f8c0936ec4da84e5bf07d3b6d409bc7868b477ce2e8bbe"
+    "sha256": "a9bef9f837090cf8a0a0394c10c308881f8593467d5a93f1b60935e7b7283db8"
   },
   "browser_use_fetch:defaults": {
     "cells": 192,
-    "sha256": "c4154596ddd79fbb9a6572724f7295bdf05e2d95f6ce54dff40df7ffcf87713d"
+    "sha256": "4923ed02fc15b32b6c69afa8dbda8b20cb311a92b33fb62455c34b3731416fc6"
   },
   "browser_use_fetch:configured": {
     "cells": 192,
-    "sha256": "927793c5cc65bb330831b0e3001a5557df0147b559f3b3ffe32a040a9a193d53"
+    "sha256": "a58ce6ef09e605a0c4a44eb488a13dcbce2c8547dfee644b40c8adb9b739e3a1"
   },
   "browserbase_fetch:defaults": {
     "cells": 192,
-    "sha256": "9ae35207374f57af0455025e447aa685cdcfbd48af33a0c8b83e57a2b836d435"
+    "sha256": "f1410f9f7f89f8c4ce39a1c049269f0ea6aa69412873f023fbf07b0f29297bcb"
   },
   "browserbase_fetch:configured": {
     "cells": 192,
-    "sha256": "3f7478a5a3418b6ae0bd34ff6c40ab254027a698a0131aae0b968212df50e5d5"
+    "sha256": "d33b56a0f08aa689ab2ac3628d425f7181b151b2c5c387a4578d313f9e3d6a91"
   },
   "claude_web_fetch:defaults": {
     "cells": 192,
@@ -57,19 +57,19 @@
   },
   "crawl4ai_cloud:defaults": {
     "cells": 192,
-    "sha256": "401efdb6311d7d54ff0fd037ca6ee91606ddb49e3a64416f898282e772a7cbd8"
+    "sha256": "e1a75d1a5a6ddd8ab8df3ce9a7725ba96ef7d83c9a0af78243ee627694ca783a"
   },
   "crawl4ai_cloud:configured": {
     "cells": 192,
-    "sha256": "7e8e7ff1a7b8be319b134792eea95e9f452b7943ba6a77429e9e36d8c0d6d053"
+    "sha256": "7751f4e24f0e378d7b45a50c1191f12c9b94ff22c0016c8f7a7f349b4a73743d"
   },
   "deepseek_fetch:defaults": {
     "cells": 192,
-    "sha256": "5e2b3632bcec533d28fb2824bdb22d806455dd36eac29846152c610cf5388ec5"
+    "sha256": "83cf6ad5d43e2147ac3725d736f11c6eab8c826532c777190be45e19c08ce13e"
   },
   "deepseek_fetch:configured": {
     "cells": 192,
-    "sha256": "6b55fbd936bfbf51186c8ebde92b44c3c233f87603d627216e050c954309edb8"
+    "sha256": "1db8ddeb47652b8ef75ede6c9337ca1a8ce5870de3207ea13977a52ac90d8bb9"
   },
   "diting:defaults": {
     "cells": 192,
@@ -113,11 +113,11 @@
   },
   "kimi_fetch:defaults": {
     "cells": 192,
-    "sha256": "f6247f8e00a7464e971f8570dc167e07535cc39347b40eff71f3b3fd426e0f9c"
+    "sha256": "f3876b027e7be5f761d3344733613d96c9e03bfffc75f13315b38bb23598c979"
   },
   "kimi_fetch:configured": {
     "cells": 192,
-    "sha256": "904678ffc650e592ed4f5bb10af94be5d83d14bbf23c6c62cbd15a2ff18830f2"
+    "sha256": "bcb6dc387acabd15aa25c40d17b6d3f1c48760aa7c6a28f70519b643a4ddc672"
   },
   "lexmount:defaults": {
     "cells": 192,
@@ -161,10 +161,10 @@
   },
   "zai_reader:defaults": {
     "cells": 192,
-    "sha256": "980578ce8fe26cbc5e9bcccffd1a52b526d9d02cd0794bb4ac13a72a74a43b49"
+    "sha256": "5c7f27f79bd875751503d2c58cf826f54a75d4870be7fad3abacc7e47440b801"
   },
   "zai_reader:configured": {
     "cells": 192,
-    "sha256": "5ad8cbe7c2c2dc383d73897cce6b89f990134be55019c8b91ed62a9e066e5f9d"
+    "sha256": "52072713c83d0a968bfc0dd96ff7e1a8644e3aef6d0f3841f4a6aebea3d1d372"
   }
 }

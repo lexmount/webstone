@@ -282,15 +282,15 @@ def test_delivery_redacts_signed_links_in_pages_and_case_shards(tmp_path):
     source.mkdir()
     link = "https://example.org/article?token=PRIVATE_CANARY&lang=en"
     page = f'<html><head></head><body><main><a href="{link}">Article</a></main></body></html>'
-    (source / "index.html").write_text(page)
+    (source / "index.html").write_text(page, encoding="utf-8")
     call = json.dumps({"url": link, "rank": 2}).encode()
     (source / "call.json").write_bytes(call)
     manifest = {"routes": ["index.html"], "bundle": [{"path": "call.json"}],
                 "rows": [{"case_id": "article", "id": "result", "evidence": {"path": "call.json"}}]}
-    (source / "manifest.json").write_text(json.dumps(manifest))
+    (source / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     export(source, public)
     assert (source / "call.json").read_bytes() == call
-    assert "PRIVATE_CANARY" not in (public / "index.html").read_text()
+    assert "PRIVATE_CANARY" not in (public / "index.html").read_text(encoding="utf-8")
     index = json.loads((public / "delivery-index.json").read_bytes())
     shard = json.loads(gzip.decompress((public / index["files"]["call.json"]).read_bytes()))
     raw = base64.b64decode(shard["call.json"]["base64"])
@@ -299,6 +299,6 @@ def test_delivery_redacts_signed_links_in_pages_and_case_shards(tmp_path):
     assert receipt["original_sha256"] == bytes_sha256(call)
     assert receipt["published_sha256"] == bytes_sha256(raw)
     receipt["original_sha256"] = "0" * 64
-    (public / "delivery-index.json").write_text(json.dumps(index))
+    (public / "delivery-index.json").write_text(json.dumps(index), encoding="utf-8")
     with pytest.raises(ValueError, match="projection"):
         verify(source, public)
