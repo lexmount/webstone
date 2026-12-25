@@ -193,7 +193,7 @@ def test_hosted_timeout_drains_before_retry_or_next_task(tmp_path, monkeypatch, 
         url = kwargs['json_body']['params']['url']
         events.append(('start', url))
         if url == cases[0].url:
-            time.sleep(1.35)
+            time.sleep(1.65)
         events.append(('end', url))
         return HttpResponse(200, endpoint, {}, json.dumps({'results': [
             {'url': url, 'title': 'Example', 'content': 'Expected'}]}).encode())

@@ -861,10 +861,11 @@ def run_evaluation(
                             if stopped_provider and (drain_http or physical_attempt <= max_failure_retries):
                                 # Discard the late answer, but allow bounded cleanup
                                 # before a retry or the next task. Hosted requests may
-                                # still be inside a socket read when the answer expires.
+                                # still be resolving DNS, connecting to another address,
+                                # negotiating TLS or reading after the answer expires.
                                 cleanup_begin = time.monotonic()
                                 if pending is not None:
-                                    pending.join(timeout + 1.0 if drain_http else 1.0)
+                                    pending.join(min(180.0, 4 * timeout + 1.0) if drain_http else 1.0)
                                 result.metadata['retry_cleanup_wait_ms'] = round(
                                     (time.monotonic() - cleanup_begin) * 1000, 2)
                                 stopped_provider = (isinstance(caught_exception, ProcessCleanupError)
