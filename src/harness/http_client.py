@@ -91,6 +91,25 @@ def inner_timeout_budget(outer_timeout: float, *, native_default: bool = False) 
     return outer_timeout / 2 if reserve >= outer_timeout else outer_timeout - reserve
 
 
+def _read_body(response, limit, deadline):
+    # A socket timeout only bounds inactivity. Check the total budget between
+    # reads so a slow stream cannot keep a timed-out worker alive indefinitely.
+    stream = response.fp if isinstance(response, urllib.error.HTTPError) else response
+    if not hasattr(type(stream), "read1"):
+        return response.read(limit)
+    body = bytearray()
+    while len(body) < limit:
+        if time.monotonic() >= deadline:
+            raise TimeoutError("HTTP response exceeded the request deadline")
+        chunk = stream.read1(min(65536, limit - len(body)))
+        if time.monotonic() >= deadline:
+            raise TimeoutError("HTTP response exceeded the request deadline")
+        if not chunk:
+            break
+        body.extend(chunk)
+    return bytes(body)
+
+
 def request(
     url: str,
     *,
@@ -132,7 +151,7 @@ def request(
              headers=dict(response.headers.items()),
              elapsed_ms=round((time.monotonic() - started) * 1000, 2))
         phase = "body"
-        body = response.read(max_bytes + 1)
+        body = _read_body(response, max_bytes + 1, started + timeout)
         if len(body) > max_bytes:
             raise ResponseTooLarge(f"response exceeded max_bytes={max_bytes}")
         emit(

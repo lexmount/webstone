@@ -1165,7 +1165,7 @@ def _stable_literal_match(surface, value, registered_words=(), *, phrase_boundar
                          r'\1', surface)
     if representation not in {'html', 'plain_text'}:
         if ' ' in value and not literal and not value.startswith(('+', '-', '*')):
-            surface = re.sub(r'(?m)^[-*+] (?=\S)', '', surface)
+            surface = re.sub(r'(?m)^ {0,3}[-*+] (?=\S)', '', surface)
         surface = re.sub(r'(?<=\w)\\-(?=\w)', '-', surface)
         surface = re.sub(r'<(https?://[^<>\s]+)>', r'\1', surface)
     folded = normalize_for_match(surface)

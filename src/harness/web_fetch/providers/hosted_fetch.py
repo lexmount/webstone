@@ -34,6 +34,9 @@ class HostedFetchProvider(Provider):
         'with_images_summary', 'with_links_summary', 'embedded_media_keep_img_data_url')
     capability_flags = frozenset({'malformed_envelope_is_evidence'})
 
+    # urllib applies the timeout per socket operation, not to the entire call.
+    drain_http_timeout = True
+
     # Vendor description.
     endpoint: str
     route_fields: tuple[str, ...]

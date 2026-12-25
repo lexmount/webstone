@@ -574,8 +574,14 @@ def _scan_publication_risk(data):
     authorization value. Nonempty sensitive fields and real header values still
     fail closed, including values hidden by JSON string escapes.
     """
+    def preserve_members(pairs):
+        # A duplicate member still appears in the bytes we publish. Scan all
+        # occurrences, including keys made equivalent by JSON escaping.
+        obj = dict(pairs)
+        return obj if len(obj) == len(pairs) else [{key: value} for key, value in pairs]
+
     try:
-        payload = json.loads(data)
+        payload = json.loads(data, object_pairs_hook=preserve_members)
     except (ValueError, UnicodeDecodeError):
         return _plain_publication_risk(data)
 
@@ -604,6 +610,15 @@ def _scan_publication_risk(data):
         elif isinstance(value, str):
             if secret and value and not _secret_placeholder(value):
                 return 'sensitive field value'
+            # HTTP diagnostics can store a JSON body as a string. Inspect
+            # decoded fields so escaped newlines do not extend header values.
+            if value.lstrip().startswith(('{', '[')):
+                try:
+                    nested = json.loads(value, object_pairs_hook=preserve_members)
+                except (ValueError, RecursionError):
+                    pass
+                else:
+                    return inspect(nested)
             return _plain_publication_risk(value.encode('utf-8'))
         return None
 

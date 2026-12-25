@@ -1125,8 +1125,8 @@ def visible_mixed_html_text(text: str, *, excluded_html_selectors=()) -> str:
         tag = None if left > last_close else _MIXED_HTML_TAG_PATTERN.match(protected, left)
         if tag is None and left < last_close:
             tag = re.compile(r'''<(?=[A-Za-z/!?])(?>"[^"]*"|'[^']*'|=[^\s>"']+|[^<>])*>''').match(protected, left)
-        if tag is None and left < last_close:
-            tag = re.compile(r'''<(?=[A-Za-z/!?])(?>"[^"]*"|'[^']*'|=[^\s>"']+|\s+[^\s>/="'][^\s>/="']*|[^<>])*>''').match(protected, left)
+            if tag is None:
+                tag = re.compile(r'''<(?=[A-Za-z/!?])(?>"[^"]*"|'[^']*'|=[^\s>"']+|\s+[^\s>/="'][^\s>/="']*|[^<>])*>''').match(protected, left)
             if tag:
                 unquoted = re.sub(r"""(?:"[^"]*"|'[^']*')""",
                                   lambda quoted: "_" * len(quoted[0]), tag[0])

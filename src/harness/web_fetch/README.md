@@ -20,7 +20,7 @@ declares `expected_version: "0.18.5"` without disabling `uniform_native_paramete
 
 ## Main and full content
 
-The [evaluation skill](../../../.agents/skills/benchmark-report/SKILL.md#web-fetch-scope-selection) asks for Full content (default) or Main content before new collection.
+The [evaluation skill](../../../.agents/skills/benchmark-report/SKILL.md#web-fetch-scope-selection) uses the target leaderboard and linked report to identify the acquisition and scoring scopes. State both and their source before collection and at delivery. Ask only when the evidence leaves a choice unresolved.
 
 An annotated task may declare `content_scopes.version: 1` with `main` and
 `full` profiles. Each profile contains a complete `requirements` object and

@@ -198,7 +198,7 @@ def _stable_failure(metrics, case):
     anchors = {item['id']: item.get('alternatives', [])
                for item in (case.get('acceptance_contract') or {}).get('stable_text_anchors', [])}
     missing = [error.split(':', 1)[1] for error in errors if error.startswith('missing_stable_anchor:')]
-    details = [name + ': ' + ' / '.join(anchors.get(name, []))[:200] for name in missing]
+    details = [name + ' → ' + ' / '.join(anchors.get(name, []))[:200] for name in missing]
     proof = t('failed_contract_rules', 'Failed rules: {rules}', rules=', '.join(errors) or t('no_specific_error_provided', 'No specific error provided'))
     return label, t('content_validation', 'Content validation'), ' '.join(x for x in [counts, proof, '; '.join(details)] if x)
 

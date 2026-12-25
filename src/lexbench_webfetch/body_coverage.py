@@ -22,6 +22,9 @@ def native_markup_body_text(content, fallback):
     if not re.search(r"<(?:table|thead|tbody|tfoot|tr|th|td|ul|ol|li|h[1-6]|p|div|section|article|details|summary|br|span|strong|em|b|a)\b", masked, re.I):
         from .reference_quality import visible_mixed_html_text
         return visible_mixed_html_text(content)
+    # A damaged PDF glyph can precede a blank line. Do not let the layout
+    # parser consume subsequent paragraphs up to the next comparison sign.
+    masked = re.sub(r"<(?=[A-Za-z][\w:.-]*[^\w:.\s/<>-][^\s<>]*[ \t]*\r?\n[ \t]*\r?\n)", "&lt;", masked)
     from bs4 import ParserRejectedMarkup
     try:
         visible = visible_html_text(masked, preserve_links=True, preserve_source_whitespace=True)

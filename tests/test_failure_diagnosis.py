@@ -612,3 +612,17 @@ def test_timeout_names_the_limit_the_error_reports_not_the_call_budget():
     assert '15 s' in reported and '17.0 s' in reported and '不是评测' in reported
     unreported = _timeout_limit_note('Request timed out', 300000)
     assert '未说明' in unreported and '300.0 s' in unreported
+
+
+def test_missing_documentation_header_is_publishable_without_losing_expected_text():
+    from harness.reporting.publication_privacy import publication_risk
+    from harness.web_fetch.failure_diagnosis import _stable_failure
+
+    case = {'acceptance_contract': {'stable_text_anchors': [
+        {'id': 'api-key', 'alternatives': ['X-API-Key']},
+        {'id': 'authorization', 'alternatives': ['Authorization header']},
+    ]}}
+    _, _, proof = _stable_failure({'stable_task_errors': [
+        'missing_stable_anchor:api-key', 'missing_stable_anchor:authorization']}, case)
+    assert 'X-API-Key' in proof and 'Authorization header' in proof
+    assert publication_risk(proof.encode()) is None

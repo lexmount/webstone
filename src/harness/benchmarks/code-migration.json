@@ -36,7 +36,7 @@
         },
         "body_coverage.py": {
           "before_sha256": "a349a1db3d5de9d63d33443572c4d8f48afb8a7f88d03090625407fddf7b6137",
-          "after_sha256": "ad08fc6e203fa9de55d5b825d2c264081c807b0255665c2cdc919c3c4bcf8532"
+          "after_sha256": "3db76254468bad0e5a40702aa3fa5f1b6bc1211086991716755a456bd0247ae3"
         },
         "cli.py": {
           "before_sha256": "46b7bd246e8b56bc03c7d35309a7ec48419c37f54bb05bc6a144cfd3c527e194",
@@ -84,7 +84,7 @@
         },
         "reference_quality.py": {
           "before_sha256": "b381c5c8d303df9259fa2a7ddddd808de7a0974a36a895211a6aeae371b3a34c",
-          "after_sha256": "8659c496244dd67f4f8c3f0888e397aa69a72b401ee72e1a99421eed50fe78bb"
+          "after_sha256": "132e8efad725edc979920ba59c9f688b3651bde970aef538e56c084226a17046"
         },
         "required_components.py": {
           "before_sha256": "30ef963a179248ff9ce5addd9e2a3e26693508a921f42c5145477995a42f2e07",
@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "29a67b88879451fd016ef8265bcb54a312c62cd8997f155eff47c0600d815ccb"
+          "after_sha256": "d32dfa489fbd8321f5c49dbccd3921de050eb71861a2aaac8bb29cf42aebea0d"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -4900,6 +4900,27 @@
             "resource-address-two-complete",
             "resource-address-strict-extra",
             "resource-address-strict-exact"
+          ]
+        },
+        {
+          "modules": [
+            "body_coverage.py",
+            "reference_quality.py",
+            "stable_tasks.py"
+          ],
+          "root_cause": "Indentation left Markdown bullets in required facts. Malformed document glyphs could consume visible paragraphs as markup.",
+          "regression_ids": [
+            "markdown-list-fact-flush",
+            "markdown-list-fact-aligned",
+            "markdown-list-fact-nested",
+            "markdown-list-fact-code",
+            "markdown-list-fact-missing",
+            "mixed-prose-paragraph-glyph",
+            "mixed-prose-paragraph-hidden",
+            "mixed-prose-paragraph-script",
+            "native-markup-paragraph-visible",
+            "native-markup-paragraph-hidden",
+            "native-markup-paragraph-missing"
           ]
         }
       ],
