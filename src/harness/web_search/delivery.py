@@ -1,7 +1,7 @@
-"""Lossless case-sharded delivery for hosts with a bounded file count.
+"""Case-sharded delivery for hosts with a bounded file count.
 
 The report renderer and checks remain authoritative. This exporter transports
-their generated pages and raw evidence without generating alternative findings.
+their generated pages and records any public redactions after scoring.
 """
 
 import base64
@@ -13,6 +13,7 @@ from urllib.parse import quote, urlsplit
 from bs4 import BeautifulSoup
 
 from harness.record_io import bytes_sha256
+from harness.reporting.publication_privacy import project_file, publication_file_risk
 from harness.web_search.core import write_json
 from harness.web_search.messages import zh_text
 
@@ -81,6 +82,17 @@ def _english_entry(text):
     return str(page)
 
 
+def _public_bytes(source, path, views):
+    raw = (source / path).read_bytes()
+    if not publication_file_risk(path, raw):
+        return raw
+    public, receipt = project_file(path, raw)
+    if not receipt or publication_file_risk(path, public):
+        raise ValueError("Unsafe public evidence projection: " + path)
+    views[path] = receipt
+    return public
+
+
 def export(source, destination, *, language=None, counterpart_url=None):
     """Keep one shard per case, including both languages and all physical calls."""
     source, destination = Path(source), Path(destination)
@@ -92,6 +104,7 @@ def export(source, destination, *, language=None, counterpart_url=None):
     elif counterpart_url is not None:
         raise ValueError('Select a delivery language for a counterpart link')
     destination.mkdir(parents=True, exist_ok=False)
+    views = {}
     public_files = _public_files(manifest, language)
     shards, mapping, hashes = {}, {}, {}
     details = {}
@@ -105,7 +118,7 @@ def export(source, destination, *, language=None, counterpart_url=None):
         paths = [row["evidence"]["path"], *[a["evidence"]["path"] for a in row.get("attempts", [])]]
         paths += details.get(row['id'], [])
         for path in paths:
-            raw = (source / path).read_bytes()
+            raw = _public_bytes(source, path, views)
             # JSON transport must not normalize CRLF or decode arbitrary provider bytes.
             shard[path] = {"base64": base64.b64encode(raw).decode("ascii")}
             mapping[path] = "case-data/" + row["case_id"] + ".json.gz"
@@ -116,7 +129,7 @@ def export(source, destination, *, language=None, counterpart_url=None):
         target.write_bytes(gzip.compress(json.dumps(data, ensure_ascii=False).encode(), mtime=0))
     comparison_files = {}
     for path in sorted(public_files - set(mapping)):
-        raw = (source / path).read_bytes()
+        raw = _public_bytes(source, path, views)
         if path == 'manifest.json' or not path.endswith('.json') or len(raw) < 1024 * 1024:
             continue
         packed_json = json.dumps({path: {
@@ -128,7 +141,7 @@ def export(source, destination, *, language=None, counterpart_url=None):
         target.write_bytes(gzip.compress(packed_json, mtime=0))
         mapping[path], hashes[path] = shard, bytes_sha256(raw)
     for path in sorted(public_files - set(mapping)):
-        raw = (source / path).read_bytes()
+        raw = _public_bytes(source, path, views)
         target = destination / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(transform_page(raw.decode(), packed=mapping, comparison_files=comparison_files,
@@ -141,6 +154,7 @@ def export(source, destination, *, language=None, counterpart_url=None):
         "schema": "search-report-delivery/2",
         "source_manifest_sha256": bytes_sha256((source / "manifest.json").read_bytes()),
         "files": mapping, "sha256": hashes,
+        **({"public_views": views} if views else {}),
         **({'language': language, 'counterpart_url': counterpart_url} if language else {}),
     })
     entry = 'en/index.html' if language == 'en' else 'index.html'
@@ -174,20 +188,21 @@ def verify(source, destination):
     language, counterpart_url = index.get('language'), index.get('counterpart_url')
     if bytes_sha256((source / "manifest.json").read_bytes()) != index["source_manifest_sha256"]:
         raise ValueError("Delivery source manifest changed")
+    views = {}
     cache = {}
     for path, shard in index["files"].items():
         if shard not in cache:
             cache[shard] = json.loads(gzip.decompress((destination / shard).read_bytes()))
         value = cache[shard][path]
         raw = base64.b64decode(value["base64"], validate=True)
-        if bytes_sha256(raw) != index["sha256"][path] or raw != (source / path).read_bytes():
+        if bytes_sha256(raw) != index["sha256"][path] or raw != _public_bytes(source, path, views):
             raise ValueError("Packed evidence changed")
     manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
     comparison_files = {}
     for path in _public_files(manifest, language):
         if path in index["files"]:
             continue
-        raw = (source / path).read_bytes()
+        raw = _public_bytes(source, path, views)
         expected = transform_page(raw.decode(), packed=index['files'], comparison_files=comparison_files,
                                   counterpart_url=counterpart_url).encode() if path.endswith(".html") else raw
         if (destination / path).read_bytes() != expected:
@@ -196,6 +211,8 @@ def verify(source, destination):
         target = destination / path
         if target.is_symlink() or not target.is_file() or target.read_bytes() != raw:
             raise ValueError('Comparison data changed')
+    if views != index.get("public_views", {}):
+        raise ValueError("Public evidence projection receipts changed")
     if language == 'en' and (destination / 'index.html').read_text(encoding='utf-8') != _english_entry(
             (destination / 'en/index.html').read_text(encoding='utf-8')):
         raise ValueError('English delivery entry changed')
