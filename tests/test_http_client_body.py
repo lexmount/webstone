@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import Mock
@@ -18,6 +19,17 @@ def endpoint():
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             received.append((dict(self.headers), self.path.encode()))
+            if self.path.endswith('/slow'):
+                self.send_response(200)
+                self.send_header('Content-Length', '20')
+                self.end_headers()
+                try:
+                    for _ in range(20):
+                        self.wfile.write(b'x')
+                        time.sleep(.05)
+                except ConnectionError:
+                    pass
+                return
             self.send_response(200)
             self.end_headers()
 
@@ -103,3 +115,9 @@ def test_incomplete_response_is_a_collection_error(endpoint):
     url, _ = endpoint
     with pytest.raises(http_client.ResponseTooLarge, match="max_bytes"):
         http_client.request(url, method="POST", body=b"test", max_bytes=3)
+
+
+def test_trickling_response_does_not_renew_the_request_budget(endpoint):
+    url, _ = endpoint
+    with pytest.raises(TimeoutError):
+        http_client.request(url + '/slow', timeout=.3)
