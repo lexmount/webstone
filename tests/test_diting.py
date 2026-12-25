@@ -1042,13 +1042,13 @@ def test_diting_method_profile_resolution_and_override(
     unpinned = build_provider("diting", {"type": "diting", "binary": str(fake_diting)})
     assert method_profiles.prepare_provider(unpinned, dataset, dataset_path) == (unpinned, None)
 
-    # Pinned v0.18.5 auto-selects the profile and preserves per-category overrides.
+    # Pinned v0.19.0 auto-selects the profile and preserves per-category overrides.
     pinned = build_provider(
         "diting",
         {
             "type": "diting",
             "binary": str(fake_diting),
-            "expected_version": "0.18.5",
+            "expected_version": "0.19.0",
             "category_options": {"articles": {"format": "html", "wait_ms": 2500}},
         },
     )
@@ -1076,7 +1076,7 @@ def test_diting_method_profile_resolution_and_override(
     )
     resolved_wrong, _ = method_profiles.prepare_provider(wrong_ver, dataset, dataset_path)
     errors = resolved_wrong.validate()
-    assert any("expected_version=0.18.5" in err for err in errors)
+    assert any("expected_version=0.19.0" in err for err in errors)
 
 
 def test_diting_validate_rejects_unhashable_malformed_category_values(fake_diting: Path):

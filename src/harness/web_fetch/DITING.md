@@ -3,13 +3,13 @@
 `webstone webfetch run` automatically selects the recommended
 `lexbench-web-fetch-v5.0.0-diting` parameter profile when its `diting` adapter
 reads a registered v5.0.0 category-balanced input and the provider configuration
-declares `expected_version: "0.18.5"`, without explicitly disabling
+declares `expected_version: "0.19.0"`, without explicitly disabling
 `uniform_native_parameters`. The registry binds exact dataset hashes rather than
 a filename or display name. Other dataset editions, WebMainBench frozen runs,
 and other Diting versions keep their existing defaults.
 
 This recommendation defines uniform per-category MCP parameters for Diting
-v0.18.5 (`diting mcp` over stdio JSON-RPC 2.0) with `auto_bypass_challenge: false`
+v0.19.0 (`diting mcp` over stdio JSON-RPC 2.0) with `auto_bypass_challenge: false`
 across every category and zero per-URL hints. Complete options are recorded in
 [`data/method-profiles.json`](data/method-profiles.json).
 
@@ -34,7 +34,7 @@ outcomes never select parameters.
 ## Run with the recommendation
 
 Download a prebuilt single binary from the
-[Diting v0.18.5 release](https://github.com/yinnho/diting/releases/tag/v0.18.5)
+[Diting v0.19.0 release](https://github.com/yinnho/diting/releases/tag/v0.19.0)
 (or build from source with `cargo build --release -p diting-browser --features stealth,screenshot`)
 and configure the provider:
 
@@ -45,7 +45,7 @@ and configure the provider:
       "type": "diting",
       "engine": "diting",
       "binary": "/absolute/path/to/diting",
-      "expected_version": "0.18.5",
+      "expected_version": "0.19.0",
       "expected_binary_sha256": "<sha256-of-your-binary>"
     }
   }
