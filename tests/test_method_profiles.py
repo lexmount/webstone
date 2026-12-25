@@ -41,7 +41,7 @@ def synthetic_profile(tmp_path, monkeypatch):
 
 def provider(config=None):
     return build_provider('moli-webfetch', {'type': 'moli_webfetch',
-                          'expected_reported_version': 'moli 1.1.35', **(config or {})})
+                          'expected_reported_version': 'moli 1.1.36', **(config or {})})
 
 
 def test_recommended_commands_cover_the_eight_moli_categories():
@@ -64,7 +64,7 @@ def test_recommended_commands_cover_the_eight_moli_categories():
 
 @pytest.mark.parametrize(('kind', 'identity'), [
     ('diting', {'expected_version': '0.18.5'}),
-    ('moli_webfetch', {'expected_reported_version': 'moli 1.1.35'}),
+    ('moli_webfetch', {'expected_reported_version': 'moli 1.1.36'}),
 ])
 def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, identity):
     binding = data.binding('webfetch')
@@ -82,7 +82,7 @@ def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, 
     resolved = method_profiles.prepare_provider(original, dataset, path)[0]
     assert resolved.config['parameter_profile'] == PROFILE_ID
     assert method_profiles.prepare_provider(original, dataset, path)[1] == 45
-    assert original.config == {'type': 'moli_webfetch', 'expected_reported_version': 'moli 1.1.35'}
+    assert original.config == {'type': 'moli_webfetch', 'expected_reported_version': 'moli 1.1.36'}
     changed = tmp_path / 'different.json'
     changed.write_text(json.dumps({**dataset, 'id': 'webfetch-category-balanced'}) + ' ', encoding="utf-8")
     assert method_profiles.prepare_provider(original, dataset, changed)[0] is original
@@ -129,7 +129,7 @@ def test_explicit_profile_rejects_incompatible_version_before_execution(syntheti
     assert timeout == 45
     monkeypatch.setattr(resolved, '_resolve_binary', lambda: sys.executable)
     errors = resolved.validate()
-    assert errors == [f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.35']
+    assert errors == [f'parameter_profile {PROFILE_ID} requires expected_reported_version=moli 1.1.36']
     assert not hasattr(resolved, '_reported_version')
 
 
@@ -196,7 +196,7 @@ def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_p
     path, dataset, profile = synthetic_profile
     binary = tmp_path / 'moli'
     binary.write_text('#!' + sys.executable + '\nimport sys\n'
-                      'if sys.argv[1:] == ["--version"]: print("moli 1.1.35"); raise SystemExit(0)\n'
+                      'if sys.argv[1:] == ["--version"]: print("moli 1.1.36"); raise SystemExit(0)\n'
                       'assert "--timeout-ms" in sys.argv and "--http-timeout" not in sys.argv\n'
                       'print("<html><body>A complete synthetic body</body></html>")\n', encoding="utf-8")
     binary.chmod(0o700)
@@ -215,7 +215,7 @@ def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_p
     assert manifest['providers'][0]['parameter_profile'] == PROFILE_ID
     assert len(manifest['providers'][0]['parameter_profile_sha256']) == 64
     assert len(records) == 1 and records[0]['ok']
-    assert records[0]['provider_metadata']['reported_version'] == 'moli 1.1.35'
+    assert records[0]['provider_metadata']['reported_version'] == 'moli 1.1.36'
     assert records[0]['provider_metadata']['native_readiness_timeout_ms'] == 45000
     assert records[0]['provider_metadata']['log_level'] == 'info'
     saved = json.loads((output / 'native-route-contract.json').read_text(encoding="utf-8"))
@@ -227,7 +227,7 @@ def test_recommended_retry_reuses_identical_native_arguments(synthetic_profile, 
     binary = tmp_path / 'moli-retry'
     state = tmp_path / 'calls.json'
     binary.write_text('#!' + sys.executable + '\nimport json,sys\nfrom pathlib import Path\n'
-        'if sys.argv[1:] == ["--version"]: print("moli 1.1.35"); raise SystemExit(0)\n'
+        'if sys.argv[1:] == ["--version"]: print("moli 1.1.36"); raise SystemExit(0)\n'
         f'p=Path({str(state)!r})\n'
         'calls=json.loads(p.read_text(encoding="utf-8")) if p.exists() else []\n'
         'calls.append(sys.argv[1:]); p.write_text(json.dumps(calls),encoding="utf-8")\n'
@@ -255,11 +255,11 @@ def test_explicit_timeout_remains_authoritative(synthetic_profile, tmp_path, mon
     variable = 'WEBSTONE_TEST_MOLI_PROFILE_VERSION'
     monkeypatch.delenv(variable, raising=False)
     env_file = tmp_path / 'runtime.env'
-    env_file.write_text(variable + '=moli 1.1.35\n' if version_source == 'dotenv' else '', encoding='utf-8')
+    env_file.write_text(variable + '=moli 1.1.36\n' if version_source == 'dotenv' else '', encoding='utf-8')
     config = tmp_path / 'providers.json'
     config.write_text(json.dumps({'providers': {'moli-webfetch': {'type': 'moli_webfetch',
                                                'expected_reported_version': '${' + variable + '}'
-                                               if version_source == 'dotenv' else 'moli 1.1.35'},
+                                               if version_source == 'dotenv' else 'moli 1.1.36'},
                                                'fixture': {'type': 'fixture'}}}), encoding="utf-8")
     commands = []
     parsed = []
@@ -318,7 +318,7 @@ def test_benchmark_runner_shares_profile_deadline_across_methods(
     path, _, _ = synthetic_profile
     binary = tmp_path / 'moli'
     binary.write_text('#!' + sys.executable + '\nimport sys\n'
-        'if sys.argv[1:] == ["--version"]: print("moli 1.1.35"); raise SystemExit(0)\n'
+        'if sys.argv[1:] == ["--version"]: print("moli 1.1.36"); raise SystemExit(0)\n'
         'print("<html><body>A complete synthetic body</body></html>")\n', encoding='utf-8')
     binary.chmod(0o700)
     reference = tmp_path / 'sources' / 'synthetic'
