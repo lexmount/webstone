@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from contextlib import nullcontext
 from typing import Any
 
-from harness.trajectory_replay.core.executor import actionability_probe, body_text
+from harness.trajectory_replay.core.executor import actionability_probe, body_text, text_content
 from harness.trajectory_replay.suite import validate_selector
 
 
@@ -87,23 +87,7 @@ def execute_steps(
                 observation = f"Selected option {call.get('value', '')}."
             elif action == "get_text":
                 locator = page.locator(call["selector"]).first
-                expected_text = call.get("wait_for_text")
-                if isinstance(expected_text, str):
-                    wait_timeout = min(timeout, int(call.get("wait_timeout_ms", 5_000)))
-                    deadline = time.monotonic() + wait_timeout / 1000
-                    observation = ""
-                    while time.monotonic() < deadline:
-                        observation = locator.text_content(timeout=min(1_000, wait_timeout)) or ""
-                        if observation.strip() == expected_text:
-                            break
-                        time.sleep(0.05)
-                    else:
-                        raise TimeoutError(
-                            f"{call['selector']} did not become {expected_text!r}; "
-                            f"last value was {observation!r}"
-                        )
-                else:
-                    observation = locator.text_content(timeout=timeout) or ""
+                observation = text_content(locator, call, timeout)
                 if call.get("strip"):
                     observation = observation.strip()
                 observation = observation[: int(call.get("max_chars", 40_000))]

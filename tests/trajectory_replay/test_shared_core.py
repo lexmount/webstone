@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -13,8 +14,10 @@ from harness.trajectory_replay.core import docker_runner
 from harness.trajectory_replay.core import runner as core_runner
 from harness.trajectory_replay.core.executor import body_text, judge_outputs, validate_outputs
 from harness.trajectory_replay.core.suite import BrowserTask
+from harness.trajectory_replay.executor import execute_steps as execute_curated
 from harness.trajectory_replay.metrics import summarize_attempts as summarize_curated
 from harness.trajectory_replay.public_webarena import runner as public_runner
+from harness.trajectory_replay.public_webarena.executor import execute_steps as execute_public
 from harness.trajectory_replay.public_webarena.metrics import (
     summarize_attempts as summarize_public,
 )
@@ -545,6 +548,59 @@ def test_ground_truth_validation_records_exactly_the_declared_evidence_fields():
         key: "ground-truth/1" if key == "schema" else None for key in evidence
     }
     assert docker_runner.ground_truth_validation(None) is None
+
+
+@pytest.mark.parametrize(
+    ("execute", "wait"),
+    [
+        (execute_curated, {"action": "get_text", "wait_for_text": "ready"}),
+        (execute_public, {"action": "get_text", "wait_for_text": "ready"}),
+        (execute_public, {"action": "snapshot", "wait_for_text_regex": "^ready$"}),
+    ],
+)
+def test_text_wait_uses_one_budget_for_attachment_and_updates(monkeypatch, execute, wait):
+    now = 0.0
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def read(*, timeout):
+        if now == 0:
+            if timeout < 1_200:
+                raise TimeoutError("element not attached yet")
+            advance(1.2)
+            return "loading"
+        assert 0 < timeout <= 800
+        return "ready"
+
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "sleep", advance)
+    locator = SimpleNamespace(text_content=read, inner_text=read)
+    page = SimpleNamespace(locator=lambda _: SimpleNamespace(first=locator))
+    call = {**wait, "selector": ".author", "save_as": "author", "wait_timeout_ms": 2_000}
+    trace = []
+
+    assert execute(page, [call], trace=trace) == {"author": "ready"}
+    assert [step["status"] for step in trace] == ["pass"]
+
+
+def test_text_wait_timeout_reports_the_structured_target():
+    locator = MagicMock()
+    locator.count.return_value = 1
+    locator.text_content.return_value = "loading"
+    page = SimpleNamespace(locator=lambda _: locator)
+    call = {
+        "action": "get_text",
+        "target": {"by": "css", "value": ".author"},
+        "wait_for_text": "ready",
+        "wait_timeout_ms": 30,
+    }
+    trace = []
+
+    with pytest.raises(TimeoutError, match=r"\.author.*ready.*loading"):
+        execute_public(page, [call], trace=trace)
+    assert trace[0]["status"] == "fail"
 
 
 def test_body_text_truncates_to_the_limit_and_passes_the_timeout():

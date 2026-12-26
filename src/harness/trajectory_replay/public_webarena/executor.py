@@ -10,7 +10,12 @@ from contextlib import nullcontext
 from typing import Any
 from urllib.parse import urlsplit
 
-from harness.trajectory_replay.core.executor import actionability_probe, body_text
+from harness.trajectory_replay.core.executor import (
+    actionability_probe,
+    body_text,
+    text_content,
+    text_wait_timeouts,
+)
 from harness.trajectory_replay.public_webarena.suite import validate_selector
 from harness.trajectory_replay.public_webarena.targets import locator_for
 
@@ -471,23 +476,8 @@ def execute_steps(
                 observation = "Hovered successfully."
             elif action == "get_text":
                 locator = locator_for(action_page, locator_call)
-                expected_text = call.get("wait_for_text")
-                if isinstance(expected_text, str):
-                    wait_timeout = min(timeout, int(call.get("wait_timeout_ms", 5_000)))
-                    action_deadline = time.monotonic() + wait_timeout / 1000
-                    observation = ""
-                    while time.monotonic() < action_deadline:
-                        observation = locator.text_content(timeout=min(1_000, wait_timeout)) or ""
-                        if observation.strip() == expected_text:
-                            break
-                        time.sleep(0.05)
-                    else:
-                        raise TimeoutError(
-                            f"{call['selector']} did not become {expected_text!r}; "
-                            f"last value was {observation!r}"
-                        )
-                else:
-                    observation = locator.text_content(timeout=timeout) or ""
+                read_timeout = action_remaining() if "wait_for_text" in call else timeout
+                observation = text_content(locator, call, read_timeout)
                 if call.get("strip"):
                     observation = observation.strip()
                 observation = observation[: int(call.get("max_chars", 40_000))]
@@ -568,21 +558,11 @@ def execute_steps(
                 if wait_pattern is not None:
                     if not isinstance(wait_pattern, str) or not wait_pattern:
                         raise ValueError("snapshot wait_for_text_regex must be non-empty")
-                    wait_timeout = min(timeout, int(call.get("wait_timeout_ms", 10_000)))
-                    action_deadline = time.monotonic() + wait_timeout / 1000
-                    observation = ""
-                    while time.monotonic() < action_deadline:
-                        publish_layout()
-                        inner_timeout = min(1_000, wait_timeout)
-                        if layout_observer is not None:
-                            loop_remaining = max(
-                                1, int((action_deadline - time.monotonic()) * 1_000)
-                            )
-                            inner_timeout = min(inner_timeout, action_remaining(), loop_remaining)
-                        observation = locator.inner_text(timeout=inner_timeout)
+                    wait_timeout = min(action_remaining(), int(call.get("wait_timeout_ms", 10_000)))
+                    for remaining in text_wait_timeouts(wait_timeout, before_read=publish_layout):
+                        observation = locator.inner_text(timeout=remaining)
                         if re.search(wait_pattern, observation, flags=re.IGNORECASE):
                             break
-                        time.sleep(0.05)
                     else:
                         raise TimeoutError(f"{selector} did not match text regex {wait_pattern!r}")
                 else:
