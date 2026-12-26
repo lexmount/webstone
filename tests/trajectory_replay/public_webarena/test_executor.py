@@ -807,10 +807,6 @@ def test_snapshot_can_wait_for_async_visible_text(monkeypatch):
             return next(values)
 
     page.locator = lambda _selector: Locator()
-    monotonic = MagicMock(side_effect=(0, 0, 0.1))
-    monkeypatch.setattr(
-        "harness.trajectory_replay.public_webarena.executor.time.monotonic", monotonic
-    )
     monkeypatch.setattr(
         "harness.trajectory_replay.public_webarena.executor.time.sleep", lambda _: None
     )

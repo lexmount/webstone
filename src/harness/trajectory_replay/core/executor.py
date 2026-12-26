@@ -6,12 +6,49 @@ budgets and target resolution differ, and those differences are action semantics
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Iterable, Iterator
 from typing import Any
 
 
 def body_text(page: Any, timeout: int, limit: int) -> str:
     return page.locator("body").first.inner_text(timeout=timeout)[:limit]
+
+
+def text_wait_timeouts(
+    timeout_ms: int, *, before_read: Callable[[], None] | None = None
+) -> Iterator[int]:
+    """Share one deadline across locator attachment and subsequent text reads."""
+    deadline = time.monotonic() + timeout_ms / 1_000
+    while time.monotonic() < deadline:
+        if before_read is not None:
+            before_read()
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        # Playwright treats zero as an unlimited wait.
+        yield max(1, int(remaining * 1_000))
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.05, remaining))
+
+
+def text_content(locator: Any, call: dict[str, Any], timeout: int) -> str:
+    expected = call.get("wait_for_text")
+    if not isinstance(expected, str):
+        return locator.text_content(timeout=timeout) or ""
+
+    wait_timeout = min(timeout, int(call.get("wait_timeout_ms", 5_000)))
+    text = ""
+    for remaining in text_wait_timeouts(wait_timeout):
+        text = locator.text_content(timeout=remaining) or ""
+        if text.strip() == expected:
+            return text
+    raise TimeoutError(
+        f"{call.get('selector') or call.get('target')} did not become {expected!r}; "
+        f"last value was {text!r}"
+    )
 
 
 def actionability_probe(page: Any, selector: str) -> dict[str, Any]:
