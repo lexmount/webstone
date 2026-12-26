@@ -63,7 +63,7 @@ def test_recommended_commands_cover_the_eight_moli_categories():
 
 
 @pytest.mark.parametrize(('kind', 'identity'), [
-    ('diting', {'expected_version': '0.18.5'}),
+    ('diting', {'expected_version': '0.19.0'}),
     ('moli_webfetch', {'expected_reported_version': 'moli 1.1.36'}),
 ])
 def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, identity):

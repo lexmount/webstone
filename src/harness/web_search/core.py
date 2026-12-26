@@ -179,12 +179,15 @@ def execution_resources(profile):
         raise ValueError("Execution resource assignments must cover every search method")
     accounts = {}
     for method in methods:
-        accounts.setdefault(method["key_env"], []).append(method["id"])
+        key_env = method.get("key_env")
+        if key_env:
+            accounts.setdefault(key_env, []).append(method["id"])
     bindings = {}
     for method in methods:
         required = {method["id"]}
-        if len(accounts[method["key_env"]]) > 1:
-            required.add("account/" + method["key_env"])
+        key_env = method.get("key_env")
+        if key_env and len(accounts[key_env]) > 1:
+            required.add("account/" + key_env)
         resources = supplied.get(method["id"], sorted(required))
         if (not isinstance(resources, list) or not resources or not all(isinstance(r, str) for r in resources) or len(set(resources)) != len(resources)
             or not required.issubset(resources) or any(r not in policy["resources"] for r in resources)):
