@@ -40,6 +40,7 @@ class Adapter:
     method_rule: object = None
     provider_default_limit: bool = False
     http_method: str = "POST"
+    requires_key: bool = True
     name: str = field(default="", kw_only=True)
 
     def __post_init__(self):
@@ -278,6 +279,74 @@ def everyinfra_response(payload, *, top_k=None, project_slots=False, preserve_in
     }
 
 
+def diting_request(case, protocol, options=None):
+    options = options or {}
+    allowed = {"language", "categories", "engines", "fetch_top", "use_proxy"}
+    if set(options) - allowed:
+        raise ValueError("Unsupported search output option")
+    body = dict(q=_serp_query(case), max_results=protocol["top_k"])
+    locale = {}
+    if "language" in options:
+        if not isinstance(options["language"], str) or not options["language"]:
+            raise ValueError("Unsupported search output option")
+        locale["language"] = options["language"]
+    body.update(_query_locale(case, protocol, locale, keys=("language",)))
+    if "categories" in options:
+        if not isinstance(options["categories"], str) or not options["categories"]:
+            raise ValueError("Unsupported search output option")
+        body["categories"] = options["categories"]
+    if "engines" in options:
+        engines = options["engines"]
+        if (
+            not isinstance(engines, list)
+            or not engines
+            or any(not isinstance(e, str) or not e for e in engines)
+        ):
+            raise ValueError("Unsupported search output option")
+        body["engines"] = list(engines)
+    if "fetch_top" in options:
+        if type(options["fetch_top"]) is not bool:
+            raise ValueError("Unsupported search output option")
+        body["fetch_top"] = protocol["top_k"] if options["fetch_top"] else 0
+    if "use_proxy" in options:
+        if type(options["use_proxy"]) is not bool:
+            raise ValueError("Unsupported search output option")
+        body["use_proxy"] = options["use_proxy"]
+    return body
+
+
+def diting_response(payload, *, top_k=None, project_slots=False, preserve_invalid_slots=False):
+    if isinstance(payload, dict) and payload.get("error"):
+        raise ValueError("Search provider reported an error")
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("Response must contain a results array")
+    pages = payload["results"]
+    if project_slots and top_k is not None:
+        pages = pages[:top_k]
+    if not preserve_invalid_slots and any(not isinstance(item, dict) for item in pages):
+        raise ValueError("Each result must be an object")
+    if preserve_invalid_slots:
+        pages = [item if isinstance(item, dict) else {} for item in pages]
+    return {
+        "results": [
+            dict(
+                url=p.get("url"),
+                title=p.get("title", ""),
+                snippet=p.get("snippet", ""),
+                content=p.get("content") if p.get("content") is not None else "",
+            )
+            for p in pages
+        ]
+    }
+
+
+def _diting_fields(method):
+    options = method.get("output_options") or {}
+    if "fetch_top" in options and type(options["fetch_top"]) is not bool:
+        raise ValueError("Unsupported search output option")
+    return _fields(body=bool(options.get("fetch_top")))
+
+
 def _query_locale(case, protocol, options, keys=("gl", "hl")):
     policy = protocol.get('locale_policy')
     if policy not in (None, 'query-language/1'):
@@ -501,6 +570,9 @@ _register("tinysearch", tinysearch_request, "X-API-Key", "", response=tinysearch
 _register("everyinfra", everyinfra_request, response=everyinfra_response,
           projection=everyinfra_response, output_fields=_fields(),
           failure=lambda p: isinstance(p, dict) and isinstance(p.get("error"), dict))
+_register("diting", diting_request, response=diting_response, projection=diting_response,
+          output_fields=_diting_fields, requires_key=False,
+          failure=lambda p: isinstance(p, dict) and bool(p.get("error")))
 
 
 def adapter_for(name):

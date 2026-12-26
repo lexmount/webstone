@@ -595,7 +595,17 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
     if execution_revision and not resume:
         raise ValueError("Execution revision requires --resume")
     load_runtime_env()
-    missing = [m["key_env"] for m in profile["methods"] if not os.getenv(m["key_env"])]
+    missing = []
+    for method in profile["methods"]:
+        key_env = method.get("key_env")
+        if key_env is None:
+            if adapter_for(method["adapter"]).requires_key:
+                raise ValueError(f"Search method {method['id']} requires key_env")
+            continue
+        if not isinstance(key_env, str) or not key_env.strip():
+            raise ValueError(f"Search method {method['id']} has an invalid key_env")
+        if not os.getenv(key_env):
+            missing.append(key_env)
     if missing:
         raise ValueError("Configure repository .env: " + ", ".join(missing))
     output = output.expanduser().resolve()
@@ -688,8 +698,14 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
             if identity in existing_ids:
                 continue
             payload = request_body(method["adapter"], case, protocol, method.get("output_options"))
-            key = os.environ[method["key_env"]]
-            header = adapter_for(method["adapter"]).authorization_header + ": " + adapter_for(method["adapter"]).authorization_prefix + key
+            key_env = method.get("key_env")
+            adapter = adapter_for(method["adapter"])
+            key = os.environ[key_env] if key_env else None
+            header = (
+                adapter.authorization_header + ": " + adapter.authorization_prefix + key
+                if key is not None
+                else None
+            )
             prior = partial.get(identity)
             attempts = list(prior["attempts"]) if prior else []
             prior_elapsed_ms = prior["elapsed_ms"] if prior else 0
@@ -726,9 +742,12 @@ def run(profile_path, output, diagnostic=False, resume=False, execution_revision
                     with result_lock:
                         stopped.set()
                 # Provider error text must never echo a credential into evidence.
-                if key.encode() in raw:
-                    raw = raw.replace(key.encode(), b"[REDACTED]")
-                receipt["transport_error"] = receipt["transport_error"].replace(key, "[REDACTED]")
+                if key:
+                    if key.encode() in raw:
+                        raw = raw.replace(key.encode(), b"[REDACTED]")
+                    receipt["transport_error"] = receipt["transport_error"].replace(
+                        key, "[REDACTED]"
+                    )
                 (output / "calls").mkdir(exist_ok=True)
                 (output / relative).write_bytes(raw)
                 results = []
