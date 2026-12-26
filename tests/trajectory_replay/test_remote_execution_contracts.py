@@ -21,6 +21,7 @@ from harness.trajectory_replay import remote_execution
 from harness.trajectory_replay.catalog_runner import _host_resolver_rules
 from harness.trajectory_replay.remote_execution import (
     _browser_command,
+    _browser_env,
     _read_retrieval_contract,
     _task_type,
     _verify_result_evidence,
@@ -280,6 +281,124 @@ def test_chromium_binds_profile_declared_private_ingress() -> None:
     assert _host_resolver_rules(profile, "moli") is None
     legacy = {"browser_host_resolver_rules": "MAP legacy.example 127.0.0.1"}
     assert _host_resolver_rules(legacy, "chromium") == "MAP legacy.example 127.0.0.1"
+
+
+def test_diting_browser_adapter_launch_contract_and_host_map(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from harness.environments.browser import (
+        BROWSERS,
+        CONTEXT_REQUEST_COOKIE_SHARING,
+        HOST_RESOLVER_RULES,
+        MULTIPLE_PAGES,
+        NETWORK_RESET_CDP,
+        STORAGE_CDP,
+    )
+
+    monkeypatch.setenv("DITING_TOKEN", "ambient-secret")
+    monkeypatch.setenv("DITING_INIT_SCRIPT", "/tmp/ambient.js")
+    monkeypatch.setenv("DITING_HOST_MAP", "stale.test=127.0.0.1")
+
+    adapter = BROWSERS.get("diting")
+    assert adapter.label == "Diting"
+    assert adapter.has(
+        MULTIPLE_PAGES,
+        NETWORK_RESET_CDP,
+        CONTEXT_REQUEST_COOKIE_SHARING,
+        HOST_RESOLVER_RULES,
+    )
+    assert not adapter.has(STORAGE_CDP)
+
+    profile_dir = str(tmp_path / "qualification-profile")
+    plain_args = SimpleNamespace(engine="diting", binary=Path("/opt/diting"))
+    assert _browser_command(plain_args, 9222, profile_dir) == [
+        "/opt/diting",
+        "--allow-private-network",
+    ]
+    plain_env = _browser_env(plain_args, 9222, profile_dir)
+    assert plain_env is not None
+    assert plain_env["DITING_BIND"] == "127.0.0.1:9222"
+    assert plain_env["DITING_EPHEMERAL"] == "1"
+    assert plain_env["DITING_NO_PLUGINS"] == "1"
+    assert plain_env["DITING_RESTORE_SESSIONS"] == "0"
+    assert plain_env["DITING_STORE_PATH"] == str(tmp_path / "qualification-profile" / "cache.db")
+    assert plain_env["DITING_COOKIE_STORE_DIR"] == profile_dir
+    assert plain_env["DITING_STORAGE_DIR"] == str(tmp_path / "qualification-profile" / "storage")
+    assert "DITING_TOKEN" not in plain_env
+    assert "DITING_INIT_SCRIPT" not in plain_env
+    assert "DITING_HOST_MAP" not in plain_env
+
+    profile = {"host_overrides": [{"pattern": "*.dev.example.test", "address": "192.0.2.142"}]}
+    rules = _host_resolver_rules(profile, "diting")
+    assert rules == "MAP *.dev.example.test 192.0.2.142"
+    routed_args = SimpleNamespace(
+        engine="diting",
+        binary=Path("/opt/diting"),
+        host_resolver_rules=f"EXCLUDE bypass.test, {rules}",
+    )
+    routed_env = _browser_env(routed_args, 0, profile_dir)
+    assert routed_env is not None
+    assert routed_env["DITING_BIND"] == "127.0.0.1:0"
+    assert routed_env["DITING_HOST_MAP"] == "!bypass.test,*.dev.example.test=192.0.2.142"
+    assert routed_env["DITING_PROXY"] == "none"
+
+    for bad_rules in ("MAP a.test 127.0.0.1\nMAP b.test 127.0.0.1", "MAP a.test not-an-ip", "BAD"):
+        bad_args = SimpleNamespace(
+            engine="diting", binary=Path("/opt/diting"), host_resolver_rules=bad_rules
+        )
+        with pytest.raises(ValueError):
+            _browser_command(bad_args, 0, profile_dir)
+        with pytest.raises(ValueError):
+            _browser_env(bad_args, 0, profile_dir)
+
+    with pytest.raises(ValueError):
+        _browser_env(plain_args, 70000, profile_dir)
+
+
+def test_start_local_browser_passes_adapter_environment(tmp_path: Path, monkeypatch) -> None:
+    binary = tmp_path / "diting-stub"
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o700)
+    captured: dict[str, object] = {}
+
+    class StubProcess:
+        pid = 424242
+
+        def poll(self):
+            return None
+
+        def terminate(self):
+            pass
+
+        def wait(self, timeout=None):
+            return 0
+
+    def fake_popen(command, **kwargs):
+        captured["command"] = command
+        captured["env"] = kwargs.get("env")
+        return StubProcess()
+
+    monkeypatch.setattr(remote_execution.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(remote_execution, "_kernel_assigned_port", lambda _proc: 19222)
+    monkeypatch.setattr(remote_execution, "_wait_cdp", lambda _ep, _proc: None)
+
+    profile_dir = str(tmp_path / "profile")
+    proc, endpoint = remote_execution.start_local_browser(
+        SimpleNamespace(
+            engine="diting",
+            binary=binary,
+            host_resolver_rules="MAP shop.example.test 127.0.0.1",
+        ),
+        profile_dir,
+    )
+    assert endpoint == "http://127.0.0.1:19222"
+    assert proc.pid == 424242
+    assert captured["command"] == [str(binary), "--allow-private-network"]
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env["DITING_BIND"] == "127.0.0.1:0"
+    assert env["DITING_NO_PLUGINS"] == "1"
+    assert env["DITING_HOST_MAP"] == "shop.example.test=127.0.0.1"
 
 
 def test_formal_evidence_boundary_rejects_missing_or_changed_files(tmp_path: Path) -> None:

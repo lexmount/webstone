@@ -364,11 +364,13 @@ def start_local_browser(
     process, and the replay would drive the wrong browser.
     """
 
+    browser_env = _browser_env(args, 0, profile)
     process = subprocess.Popen(
         _browser_command(args, 0, profile),
         stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
         start_new_session=True,
+        **({"env": browser_env} if browser_env is not None else {}),
     )
     try:
         endpoint = f"http://127.0.0.1:{_kernel_assigned_port(process)}"
@@ -387,6 +389,22 @@ def _browser_command(args: argparse.Namespace, port: int, profile: str) -> list[
     return adapter.local_command(
         str(args.binary), port, profile, getattr(args, "host_resolver_rules", None)
     )
+
+
+def _browser_env(args: argparse.Namespace, port: int, profile: str) -> dict[str, str] | None:
+    adapter = BROWSERS.get(args.engine) if args.engine in BROWSERS else None
+    if adapter is None or adapter.local_env is None:
+        return None
+    overrides = adapter.local_env(port, profile, getattr(args, "host_resolver_rules", None))
+    if not overrides:
+        return None
+    env = dict(os.environ)
+    for key, value in overrides.items():
+        if value is None:
+            env.pop(key, None)
+        else:
+            env[key] = value
+    return env
 
 
 def _task_type(task: object) -> str:
