@@ -137,14 +137,14 @@ def test_failure_only_anomaly_packet_does_not_assume_every_pass_was_reviewed(tmp
     bindings = {}
     for path, key, text in [('dataset.json', 'dataset_sha256', json.dumps(dataset)),
                             ('results.jsonl', 'results_sha256', '\n'.join(map(json.dumps, rows)))]:
-        (evidence / path).write_text(text)
+        (evidence / path).write_text(text, encoding='utf-8')
         bindings[key] = hashlib.sha256(text.encode()).hexdigest()
     review = dict(schema_version=1, bindings=bindings, review_protocol=dict(scope='machine-failures'),
                   attempts=[dict(attempt_id='failure', machine_verdict='fail', agent_verdict='fail',
                                  final_verdict='fail', agent_evidence='Missing required body text')])
-    (evidence / 'result-review.json').write_text(json.dumps(review))
+    (evidence / 'result-review.json').write_text(json.dumps(review), encoding='utf-8')
     work = tmp_path / 'work'
     subprocess.run([sys.executable, '-m', 'harness.web_fetch', 'review-anomalies', '--prepare-only',
                     '--model', 'offline', '--work', str(work), '--evidence', str(evidence)], check=True)
-    packet = json.loads(next(work.glob('anomaly-pending-*-input.json')).read_text())
+    packet = json.loads(next(work.glob('anomaly-pending-*-input.json')).read_text(encoding='utf-8'))
     assert [row['attempt_id'] for row in packet['attempts']] == ['failure']

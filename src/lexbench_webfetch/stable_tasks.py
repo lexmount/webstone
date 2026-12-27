@@ -875,6 +875,12 @@ def _html_list_descriptions(content, *, allow_closed_title_cards=False):
             records.append(_record({'name': visible_html_text(str(names[0])),
                                     'description': visible_html_text(str(descriptions[0]))},
                                    'name_description'))
+        elif names or descriptions:
+            # A heading with unmarked prose is still a complete card. Keep
+            # the fallback local so two partial siblings cannot lend fields.
+            records.extend(_parse_records(_visible(str(card), 'name_description', representation='html'),
+                                          'name_description', literal=True,
+                                          allow_closed_title_cards=allow_closed_title_cards))
         if names or descriptions:
             card.decompose()
     for item in items:

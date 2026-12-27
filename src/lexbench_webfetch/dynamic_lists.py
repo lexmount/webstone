@@ -177,6 +177,11 @@ def initial_page_html(content, *, exclude_controls):
     if exclude_controls:
         for tag in soup.select('button,select,textarea'):
             tag.decompose()
+    _project_visibility(soup)
+    return str(soup)
+
+
+def _project_visibility(soup, *, shadow_only=False):
     # Restrict interpretation to simple static selectors. Interaction states,
     # and external styles do not establish initial visibility.
     import soupsieve
@@ -357,9 +362,19 @@ def initial_page_html(content, *, exclude_controls):
             by_key.setdefault('#' + node['id'], []).append(node)
     styles = {}
     order = 0
+    shadow = {}
+    for node in nodes:
+        parent = node.parent
+        if parent.name == 'template' and parent.has_attr('shadowrootmode'):
+            shadow[id(node)] = parent
+        elif id(parent) in shadow:
+            shadow[id(node)] = shadow[id(parent)]
     for style in soup.find_all('style'):
+        scope = shadow.get(id(style))
+        if shadow_only and scope is None:
+            continue
         media = style.get('media', '').strip().lower()
-        if (style.find_parent(['template', 'noscript']) or not screen(media)
+        if ((scope is None and style.find_parent('template')) or style.find_parent('noscript') or not screen(media)
                 or style.get('type', '').strip().lower() not in {'', 'text/css'}):
             continue
         css = style.get_text()
@@ -388,7 +403,7 @@ def initial_page_html(content, *, exclude_controls):
                 specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
                 order += 1
                 for node in candidates:
-                    if matcher.match(node):
+                    if shadow.get(id(node)) is scope and matcher.match(node):
                         styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
 
     def visibility_state(layer, active, prior):
@@ -443,13 +458,16 @@ def initial_page_html(content, *, exclude_controls):
         else:
             tag.attrs.update(attrs)
 
+    # Match selectors in their original trees, then inherit through slots.
+    if shadow or soup.find('template', shadowrootmode=True):
+        for style in soup.find_all('style'):
+            if id(style) in shadow:
+                style.decompose()
+        _compose_shadow_roots(soup)
+        nodes = soup.find_all(True)
     inherited = {}
     projections = {}
     for tag in nodes:
-        # Document selectors do not cross a shadow boundary. Inline
-        # declarations are still checked when composing visible text.
-        if id(tag) in styles and tag.find_parent('template', shadowrootmode=True):
-            continue
         parent = inherited.get(id(tag.parent))
         if id(tag) not in styles and not tag.has_attr('style'):
             if parent:
@@ -502,7 +520,6 @@ def initial_page_html(content, *, exclude_controls):
             attrs['style'] = f';display:initial!important;visibility:{visibility}!important'
         projections[projection_key] = layer, attrs
         apply_projection(tag, attrs)
-    return str(soup)
 
 
 def scoped_html(content):
@@ -626,7 +643,8 @@ def _visible_html_soup(soup, *, hidden_text_owners=None):
 
     if soup.head is not None and soup.body is not None and soup.body.parent is soup.head:
         soup.head.insert_after(soup.body.extract())
-    _compose_shadow_roots(soup)
+    if soup.find('template', shadowrootmode=True):
+        _project_visibility(soup, shadow_only=True)
     for node in list(soup.select('head,title,script,style,template,[hidden]')):
         if node.parent is not None:
             node.decompose()
