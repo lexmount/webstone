@@ -174,10 +174,11 @@ def initial_page_html(content, *, exclude_controls):
     from bs4 import BeautifulSoup
 
     soup = BeautifulSoup(_without_unsupported_declarations(content), 'html.parser')
+    # Assigned controls suppress their slot fallback even on text-only tasks.
+    _project_visibility(soup)
     if exclude_controls:
         for tag in soup.select('button,select,textarea'):
             tag.decompose()
-    _project_visibility(soup)
     return str(soup)
 
 
@@ -353,58 +354,60 @@ def _project_visibility(soup, *, shadow_only=False):
 
     compound = r'(?:[\w-]+(?:[.#][\w-]+)*|\*(?:[.#][\w-]+)*|(?:[.#][\w-]+)+)'
     simple = re.compile(rf'(?:body(?::not\((?:[.#][\w-]+)+\))* +)?{compound}(?: +{compound})*')
-    by_key = {}
-    nodes = soup.find_all(True)
-    for node in nodes:
-        for name in node.get('class', []):
-            by_key.setdefault('.' + name, []).append(node)
-        if node.get('id'):
-            by_key.setdefault('#' + node['id'], []).append(node)
     styles = {}
     order = 0
-    shadow = {}
-    for node in nodes:
-        parent = node.parent
-        if parent.name == 'template' and parent.has_attr('shadowrootmode'):
-            shadow[id(node)] = parent
-        elif id(parent) in shadow:
-            shadow[id(node)] = shadow[id(parent)]
-    for style in soup.find_all('style'):
-        scope = shadow.get(id(style))
-        if shadow_only and scope is None:
-            continue
-        media = style.get('media', '').strip().lower()
-        if ((scope is None and style.find_parent('template')) or style.find_parent('noscript') or not screen(media)
-                or style.get('type', '').strip().lower() not in {'', 'text/css'}):
-            continue
-        css = style.get_text()
-        for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), media_scope(media)):
-            props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
-            if not props:
+    # Match in separate trees. A descendant selector must never use a
+    # host (or the template marker) to satisfy an ancestor combinator.
+    from bs4 import BeautifulSoup
+    fragments = []
+    for root in soup.find_all('template', shadowrootmode=True):
+        fragment = BeautifulSoup('', 'html.parser')
+        fragment.extend(list(root.contents))
+        fragments.append((root, fragment))
+    trees = [fragment for _, fragment in fragments]
+    if not shadow_only:
+        trees.append(soup)
+    for tree in trees:
+        by_key = {}
+        nodes = tree.find_all(True)
+        for node in nodes:
+            for name in node.get('class', []):
+                by_key.setdefault('.' + name, []).append(node)
+            if node.get('id'):
+                by_key.setdefault('#' + node['id'], []).append(node)
+        for style in tree.find_all('style'):
+            media = style.get('media', '').strip().lower()
+            if (style.find_parent(['template', 'noscript']) or not screen(media)
+                    or style.get('type', '').strip().lower() not in {'', 'text/css'}):
                 continue
-            # An ordinary selector list is invalid as a whole on a syntax error.
-            selector_list = tinycss2.serialize(rule.prelude)
-            try:
-                soupsieve.compile(selector_list)
-            except (soupsieve.SelectorSyntaxError, NotImplementedError):
-                continue
-            for selector in selector_list.split(','):
-                selector = ' '.join(selector.split())
-                if not simple.fullmatch(selector):
+            css = style.get_text()
+            for rule, conditional in rules(tinycss2.parse_stylesheet(css, skip_comments=True), media_scope(media)):
+                props = list(declarations(tinycss2.parse_declaration_list(rule.content)))
+                if not props:
                     continue
-                keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
-                candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
-                if not candidates:
-                    continue
+                # An ordinary selector list is invalid as a whole on a syntax error.
+                selector_list = tinycss2.serialize(rule.prelude)
                 try:
-                    matcher = soupsieve.compile(selector)
-                except soupsieve.SelectorSyntaxError:
+                    soupsieve.compile(selector_list)
+                except (soupsieve.SelectorSyntaxError, NotImplementedError):
                     continue
-                specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
-                order += 1
-                for node in candidates:
-                    if shadow.get(id(node)) is scope and matcher.match(node):
-                        styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
+                for selector in selector_list.split(','):
+                    selector = ' '.join(selector.split())
+                    if not simple.fullmatch(selector):
+                        continue
+                    keys = re.findall(r'[.#][\w-]+', selector.split()[-1])
+                    candidates = min((by_key.get(key, ()) for key in keys), key=len, default=nodes)
+                    if not candidates:
+                        continue
+                    try:
+                        matcher = soupsieve.compile(selector)
+                    except soupsieve.SelectorSyntaxError:
+                        continue
+                    specificity = (0, selector.count('#'), selector.count('.'), len(re.findall(r'(?:^| )[\w-]', selector)))
+                    order += 1
+                    for node in candidates:
+                        if matcher.match(node):
+                            styles.setdefault(id(node), (node, []))[1].append((specificity, order, conditional, props))
 
     def visibility_state(layer, active, prior):
         _, name, default_hidden, winners, responsive = layer
@@ -459,12 +462,13 @@ def _project_visibility(soup, *, shadow_only=False):
             tag.attrs.update(attrs)
 
     # Match selectors in their original trees, then inherit through slots.
-    if shadow or soup.find('template', shadowrootmode=True):
-        for style in soup.find_all('style'):
-            if id(style) in shadow:
-                style.decompose()
+    for root, fragment in fragments:
+        for style in fragment.find_all('style'):
+            style.decompose()
+        root.extend(list(fragment.contents))
+    if fragments:
         _compose_shadow_roots(soup)
-        nodes = soup.find_all(True)
+    nodes = soup.find_all(True)
     inherited = {}
     projections = {}
     for tag in nodes:
