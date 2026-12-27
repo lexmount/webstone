@@ -55,3 +55,15 @@ def test_named_cards_keep_their_own_visible_description(variant):
         html = html.replace('Birch', 'Cedar').replace('Pale bark', 'Evergreen tree')
     metrics = score_attempt(control['case'], html.encode(), ok=True, metadata=control['metadata'])
     assert task_passed(True, metrics, 'body') is (variant == 'complete')
+
+
+def test_projected_card_text_is_available_to_native_text_consumers():
+    from lexbench_webfetch.dynamic_lists import scoped_html
+
+    root = scoped_html(
+        '<div><template shadowrootmode="open">Cedar<p>Evergreen tree</p>'
+        '<template>Draft</template><p hidden>Hidden</p><slot>Fallback</slot>'
+        '<x-card><template shadowrootmode="closed">Birch</template></x-card>'
+        '</template><span>Assigned</span></div>'
+    )
+    assert root.get_text(separator='|') == 'Cedar|Evergreen tree|Assigned|Birch'

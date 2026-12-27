@@ -358,7 +358,9 @@ def _project_visibility(soup, *, shadow_only=False):
     order = 0
     # Match in separate trees. A descendant selector must never use a
     # host (or the template marker) to satisfy an ancestor combinator.
-    from bs4 import BeautifulSoup
+    from bs4 import BeautifulSoup, NavigableString
+    from bs4.element import TemplateString
+
     fragments = []
     for root in soup.find_all('template', shadowrootmode=True):
         fragment = BeautifulSoup('', 'html.parser')
@@ -465,6 +467,11 @@ def _project_visibility(soup, *, shadow_only=False):
     for root, fragment in fragments:
         for style in fragment.find_all('style'):
             style.decompose()
+        # BeautifulSoup excludes TemplateString from get_text() even
+        # after projection. Nested ordinary templates remain inert.
+        for text in fragment.find_all(string=True):
+            if isinstance(text, TemplateString) and not text.find_parent('template'):
+                text.replace_with(NavigableString(str(text)))
         root.extend(list(fragment.contents))
     if fragments:
         _compose_shadow_roots(soup)
