@@ -446,6 +446,10 @@ def initial_page_html(content, *, exclude_controls):
     inherited = {}
     projections = {}
     for tag in nodes:
+        # Document selectors do not cross a shadow boundary. Inline
+        # declarations are still checked when composing visible text.
+        if id(tag) in styles and tag.find_parent('template', shadowrootmode=True):
+            continue
         parent = inherited.get(id(tag.parent))
         if id(tag) not in styles and not tag.has_attr('style'):
             if parent:
@@ -584,11 +588,45 @@ def _inline_visibility_declarations(style):
     return declarations
 
 
+def _compose_shadow_roots(soup):
+    """Project light children into the first matching slot before visibility checks."""
+    from bs4 import Tag, NavigableString, Comment
+
+    hosts = {'article', 'aside', 'blockquote', 'body', 'div', 'footer', 'header',
+             'main', 'nav', 'p', 'section', 'span', *(f'h{i}' for i in range(1, 7))}
+    claimed = set()
+    for root in soup.find_all('template', shadowrootmode=True):
+        host = root.parent
+        if (not host or id(host) in claimed or not host.name
+                or (host.name not in hosts and '-' not in host.name)
+                or root['shadowrootmode'].lower() not in ('open', 'closed')):
+            continue
+        claimed.add(id(host))
+        light = {}
+        root.extract()
+        for child in list(host.contents):
+            child.extract()
+            if isinstance(child, Tag):
+                light.setdefault(child.get('slot', ''), []).append(child)
+            elif isinstance(child, NavigableString) and not isinstance(child, Comment):
+                light.setdefault('', []).append(child)
+        for slot in root.find_all('slot'):
+            if slot.find_parent('template') is not root:
+                continue
+            assigned = light.pop(slot.get('name', ''), [])
+            if assigned:
+                slot.clear()
+                slot.extend(assigned)
+        for child in list(root.contents):
+            host.append(child)
+
+
 def _visible_html_soup(soup, *, hidden_text_owners=None):
     from bs4 import NavigableString, Tag
 
     if soup.head is not None and soup.body is not None and soup.body.parent is soup.head:
         soup.head.insert_after(soup.body.extract())
+    _compose_shadow_roots(soup)
     for node in list(soup.select('head,title,script,style,template,[hidden]')):
         if node.parent is not None:
             node.decompose()

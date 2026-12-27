@@ -2,6 +2,114 @@
   "schema_version": 1,
   "cases": [
     {
+      "id": "shadow-visible",
+      "category": "answer-surface",
+      "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<main><p>Header</p><x-card><template shadowrootmode=\"open\"><p>readable</p></template></x-card></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shadow-inert",
+      "category": "answer-surface",
+      "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<main><p>Header</p><x-card><template><p>readable</p></template></x-card></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shadow-unslotted",
+      "category": "answer-surface",
+      "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<main><p>Header</p><x-card>readable<template shadowrootmode=\"closed\">empty</template></x-card></main>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shadow-assigned",
+      "category": "answer-surface",
+      "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        }
+      },
+      "artifact": "<style>.wrapper { display:none }</style><main><p>Header</p><x-card><b slot=\"label\">readable</b><template shadowrootmode=\"open\"><div class=\"wrapper\"><slot name=\"label\"></slot></div></template></x-card></main>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
       "id": "nested-card-complete",
       "failure_mode": "false-negative",
       "category": "answer-surface",
