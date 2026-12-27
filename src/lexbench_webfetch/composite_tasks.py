@@ -1733,14 +1733,16 @@ def _native_description_scope(content: str, group: dict, *, representation=None)
     from .dynamic_lists import scoped_html, visible_html_text
 
     source = content if representation == 'html' else _without_record_literals(content)
-    if not re.search(r'<(?:article|section|li)\b', source, re.I):
+    unbounded = not (group.get('start_pattern') or group.get('end_pattern'))
+    cards = unbounded and re.search(r'<div\b[^>]*\bclass\s*=[^>]*card', source, re.I)
+    if not cards and not re.search(r'<(?:article|section|li)\b', source, re.I):
         return None
     soup = scoped_html(source)
+    if unbounded:
+        return str(soup)
     owners = list(soup.select('article,section,li'))
     if not owners:
         return None
-    if not (group.get('start_pattern') or group.get('end_pattern')):
-        return str(soup)
     marker = '\ufdd1description-scope-'
     while marker in str(soup):
         marker += '_'

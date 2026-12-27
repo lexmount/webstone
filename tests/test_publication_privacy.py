@@ -1112,3 +1112,12 @@ def test_duplicate_json_fields_cannot_hide_sensitive_values():
                  '{"data":{"token":"PRIVATE_CANARY"},"data":null}'):
         assert publication_risk(body.encode())
         assert publication_risk(json.dumps({"body": body}).encode())
+
+
+def test_embedded_escaped_fields_preserve_neighbors_and_redact_clipped_values():
+    header = b'<script>{"token":"'
+    for ending, expected in [(b'","ok":1}', b'","ok":1}'), (b'\\</script>', b'</script>')]:
+        data = header + br'part\"' * 128 + b"last" + ending
+        projected, _ = project_file('answer.txt', data)
+        assert projected == header + b'[REDACTED]' + expected
+        assert not publication_risk(projected)

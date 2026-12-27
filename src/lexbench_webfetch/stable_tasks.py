@@ -861,6 +861,22 @@ def _html_list_descriptions(content, *, allow_closed_title_cards=False):
     root = _content_root(str(soup), single_article=False)
     items = [node for node in root.select('li') if not node.select('li')]
     records = []
+    # Keep a card's field boundaries even when layout divs wrap the title.
+    card_class = re.compile(r'(?:^|[-_])card(?:[-_](?:wrap|wrapper|item))?$', re.I)
+    for card in root.find_all('div', class_=card_class):
+        if card.parent is None or card.find('div', class_=card_class):
+            continue
+        if card.find_parent(['li', 'article']) or card.find(['li', 'article', 'section']):
+            continue
+        names = card.find_all(class_=re.compile(r'(?:^|[-_])(?:title|name)$', re.I))
+        descriptions = card.find_all(class_=re.compile(r'(?:^|[-_])(?:subtitle|description)$', re.I))
+        if (len(names) == len(descriptions) == 1 and names[0] is not descriptions[0]
+                and names[0] not in descriptions[0].parents and descriptions[0] not in names[0].parents):
+            records.append(_record({'name': visible_html_text(str(names[0])),
+                                    'description': visible_html_text(str(descriptions[0]))},
+                                   'name_description'))
+        if names or descriptions:
+            card.decompose()
     for item in items:
         lines = visible_html_text(str(item)).splitlines()
         if len(lines) >= 2:

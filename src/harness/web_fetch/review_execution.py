@@ -1060,6 +1060,12 @@ def anomaly_main():
     bind_review_workspace(evidence, work, records, bindings, session_options, prior=prior)
     reviewer = {row["attempt_id"]: row.get("reviewer_anomalies", []) for row in prior["attempts"]}
     triggers = detect_anomalies(evidence, records, dataset, reviewer)
+    # A failure-only review has no blind verdict for ordinary passes.
+    # Mandatory anomaly coverage must never silently drop an attempt.
+    outside = triggers.keys() - reviewer.keys()
+    if outside and dataset.get("comparison", {}).get("require_anomaly_review"):
+        raise ValueError("Missing blind review for required anomaly attempts")
+    triggers = {aid: value for aid, value in triggers.items() if aid in reviewer}
     groups = anomaly_groups(dataset, records, triggers)
     packet = anomaly_investigation_packet(evidence, dataset, records, prior["attempts"], triggers)
     attempts = {row["attempt_id"]: row for row in packet["attempts"]}

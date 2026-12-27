@@ -2,6 +2,58 @@
   "schema_version": 1,
   "cases": [
     {
+      "id": "nested-card-complete",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "Flattening nested cards loses field ownership. Each visible title must pair with its own description.",
+      "case": {
+        "url": "https://example.test/trees",
+        "task_kind": "body",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "trees",
+              "kind": "name_description",
+              "minimum_records": 2
+            }
+          ]
+        }
+      },
+      "artifact": "<main><div class=\"card\"><div><span class=\"item-title\">Cedar</span></div><div class=\"item-subtitle\">Evergreen tree</div></div><div class=\"card\"><div class=\"item-title\">Birch</div><div class=\"item-subtitle\">Pale bark</div></div></main>",
+      "metadata": {
+        "answer_format": "html"
+      },
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "nested-card-split",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "Flattening nested cards loses field ownership. Each visible title must pair with its own description.",
+      "case": {
+        "url": "https://example.test/trees",
+        "task_kind": "body",
+        "composite_acceptance": {
+          "version": 1,
+          "groups": [
+            {
+              "id": "trees",
+              "kind": "name_description",
+              "minimum_records": 2
+            }
+          ]
+        }
+      },
+      "artifact": "<main><div class=\"card\"><div><span class=\"item-title\">Cedar</span></div><div class=\"item-subtitle\">Evergreen tree</div></div><div class=\"card\"><div class=\"item-title\">Birch</div></div><div class=\"card\"><div class=\"item-subtitle\">Pale bark</div></div></main>",
+      "metadata": {
+        "answer_format": "html"
+      },
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
       "id": "native-markup-paragraph-visible",
       "failure_mode": "false-negative",
       "category": "format-normalization",

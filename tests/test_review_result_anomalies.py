@@ -117,3 +117,34 @@ class ReviewResultAnomaliesTests(unittest.TestCase):
         self.assertEqual(reused[0]['rerun_reason'],'authoritative')
         changed={**triggers,'p__b':['empty-success-output','provider-track-zero-pass']}
         self.assertEqual(prior_group_resolutions(prior,[group],changed),[])
+
+
+def test_failure_only_anomaly_packet_does_not_assume_every_pass_was_reviewed(tmp_path):
+    import hashlib
+    import subprocess
+    import sys
+
+    evidence = tmp_path / 'evidence'
+    evidence.mkdir()
+    rows = []
+    for name, passed in [('success', True), ('failure', False)]:
+        data = b'Article about 403 Forbidden responses'
+        (evidence / name).write_bytes(data)
+        rows.append(dict(attempt_id=name, provider='browser', case_id=name, ok=True,
+                         artifact_path=name, metrics=dict(content_pass=passed,
+                         content_sha256=hashlib.sha256(data).hexdigest())))
+    dataset = dict(cases=[dict(id=r['case_id'], task_kind='body') for r in rows])
+    bindings = {}
+    for path, key, text in [('dataset.json', 'dataset_sha256', json.dumps(dataset)),
+                            ('results.jsonl', 'results_sha256', '\n'.join(map(json.dumps, rows)))]:
+        (evidence / path).write_text(text)
+        bindings[key] = hashlib.sha256(text.encode()).hexdigest()
+    review = dict(schema_version=1, bindings=bindings, review_protocol=dict(scope='machine-failures'),
+                  attempts=[dict(attempt_id='failure', machine_verdict='fail', agent_verdict='fail',
+                                 final_verdict='fail', agent_evidence='Missing required body text')])
+    (evidence / 'result-review.json').write_text(json.dumps(review))
+    work = tmp_path / 'work'
+    subprocess.run([sys.executable, '-m', 'harness.web_fetch', 'review-anomalies', '--prepare-only',
+                    '--model', 'offline', '--work', str(work), '--evidence', str(evidence)], check=True)
+    packet = json.loads(next(work.glob('anomaly-pending-*-input.json')).read_text())
+    assert [row['attempt_id'] for row in packet['attempts']] == ['failure']

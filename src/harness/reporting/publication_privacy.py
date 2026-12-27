@@ -252,7 +252,7 @@ QUERY_SENSITIVE_KEY = re.compile(
 )
 JSON_SENSITIVE_VALUE = re.compile(
     rb'(?i)(["\']' + SENSITIVE_KEY + rb'["\']\s*:\s*["\'])(?!<|\[)'
-    rb'((?:\\.|[^"\'\r\n])+)(["\'])'
+    rb'((?:\\.|[^\\\"\'\r\n])+)(["\'])'
 )
 # A bibliography can be flattened or JSON-escaped in an evidence excerpt.
 # Require the publication or reference URL for inline titles. A cookie
@@ -282,7 +282,7 @@ ENTITY_SENSITIVE_VALUE = re.compile(
 # value by the current line/text node rather than waiting for a later HTML quote.
 JSON_SENSITIVE_TAIL = re.compile(
     rb'(?im)(["\']' + SENSITIVE_KEY + rb'["\']\s*:\s*["\'])(?!<|\[)'
-    rb'((?:\\.|[^"\'\r\n<])*)(?=<|$)'
+    rb'((?:\\[^\r\n<]|[^\\\"\'\r\n<])*\\?)(?=<|$)'
 )
 ENTITY_SENSITIVE_TAIL = re.compile(
     rb'(?im)((&quot;|&#0*34;|&#x0*22;|&apos;|&#0*39;|&#x0*27;)'

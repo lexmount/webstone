@@ -44,7 +44,7 @@
         },
         "composite_tasks.py": {
           "before_sha256": "b3281beb921bbfbddb1ca69f17cedc7af303965eb9039c383d602287c85b1e3d",
-          "after_sha256": "738433808fb5a80f957c4c3f6390ab0ba61e39e63521410d18cbb38601f7b406"
+          "after_sha256": "3443056ff51e40c4d56bda7eeaa68f7f2e2750b5cefb59012f176df209959e73"
         },
         "document_structure.py": {
           "before_sha256": "bb0f2562048b45f2eaa08f5be5ce191f995eeb33f06274b1646a71825eff4312",
@@ -108,7 +108,7 @@
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
-          "after_sha256": "d32dfa489fbd8321f5c49dbccd3921de050eb71861a2aaac8bb29cf42aebea0d"
+          "after_sha256": "bd9b1a17a5c21dbdc36681e4dde53fbec2a700e80f05de136927a2fb687b2fad"
         },
         "structured_tables.py": {
           "before_sha256": "16f0f9295b92fd25f43e2474be445380d85f5259b364c99c9be93154e98d8ba8",
@@ -4921,6 +4921,17 @@
             "native-markup-paragraph-visible",
             "native-markup-paragraph-hidden",
             "native-markup-paragraph-missing"
+          ]
+        },
+        {
+          "modules": [
+            "composite_tasks.py",
+            "stable_tasks.py"
+          ],
+          "root_cause": "Flattening nested cards lost the association between each visible name and its description.",
+          "regression_ids": [
+            "nested-card-complete",
+            "nested-card-split"
           ]
         }
       ],

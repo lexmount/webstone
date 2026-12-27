@@ -36,3 +36,22 @@ def test_auxiliary_list_items_cannot_fill_body_record_quota(wrapper, body_record
     measured = evaluate_stable_task(content, CONTRACT)
     assert measured['stable_complete_record_count'] == body_records
     assert measured['stable_task_pass'] is (body_records == 2)
+
+
+@pytest.mark.parametrize('variant', ['complete', 'split', 'hidden', 'duplicate'])
+def test_named_cards_keep_their_own_visible_description(variant):
+    import json
+    from pathlib import Path
+    from lexbench_webfetch.metrics import task_passed
+    from lexbench_webfetch.scoring import score_attempt
+
+    cases = json.loads(Path('src/harness/benchmarks/scoring-regressions.json').read_bytes())['cases']
+    key = 'nested-card-split' if variant == 'split' else 'nested-card-complete'
+    control = next(c for c in cases if c['id'] == key)
+    html = control['artifact']
+    if variant == 'hidden':
+        html = html.replace('class="item-subtitle">Pale', 'class="item-subtitle" hidden>Pale')
+    if variant == 'duplicate':
+        html = html.replace('Birch', 'Cedar').replace('Pale bark', 'Evergreen tree')
+    metrics = score_attempt(control['case'], html.encode(), ok=True, metadata=control['metadata'])
+    assert task_passed(True, metrics, 'body') is (variant == 'complete')
