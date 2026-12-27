@@ -374,11 +374,11 @@ def test_validate_and_implementation_identity(fake_diting: Path, monkeypatch: py
         {
             "type": "diting",
             "binary": str(fake_diting),
-            "expected_version": "0.21.0",
+            "expected_version": "0.22.0",
         },
     )
     errors = mismatch.validate()
-    assert any("expected version 0.21.0" in item for item in errors)
+    assert any("expected version 0.22.0" in item for item in errors)
 
 
 def test_validate_rejects_bad_configuration(fake_diting: Path):
@@ -1042,13 +1042,13 @@ def test_diting_method_profile_resolution_and_override(
     unpinned = build_provider("diting", {"type": "diting", "binary": str(fake_diting)})
     assert method_profiles.prepare_provider(unpinned, dataset, dataset_path) == (unpinned, None)
 
-    # Pinned v0.21.0 auto-selects the profile and preserves per-category overrides.
+    # Pinned v0.22.0 auto-selects the profile and preserves per-category overrides.
     pinned = build_provider(
         "diting",
         {
             "type": "diting",
             "binary": str(fake_diting),
-            "expected_version": "0.21.0",
+            "expected_version": "0.22.0",
             "category_options": {"articles": {"format": "html", "wait_ms": 2500}},
         },
     )
@@ -1076,7 +1076,7 @@ def test_diting_method_profile_resolution_and_override(
     )
     resolved_wrong, _ = method_profiles.prepare_provider(wrong_ver, dataset, dataset_path)
     errors = resolved_wrong.validate()
-    assert any("expected_version=0.21.0" in err for err in errors)
+    assert any("expected_version=0.22.0" in err for err in errors)
 
 
 def test_diting_validate_rejects_unhashable_malformed_category_values(fake_diting: Path):
