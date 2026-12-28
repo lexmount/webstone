@@ -292,13 +292,14 @@ make ci
 
 ## Webstone Community
 
-Projects and GitHub stars as of 2026-12-28 · [Research prompt](docs/community-research.md)
+Projects and GitHub stars as of 2026-12-29 · [Research prompt](docs/community-research.md)
 
 | Use case | Type | Project and source | How it uses Webstone or LexBench |
 | --- | --- | --- | --- |
 | **Page reading** | Web toolkit | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Scores saved pages against Webstone’s main content requirements. |
-|  | Coding agent | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | Made full-page reading the default after it preserved required content on 18 of 30 LexBench-Web-Fetch pages, up from 8. |
-|  | Browser engine | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,943](https://github.com/lightpanda-io/browser) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
+|  | Coding agent | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,131](https://github.com/can1357/oh-my-pi) | Made full-page reading the default after it preserved required content on 18 of 30 LexBench-Web-Fetch pages, up from 8. |
+|  | Browser engine | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,981](https://github.com/lightpanda-io/browser) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
+|  | Browser engine | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,644](https://github.com/lexmount/moli) | Contributed eight task-specific Web Fetch profiles for Moli 1.1.31 on LexBench-Web-Fetch v5. |
 |  | Browser engine | [pageon](https://github.com/hupe1980/pageon/pull/21) [★ 1](https://github.com/hupe1980/pageon) | Retested Webstone pages after fixing incomplete reads on scrollable pages. |
 | **API evaluation** | Browser engine | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | Added its self-hosted search API to Web Search. |
 |  | Web API | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | Integrated its search and page reader APIs with Web Search and Web Fetch. |

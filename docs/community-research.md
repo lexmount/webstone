@@ -14,7 +14,9 @@ company engineering blogs, benchmark reports and papers. Try exact strings
 such as "lexmount/webstone", "webstone.lexmount.io", "lexbench_webfetch",
 "LexBench-Web-Fetch" and "Lexmount/LexBench-Headless-Browser". Repeat with
 other track names and dataset IDs. Check external contributions to Webstone
-as well as downstream repositories.
+as well as downstream repositories. Check sibling projects in the same
+organization for direct use. Include them in the community table and
+identify shared ownership when counting external adoption.
 
 Open each original source. Identify the project, the component it used, what
 it tested or cited, and the decision or measured result. Distinguish an
