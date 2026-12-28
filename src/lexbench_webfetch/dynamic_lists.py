@@ -638,13 +638,17 @@ def _compose_shadow_roots(soup):
                 light.setdefault(child.get('slot', ''), []).append(child)
             elif isinstance(child, NavigableString) and not isinstance(child, Comment):
                 light.setdefault('', []).append(child)
+        # Slots in suppressed fallback still claim the first match in tree order.
+        assignments = []
         for slot in root.find_all('slot'):
             if slot.find_parent('template') is not root:
                 continue
             assigned = light.pop(slot.get('name', ''), [])
             if assigned:
-                slot.clear()
-                slot.extend(assigned)
+                assignments.append((slot, assigned))
+        for slot, assigned in assignments:
+            slot.clear()
+            slot.extend(assigned)
         for child in list(root.contents):
             host.append(child)
 

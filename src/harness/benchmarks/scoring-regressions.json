@@ -151,6 +151,394 @@
       "expected_task_pass": true
     },
     {
+      "id": "article-scoped-thread",
+      "failure_mode": "false-negative",
+      "category": "answer-surface",
+      "root_cause": "The article ending alone let HTML metadata and sharing controls supply missing comment records.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ],
+            "text_scope": {
+              "body_end": "The final sentence.",
+              "end_markers": [
+                "Related"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "<html><body><p>Benchmark page</p><p>The final sentence.</p><h2>Comments</h2><h3>Sam</h3><p>Useful guide.</p></body></html>",
+      "ok": true,
+      "expected_task_pass": true,
+      "expected_metrics": {
+        "article_comment_count": 1
+      }
+    },
+    {
+      "id": "article-scoped-tags",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "The article ending alone let HTML metadata and sharing controls supply missing comment records.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ],
+            "text_scope": {
+              "body_end": "The final sentence.",
+              "end_markers": [
+                "Related"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "<html><body><p>Benchmark page</p><p>The final sentence.</p><a href=\"/topic\">Travel</a><div>Share this story</div></body></html>",
+      "ok": true,
+      "expected_task_pass": false,
+      "expected_metrics": {
+        "article_comment_count": 0
+      }
+    },
+    {
+      "id": "article-scoped-credits",
+      "failure_mode": "false-positive",
+      "category": "answer-surface",
+      "root_cause": "The article ending alone let HTML metadata and sharing controls supply missing comment records.",
+      "case": {
+        "id": "article-ownership",
+        "name": "Benchmark page",
+        "url": "https://example.test/feed",
+        "category": "article",
+        "task_kind": "body",
+        "expected_any": [],
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "page_patterns": [
+            "Benchmark page"
+          ],
+          "stable_text_role": "required",
+          "stable_text_anchors": []
+        },
+        "source_benchmark": {
+          "comment_contract": {
+            "ignored_labels": [
+              "add a comment",
+              "leave a reply",
+              "like",
+              "likes",
+              "load more",
+              "log in",
+              "login",
+              "read more",
+              "register",
+              "replies",
+              "reply",
+              "report",
+              "share",
+              "show more",
+              "sign in",
+              "加载更多",
+              "发表评论",
+              "回复",
+              "展开",
+              "展开回复",
+              "查看更多",
+              "注册",
+              "添加评论",
+              "点赞",
+              "登录",
+              "登录后评论"
+            ],
+            "unavailable_notices": [
+              "[deleted]",
+              "[removed]",
+              "[内容不可见]",
+              "[已删除]",
+              "this comment has been hidden",
+              "this comment has been hidden (marked as spam)"
+            ],
+            "version": 2,
+            "minimum_comments": 1,
+            "record_selector": ".comment",
+            "author_selector": ".author",
+            "body_selector": ".body",
+            "section_markers": [
+              "Comments"
+            ],
+            "text_scope": {
+              "body_end": "The final sentence.",
+              "end_markers": [
+                "Related"
+              ]
+            }
+          }
+        }
+      },
+      "artifact": "<html><body><p>Benchmark page</p><p>The final sentence.</p><div>Publisher: Example Press</div><div>Price: Ten dollars</div></body></html>",
+      "ok": true,
+      "expected_task_pass": false,
+      "expected_metrics": {
+        "article_comment_count": 0
+      }
+    },
+    {
+      "id": "shadow-nested-later",
+      "category": "answer-surface",
+      "root_cause": "Clearing a filled slot before distribution completes lets a later slot steal content assigned inside suppressed fallback.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><p>Header</p><div><template shadowrootmode=\"open\"><slot name=\"a\"><slot name=\"b\"></slot></slot> <slot name=\"b\">readable</slot></template><i slot=\"a\">A</i><b slot=\"b\">suppressed</b></div></body></html>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shadow-nested-fallback",
+      "category": "answer-surface",
+      "root_cause": "Clearing a filled slot before distribution completes lets a later slot steal content assigned inside suppressed fallback.",
+      "failure_mode": "false-negative",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><p>Header</p><div><template shadowrootmode=\"open\"><slot name=\"a\"><slot name=\"b\"></slot></slot> <slot name=\"b\">B</slot></template><b slot=\"b\">readable</b></div></body></html>",
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
+      "id": "shadow-nested-default",
+      "category": "answer-surface",
+      "root_cause": "Clearing a filled slot before distribution completes lets a later slot steal content assigned inside suppressed fallback.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><p>Header</p><div><template shadowrootmode=\"open\"><slot name=\"a\"><slot></slot></slot> <slot>B</slot></template><i slot=\"a\">A</i>readable</div></body></html>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
+      "id": "shadow-nested-named",
+      "category": "answer-surface",
+      "root_cause": "Clearing a filled slot before distribution completes lets a later slot steal content assigned inside suppressed fallback.",
+      "failure_mode": "false-positive",
+      "case": {
+        "url": "https://example.test/catalog",
+        "task_kind": "body",
+        "min_content_chars": 1,
+        "acceptance_contract": {
+          "version": 1,
+          "schema": "body_text",
+          "minimum_records": 0,
+          "stable_text_anchors": [
+            {
+              "id": "word",
+              "alternatives": [
+                "readable"
+              ]
+            }
+          ]
+        },
+        "source_benchmark": {
+          "stable_annotation": {
+            "stable_fields": [
+              "task_related_visible_page_text"
+            ]
+          }
+        }
+      },
+      "artifact": "<html><body><p>Header</p><div><template shadowrootmode=\"open\"><slot name=\"a\"><slot name=\"b\"></slot></slot> <slot name=\"b\">B</slot></template><i slot=\"a\">A</i><b slot=\"b\">readable</b></div></body></html>",
+      "ok": true,
+      "expected_task_pass": false
+    },
+    {
       "id": "shadow-local-hidden",
       "category": "answer-surface",
       "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",

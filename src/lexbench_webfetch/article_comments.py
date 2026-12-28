@@ -125,7 +125,7 @@ def _comment_time_metadata(line, *, representation=None):
         r'\d{4}年\s*\d{1,2}月\s*\d{1,2}日\s+\d{1,2}:\d{2}(?::\d{2})?', stamp))
 
 
-def _coverage_text_start(lines, contract, *, representation=None):
+def _coverage_text_start(lines, contract, *, representation=None, html_fallback=False):
     """Prefer the reviewed body ending over an earlier navigation label.
 
     The ending is a scope hint, not an additional exact-body pass requirement.
@@ -193,7 +193,9 @@ def _coverage_text_start(lines, contract, *, representation=None):
             if found_ending and not (heading or counted) and any(line.strip() for line in lines[first:index]):
                 break
             return index + 1, len(heading[1]) if heading else 0, bool(heading or counted) or representation == 'plain_text'
-    return (first, 0, True) if found_ending else (None, 0, False)
+    # Flattened HTML can turn credits, tags and share controls into author/body pairs.
+    # Without native records, require evidence of the discussion section itself.
+    return (first, 0, True) if found_ending and not html_fallback else (None, 0, False)
 
 
 def _text_author(stripped, heading, heading_authors, explicit_scope, new_paragraph, *, representation=None):
@@ -296,7 +298,7 @@ def _dated_replies(lines, controls, end_markers, markers, rows):
             and not re.search(r':(?:\s|$)|：', block[0])] + explicit
 
 
-def _coverage_text_records(content, contract, *, representation=None):
+def _coverage_text_records(content, contract, *, representation=None, html_fallback=False):
     """Read explicit author/body formatting without a frozen author list.
 
     An unlabelled prose block cannot establish author attribution. Subheadings,
@@ -337,7 +339,8 @@ def _coverage_text_records(content, contract, *, representation=None):
         content = visible_html_text(str(article_html(content)), preserve_source_whitespace=True, preserve_links=True)
     lines = content.replace(paragraph_marker, '').splitlines()
     markers = {_section_marker_tokens(x) for x in contract['section_markers']}
-    start, section_level, explicit_scope = _coverage_text_start(lines, contract, representation=representation)
+    start, section_level, explicit_scope = _coverage_text_start(
+        lines, contract, representation=representation, html_fallback=html_fallback)
     if start is None:
         return []
     end_markers = {_section_marker_tokens(x) for x in contract.get('text_scope', {}).get('end_markers', [])}
@@ -524,7 +527,8 @@ def _verify_comment_coverage(content, contract, *, representation=None):
     if is_article_html(content, representation=representation):
         native = article_html(content).select(contract['record_selector'])
         rows = (_html_records(content, contract) if native
-                else _coverage_text_records(article_markdown(content, representation=representation), contract))
+                else _coverage_text_records(article_markdown(content, representation=representation),
+                                            contract, html_fallback=True))
     else:
         rows = _coverage_text_records(content, contract, representation=representation)
     valid = valid_comment_records(rows, contract, representation='plain_text')

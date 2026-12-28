@@ -8,7 +8,7 @@
       "changes": {
         "article_comments.py": {
           "before_sha256": "de014a9188d2b587302889cb1a25e1d77eb282bc3e0a69dcacad7a95f0a4431f",
-          "after_sha256": "93107b26a0b74757302788affded8d5238c9ceefee36a6ca878dfea96e1e36ea"
+          "after_sha256": "b31680c29e92a856395c14fae00ffc5d89692cc7c8b975e69fdabd3fbf173e13"
         },
         "article_dataset.py": {
           "before_sha256": "8d661b165fc63a6b72352ee6592a99611579e700f1633dab2c0d70824d93447b",
@@ -56,7 +56,7 @@
         },
         "dynamic_lists.py": {
           "before_sha256": "c2d9bedf1c82818f88f4e5db3c52caa5a064ba1d6fddb3814d38fdea5601957c",
-          "after_sha256": "64311f08b4a6e19406f3b5ca5666583ce1054ae537112355418aa9edebf8c4c7"
+          "after_sha256": "417c3d9f876e51257cb8722e9cbf72c96efead3a318c2ac8cb7f733270c37b1a"
         },
         "file_acceptance.py": {
           "before_sha256": "4f886206705c015baa3744d669cc851778aa595819394c5b149fd4803a9f40d1",
@@ -148,6 +148,9 @@
             "article-visible-post",
             "article-html-comment-hidden-comment",
             "article-visible-comment",
+            "article-scoped-credits",
+            "article-scoped-tags",
+            "article-scoped-thread",
             "article-comment-class-repeated",
             "article-comment-class-distinct",
             "article-comment-data-comment-id-repeated",
@@ -4953,7 +4956,11 @@
             "shadow-inner-ancestor",
             "shadow-inert-style",
             "shadow-filled-control",
-            "shadow-empty-control"
+            "shadow-empty-control",
+            "shadow-nested-named",
+            "shadow-nested-default",
+            "shadow-nested-fallback",
+            "shadow-nested-later"
           ]
         }
       ],
