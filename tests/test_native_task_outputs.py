@@ -100,7 +100,7 @@ class NativeTaskOutputTests(unittest.TestCase):
 
 
 class NativeRoutePublicationTests(unittest.TestCase):
-    def test_standard_body_contract_allows_only_native_markdown_except_chromium(self):
+    def test_chromium_converter_is_only_eligible_in_the_markdown_comparison(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
 
         case = {'id': 'body', 'url': 'https://example.com/',
@@ -124,16 +124,19 @@ class NativeRoutePublicationTests(unittest.TestCase):
             row = {'provider': provider, 'case_id': case['id'],
                    'provider_metadata': metadata}
             with self.subTest(provider=provider):
-                require_native_task_routes([case], [row])
-            if provider != 'chromium':
+                require_native_task_routes([case], [row], comparison_kind='headless_markdown')
+            if provider == 'chromium':
+                with self.assertRaises(ValueError):
+                    require_native_task_routes([case], [row])
+            else:
                 with self.subTest(provider=provider, shared_converter=True), \
                         self.assertRaises(ValueError):
                     require_native_task_routes([case], [{**row, 'provider_metadata': {
-                        **metadata, 'extractor': 'node-html-markdown'}}])
+                        **metadata, 'extractor': 'node-html-markdown'}}], comparison_kind='headless_markdown')
             with self.subTest(provider=provider, html_contract=True), \
                     self.assertRaises(ValueError):
                 require_native_task_routes([case], [{**row, 'provider_metadata': {
-                    **metadata, 'output_contract': 'native_html'}}])
+                    **metadata, 'output_contract': 'native_html'}}], comparison_kind='headless_markdown')
 
     def test_dynamic_native_markdown_accepts_registered_builds_but_not_conversion(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
@@ -324,12 +327,12 @@ class NativeRoutePublicationTests(unittest.TestCase):
             for provider, meta in metadata.items():
                 row = {'provider':provider,'case_id':case['id'],'provider_metadata':meta}
                 with self.subTest(case=case['id'], provider=provider):
-                    require_native_task_routes([case],[row])
+                    require_native_task_routes([case],[row], comparison_kind='headless_markdown')
                 with self.subTest(case=case['id'], provider=provider, projection=True), \
                         self.assertRaises(ValueError):
                     require_native_task_routes([case],[{**row,'provider_metadata':{
                         'extractor':'rendered_dom_resources',
-                        'output_projection_sha256':'0'*64}}])
+                        'output_projection_sha256':'0'*64}}], comparison_kind='headless_markdown')
 
     def test_page_routes_prioritize_native_output_and_keep_required_identity(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
@@ -341,9 +344,9 @@ class NativeRoutePublicationTests(unittest.TestCase):
                   'kitesurf':{'route':'browser_rendering_markdown','extractor':'cloudflare_native_markdown','browser':'kitesurf'}}
         for provider,meta in accepted.items():
             row={'provider':provider,'case_id':'page','provider_metadata':meta}
-            require_native_task_routes(pages,[row])
+            require_native_task_routes(pages,[row], comparison_kind='headless_markdown')
             with self.subTest(provider=provider),self.assertRaises(ValueError):
-                require_native_task_routes(pages,[{**row,'provider_metadata':{}}])
+                require_native_task_routes(pages,[{**row,'provider_metadata':{}}], comparison_kind='headless_markdown')
         with self.assertRaises(ValueError):
             require_native_task_routes(pages,[{'provider':'moli','case_id':'page','provider_metadata':{
                 'route':'challenge_json_trace','output':'final_dom_html+local_markdown+network_diagnostics'}}])
@@ -358,10 +361,10 @@ class NativeRoutePublicationTests(unittest.TestCase):
                               ('chromium',{'extractor':'node-html-markdown'})]:
             case_scope=identity if provider=='moli' else pages
             stopped={'provider':provider,'case_id':'page','ok':False,'error_type':'timeout','provider_metadata':meta}
-            require_native_task_routes(case_scope,[stopped])
+            require_native_task_routes(case_scope,[stopped], comparison_kind='headless_markdown')
             if provider=='chromium':
                 with self.assertRaises(ValueError):
-                    require_native_task_routes(case_scope,[{**stopped,'ok':True}])
+                    require_native_task_routes(case_scope,[{**stopped,'ok':True}], comparison_kind='headless_markdown')
 
     def test_configuration_failures_cannot_be_published_as_browser_results(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
@@ -374,9 +377,9 @@ class NativeRoutePublicationTests(unittest.TestCase):
         for provider,meta in native.items():
             row={'provider':provider,'case_id':'pdf','provider_metadata':meta,'ok':False}
             with self.subTest(provider=provider):
-                require_native_task_routes(cases,[{**row,'error_type':'api_error'}])
+                require_native_task_routes(cases,[{**row,'error_type':'api_error'}], comparison_kind='headless_markdown')
                 with self.assertRaisesRegex(ValueError,'Native task route contract violated'):
-                    require_native_task_routes(cases,[{**row,'error_type':'configuration'}])
+                    require_native_task_routes(cases,[{**row,'error_type':'configuration'}], comparison_kind='headless_markdown')
 
     def test_saved_viewer_calls_keep_the_pinned_markdown_contract(self):
         from harness.web_fetch.providers.native_task_routes import require_native_task_routes
@@ -385,13 +388,13 @@ class NativeRoutePublicationTests(unittest.TestCase):
         meta = dict(extractor='node-html-markdown', extractor_version='2.0.0')
         row = dict(provider='chromium', case_id='doc', ok=True)
         for fields in ({}, {'output_contract': 'markdown'}):
-            require_native_task_routes([case], [dict(row, provider_metadata={**meta, **fields})])
+            require_native_task_routes([case], [dict(row, provider_metadata={**meta, **fields})], comparison_kind='headless_markdown')
         for key, value in [('extractor_version', '1.0.0'), ('extractor_version', None),
                            ('output_contract', 'readable_document_text'),
                            ('output_projection_sha256', '0'*64), ('answer_format', 'plain_text'),
                            ('document_extractor', 'pypdf')]:
             with self.subTest(key=key), self.assertRaises(ValueError):
-                require_native_task_routes([case], [dict(row, provider_metadata={**meta, key: value})])
+                require_native_task_routes([case], [dict(row, provider_metadata={**meta, key: value})], comparison_kind='headless_markdown')
 
     def test_viewer_requires_the_declared_projection_and_native_text(self):
         import hashlib
@@ -420,12 +423,12 @@ class NativeRoutePublicationTests(unittest.TestCase):
                 'kitesurf':{'route':'browser_rendering_markdown','extractor':'cloudflare_native_markdown','browser':'kitesurf'}}
         for provider,meta in native.items():
             row={'provider':provider,'case_id':'pdf','provider_metadata':meta,'ok':False}
-            require_native_task_routes(cases,[row])
+            require_native_task_routes(cases,[row], comparison_kind='headless_markdown')
             for bad in ({**meta,'document_extractor':'pypdf'},
                         {'route':'raw_document','extractor':provider+'_cdp_response+document_text'},
                         {'route':'workers_ai_tomarkdown','extractor':'external_conversion'}):
                 with self.subTest(provider=provider,bad=bad),self.assertRaises(ValueError):
-                    require_native_task_routes(cases,[{**row,'provider_metadata':bad}])
+                    require_native_task_routes(cases,[{**row,'provider_metadata':bad}], comparison_kind='headless_markdown')
         with self.assertRaises(ValueError):
             require_native_task_routes(cases,[{'provider':'moli','case_id':'pdf',
                 'provider_metadata':{'route':'document_page_runtime',
@@ -499,10 +502,10 @@ class NativeRoutePublicationTests(unittest.TestCase):
                   'provider_metadata':{'extractor':'node-html-markdown',
                                        'extractor_version':'2.0.0',
                                        'output_contract':'markdown'}}
-        require_native_task_routes(cases,[chromium])
+        require_native_task_routes(cases,[chromium], comparison_kind='headless_markdown')
         with self.assertRaises(ValueError):
             require_native_task_routes(cases,[{**chromium,'provider_metadata':{
-                'output_projection_sha256':digest}}])
+                'output_projection_sha256':digest}}], comparison_kind='headless_markdown')
 
 
 class AllFamilyInterfaceTests(unittest.TestCase):

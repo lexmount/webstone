@@ -475,7 +475,7 @@ def capture(
             response = page.goto(
                 case["url"], wait_until="domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
             )
-            http_status = response.status if response else None
+            http_status = response.status if observation_scope == "visible_page" and response else None
             if response is not None:
                 try:
                     address = response.server_addr()

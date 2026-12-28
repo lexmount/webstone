@@ -21,7 +21,7 @@ from harness.web_fetch.task_outputs import (
 from harness.web_fetch.report_model import MethodScope
 
 
-def require_native_task_routes(cases, records):
+def require_native_task_routes(cases, records, *, comparison_kind=None):
     """Reject substitutions and stale task adapters before report publication."""
 
     inventory = {case['id']: SimpleNamespace(id=case['id'], url=case['url'], track=case.get('track','web'), task_kind=case.get('task_kind','body'), retrieval_hints=case.get('retrieval_hints',{}), source_benchmark=case.get('source_benchmark',{})) for case in cases}
@@ -46,7 +46,7 @@ def require_native_task_routes(cases, records):
         meta = row.get('provider_metadata') or {}
         # Saved Chromium cohorts used the normal page converter on viewer URLs.
         # A projection receipt must never fall back to that older contract.
-        if (mode == 'document_page' and provider == 'chromium'
+        if (comparison_kind == 'headless_markdown' and mode == 'document_page' and provider == 'chromium'
                 and meta.get('extractor') == 'node-html-markdown'
                 and meta.get('output_contract', 'markdown') == 'markdown'
                 and not {'output_projection_sha256', 'document_extractor', 'answer_format',
@@ -69,10 +69,8 @@ def require_native_task_routes(cases, records):
             continue
         valid = True
         if mode == 'markdown':
-            # Page-body tasks have one formal deliverable: Markdown.  Every
-            # non-Chromium method must obtain it from its browser's native
-            # Markdown route; Chromium is the sole declared shared-converter
-            # exception.  Older Moli evidence did not spell out the two
+            # The separate headless Markdown comparison declares Chromium plus a converter.
+            # Older Moli evidence did not spell out the two
             # redundant metadata fields, so its native route/output pair is
             # also the backward-compatible proof of this contract.
             standard_body = case.track not in {'document', 'image', 'video'}
@@ -109,7 +107,8 @@ def require_native_task_routes(cases, records):
                         })
                     )
             elif provider == 'chromium':
-                valid = valid and (meta.get('extractor') == 'node-html-markdown'
+                valid = valid and (comparison_kind == 'headless_markdown'
+                                   and meta.get('extractor') == 'node-html-markdown'
                                    and (meta.get('extractor_version') == '2.0.0'
                                         or (row.get('ok') is False and meta.get('extractor_version') is None)))
             elif provider in {'lightpanda','obscura'}:
