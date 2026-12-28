@@ -54,6 +54,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=("plan", "smoke", "full"))
     parser.add_argument("provider", nargs="?", choices=providers)
+    parser.add_argument("--delay", type=float, default=1.0, help="Seconds between calls")
     args = parser.parse_args()
     if (args.mode == "plan") != (args.provider is None):
         parser.error("Use plan alone, or specify one provider for smoke or full")
@@ -91,7 +92,7 @@ def main():
     else:
         dataset["coverage_plan"] = {case.track: [args.provider] for case in cases}
     method = build_provider(args.provider, providers[args.provider])
-    with (OUTPUT / "job.json").open("x") as stream:
+    with (OUTPUT / "job.json").open("x", encoding="utf-8") as stream:
         json.dump({**receipt, "provider": args.provider}, stream, indent=2)
     with local_service(args.provider):
         rows, _ = run_evaluation(
@@ -103,9 +104,8 @@ def main():
             provider_config_path=CONFIG,
             runs=1,
             timeout=CALL_SECONDS,
-            delay=1,
+            delay=args.delay,
             provider_concurrency=1,
-            max_failure_retries=0,
         )
     if (
         len(rows) != len(ids)

@@ -1,7 +1,7 @@
 FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS releases
 WORKDIR /build
 COPY src/harness/benchmarks/data.py src/harness/benchmarks/data-lock.json harness/benchmarks/
-COPY src/harness/web_fetch/data/markdown-cli.json deploy/web-fetch/install.py ./
+COPY deploy/web-fetch/linux-amd64.json deploy/web-fetch/install.py ./
 RUN python install.py
 
 FROM python:3.11-slim-trixie@sha256:460ebf263e489b10d56154d7e3f4380623a3dbbb28c1c71d49a0a9766864801d AS runtime

@@ -18,11 +18,14 @@ deploy/web-fetch/run plan
 ```
 
 The build downloads the releases listed in
-[the method definitions](../../src/harness/web_fetch/data/markdown-cli.json)
+[the Linux image lock](linux-amd64.json)
 and the default Web Fetch suite from [the global lock](../../src/harness/benchmarks/data-lock.json).
-It checks the archives and executables and installs the reference inputs.
-`plan` runs offline. It checks the task inventory, frozen inputs, executable
-pins and category settings without requesting any test pages.
+The build checks archive and executable digests. The portable
+[method definitions](../../src/harness/web_fetch/data/markdown-cli.json)
+specify versions and category settings. At startup the adapter checks the
+installed CLI version and records its actual executable digest.
+`plan` runs offline. It checks the task inventory, frozen inputs, installed
+versions and category settings without requesting any test pages.
 
 | Provider | Engine | Input to the scorer |
 | --- | --- | --- |
@@ -34,8 +37,7 @@ pins and category settings without requesting any test pages.
 | `kitesurf-local` | Kitesurf 2026.12.7 | Local CDP DOM via the shared converter |
 
 Both HTML routes use [the same node-html-markdown 2.0.0 settings](../../src/harness/web_fetch/data/html-markdown.json).
-The common 45-second deadline includes conversion. The runner makes one
-attempt per task, with one worker, a one-second delay and no retries.
+The common 45-second deadline includes conversion. The runner returns one result per task.
 Main and Full score the same response. The three original-file tasks remain
 in the denominator as unsupported by these Markdown routes.
 
@@ -54,16 +56,16 @@ listed by `plan`. Use a separate batch directory for each experiment.
 deploy/web-fetch/run full diting "$batch/diting"
 ```
 
-Each job runs under a 2 CPU, 4 GiB limit with 512 MiB of shared memory.
-Six simultaneous jobs require 12 CPUs and 24 GiB plus host overhead. Queue
-excess jobs. Keep the host class, region, network policy and time window
-consistent. Use native x86-64 for measurements. Emulation is useful for
-checking the setup but changes timing and timeout behavior.
+The caller chooses compute, memory, concurrency and placement at launch.
+Append `--delay 1` to set the interval in seconds between calls. Use the same
+interval for all providers.
+Keep these conditions, the host class, region, network policy and time window
+consistent within a comparison. Use native x86-64 for this image's measurements.
 
 For a remote job service, push the built image to a registry you control,
 select it by digest, and supply `full` and the provider name as separate
 arguments. Mount a fresh writable volume at `/out`, set `WEBSTONE_IMAGE_ID`
-to that digest and apply the same limits and isolation as [the launcher](run).
+to that digest and apply the same isolation as [the launcher](run).
 The default UID is 10001. The default command only prints the plan.
 Kitesurf starts inside its job and binds to loopback. The Chromium job
 uses `--no-sandbox` because the container blocks nested user namespaces.

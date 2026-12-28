@@ -150,7 +150,6 @@ def test_cli_is_independent_of_target_and_expected_answer(engine):
             assert not any(key in arg for arg in cmd)
             commands.append(cmd)
         assert commands[0] == commands[1]
-    assert not provider.allow_failure_retries
 
 
 def test_only_two_local_engines_share_the_converter():
@@ -341,3 +340,55 @@ def test_launcher_exit_stops_detached_browser_before_next_case(tmp_path, exit_co
     assert process.returncode == exit_code
     time.sleep(0.9)
     assert not marker.exists()
+
+
+def test_portable_cli_retries_once_and_preserves_last_latency(tmp_path):
+    import json
+    from dataclasses import asdict
+
+    from harness.web_fetch.providers import build_provider
+    from harness.web_fetch.runner import run_evaluation
+    from lexbench_webfetch.models import EvalCase
+
+    binary = tmp_path / "diting"
+    provider = build_provider(
+        "local", {"type": "markdown_cli", "engine": "diting", "binary": str(binary)}
+    )
+    binary.write_text("#!/bin/sh\necho 'diting 0.0.0'\n", encoding="utf-8")
+    binary.chmod(0o755)
+    assert provider.validate()
+    version = provider.method["version"]
+    binary.write_text(
+        f"""#!/bin/sh
+if [ "$1" = --version ]; then echo "diting {version}"; exit 0; fi
+if [ ! -f "$0.called" ]; then
+    touch "$0.called"
+    echo "partial"
+    echo "failed call" >&2
+    exit 1
+fi
+echo "Expected"
+""",
+        encoding="utf-8",
+    )
+    case = EvalCase("one", "One", "https://example.com", "static", ["Expected"])
+    output = tmp_path / "output"
+    rows, _ = run_evaluation(
+        output_dir=output,
+        dataset_meta={"id": "single", "cases": [asdict(case)]},
+        dataset_path=tmp_path / "missing.json",
+        cases=[case],
+        providers=[provider],
+        provider_config_path=tmp_path / "providers.json",
+        runs=1,
+        timeout=45,
+        delay=0,
+    )
+    assert len(rows) == 1 and rows[0]["metrics"]["content_pass"]
+    row = json.loads((output / "results.jsonl").read_bytes())
+    attempts = row["provider_metadata"]["retry"]["attempts"]
+    assert len(attempts) == 2
+    assert row["elapsed_ms"] == attempts[-1]["elapsed_ms"]
+    assert (output / row["artifact_path"]).read_bytes() == b"Expected\n"
+    assert any(p.read_bytes() == b"failed call\n" for p in output.rglob("*.log"))
+    assert any(p.read_bytes() == b"partial\n" for p in output.rglob("*.bin"))

@@ -19,7 +19,7 @@ for the cohort. [Moli](MOLI.md) and [Diting](DITING.md) select defaults by
 engine identity. A provider cannot choose a dataset, revision or case list.
 
 For Main and Full, issue one run with the same 45-second call deadline.
-Use zero retries for parameter comparisons. Score both scopes from the same
+Score both scopes from the same
 submission. Freeze the engine, command and options per broad category before
 collection. Only the requested URL and any benchmark-specified language vary
 within a category. Keep identifiers, selectors, prompts, references, prior

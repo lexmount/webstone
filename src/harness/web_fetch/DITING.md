@@ -23,7 +23,7 @@ webstone webfetch run \
   --dataset /absolute/path/to/prepared/dataset.json \
   --provider-config /absolute/path/to/providers.json \
   --providers diting --content-scope main --score-scope main \
-  --timeout 45 --max-failure-retries 0 --output /absolute/path/to/new-run
+  --timeout 45 --output /absolute/path/to/new-run
 ```
 
 The [CLI comparison](data/markdown-cli.json) uses the original stdout of

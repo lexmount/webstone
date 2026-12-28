@@ -1,9 +1,9 @@
 """Pinned local Web Fetch CLI comparison. No provider-supplied command templates."""
 
+import base64
 import hashlib
 import json
 import os
-import platform
 import shutil
 import subprocess
 import threading
@@ -28,8 +28,22 @@ METHODS = Path(__file__).resolve().parents[1] / "data" / "markdown-cli.json"
 CONVERTER = METHODS.with_name("html-markdown.json")
 
 
+def retain_streams(metadata, stdout, stderr):
+    """Preserve the browser evidence separately from the scored document."""
+    if stdout:
+        metadata.update(
+            _raw_stdout_b64=base64.b64encode(stdout).decode("ascii"),
+            raw_stdout_sha256=hashlib.sha256(stdout).hexdigest(),
+        )
+    if stderr:
+        metadata.update(
+            _diagnostic_log_b64=base64.b64encode(stderr).decode("ascii"),
+            diagnostic_log_sha256=hashlib.sha256(stderr).hexdigest(),
+            diagnostic_log_bytes=len(stderr),
+        )
+
+
 class MarkdownCliProvider(Provider):
-    allow_failure_retries = False
     capability_flags = frozenset({"local_network", "ignores_minimum_text_fragments"})
 
     def __init__(self, name, config):
@@ -38,11 +52,8 @@ class MarkdownCliProvider(Provider):
             raise ValueError("Only pinned CLI settings are supported")
         self.engine = config.get("engine", "")
         self.method = json.loads(METHODS.read_bytes()).get(self.engine, {})
-        linux = self.method.pop("linux_amd64", None)
-        if linux and (platform.system(), platform.machine()) == ("Linux", "x86_64"):
-            self.method["binary_sha256"] = linux["binary_sha256"]
-            if self.engine == "chromium" and os.getenv("WEBSTONE_CHROMIUM_SANDBOX") == "container":
-                self.method["flags"].append("--no-sandbox")
+        if self.engine == "chromium" and os.getenv("WEBSTONE_CHROMIUM_SANDBOX") == "container":
+            self.method["flags"].append("--no-sandbox")
         if self.engine and self.method.get("output") != "markdown":
             raise ValueError("No native Markdown CLI")
         self.binary = config.get("binary") or (
@@ -66,11 +77,22 @@ class MarkdownCliProvider(Provider):
         path = Path(path).resolve()
         if self.converter and not shutil.which("node"):
             return ["Node.js is required for HTML conversion"]
-        if (
-            "binary_sha256" in self.method
-            and hashlib.sha256(path.read_bytes()).hexdigest() != self.method["binary_sha256"]
-        ):
-            return ["CLI binary does not match the measured release"]
+        if self.engine != "kitesurf-local":
+            option = "version" if self.engine == "lightpanda" else "--version"
+            try:
+                version = (
+                    subprocess.check_output(
+                        [str(path), option], stderr=subprocess.STDOUT, timeout=10
+                    )
+                    .decode("utf-8")
+                    .split()
+                )
+            except (OSError, subprocess.SubprocessError, UnicodeError):
+                return ["Could not determine CLI version"]
+            if not version or version[-1].removeprefix("v") != self.method["version"]:
+                return ["CLI version does not match the selected release"]
+            with path.open("rb") as stream:
+                self.method["binary_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
         self.binary = str(path)
         self._verified = path.stat()
         self._implementation_identity = {k: v for k, v in self.method.items() if k != "arguments"}
@@ -124,8 +146,10 @@ class MarkdownCliProvider(Provider):
         deadline = time.monotonic() + min(timeout, CALL_SECONDS)
         try:
             process, raw, stderr = self._run(command, deadline)
-        except subprocess.TimeoutExpired:
-            return ProviderResult(False, "", error_type="timeout")
+        except subprocess.TimeoutExpired as exc:
+            meta = {**self._implementation_identity, "engine": self.engine}
+            retain_streams(meta, exc.output, exc.stderr)
+            return ProviderResult(False, "", error_type="timeout", metadata=meta)
         meta = {
             **self._implementation_identity,
             "engine": self.engine,
@@ -136,9 +160,16 @@ class MarkdownCliProvider(Provider):
             "stderr_bytes": len(stderr),
             "stdout_bytes": len(raw),
         }
+        retain_streams(meta, raw, stderr)
         if process.returncode or not raw.strip():
             return ProviderResult(
-                False, "", error_type="cli_exit" if process.returncode else "empty", metadata=meta
+                False,
+                "",
+                error_type="cli_exit" if process.returncode else "empty",
+                error_message=f"CLI exited with status {process.returncode}"
+                if process.returncode
+                else "CLI returned no output",
+                metadata=meta,
             )
         try:
             if self.converter:

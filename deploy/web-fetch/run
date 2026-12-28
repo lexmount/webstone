@@ -12,7 +12,7 @@ case "${1:-}" in
         docker run --rm --platform linux/amd64 --network none "$image" plan
         ;;
     smoke|full)
-        if [[ $# != 3 || "$3" != /* ]]; then
+        if [[ $# -lt 3 || "$3" != /* ]]; then
             echo "usage: $0 $1 PROVIDER /absolute/output-directory" >&2
             exit 2
         fi
@@ -25,10 +25,10 @@ case "${1:-}" in
             gid=10001
             chown "$uid:$gid" "$3"
         fi
-        exec docker run --rm --init --platform linux/amd64 --cpus 2 --memory 4g \
-            --memory-swap 4g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges \
+        exec docker run --rm --init --platform linux/amd64 \
+            --cap-drop ALL --security-opt no-new-privileges \
             --user "$uid:$gid" -e "WEBSTONE_IMAGE_ID=$id" \
-            --mount "type=bind,source=$3,target=/out" "$id" "$1" "$2"
+            --mount "type=bind,source=$3,target=/out" "$id" "$1" "$2" "${@:4}"
         ;;
     *)
         echo "usage: $0 build | plan | {smoke|full} PROVIDER /absolute/output-directory" >&2

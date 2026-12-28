@@ -49,3 +49,13 @@ def test_unrelated_batch_providers_do_not_enter_the_report():
     assert 'unrelated' not in page
     assert '91 秒' not in page
     assert 'included' in page
+
+
+def test_local_markdown_settings_show_one_result_per_task():
+    rows = [{"provider": "local", "provider_type": "markdown_cli"}]
+    batches = [{"providers": [{"name": "local"}],
+                "parameters": {"timeout": 45, "runs": 1, "max_failure_retries": 1}}]
+    page = render_execution_contract({}, rows, batches, ctx=RenderContext())
+    english = localize_html(page, PurePosixPath("methodology/index.html"))
+    assert "45 seconds" in english and "Planned runs" in english
+    assert "Failure retry limit" not in english

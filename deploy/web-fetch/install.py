@@ -12,7 +12,6 @@ from urllib.request import urlopen
 
 from harness.benchmarks.data import binding, definition_path
 
-
 ENGINES = Path("/engines")
 
 
@@ -57,10 +56,9 @@ def install_dataset():
 
 
 if __name__ == "__main__":
-    methods = json.loads(Path("markdown-cli.json").read_text())
+    releases = json.loads(Path("linux-amd64.json").read_bytes())
     ENGINES.mkdir()
     with ThreadPoolExecutor(max_workers=4) as workers:
         dataset = workers.submit(install_dataset)
-        releases = [(name, m["linux_amd64"]) for name, m in methods.items() if "linux_amd64" in m]
-        list(workers.map(install_engine, releases))
+        list(workers.map(install_engine, releases.items()))
         dataset.result()

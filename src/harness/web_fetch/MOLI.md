@@ -30,7 +30,7 @@ webstone webfetch run \
   --dataset /absolute/path/to/prepared/dataset.json \
   --provider-config /absolute/path/to/providers.json \
   --providers moli-webfetch --content-scope main --score-scope main \
-  --timeout 45 --max-failure-retries 0 --output /absolute/path/to/new-run
+  --timeout 45 --output /absolute/path/to/new-run
 ```
 
 ## Change category parameters

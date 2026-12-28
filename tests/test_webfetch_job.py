@@ -18,7 +18,9 @@ def test_job_keeps_failed_tasks_and_separates_diagnostics(tmp_path, monkeypatch,
         dict(annotated_case(), id="webfetch--static-simple", name="Complete article body"),
         dict(annotated_case(), id="fixture-failure"),
     ]
-    dataset.write_text(json.dumps({"id": "sample", "tool": "web_fetch", "cases": tasks}))
+    dataset.write_text(
+        json.dumps({"id": "sample", "tool": "web_fetch", "cases": tasks}), encoding="utf-8"
+    )
     track = {
         "repository": "example/fixture",
         "revision": "a" * 40,
@@ -32,12 +34,18 @@ def test_job_keeps_failed_tasks_and_separates_diagnostics(tmp_path, monkeypatch,
     monkeypatch.setattr(job, "OUTPUT", output)
     monkeypatch.setattr(job, "CONFIG", LiveSuite.default_provider_config)
     monkeypatch.setenv("WEBSTONE_COMMIT", "b" * 40)
-    monkeypatch.setattr(sys, "argv", ["job", mode, "fixture"])
+    monkeypatch.setattr(sys, "argv", ["job", mode, "fixture", "--delay", "0.1"])
     job.main()
 
     run = output / "run"
-    manifest = json.loads((run / "manifest.json").read_text())
-    rows = [json.loads(line) for line in (run / "results.jsonl").read_text().splitlines()]
+    manifest = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
+    rows = [
+        json.loads(line)
+        for line in (run / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    assert manifest["parameters"]["delay"] == 0.1
+    if mode == "full":
+        assert len(rows[1]["provider_metadata"]["retry"]["attempts"]) == 2
     assert (manifest.get("evidence_state") == "diagnostic") == (mode == "smoke")
     assert [r["ok"] for r in rows] == ([True] if mode == "smoke" else [True, False])
     assert set(rows[0]["metrics"]["content_scope_metrics"]) == {"main", "full"}

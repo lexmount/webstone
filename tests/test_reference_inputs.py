@@ -750,7 +750,7 @@ def test_execution_accepts_only_locked_resource_inputs_without_capture_trees(inp
         source_verification={"state": "valid", "evidence_path": "sources/old-id/evidence.json"},
     )
     dataset.write_text(
-        json.dumps({"id": "resources", "name": "Resources", "coverage_plan": {}, "cases": [case]})
+        json.dumps({"id": "resources", "name": "Resources", "coverage_plan": {}, "cases": [case]}), encoding="utf-8"
     )
     manifest.update(trees={}, dataset_sha256=sha(dataset.read_bytes()))
     raw = external_dataset(inputs)
