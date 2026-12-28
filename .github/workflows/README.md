@@ -48,3 +48,48 @@ Project requirements remain in [AGENTS.md](../../AGENTS.md), with benchmark-spec
 `publish-pypi.yml` runs when a `v*` software tag is pushed. Its build job waits for full CI on that tag and exact commit, including successful installation and packaging, before building distributions. The CI wait has a 25-minute limit within the build job's 30-minute budget. The build verifies the tag against project/lock metadata and checks the sdist and wheel metadata. It has read-only repository and Actions access; the isolated publishing job receives only an OIDC identity, downloads the built artifacts and uses the configured PyPI Trusted Publisher with attestations. PRs and ordinary main pushes cannot trigger publication.
 
 Configure the `pypi` GitHub environment with maintainer approval and the matching PyPI publisher before a release. No PyPI password or long-lived token belongs in this repository. The [publication guide](../../docs/result-submissions.md#pypi-publication) lists the exact publisher fields. This workflow neither chooses a new version nor creates a tag; [software release authorization](../../docs/releases.md) remains separate.
+
+## Web Fetch comparison
+
+`webfetch.yml` runs only on manual dispatch. Once the workflow is on the default
+branch, select a reviewed branch containing the workflow, the six methods in
+`configs/providers.webfetch-local.json` (see #554), and verified Linux x64
+binary hashes for that build. Keep the macOS pins for local use. Check the
+runner supports `ci-docker-<run ID>-<attempt>` on isolated Linux x64 guests
+with Docker, OpenSSL 3 and the browser runtime libraries.
+
+Prepare a reviewed, read-only input image available to the guests by digest.
+Never include credentials, restricted datasets or private binaries in a public
+image. Its entry point is never started. Use this layout inside the image:
+
+- `/webfetch/inputs/dataset.json` and its relative reference files for the same
+  LexBench Web Fetch cases across all jobs.
+- `/webfetch/inputs/plans/<engine>.json` and the sample evidence each plan
+  references, following the [execution contract](../../docs/benchmark-execution.md).
+  Plan one call per case, one worker per method, and at most 5,400 seconds.
+- `/webfetch/inputs/observer/browser` with its runtime files when independent
+  browser observations are required.
+- `/webfetch/engines/<engine>/browser` and sibling files for each CLI method.
+  Each job extracts only its own engine. Kitesurf uses the image digest in the
+  method registry and listens only on loopback.
+
+Set the repository variable `WEBFETCH_RECIPIENT_PEM` to a public RSA X.509
+certificate. Keep the private key offline. Inputs and job logs are public.
+Use a reviewed image and branch without sensitive data.
+
+```sh
+gh workflow run webfetch.yml --ref "$BRANCH" -f bundle="$IMAGE@sha256:$DIGEST"
+```
+
+The six jobs can run concurrently. A failed job does not cancel the others.
+Download the encrypted artifacts within seven days. From an empty directory
+for each method, decrypt a trusted result with OpenSSL 3:
+
+```sh
+openssl cms -decrypt -binary -inform DER -in evidence.cms -recip cert.pem -inkey key.pem | tar -xz
+```
+
+Check `receipt.json` for the same commit, bundle, provider and dataset hashes
+across all six methods. Check attempts and workflow state before combining
+`evidence/calls/results.jsonl` with the existing reporting tools. A completed
+collection can include failed cases. No report is published by this workflow.

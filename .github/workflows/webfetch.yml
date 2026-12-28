@@ -1,0 +1,50 @@
+name: Web Fetch comparison
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle:
+        description: Reviewed Docker input bundle pinned by SHA-256 digest
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Web Fetch (${{ matrix.engine }})
+    if: github.ref_type == 'branch'
+    runs-on: ci-docker-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        engine: [diting, moli-webfetch, lightpanda, obscura, chromium, kitesurf-local]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          version: "0.7.8"
+          enable-cache: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Collect and seal one result
+        timeout-minutes: 100
+        env:
+          ENGINE: ${{ matrix.engine }}
+          UV_PYTHON: "3.11"
+          BUNDLE: ${{ inputs.bundle }}
+          RECIPIENT: ${{ vars.WEBFETCH_RECIPIENT_PEM }}
+        run: bash scripts/webfetch-ci.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: webfetch-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.engine }}
+          path: ${{ runner.temp }}/evidence.cms
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
