@@ -40,7 +40,9 @@ def test_image_job_and_evidence(tmp_path, mode, code):
 echo "$*" >> "$RUNNER_TEMP/commands"
 case "$1" in
     create) echo example ;;
-    cp) if [[ $2 == -a ]]; then cat >/dev/null; else echo sample; exit "${COPY_CODE:-0}"; fi ;;
+    cp)
+        if [[ $2 == - ]]; then tar -tf - | grep -qx "out/";
+        else echo sample; exit "${COPY_CODE:-0}"; fi ;;
     wait) echo "$EXIT_CODE" ;;
 esac
 """,
@@ -66,6 +68,7 @@ esac
     assert calls[1].endswith(f"--network none {image} plan")
     assert calls[2].endswith(f"-e WEBSTONE_IMAGE_ID={image} {image} {mode} diting")
     assert "--cpus 2 --memory 4g --memory-swap 4g --shm-size 512m" in calls[2]
+    assert calls[3] == "cp - example:/"
     assert calls[-1] == "rm -fv example"
     directory = output / (f"{mode}-diting" + ("-partial" if code else ""))
     archive = (directory / "evidence.tar.gz").read_bytes()

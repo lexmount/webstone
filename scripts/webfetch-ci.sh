@@ -24,9 +24,10 @@ limits=(--platform linux/amd64 --init --user 10001:10001 --cpus 2 --memory 4g
 docker pull --platform linux/amd64 "$IMAGE" >/dev/null
 docker run --rm "${limits[@]}" --network none "$IMAGE" plan > "$root/plan.json"
 container=$(docker create "${limits[@]}" -e "WEBSTONE_IMAGE_ID=$IMAGE" "$IMAGE" "$MODE" "$ENGINE")
-# Seed a fresh writable output directory without exposing a host path or Docker socket.
-mkdir "$root/out"
-tar -C "$root" --owner=10001 --group=10001 -cf - out | docker cp -a - "$container:/"
+# Docker 26 resolves the numeric UID:GID as a passwd name with cp -a.
+# Seed just this private container directory, writable by its unprivileged user.
+mkdir -m 1777 "$root/out"
+tar -C "$root" -cf - out | docker cp - "$container:/"
 docker start "$container" >/dev/null
 status=$(docker wait "$container")
 # Keep partial evidence on failure without printing page data in public logs.
