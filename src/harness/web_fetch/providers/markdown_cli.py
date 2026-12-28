@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import os
+import platform
 import shutil
 import subprocess
 import threading
@@ -36,6 +38,11 @@ class MarkdownCliProvider(Provider):
             raise ValueError("Only pinned CLI settings are supported")
         self.engine = config.get("engine", "")
         self.method = json.loads(METHODS.read_bytes()).get(self.engine, {})
+        linux = self.method.pop("linux_amd64", None)
+        if linux and (platform.system(), platform.machine()) == ("Linux", "x86_64"):
+            self.method["binary_sha256"] = linux["binary_sha256"]
+            if self.engine == "chromium" and os.getenv("WEBSTONE_CHROMIUM_SANDBOX") == "container":
+                self.method["flags"].append("--no-sandbox")
         if self.engine and self.method.get("output") != "markdown":
             raise ValueError("No native Markdown CLI")
         self.binary = config.get("binary") or (

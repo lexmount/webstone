@@ -20,6 +20,10 @@ in readable text; direct-file tasks end in verified original bytes.
 
 ## Runtime and route
 
+Use [the Linux jobs](../../../deploy/web-fetch/README.md) for a complete
+six-method run with pinned engines, a shared dataset and separate evidence
+directories. The generic CLI example below produces diagnostic evidence.
+
 For the local Main and Full comparison use [the six local methods](../../../configs/providers.webfetch-local.json).
 Diting runs `diting markdown URL`. Moli, Lightpanda and Obscura use
 `fetch --dump markdown`. Chromium supplies `--dump-dom`. Kitesurf runs

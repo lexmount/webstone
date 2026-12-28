@@ -21,3 +21,4 @@ configs
 **/.env.*
 node_modules
 **/node_modules
+!configs/providers.webfetch-local.json

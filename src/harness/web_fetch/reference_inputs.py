@@ -129,6 +129,29 @@ def read_dataset_bytes(dataset: Path) -> bytes:
     return dataset.read_bytes()
 
 
+def locked_resource_inputs(dataset: Path) -> dict:
+    """Return frozen resource bindings only for a released suite without capture trees."""
+    from harness.benchmarks.data import binding
+
+    dataset = benchmark_input_path(dataset)
+    manifest = dataset.parent / MANIFEST_NAME
+    if not manifest.is_file() or manifest.is_symlink():
+        return {}
+    raw = read_dataset_bytes(dataset)
+    inputs = load_manifest(manifest, dataset)
+    if inputs["trees"] or inputs["schema_version"] != 2:
+        return {}
+    files = binding("webfetch")["files"]
+    dataset_hash = hashlib.sha256(raw).hexdigest()
+    for name, info in files.items():
+        if (name.startswith("definitions/evaluation/") and name.endswith("/dataset.json")
+                and info["sha256"] == dataset_hash
+                and files.get(str(Path(name).with_name(MANIFEST_NAME)), {}).get("sha256") == digest(manifest)):
+            return {case["id"]: case["source_verification"] for case in json.loads(raw)["cases"]
+                    if case.get("task_kind") == "resource" and case.get("source_verification")}
+    return {}
+
+
 def input_tree(dataset: Path, tree: str) -> Path:
     """Use the bound external tree, or the supplied dataset's own adjacent tree."""
     dataset = benchmark_input_path(dataset)
