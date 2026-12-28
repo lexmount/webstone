@@ -27,6 +27,7 @@ from harness.web_fetch.native_projection import (
 from harness.web_fetch.native_projection import native_answer_projection, native_fetch_diagnostics
 from harness.web_fetch.native_routes import NativeRoute, checked_url_slot, declared_input_media_kind
 from harness.web_fetch.network_dns import validate_dns_mode, validate_native_dns_library
+from harness.web_fetch.native_routes import request_locale
 from harness.web_fetch.providers.base import (
     Provider, await_owned_process_exit, terminate_owned_process_tree,
 )
@@ -429,10 +430,17 @@ class MoliWebFetchProvider(Provider):
                         self._implementation_identity["native_dns"] = binding
         return errors
 
+    @staticmethod
+    def _locale_arguments(case):
+        locale = request_locale(case)
+        if not locale:
+            return []
+        return ['--accept-lang', ','.join(dict.fromkeys([locale, locale.split('-')[0]]))]
+
     def native_cli_command(self, case):
         arguments = self._category_arguments(case)
         if arguments is not None:
-            return [str(self.config.get('binary', 'moli')), *arguments, case.url]
+            return [str(self.config.get('binary', 'moli')), *arguments, *self._locale_arguments(case), case.url]
         route = self._selected_native_route(case)
         argv = [str(self.config.get('binary', 'moli')), 'fetch']
         native_dynamic = case.track == 'dynamic' and case.retrieval_hints == NATIVE_RETRIEVAL_HINTS
@@ -447,7 +455,7 @@ class MoliWebFetchProvider(Provider):
             argv.append('--block-private-networks')
         if self.config.get('log_level'):
             argv += ['--log-level', str(self.config['log_level'])]
-        return [*argv, case.url]
+        return [*argv, *self._locale_arguments(case), case.url]
 
     @staticmethod
     def _native_file_delivery(case, binary, call_deadline):
@@ -668,6 +676,8 @@ class MoliWebFetchProvider(Provider):
         log_level = self.config.get("log_level")
         if log_level:
             command.extend(["--log-level", str(log_level)])
+        if not self._native_mode:
+            command.extend(self._locale_arguments(case))
         command.append(case.url)
         command, route, dump, layout, include_subdocuments, wait_metadata = self._select_command(
             case, binary, command, dump, layout, include_subdocuments, wait_metadata,
@@ -701,6 +711,7 @@ class MoliWebFetchProvider(Provider):
                 if case.task_kind == "resource"
                 else "markdown"
             ),
+            **({"request_locale": locale} if (locale := request_locale(case)) else {}),
             "wait": wait_metadata,
             "wait_until": wait_metadata.get("wait_until"),
             "wait_interface": wait_option,

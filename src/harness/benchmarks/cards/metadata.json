@@ -17,7 +17,8 @@
       "structured-data-extraction",
       "document-extraction",
       "resource-discovery",
-      "tool-evaluation"
+      "tool-evaluation",
+      "agent"
     ],
     "task_categories": [
       "other"

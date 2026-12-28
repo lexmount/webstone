@@ -290,6 +290,24 @@ make ci
 
 [Specification](docs/spec.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Third-party content](THIRD_PARTY.md) · [Apache 2.0](LICENSE)
 
+## Webstone in the community
+
+December 28, 2026
+
+| Project and source | How it uses Webstone or LexBench |
+| --- | --- |
+| [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) | Scores saved pages against Webstone’s main content requirements. |
+| [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) | Made full-page reading the default after comparing both modes on LexBench-Web-Fetch. |
+| [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
+| [pageon](https://github.com/hupe1980/pageon/pull/21) | Retested Webstone pages after fixing incomplete reads on scrollable pages. |
+| [Diting](https://github.com/lexmount/webstone/pull/537) | Added its self-hosted search API to Web Search. |
+| [EveryInfra](https://github.com/lexmount/webstone/pull/527) | Integrated its search and page reader APIs with Web Search and Web Fetch. |
+| [TinyFish](https://github.com/lexmount/webstone/pull/504) | Connected TinySearch to the Web Search scorer to evaluate the first five results. |
+| [MrScraper](https://github.com/lexmount/webstone/pull/473) | Added its JSON API to Web Extract to check fields against a supplied schema. |
+| [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) | Ran the upstream LexBench-Headless-Browser suite against Webfold and Chrome on the same host. |
+| [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) | Compiled published LexBench results and separated changes in scoring from new runs. |
+| [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Cited LexBench results in a guide to switching browsers for web scraping. |
+
 ## Cite Webstone
 
 For LexBench-Web-Fetch, cite the [benchmark paper](https://arxiv.org/abs/2612.28703).

@@ -29,6 +29,7 @@ from lexbench_webfetch.paths import validate_http_url
 from harness.web_fetch.markdown import converter_package, require_converter
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.network_dns import validate_dns_mode, validate_native_dns_library
+from harness.web_fetch.native_routes import request_locale
 from harness.web_fetch.providers.base import (
     Provider, await_owned_process_exit, terminate_owned_process_tree,
 )
@@ -817,7 +818,13 @@ class HeadlessProvider(Provider):
                 metadata['browser_version'] = identity['reported_version']
             if identity['version_probe_error']:
                 metadata['browser_version_probe_error'] = identity['version_probe_error']
+        locale = request_locale(case)
+        if locale:
+            metadata['request_locale'] = locale
+            uses_default = engine == 'obscura' or (hosted and output_mode == 'markdown')
+            metadata['locale_control'] = 'browser_default' if uses_default else 'explicit'
         request = {'engine': engine, 'binary': binary, 'url': case.url,
+                   **({'locale': locale} if locale else {}),
                    **({'case_id': case.id} if case.retrieval_hints and case.retrieval_hints.get('contract') else {}),
                    'timeout': timeout, 'output_mode': output_mode,
                    'task_kind': case.task_kind,

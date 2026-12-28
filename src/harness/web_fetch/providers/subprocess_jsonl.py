@@ -18,6 +18,7 @@ from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.native_projection import json_object, native_answer_projection
 from harness.web_fetch.native_routes import NativeRoute, checked_url_slot, declared_input_media_kind
 from harness.web_fetch.network_dns import validate_dns_mode
+from harness.web_fetch.native_routes import request_locale
 from harness.web_fetch.providers.base import Provider
 from harness.web_fetch.providers.runtime_identity import validate_runtime_identity
 from harness.web_fetch.retrieval_hints import native_default_case, plan_for_case
@@ -220,7 +221,8 @@ class SubprocessJsonlProvider(Provider):
 
     def native_worker_request(self, case, timeout, diagnostic_path=None):
         media = declared_input_media_kind(case, required=False)
-        return {'url': case.url, 'log_level': self.config.get('log_level'),
+        return {'url': case.url, **({'locale': locale} if (locale := request_locale(case)) else {}),
+                'log_level': self.config.get('log_level'),
                 'diagnostic_path': diagnostic_path, 'timeout_seconds': timeout,
                 'uniform_native_parameters': True,
                 'max_bytes': int(self.config.get('max_bytes', 20_000_000)),
@@ -235,6 +237,7 @@ class SubprocessJsonlProvider(Provider):
     def _diagnostic_worker_request(self, case, timeout, diagnostic_path, input_media, retrieval_plan):
         return {
             "url": case.url,
+            **({"locale": locale} if (locale := request_locale(case)) else {}),
             "log_level": self.config.get("log_level"),
             "diagnostic_path": diagnostic_path,
             "timeout_seconds": timeout,

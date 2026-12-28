@@ -260,7 +260,8 @@ def fetch(request):
             with sync_playwright() as playwright:
                 with native_cdp_browser(playwright, request, start + route_timeout, metadata=meta) as browser:
                     meta['browser_version'] = browser.version
-                    page = browser.new_context().new_page()
+                    options = {'locale': request['locale']} if request.get('locale') else {}
+                    page = browser.new_context(**options).new_page()
                     if output_mode in {'resource', 'media_metadata', 'document_page'}:
                         meta['navigation_wait_until'] = 'load'
                         response = page.goto(request['url'], wait_until=meta['navigation_wait_until'], timeout=max(1, (route_timeout-(time.monotonic()-start))*1000))
@@ -284,6 +285,11 @@ def fetch(request):
                 detail_links=request.get('resource_detail_links', False),
                 include_subdocuments=bool(request.get('include_subdocuments')),
             )
+            if locale := request.get('locale'):
+                if engine == 'lightpanda':
+                    command[-1:-1] = ['--locale', locale]
+                elif engine == 'moli':
+                    command[-1:-1] = ['--accept-lang', locale]
             environment = None
             if engine == 'obscura' and request.get('ca_cert'):
                 environment = {**os.environ, 'SSL_CERT_FILE': str(request['ca_cert'])}
@@ -358,6 +364,7 @@ def fetch(request):
             from playwright.sync_api import sync_playwright
             meta['playwright_version'] = version('playwright')
             with sync_playwright() as p:
+                locale_options = {'locale': request['locale']} if request.get('locale') else {}
                 fixture_https = bool(request.get('ca_cert')) and request.get('network_policy') == 'loopback_only'
                 profile = None
                 persistent_context = None
@@ -390,7 +397,7 @@ def fetch(request):
                                 'plugins': {'always_open_pdf_externally': True}
                             }), encoding='utf-8')
                         persistent_context = p.chromium.launch_persistent_context(
-                            profile.name, accept_downloads=True, ignore_https_errors=fixture_https, **launch)
+                            profile.name, accept_downloads=True, ignore_https_errors=fixture_https, **locale_options, **launch)
                         browser = persistent_context.browser
                         if output_mode == 'file':
                             meta['pdf_handling'] = 'native download; viewer disabled in fresh temporary profile'
@@ -406,7 +413,7 @@ def fetch(request):
                     # The benchmark fixture has a per-run CA, not a system-trusted
                     # certificate. Only isolated loopback requests may bypass the
                     # browser's public trust store.
-                    context = persistent_context or browser.new_context(ignore_https_errors=fixture_https)
+                    context = persistent_context or browser.new_context(ignore_https_errors=fixture_https, **locale_options)
                     page = context.new_page()
                     if output_mode == 'file':
                         return _native_browser_file(page, request, route_timeout, start, meta)
