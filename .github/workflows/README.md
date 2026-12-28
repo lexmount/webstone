@@ -59,10 +59,11 @@ The selected Git branch supplies the workflow and launcher. The measured
 revision comes from the image, so check its source commit before dispatch.
 
 Provision six disposable Linux x64 workers for concurrent execution, using
-the label `ci-docker-<run ID>-<attempt>`, Docker, GNU tar and OpenSSL 3.
-Restrict egress to public destinations at the worker boundary. Set the
-repository variable `WEBFETCH_RECIPIENT_PEM` to a public RSA X.509 certificate.
-Keep its private key offline. Dispatch inputs and workflow logs are public.
+the label `ci-docker-<run ID>-<attempt>`, Docker, GNU tar, GNU coreutils and
+mountpoint. Attach a fresh writable filesystem at `/workspace/artifacts` for
+each job. Isolate it from other jobs and retain it after worker teardown.
+Keep the mount outside the measurement container. Restrict egress to public
+destinations at the worker boundary. Dispatch inputs and workflow logs are public.
 
 ```sh
 gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
@@ -74,12 +75,21 @@ provider with 2 CPUs, 4 GiB of memory and 512 MiB of shared memory. Failed
 jobs can be retried independently. A completed collection can include
 failed cases. Interrupted jobs may have incomplete evidence.
 
-Download the encrypted artifacts within seven days. In an empty directory
-for each provider, decrypt a trusted result with OpenSSL 3:
+Retrieve the run from the runner operator's read-only SSH endpoint within
+seven days. The operator supplies the host, port and approved SSH account.
+The example uses modern scp with SFTP support. Each attempt contains isolated
+worker directories. Use the provider directory name to identify the method.
 
 ```sh
-openssl cms -decrypt -binary -inform DER -in evidence.cms -recip cert.pem -inkey key.pem | tar -xz
+scp -P "$PORT" -r "$ACCOUNT@$HOST:/runs/$RUN_ID" .
 ```
+
+Each completed provider directory contains `evidence.tar.gz` and `SHA256SUMS`.
+Compare the digest to the job log, run `sha256sum -c SHA256SUMS` in that
+directory and unpack trusted archives into separate empty directories.
+Keep directories ending in `-partial` for diagnostics only. Ignore hidden
+staging directories. No page content is uploaded to GitHub. Restrict storage
+and SSH access to approved readers. The archives contain raw responses.
 
 Compare the commit, image, dataset revision and mode in each `job.json`.
 Use only complete full runs from the same batch for reporting. The workflow

@@ -31,20 +31,11 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Run one provider and seal its evidence
-        id: collect
+      - name: Run one provider and archive its evidence
         timeout-minutes: 100
         env:
           ENGINE: ${{ matrix.engine }}
           IMAGE: ${{ inputs.image }}
           MODE: ${{ inputs.mode }}
-          RECIPIENT: ${{ vars.WEBFETCH_RECIPIENT_PEM }}
+          ARTIFACT_DIR: /workspace/artifacts
         run: bash scripts/webfetch-ci.sh
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: ${{ !cancelled() && steps.collect.outputs.sealed == 'true' }}
-        with:
-          name: webfetch-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}-${{ matrix.engine }}
-          path: ${{ runner.temp }}/evidence.cms
-          if-no-files-found: error
-          retention-days: 7
-          compression-level: 0

@@ -13,8 +13,12 @@ cleanup() {
     rm -rf "$root"
 }
 trap cleanup EXIT
-printf '%s\n' "$RECIPIENT" > "$root/recipient.pem"
-openssl x509 -in "$root/recipient.pem" -checkend 0 -noout
+# The runner must expose a fresh, persistent mount for this job only.
+[[ "$ENGINE" =~ ^[a-z0-9][a-z0-9-]*$ && "$ARTIFACT_DIR" == /* ]] || exit 1
+mountpoint -q "$ARTIFACT_DIR" && [[ -w "$ARTIFACT_DIR" ]] || {
+    echo "A writable job artifact mount is required" >&2
+    exit 1
+}
 limits=(--platform linux/amd64 --init --user 10001:10001 --cpus 2 --memory 4g
         --memory-swap 4g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges)
 docker pull --platform linux/amd64 "$IMAGE" >/dev/null
@@ -26,9 +30,20 @@ tar -C "$root" --owner=10001 --group=10001 -cf - out | docker cp -a - "$containe
 docker start "$container" >/dev/null
 status=$(docker wait "$container")
 # Keep partial evidence on failure without printing page data in public logs.
-docker cp "$container:/out/." - | gzip -1 | openssl cms -encrypt -binary -stream -aes-256-gcm \
-    -outform DER -out "$RUNNER_TEMP/evidence.cms" "$root/recipient.pem"
-echo 'sealed=true' >> "$GITHUB_OUTPUT"
+name="$MODE-$ENGINE"
+if [[ "$status" != 0 ]]; then name="$name-partial"; fi
+# Only the compressed archive crosses the mount. Publish by atomic rename.
+stage=$(mktemp -d "$ARTIFACT_DIR/.staging.XXXXXXXX")
+trap 'rm -rf -- "$stage"; cleanup' EXIT
+docker cp "$container:/out/." - | gzip -1 > "$stage/evidence.tar.gz"
+(
+    cd "$stage"
+    sha256sum evidence.tar.gz > SHA256SUMS
+    chmod 0644 evidence.tar.gz SHA256SUMS
+    chmod 0755 .
+    cat SHA256SUMS
+)
+mv -T -- "$stage" "$ARTIFACT_DIR/$name"
 if [[ "$status" != 0 ]]; then
     echo "Web Fetch $MODE failed for $ENGINE (exit $status)" >&2
     exit 1
