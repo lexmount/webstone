@@ -29,6 +29,7 @@ from harness.web_fetch.network_dns import (
     validate_native_dns_library,
 )
 from harness.web_fetch.providers.base import (
+    request_locale,
     Provider,
     await_owned_process_exit,
     terminate_owned_process_tree,
@@ -743,7 +744,9 @@ class DitingProvider(Provider):
         limit = int(self.config.get("max_bytes", 20_000_000))
         http_proxy = self.config.get("http_proxy")
 
+        locale = request_locale(case)
         base_metadata: dict[str, Any] = {
+            **({"request_locale": locale, "locale_control": "browser_default"} if locale else {}),
             "engine": str(self.config.get("engine") or "diting"),
             "extractor": (
                 "diting_native_download"

@@ -328,6 +328,29 @@ A method with an external converter is a composite method. Identify both
 components and keep it out of native-only comparisons. Historic measurements
 retain their declared method and evidence.
 
+## Language before navigation
+
+For dynamic and popular pages, prefer a fixed localized URL. When the site
+also reads browser preferences, set the task's `target_language` (for example
+`en-US`). The runner passes this input to Moli (`--accept-lang`), Lightpanda
+(`--locale`), Chromium contexts and JSONL workers (`locale`). A JSONL worker
+must apply it before navigation. A risk-control task's target language remains
+an identity check. Do not override that experiment's navigation settings.
+
+For a browser with no language switch, such as the tested versions of Obscura
+and Diting, verify its default with an independent page that echoes the request
+header and shows `navigator.language`. Record the browser version and both
+observations. Keep a method with an incompatible default out of the affected
+comparison. Never translate text, rewrite links, switch answers after seeing
+the result, or infer a successful language selection from a requested setting.
+
+Run a changed request for every method. Reuse saved responses only for unchanged
+inputs under the same output and scoring rules. If the page itself has changed
+or the method's output route differs, publish the common subset separately.
+For a minimum of N entries, extra entries alone do not fail the task. A button
+cannot substitute for a required product. Duplicate identity rules, exact-size
+lists and required text still apply independently.
+
 ## Independent browser observations
 
 Use one stable URL and one reference per language-sensitive task. Before

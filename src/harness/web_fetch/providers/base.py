@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import subprocess
 from abc import ABC, abstractmethod
 from copy import deepcopy
@@ -26,6 +27,16 @@ from harness.web_fetch.retrieval_hints import NATIVE_RETRIEVAL_HINTS
 
 # A killed worker exits promptly; one that outlives this grace was not stopped.
 PROCESS_EXIT_GRACE_SECONDS = 1.0
+
+
+def request_locale(case: EvalCase) -> str:
+    """Only page-navigation tasks opt in. Risk-control language is an identity check."""
+    if case.track not in {'dynamic', 'challenge'} or not case.target_language:
+        return ''
+    tag = case.target_language
+    if not isinstance(tag, str) or not re.fullmatch(r'[a-z]{2,3}(?:-[A-Z]{2})?', tag):
+        raise ValueError('Invalid navigation language')
+    return tag
 
 
 def await_owned_process_exit(process, grace=PROCESS_EXIT_GRACE_SECONDS):
