@@ -265,7 +265,14 @@ def rendered_page():
                 body = (b'<html><body><main>Initial document</main><script>'
                         b'setTimeout(()=>location.replace("/streaming-final"),500)'
                         b'</script></body></html>')
-            self.send_response(200)
+            elif self.path == '/redirect-to-error':
+                body = (b'<body>Loading<script>setTimeout(() => location.replace("/error"), 350)'
+                        b'</script></body>')
+            elif self.path == '/frame-error':
+                body = b'<body><iframe id="target" src="/error"></iframe></body>'
+            elif self.path == '/error':
+                body = b'<body>Installation guide unavailable</body>'
+            self.send_response(503 if self.path == '/error' else 200)
             self.send_header("Content-Type", content_type)
             self.end_headers()
             self.wfile.write(body)
@@ -1111,3 +1118,26 @@ def test_retained_body_fragment_keeps_actual_browser_document_paths(rendered_pag
     assert rendered.mains == [('body', 'main')]
     assert initial.cards == []
     assert [''.join(parts) for parts in rendered.cards] == [f'Card {i}' for i in range(10)]
+
+
+@pytest.mark.skipif(not os.getenv('WEBSTONE_TEST_BROWSER_BINARY'), reason='explicit Chromium required')
+@pytest.mark.parametrize('path', ['redirect-to-error', 'frame-error'])
+def test_locale_screen_cannot_borrow_initial_or_parent_http_success(rendered_page, path, monkeypatch):
+    # The local HTTP fixture uses the same browser capture without batch DNS preflight.
+    def local_capture(cases, *, timeout_ms, browser_binary, observation_scope, **kwargs):
+        task, = cases
+        return {task['id']: capture.capture(task, timeout_ms, browser_binary,
+                                             observation_scope=observation_scope)}
+
+    monkeypatch.setattr(capture, 'capture_batch', local_capture)
+    case = case_with({'frame_selector': '#target', 'retain_initial_document': True}
+                     if path == 'frame-error' else {})
+    case['url'] = rendered_page + path
+    audit = capture.check_locales(case, ['en-US', 'zh-CN'], ['Installation guide'],
+                                  timeout_ms=15000, attempts=1,
+                                  browser_binary=os.environ['WEBSTONE_TEST_BROWSER_BINARY'])
+    assert not audit['consistent']
+    for row in audit['observations'].values():
+        assert row['final_url'] == rendered_page + 'error'
+        assert 'Installation guide' in row['content_text']
+        assert row['initial_document']['status'] == 503

@@ -11,7 +11,8 @@ from harness.web_fetch import browser_observations as capture
     {'document_language': 'zh'},
     {'content_text': '安装指南'},
     {'status': 'failed'},
-    {'http_status': 403},
+    {'initial_document': {'status': 403}},
+    {'initial_document': {}},
     {'completion': {'satisfied': False}},
     {},
 ])
@@ -24,9 +25,11 @@ def test_single_reference_across_languages(tmp_path, monkeypatch, change):
     def observe(cases, **options):
         assert options['observation_scope'] == 'visible_page'
         assert cases[0]['url'] == task['url']
-        locale = capture.capture_policy(cases[0], 'visible_page').locale
+        policy = capture.capture_policy(cases[0], 'visible_page')
+        assert policy.retain_initial_document
+        locale = policy.locale
         seen.append(locale)
-        row = dict(status='success', http_status=200, final_url=task['url'], document_language='en',
+        row = dict(status='success', initial_document={'status': 200}, final_url=task['url'], document_language='en',
                    content_text='Installation guide', completion={'satisfied': True})
         if locale == 'zh-CN':
             row.update(change)

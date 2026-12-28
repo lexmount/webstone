@@ -475,7 +475,6 @@ def capture(
             response = page.goto(
                 case["url"], wait_until="domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
             )
-            http_status = response.status if observation_scope == "visible_page" and response else None
             if response is not None:
                 try:
                     address = response.server_addr()
@@ -677,7 +676,6 @@ def capture(
         "final_url": final_url,
         "title": title,
         "document_language": document_language,
-        **({"http_status": http_status} if observation_scope == "visible_page" else {}),
         "checked_at": datetime.now(UTC).isoformat(),
         "content_text": content,
         "selector": policy.description,
@@ -1127,10 +1125,12 @@ def check_locales(case, locales, markers, **options):
         candidate = deepcopy(case)
         verification = candidate.setdefault("source_verification", {})
         rule = verification.get("browser_observation") or {}
-        verification["browser_observation"] = {**rule, "locale": locale}
+        # Bind the status to the same frame and loader as the visible text, even
+        # when client navigation replaces the original page during settling.
+        verification["browser_observation"] = {**rule, "locale": locale, "retain_initial_document": True}
         row = capture_batch([candidate], observation_scope="visible_page", **options)[case["id"]]
         observations[locale] = row
-        status = row.get("http_status")
+        status = row.get("initial_document", {}).get("status")
         if (row.get("status") != "success" or not row.get("completion", {}).get("satisfied")
                 or not isinstance(status, int) or not 200 <= status < 300 or not row.get("final_url")):
             problems.append(f"{locale}: incomplete observation")
