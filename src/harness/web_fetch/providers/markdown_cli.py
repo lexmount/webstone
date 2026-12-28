@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from harness.web_fetch.markdown_delivery import CALL_SECONDS
 from harness.web_fetch.models import ProviderResult, report_family
 from harness.web_fetch.native_routes import native_input
 from harness.web_fetch.providers.base import (
+    PROCESS_EXIT_GRACE_SECONDS,
     Provider,
     await_owned_process_exit,
     terminate_owned_process_tree,
@@ -21,11 +23,6 @@ METHODS = Path(__file__).resolve().parents[1] / "data" / "markdown-cli.json"
 
 
 CONVERTER = METHODS.with_name("html-markdown.json")
-
-
-def convert_html(raw, preset, timeout):
-    cmd = ["node", str(Path(__file__).with_name("shared_markdown.cjs")), str(preset)]
-    return subprocess.run(cmd, input=raw, capture_output=True, timeout=timeout, check=True).stdout
 
 
 class MarkdownCliProvider(Provider):
@@ -50,6 +47,7 @@ class MarkdownCliProvider(Provider):
         )
         self._active = None
         self._verified = None
+        self._cancelled = threading.Event()
 
     def validate(self):
         if not self.method:
@@ -68,6 +66,11 @@ class MarkdownCliProvider(Provider):
         self.binary = str(path)
         self._verified = path.stat()
         self._implementation_identity = {k: v for k, v in self.method.items() if k != "arguments"}
+        if self.engine == "kitesurf-local":
+            identity = self._implementation_identity
+            for key in ("version", "image"):
+                identity["configured_" + key] = identity.pop(key)
+            identity["identity_status"] = "unverified"
         return []
 
     def check_markdown_request(self, case, timeout):
@@ -111,22 +114,10 @@ class MarkdownCliProvider(Provider):
         request = native_input(case)
         command = self.command(request)
         deadline = time.monotonic() + min(timeout, CALL_SECONDS)
-        process = subprocess.Popen(
-            command,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-        self._active = process
         try:
-            raw, stderr = process.communicate(timeout=max(0, deadline - time.monotonic()))
+            process, raw, stderr = self._run(command, deadline)
         except subprocess.TimeoutExpired:
-            self.cancel()
-            await_owned_process_exit(process)
             return ProviderResult(False, "", error_type="timeout")
-        finally:
-            self._active = None
         meta = {
             **self._implementation_identity,
             "engine": self.engine,
@@ -147,7 +138,7 @@ class MarkdownCliProvider(Provider):
                 meta["converter_options"] = self.converter["presets"][preset]
                 if not raw.lstrip().startswith(b"<"):
                     return ProviderResult(False, "", error_type="expected_html", metadata=meta)
-                raw = convert_html(raw, preset, max(0, deadline - time.monotonic()))
+                raw = self.convert_html(raw, preset, deadline)
             return ProviderResult(True, raw.decode("utf-8"), metadata=meta)
         except subprocess.TimeoutExpired:
             return ProviderResult(False, "", error_type="timeout", metadata=meta)
@@ -156,6 +147,48 @@ class MarkdownCliProvider(Provider):
         except UnicodeDecodeError:
             return ProviderResult(False, "", error_type="invalid_utf8", metadata=meta)
 
+    def convert_html(self, raw, preset, deadline):
+        cmd = ["node", str(Path(__file__).with_name("shared_markdown.cjs")), str(preset)]
+        process, output, _ = self._run(cmd, deadline, raw)
+        if process.returncode:
+            raise subprocess.CalledProcessError(process.returncode, cmd)
+        return output
+
+    def _run(self, command, deadline, data=None):
+        if self._cancelled.is_set() or time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(command, 0)
+        process = subprocess.Popen(
+            command,
+            stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        self._active = process
+        try:
+            if self._cancelled.is_set():
+                raise subprocess.TimeoutExpired(command, 0)
+            out, err = process.communicate(data, timeout=max(0, deadline - time.monotonic()))
+            if self._cancelled.is_set():
+                raise subprocess.TimeoutExpired(command, 0)
+            return process, out, err
+        except subprocess.TimeoutExpired:
+            if process.poll() is None:
+                terminate_owned_process_tree(process)
+            await_owned_process_exit(process)
+            raise
+        finally:
+            self._active = None
+
+    @property
+    def cancellation_cleanup_seconds(self):
+        return PROCESS_EXIT_GRACE_SECONDS
+
+    def begin_call(self):
+        self._cancelled.clear()
+
     def cancel(self):
-        if self._active is not None:
-            terminate_owned_process_tree(self._active)
+        self._cancelled.set()
+        process = self._active
+        if process is not None:
+            terminate_owned_process_tree(process)

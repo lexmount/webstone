@@ -148,7 +148,7 @@ MEASURED_VALUE = re.compile(
     r"|\d{4}-\d{2}-\d{2}"                         # a date
     r"|(?<![\w.])\d+\.\d+\.\d+")                  # a version
 # Registered names that are also ordinary words in report prose.
-GENERIC_NAME_TOKENS = frozenset({"browser", "headless", "http", "subprocess"})
+GENERIC_NAME_TOKENS = frozenset({"browser", "headless", "http", "markdown", "subprocess"})
 
 
 def method_name_tokens() -> frozenset[str]:

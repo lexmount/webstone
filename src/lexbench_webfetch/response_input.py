@@ -132,13 +132,19 @@ def check_document(text: str, fmt: str) -> None:
     """Reject obvious non-Markdown payloads without reprocessing the answer."""
     if fmt != "markdown":
         raise InvalidDocument("Expected Markdown output")
-    if (
-        not text.strip()
-        or "\x00" in text
-        or re.match(
-            r"^(?:[\s\ufeff]|<!--.*?-->)*(?:<!doctype\s+html\b|<(?:html|head|body)\b|%PDF-|PK\x03\x04)", text, re.I | re.S
-        )
-    ):
+    pos = 0
+    while pos < len(text):
+        if text[pos].isspace() or text[pos] == "\ufeff":
+            pos += 1
+        elif text.startswith("<!--", pos):
+            end = text.find("-->", pos + 4)
+            if end < 0:
+                break
+            pos = end + 3
+        else:
+            break
+    other = re.compile(r"(?:<!doctype\s+html\b|<(?:html|head|body)\b|%PDF-|PK\x03\x04)", re.I)
+    if pos == len(text) or "\x00" in text or other.match(text, pos):
         raise InvalidDocument("Expected a Markdown document")
 
 

@@ -154,8 +154,9 @@ def test_cli_is_independent_of_target_and_expected_answer(engine):
 
 
 def test_only_two_local_engines_share_the_converter():
+    import time
+
     from harness.web_fetch.providers import build_provider
-    from harness.web_fetch.providers.markdown_cli import convert_html
 
     def local(engine):
         return build_provider(engine, {"type": "markdown_cli", "engine": engine})
@@ -166,8 +167,9 @@ def test_only_two_local_engines_share_the_converter():
     for engine in ("diting", "obscura", "lightpanda", "moli-webfetch"):
         assert local(engine).converter is None
     page = b'<html><body><h1>Title</h1><a href="https://example.com/">More</a></body></html>'
-    assert convert_html(page, 0, 5).startswith(b"# Title")
-    assert b"[More]" in convert_html(page, 1, 5)
+    convert_html = local("chromium").convert_html
+    assert convert_html(page, 0, time.monotonic() + 5).startswith(b"# Title")
+    assert b"[More]" in convert_html(page, 1, time.monotonic() + 5)
 
 
 def test_cli_rejects_arbitrary_flags_and_unverified_binaries():
@@ -216,12 +218,84 @@ def test_preview_checks_frozen_answers_instead_of_guessing_missing_reference(tmp
     }
     monkeypatch.setattr(data, "binding", lambda _: {"files": files})
     monkeypatch.setattr(data, "definition_path", lambda _, name: tmp_path / name.split("/")[-1])
-    (tmp_path / "manifest.json").write_text(json.dumps({"dataset_sha256": "original"}))
+    (tmp_path / "manifest.json").write_text(
+        json.dumps({"dataset_sha256": "original"}), encoding="utf-8"
+    )
     (tmp_path / "source-inputs.json").write_text(
-        json.dumps({"kind": "frozen_reference_inputs", "trees": {}})
+        json.dumps({"kind": "frozen_reference_inputs", "trees": {}}), encoding="utf-8"
     )
     case = {"id": "task", "expected_any": ["one"]}
     monkeypatch.setattr(config, "load_dataset", lambda *a, **kw: ({"cases": [case]}, []))
     assert _verify_frozen_preview(tmp_path, {"cases": [case]})
     with pytest.raises(ValueError, match="locked definition"):
         _verify_frozen_preview(tmp_path, {"cases": [{**case, "expected_any": ["two"]}]})
+
+
+def test_markdown_with_leading_comments():
+    from lexbench_webfetch.response_input import InvalidDocument, check_document
+
+    prefix = "<!-- note -->\n" * 10000
+    check_document(prefix + "# Heading", "markdown")
+    with pytest.raises(InvalidDocument):
+        check_document(prefix + "<html>", "markdown")
+
+
+def test_cancel_between_browser_and_conversion():
+    import subprocess
+    import time
+
+    from harness.web_fetch.providers import build_provider
+
+    provider = build_provider("local", dict(type="markdown_cli", engine="kitesurf-local"))
+    assert not provider.validate()
+    assert "version" not in provider._implementation_identity
+    assert provider._implementation_identity["identity_status"] == "unverified"
+    provider.cancel()
+    with pytest.raises(subprocess.TimeoutExpired):
+        provider.convert_html(b"<p>hello</p>", 0, time.monotonic() + 5)
+    provider.begin_call()
+    assert b"hello" in provider.convert_html(b"<p>hello</p>", 0, time.monotonic() + 5)
+
+
+def test_local_cdp_waits_for_requested_loader_and_disposes_context(tmp_path):
+    import subprocess
+    from pathlib import Path
+
+    from harness.web_fetch.providers import markdown_cli
+
+    fake = tmp_path / "browser.cjs"
+    fake.write_text(
+        """
+let loaded = false;
+global.WebSocket = class {
+    constructor() { setImmediate(() => this.onopen()); }
+    send(request) {
+        const {id, method, params} = JSON.parse(request);
+        const reply = message => this.onmessage({data: JSON.stringify(message)});
+        const load = loaderId => reply({
+            method: "Page.lifecycleEvent", params: {name:"load", loaderId}});
+        if (method === "Target.createBrowserContext" && !params.disposeOnDetach) process.exit(3);
+        if (method === "Target.createTarget" && params.browserContextId !== "new") process.exit(4);
+        if (method === "Page.navigate") {
+            load("previous");
+            setTimeout(() => { loaded = true; load("current"); }, 30);
+        }
+        if (method === "Target.disposeBrowserContext")
+            process.stderr.write(params.browserContextId);
+        reply({id, result: {browserContextId:"new", targetId:"target", sessionId:"session",
+            loaderId:"current", result:{value:loaded ? "<html>complete</html>" : "partial"}}});
+    }
+    close() {}
+};
+""",
+        encoding="utf-8",
+    )
+    helper = Path(markdown_cli.__file__).with_name("kitesurf_html.cjs")
+    result = subprocess.run(
+        ["node", "--require", str(fake), str(helper), "https://example.org"],
+        capture_output=True,
+        check=True,
+        timeout=5,
+    )
+    assert result.stdout == b"<html>complete</html>"
+    assert result.stderr == b"new"

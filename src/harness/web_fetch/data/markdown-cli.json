@@ -369,7 +369,7 @@
     "output": "markdown",
     "converter": "node-html-markdown",
     "converter_version": "2.0.0",
-    "image": "ghcr.io/cloudflare/kitesurf:2026.12.7",
+    "image": "ghcr.io/cloudflare/kitesurf:2026.12.7@sha256:1eb607fb2cf06866323eb72e911829c3ca9c682eebea15d3460013e7d5d0ee67",
     "endpoint": "ws://127.0.0.1:18787/devtools/browser"
   }
 }
