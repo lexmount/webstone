@@ -552,7 +552,7 @@ def run_evaluation(
     timeout: float | None,
     delay: float,
     provider_concurrency: int = 1,
-    max_failure_retries: int = DEFAULT_FAILURE_RETRIES,
+    max_failure_retries: int | None = None,
     resource_sample_interval_ms: int | None = None,
     reference_policy: str = "fresh",
     case_admission: Any | None = None,
@@ -561,6 +561,9 @@ def run_evaluation(
     stop_event: Any | None = None,
     benchmark: Any | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    use_default_recovery = max_failure_retries is None
+    if max_failure_retries is None:
+        max_failure_retries = DEFAULT_FAILURE_RETRIES
     if benchmark is None:
         benchmark = LiveSuite()
     from lexbench_webfetch.response_input import InvalidDocument
@@ -707,6 +710,7 @@ def run_evaluation(
                                   else "providers_parallel_cases_sequential_per_provider"),
             "call_order": call_order,
             "max_failure_retries": max_failure_retries,
+            **({"failure_retry_source": "runner_default"} if use_default_recovery else {}),
             "retry_selection": "retry_only_after_failed_task; final_physical_attempt_is_authoritative",
             "primary_latency": "final_physical_call",
             "resource_sample_interval_ms": resource_sample_interval_ms,

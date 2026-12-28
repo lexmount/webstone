@@ -2954,7 +2954,10 @@ def render_execution_contract(dataset,records,manifests, *, ctx):
  if declared is not None:
   intro='<p>'+model_text(*pair('predeclared_outer_budget', 'Predeclared outer budget: '))+seconds(declared)+'</p>'
  names={row['provider'] for row in records}
- show_retry_limit=not records or any(row.get('provider_type')!='markdown_cli' for row in records)
+ def internal_recovery(parameters):
+  return parameters.get('failure_retry_source')=='runner_default'
+ show_retry_limit=any(not internal_recovery(batch.get('parameters',{})) for batch in manifests
+                      if any(provider.get('name') in names for provider in batch.get('providers',[])))
  rows=[]
  represented=set()
  for index,manifest in enumerate(manifests,1):
@@ -2966,7 +2969,7 @@ def render_execution_contract(dataset,records,manifests, *, ctx):
    values=[model_text(provider_label(name, ctx=ctx),browser_method_label(name,language="en", ctx=ctx)),str(index),seconds(parameters.get('timeout')),
            seconds(provider.get('min_interval_seconds')),seconds(parameters.get('delay')),
            count(parameters.get('runs'))]
-   if show_retry_limit:values.append(count(parameters.get('max_failure_retries')))
+   if show_retry_limit:values.append('—' if internal_recovery(parameters) else count(parameters.get('max_failure_retries')))
    rows.append(('', ''.join(cell(value) for value in values)))
  for name in sorted(names-represented):
   rows.append(('',cell(model_text(provider_label(name, ctx=ctx),browser_method_label(name,language="en", ctx=ctx)))+cell('—')+

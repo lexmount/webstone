@@ -44,6 +44,7 @@ def test_job_keeps_failed_tasks_and_separates_diagnostics(tmp_path, monkeypatch,
         for line in (run / "results.jsonl").read_text(encoding="utf-8").splitlines()
     ]
     assert manifest["parameters"]["delay"] == 0.1
+    assert manifest["parameters"]["failure_retry_source"] == "runner_default"
     if mode == "full":
         assert len(rows[1]["provider_metadata"]["retry"]["attempts"]) == 2
     assert (manifest.get("evidence_state") == "diagnostic") == (mode == "smoke")
