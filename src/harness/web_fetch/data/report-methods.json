@@ -790,8 +790,8 @@
             "output_contract": "readable_document_text"
           },
           "text": {
-            "zh": "Chromium 读取页面已加载的 PDF.js 文档正文或可见网页文字。Webstone 不另行下载文件，也不调用外部解析器。",
-            "en": "Chromium reads text from the loaded PDF.js viewer or visible page. Webstone never downloads a second copy or parses the file externally."
+            "zh": "Chromium 返回页面已显示的文字。评分程序不会调用阅读器接口提取其他页，也不会另外下载文档。",
+            "en": "Chromium returns rendered page text. Webstone does not call viewer APIs to extract additional pages or download the document separately."
           },
           "compact_text": {
             "zh": "页面内文档正文",

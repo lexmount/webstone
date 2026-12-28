@@ -1,8 +1,7 @@
 """Shared, answer-free projections of already-rendered browser content.
 
 Resource and metadata projections only read already-loaded content. The document
-projection reads text already loaded in a browser viewer or page; it never
-downloads document bytes for external conversion.
+projection reads the browser's rendered page text without invoking viewer APIs.
 """
 
 import json
@@ -132,29 +131,13 @@ MEDIA_METADATA_EXPRESSION = r"""
 
 
 DOCUMENT_PAGE_EXPRESSION = r"""
-(async () => {
-  const app = globalThis.PDFViewerApplication;
-  if (app?.pdfDocument) {
-    const pdf = app.pdfDocument;
-    if (pdf) {
-      const pages = [];
-      for (let number = 1; number <= pdf.numPages; number++) {
-        const page = await pdf.getPage(number), text = await page.getTextContent();
-        pages.push(text.items.map(item => item.str).join(' '));
-      }
-      return JSON.stringify({
-        kind: 'text', source: new URL(app.url, location.href).href,
-        text: pages.join('\n\n')
-      });
-    }
-  }
+(() => {
   return JSON.stringify({kind: 'page_text', text: document.body?.innerText || ''});
 })()
 """
 
 DOCUMENT_PAGE_READY = r"""
 () => {
-  if (globalThis.PDFViewerApplication) return !!globalThis.PDFViewerApplication.pdfDocument;
   return !!document.querySelector('embed[src],iframe[src],object[data],a[href*=".pdf"]')
     || !!document.body?.innerText?.trim();
 }

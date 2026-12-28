@@ -14,11 +14,16 @@ For each case, declare:
 - timeout, call count, and any completion signal;
 - fields intentionally not measured.
 
-Document formats do not universally need Markdown. If the task is file retrieval, the raw PDF or Office file may be the product and should be validated by type, integrity, and task-specific contents. If the task is text extraction, define the normalized textual form. Convert to Markdown only when Markdown itself is the promised output or a declared common representation.
+For Web Fetch, [the participant supplies the final answer](../../../../src/harness/web_fetch/README.md#what-counts-as-a-web-fetch-answer).
+Unpack the declared response envelope and preserve its fields. File bytes
+can satisfy a file task. A text task requires delivered text. Never use a
+separate parser, OCR, viewer API, translation or another request to supply
+missing content, even for a diagnostic pass count. Keep parsers used to
+prepare independent references away from participant answers.
 
 ## Fairness means equivalent opportunity
 
-Give each method the best supported route that satisfies the same external contract: native Markdown, structured endpoint, browser protocol, CLI, or a declared converter. Do not handicap a method to mimic another method's implementation. Equalize the task, inputs, output contract, call budget and scoring; do not require identical internals.
+Give each method the best supported route that satisfies the same external contract: native Markdown, structured endpoint, browser protocol, CLI, or a built-in export. A separately declared converter defines a composite method and cannot count as native delivery. Do not handicap a method to mimic another method's implementation. Equalize the task, inputs, output contract, call budget and scoring; do not require identical internals.
 
 Record, and where useful split, these sources of difference:
 
@@ -35,6 +40,12 @@ If these cannot be normalized, disclose them and avoid causal claims the design 
 A report claiming a before/after build speed difference must use a predeclared paired protocol; otherwise do not claim a difference. Two complete but time-separated batches cannot supply the authoritative difference. Predeclare the full input scope and select the round before seeing results, alternate build order within every task, run serially on a quiet host without competing benchmark/build jobs, and retain every call with binary and input hashes. A subset is diagnostic only. If this experiment corrects the authoritative table, retain the earlier timing privately, supersede the complete declared timing scope, preserve prior physical calls, and make report values and per-task details derive from the same selected calls. That report's release check must reject an absent or partial timing receipt.
 
 ## References and volatile sources
+
+For language-sensitive Web Fetch tasks, qualify one URL against one reference
+using the [two-locale browser check](../../../../src/harness/web_fetch/README.md#independent-browser-observations).
+Check the landing URL, client-side route and required visible wording. If
+the site negotiates different pages, pin a verified locale-specific URL or
+replace the unstable candidate before freezing. Preserve existing cohorts.
 
 Select tasks by independently verified page and reference validity, never by a
 participant's accessibility or score. A checker timeout, rate limit, security

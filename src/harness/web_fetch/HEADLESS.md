@@ -36,14 +36,11 @@ a Markdown response cannot substitute for a required original file.
 Document text must be returned by the selected browser's native content interface.
 Direct PDF/DOCX uses that browser's native body interface; when it is unsupported,
 save the real failure and do not hand the file to external pypdf, DOCX XML or OCR to
-fill in text. An embedded-document page can read the text of an already loaded PDF
-viewer through that browser's CDP or script interface, or read the page's visible
-text; do not additionally download the embedded PDF and parse it.
-
-For a document body marked `html_page`, Chromium reads plain text from the
-loaded PDF.js viewer or the visible page. It never follows a document link.
-Other input types keep their declared routes. Earlier DOM-to-Markdown calls
-remain part of their original cohorts.
+fill in text. For an HTML viewer the adapter can read rendered page text.
+It must never call a viewer library to enumerate or decode pages, fetch an
+embedded document, or treat file bytes as a text answer. These restrictions
+apply even when the library is available in the page and the file is cached.
+The publication check rejects receipts from the previous viewer API route.
 
 Image and video original files keep the browser-response or download route. A Moli
 attachment event can call the raw attachment interface of the same pinned binary,

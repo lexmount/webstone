@@ -85,7 +85,7 @@ class ChromiumFileDeliveryTests(unittest.TestCase):
 
 @unittest.skipUnless(BINARY, "set CHROMIUM_BINARY for actual browser controls")
 class ChromiumDocumentDeliveryTests(unittest.TestCase):
-    def test_strict_csp_viewer_returns_all_loaded_pages_without_fetching_the_file(self):
+    def test_viewer_only_returns_rendered_text_even_when_document_api_is_available(self):
         calls = []
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args): pass
@@ -97,11 +97,11 @@ class ChromiumDocumentDeliveryTests(unittest.TestCase):
                 self.end_headers()
                 self.wfile.write(b"""<body>Toolbar<script nonce="test">
                     window.PDFViewerApplication = {url: '/never-fetch.pdf'};
-                    setTimeout(() => PDFViewerApplication.pdfDocument = {
+                    PDFViewerApplication.pdfDocument = {
                         numPages: 2, getPage(n) {
                             return {getTextContent: () => ({items: [{str: 'Page <' + n + '>'}]})};
                         }
-                    }, 150);
+                    };
                 </script>""")
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -111,7 +111,8 @@ class ChromiumDocumentDeliveryTests(unittest.TestCase):
                                 url=f'http://127.0.0.1:{server.server_port}/viewer',
                                 output_mode='document_page', task_kind='body', track='document'))
             self.assertTrue(result['ok'], result)
-            self.assertEqual(result['content'], 'Page <1>\n\nPage <2>')
+            self.assertEqual(result['content'], 'Toolbar')
+            self.assertEqual(result['metadata']['document_extractor'], 'rendered_page_text')
             self.assertEqual(result['metadata']['answer_format'], 'plain_text')
             self.assertNotIn('/never-fetch.pdf', calls)
             self.assertEqual(calls.count('/viewer'), 1)

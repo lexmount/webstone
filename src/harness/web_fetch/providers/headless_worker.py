@@ -166,15 +166,11 @@ def _projection_text(content, output_mode, meta, deadline):
     envelope = json.loads(content)
     if not isinstance(envelope, dict) or not isinstance(envelope.get('text'), str):
         raise ValueError('Invalid document projection')
-    if envelope.get('source'):
-        validate_http_url(envelope['source'])
-        meta['embedded_document_url'] = envelope['source']
-    if envelope.get('kind') in {'text', 'page_text'}:
-        text = envelope['text']
-        meta['answer_format'] = 'plain_text'
-        meta['document_extractor'] = 'pdfjs_runtime' if envelope['kind'] == 'text' else 'rendered_page_text'
-    else:
+    if envelope.get('kind') != 'page_text' or set(envelope) != {'kind', 'text'}:
         raise ValueError('Unknown document projection kind')
+    text = envelope['text']
+    meta['answer_format'] = 'plain_text'
+    meta['document_extractor'] = 'rendered_page_text'
     meta['document_extract_ms'] = round((time.monotonic()-extract_start)*1000, 2)
     if time.monotonic() >= deadline:
         raise TimeoutError('Document projection exceeded the call deadline')

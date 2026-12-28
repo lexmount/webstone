@@ -87,14 +87,14 @@ class NativeTaskOutputTests(unittest.TestCase):
         from harness.web_fetch.task_outputs import DOCUMENT_PAGE_EXPRESSION
         import time
         self.assertNotIn('fetch(', DOCUMENT_PAGE_EXPRESSION)
-        for kind in ('text', 'page_text'):
-            with self.subTest(kind=kind):
-                meta={}
-                actual=_projection_text(json.dumps({'kind':kind,'text':'Native document content'}),
-                                        'document_page',meta,time.monotonic()+10)
-                self.assertEqual(actual,'Native document content')
-        for invalid in ({'kind':'pdf_base64','data':'JVBERg=='},
-                        {'kind':'text','text':['not body text']}):
+        meta = {}
+        actual = _projection_text(json.dumps({'kind': 'page_text', 'text': 'Page one'}),
+                                  'document_page', meta, time.monotonic()+10)
+        self.assertEqual(actual, 'Page one')
+        for invalid in ({'kind': 'pdf_base64', 'data': 'JVBERg=='},
+                        {'kind': 'text', 'text': 'Extracted by viewer API'},
+                        {'kind': 'page_text', 'text': 'Extra', 'source': '/file.pdf'},
+                        {'kind': 'page_text', 'text': ['not body text']}):
             with self.assertRaises(ValueError):
                 _projection_text(json.dumps(invalid), 'document_page', {}, time.monotonic()+10)
 
@@ -400,11 +400,12 @@ class NativeRoutePublicationTests(unittest.TestCase):
         case = dict(id='doc', track='document', url='https://example.com/viewer',
                     source_benchmark={'input_media_kind': 'html_page'})
         meta = dict(extractor='browser_runtime_document_text', answer_format='plain_text',
-                    output_contract='readable_document_text', document_extractor='pdfjs_runtime',
+                    output_contract='readable_document_text', document_extractor='rendered_page_text',
                     output_projection_sha256=hashlib.sha256(DOCUMENT_PAGE_EXPRESSION.encode()).hexdigest())
         row = dict(provider='chromium', case_id='doc', provider_metadata=meta, ok=True)
         require_native_task_routes([case], [row])
-        for key, value in [('extractor', 'node-html-markdown'), ('document_extractor', 'pypdf'),
+        for key, value in [('document_extractor', 'pdfjs_runtime'), ('embedded_document_url', case['url']),
+                           ('extractor', 'node-html-markdown'), ('document_extractor', 'pypdf'),
                            ('answer_format', 'html'), ('output_projection_sha256', '0'*64)]:
             with self.subTest(key=key), self.assertRaises(ValueError):
                 require_native_task_routes([case], [dict(row, provider_metadata={**meta, key: value})])

@@ -305,7 +305,57 @@ IDs, HTTP(S) URLs, required fields, output types and report groups are validated
 on dataset loading and again at execution. `models.py` owns the output-type and
 report-group registry used by configuration, execution and presentation.
 
+## What counts as a Web Fetch answer
+
+The participant must deliver the requested result within its call budget.
+The adapter can open a transport envelope, select a declared response field
+or decode a transfer encoding. It must be possible to recover the same answer
+from the saved response and the predeclared field selection alone.
+
+- A text task needs text, or a supported representation such as returned HTML.
+  The shared scorer can check visibility, structure and wording in that answer.
+  A browser can return rendered text directly. No adapter may run a document
+  parser, OCR, translation, viewer API or follow-up fetch to fill a gap.
+- A file task needs the original bytes. Decoding a Base64 file field recovers
+  those bytes. It supplies no text on a body task. An unsuccessful body delivery
+  stays unsuccessful even if a person could read the downloaded file.
+- Keep reference preparation separate. A reference parser cannot supply an
+  answer, a corrected score or a hypothetical pass count. The same boundary
+  applies to diagnostics, offline replay and reports. Reject a cached answer
+  that disagrees with the saved response, including its links or status.
+
+A method with an external converter is a composite method. Identify both
+components and keep it out of native-only comparisons. Historic measurements
+retain their declared method and evidence.
+
 ## Independent browser observations
+
+Use one stable URL and one reference per language-sensitive task. Before
+admitting a new or changed task, open its candidate URL in two clean contexts
+with different language preferences. Choose distinctive visible phrases from
+the required regions before testing. Include a navigation label if the task
+measures navigation. For example, with a candidate called `guide` run
+
+```sh
+uv run --frozen --extra headless-eval python -m harness.web_fetch headless-observations \
+  --dataset candidates.json --case-ids guide --check-locales en-US zh-CN \
+  --require-text "Installation guide" --output guide-locales.json
+```
+
+This independent check compares landing URLs including fragments, document
+language and the required visible phrases. It saves both observations and
+exits nonzero on divergence or incomplete capture. It never selects a
+participant answer. A stable canonical redirect is acceptable. Inspect the
+observations for challenge pages, regional content and completeness even
+when the check passes. A language tag alone can be wrong.
+
+Prefer a verified language path, query or fragment. If preferences still
+change required content, use a stable equivalent or leave the candidate out
+of the next edition. For an existing disputed task, retain both observations
+and apply any approved correction to the entire cohort. Never rewrite returned
+paths, translate a response, choose a reference after scoring or drop a row
+for just one participant. A blocked check needs independent follow-up.
+
 
 `browser_observations.py` owns browser reference capture; the corresponding
 `uv run --frozen python -m harness.web_fetch headless-observations` command runs it. Install the `headless-eval` extra and a Playwright Chromium

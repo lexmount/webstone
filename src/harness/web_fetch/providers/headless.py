@@ -47,7 +47,7 @@ HEADLESS_CONVERSION = (
     'Native Markdown for page, embedded-document and webpage-media tasks when the '
     'browser supplies it; task-native browser bytes for files; Chromium DOM HTML '
     'uses node-html-markdown 2.0.0 except for declared document pages, '
-    'which deliver text from the loaded viewer or visible page'
+    'which return only the rendered page text'
 )
 
 

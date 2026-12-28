@@ -100,11 +100,11 @@
         },
         "scoring.py": {
           "before_sha256": "ea2602b5e2310886dc70c097ce783e2f88be7c88220e9dbf0715a723b3aff567",
-          "after_sha256": "97de7f6e6f2ea04eda2114a0765c844b62be6beb1c5c54fd0fc7906fa6980809"
+          "after_sha256": "e37a4c718bc10fa3ba4509e2a0274630a8336043ea39045157fb6b030f6428f0"
         },
         "scoring_regressions.py": {
           "before_sha256": "a9dc2c0a86628e90bf5a23c9611adb48c9cf72c0f4941c6ed6412a5f95b37df9",
-          "after_sha256": "9c8a72e3b86c0bac38c51e8ea18a9852715cdc6f9fbc45df026f5b6a5eba9645"
+          "after_sha256": "bca80a42fd9e55bcc2341ca3b218ca65aecad97d7f4a338ef53c330126abde0e"
         },
         "stable_tasks.py": {
           "before_sha256": "f12632c4ce8d0d2ed7f07a1725534f903913db7f121c5f941d071d3c47b83787",
@@ -478,6 +478,8 @@
             "scoring_regressions.py"
           ],
           "regression_ids": [
+            "document-delivered-text",
+            "document-substituted-text",
             "contract-False-truncation-False",
             "contract-False-truncation-True",
             "contract-True-truncation-False",

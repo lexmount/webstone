@@ -65,7 +65,9 @@ def test_envelope_empty_result_is_not_replaced_by_raw_json():
                 'native_answer_projection': {'schema_version': 2, 'content_pointer': ['result'], 'content_format': 'text'}}
     prepared = answer_input(artifact, metadata, ok=True, status_code=200)
     a = score_attempt(CASE, artifact, ok=True, metadata=metadata, status_code=200)
-    b = score_attempt(CASE, artifact, ok=True, metadata=metadata, prepared_answer=prepared)
+    b = score_attempt(CASE, artifact, ok=True, metadata=metadata, status_code=200, prepared_answer=prepared)
+    with pytest.raises(ValueError, match='prepared answer'):
+        score_attempt(CASE, artifact, ok=True, metadata=metadata, status_code=503, prepared_answer=prepared)
     assert a == b
     assert a['request_ok'] is True
     assert a['request_status_basis'] == 'http_200_success_envelope_empty_result'
@@ -130,3 +132,13 @@ def test_plain_text_output_patterns_match_original_characters(pattern, passed):
             'required_patterns': [{'id': 'literal', 'pattern': pattern, 'match_scope': 'output'}]}
     metrics = score_attempt(case, b'a < b', ok=True, metadata={'answer_format': 'plain_text'})
     assert metrics['pattern_results'][0]['pass'] is passed
+
+
+@pytest.mark.parametrize('replacement', [
+    ('Required phrase.', [], True, 'adapter_status'),
+    ('', [{'title': 'Extra', 'url': 'https://example.test/extra'}], True, 'adapter_status'),
+    ('', [], False, 'adapter_status'),
+])
+def test_prepared_input_cannot_add_an_answer_or_change_its_status(replacement):
+    with pytest.raises(ValueError, match='prepared answer'):
+        score_attempt(CASE, b'', ok=True, prepared_answer=replacement)

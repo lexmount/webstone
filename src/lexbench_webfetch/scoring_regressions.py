@@ -10,7 +10,7 @@ from typing import Any
 from .inputs import definition_path
 
 FAILURE_MODES = {"false-positive", "false-negative"}
-SCORING_OPTION_FIELDS = ("metadata", "title", "final_url", "list_reference", "status_code")
+SCORING_OPTION_FIELDS = ("metadata", "title", "final_url", "list_reference", "status_code", "prepared_answer")
 ROOT_CAUSE_CATEGORIES = {
     "acceptance-contract", "answer-surface", "body-scope",
     "format-normalization", "reference-evidence", "structured-extraction",

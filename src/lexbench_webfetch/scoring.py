@@ -176,10 +176,21 @@ def _score_attempt(
         raise ValueError("document_language_match must be primary or exact")
     from .response_input import answer_input, answer_format
     representation = answer_format(metadata)
-    # Live callers forward the conversion completed inside the timed boundary.
-    # Offline callers reconstruct it from immutable evidence by the same function.
-    content, links, ok, status_basis = (prepared_answer if prepared_answer is not None else
-        answer_input(artifact, metadata, ok=ok, status_code=status_code))
+    # A live cache cannot contribute text, links or status absent from the saved answer.
+    # Reuse a literal UTF-8 answer directly. Replay envelopes and link selection.
+    if prepared_answer is not None and (not isinstance(prepared_answer, (tuple, list))
+                                        or len(prepared_answer) != 4):
+        raise ValueError('Invalid prepared answer')
+    if (prepared_answer is not None and not (metadata or {}).get("links")
+            and not (metadata or {}).get("native_answer_projection")
+            and isinstance(prepared_answer[0], str)
+            and prepared_answer[0].encode("utf-8") == artifact):
+        answer = (prepared_answer[0], [], bool(ok), 'adapter_status')
+    else:
+        answer = answer_input(artifact, metadata, ok=ok, status_code=status_code)
+    if prepared_answer is not None and tuple(prepared_answer) != answer:
+        raise ValueError('The prepared answer differs from the delivered artifact')
+    content, links, ok, status_basis = answer
     result = {key: value for key, value in (previous_metrics or {}).items()
               if key in _RETAINED_EVIDENCE_FIELDS}
 

@@ -148,12 +148,14 @@ def require_native_task_routes(cases, records):
                          and meta.get('output_contract') == 'readable_document_text')
                 if row.get('ok'):
                     valid = (valid and meta.get('answer_format') == 'plain_text'
-                             and meta.get('document_extractor') in {'pdfjs_runtime', 'rendered_page_text'})
+                             and meta.get('document_extractor') == 'rendered_page_text')
             if provider == 'kitesurf':
                 valid = (valid and meta.get('browser') == 'kitesurf'
                          and meta.get('endpoint_route') == '/browser-run/devtools/browser?browser=kitesurf')
         if case.track == 'document':
-            valid = valid and meta.get('document_extractor') in {None, 'pdfjs_runtime', 'rendered_page_text'}
+            valid = valid and 'embedded_document_url' not in meta
+            if meta.get('document_extractor') is not None:
+                valid = valid and mode == 'document_page' and meta['document_extractor'] == 'rendered_page_text'
             valid = valid and '+document_text' not in str(meta.get('extractor', ''))
         frame_contract = (
             native_dynamic_task

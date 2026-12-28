@@ -475,6 +475,7 @@ def capture(
             response = page.goto(
                 case["url"], wait_until="domcontentloaded", timeout=remaining_ms(begin, timeout_ms)
             )
+            http_status = response.status if response else None
             if response is not None:
                 try:
                     address = response.server_addr()
@@ -676,6 +677,7 @@ def capture(
         "final_url": final_url,
         "title": title,
         "document_language": document_language,
+        **({"http_status": http_status} if observation_scope == "visible_page" else {}),
         "checked_at": datetime.now(UTC).isoformat(),
         "content_text": content,
         "selector": policy.description,
@@ -1115,6 +1117,37 @@ def capture_batch(
         return dict(pool.map(observe, cases))
 
 
+def check_locales(case, locales, markers, **options):
+    """Screen one candidate URL before freezing a single reference. Never score a participant."""
+    from copy import deepcopy
+
+    observations = {}
+    problems = []
+    for locale in locales:
+        candidate = deepcopy(case)
+        verification = candidate.setdefault("source_verification", {})
+        rule = verification.get("browser_observation") or {}
+        verification["browser_observation"] = {**rule, "locale": locale}
+        row = capture_batch([candidate], observation_scope="visible_page", **options)[case["id"]]
+        observations[locale] = row
+        status = row.get("http_status")
+        if (row.get("status") != "success" or not row.get("completion", {}).get("satisfied")
+                or not isinstance(status, int) or not 200 <= status < 300 or not row.get("final_url")):
+            problems.append(f"{locale}: incomplete observation")
+            continue
+        text = normalize_for_match(row["content_text"])
+        for marker in markers:
+            if normalize_for_match(marker) not in text:
+                problems.append(f"{locale}: missing {marker}")
+    # Preserve the fragment. Client-side routers can select a language there
+    # while keeping both the HTTP response and the HTML lang attribute identical.
+    for key in ("final_url", "document_language"):
+        if len({row.get(key) for row in observations.values()}) > 1:
+            problems.append(f"{key} differs")
+    return {"case_id": case["id"], "url": case["url"], "required_text": markers,
+            "consistent": not problems, "problems": problems, "observations": observations}
+
+
 def main(argv=None, *, root: Path | None = None) -> None:
     root = root or Path.cwd()
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1136,6 +1169,9 @@ def main(argv=None, *, root: Path | None = None) -> None:
         "--resolved-ip",
         help="Audited public IP override, mapped only to each current case URL host",
     )
+    parser.add_argument("--check-locales", nargs=2, metavar=("FIRST", "SECOND"),
+                        help="Check a candidate URL in two fresh visible-page contexts")
+    parser.add_argument("--require-text", action="append", help="Required visible phrase for both locales")
     args = parser.parse_args(argv)
     if min(args.attempts, args.timeout_ms, args.workers) < 1:
         parser.error("Attempts, timeout and workers must be positive")
@@ -1157,6 +1193,26 @@ def main(argv=None, *, root: Path | None = None) -> None:
         parser.error("Duplicate requested case IDs")
     if set(wanted) - cases.keys():
         parser.error("Unknown case ID")
+    if args.check_locales or args.require_text:
+        if (not args.check_locales or not args.require_text or len(wanted) != 1
+                or args.checkpoint_dir or any(not normalize_for_match(x) for x in args.require_text)):
+            parser.error("Locale checks need one case, two locales, visible text and no checkpoints")
+        try:
+            languages = {capture_locale(x).casefold() for x in args.check_locales}
+        except ValueError as error:
+            parser.error(str(error))
+        case = cases[wanted[0]]
+        if len(languages) != 2 or case.get("task_kind", "body") in {"file", "resource"}:
+            parser.error("Locale checks require distinct locales and a page task")
+        audit = check_locales(case, args.check_locales, args.require_text,
+                              timeout_ms=args.timeout_ms, attempts=args.attempts,
+                              browser_binary=args.browser_binary, resolved_ip=args.resolved_ip,
+                              dns_mode=args.dns_mode, workers=args.workers)
+        atomic_create(args.output, json_bytes(audit))
+        if not audit["consistent"]:
+            print("Locale check failed:", ", ".join(audit["problems"]), file=sys.stderr)
+            raise SystemExit(1)
+        return
     # Keep every case isolated. A DNS or renderer failure for one URL must not
     # erase successfully captured observations for the other requested cases.
     result = capture_batch(

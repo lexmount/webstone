@@ -2,6 +2,65 @@
   "schema_version": 1,
   "cases": [
     {
+      "id": "document-substituted-text",
+      "category": "answer-surface",
+      "failure_mode": "false-positive",
+      "root_cause": "A cached answer could replace missing document text with a separate extraction.",
+      "case": {
+        "url": "https://example.test/paper.pdf",
+        "task_kind": "body",
+        "track": "document",
+        "min_content_chars": 1,
+        "required_facts": [
+          {
+            "id": "heading",
+            "alternatives": [
+              "Introduction"
+            ]
+          }
+        ]
+      },
+      "artifact": "",
+      "prepared_answer": [
+        "Introduction",
+        [],
+        true,
+        "adapter_status"
+      ],
+      "ok": true,
+      "expected_task_pass": false,
+      "expected_validation_error": "prepared answer"
+    },
+    {
+      "id": "document-delivered-text",
+      "category": "answer-surface",
+      "failure_mode": "false-negative",
+      "root_cause": "A cached answer could replace missing document text with a separate extraction.",
+      "case": {
+        "url": "https://example.test/paper.pdf",
+        "task_kind": "body",
+        "track": "document",
+        "min_content_chars": 1,
+        "required_facts": [
+          {
+            "id": "heading",
+            "alternatives": [
+              "Introduction"
+            ]
+          }
+        ]
+      },
+      "artifact": "Introduction",
+      "prepared_answer": [
+        "Introduction",
+        [],
+        true,
+        "adapter_status"
+      ],
+      "ok": true,
+      "expected_task_pass": true
+    },
+    {
       "id": "shadow-host-ancestor",
       "category": "answer-surface",
       "root_cause": "Rendered declarative shadow content was discarded as an inert template. Only the composed tree supplies visible text.",
