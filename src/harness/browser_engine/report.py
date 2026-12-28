@@ -1,12 +1,18 @@
 """Shared report roles over the selected benchmark's metric definitions."""
 
 from pathlib import Path
-from statistics import median
 
 from bs4 import BeautifulSoup
 
-from harness.browser_engine.pipeline import BENCHMARKS, plan, saved
-from harness.record_io import file_sha256, read_json, write_json
+from harness.browser_engine.pipeline import (
+    BENCHMARKS,
+    aggregate,
+    plan,
+    saved,
+    validate_plan,
+    validate_values,
+)
+from harness.record_io import file_sha256, read_json, same_json_record, write_json
 from harness.reporting import shell
 from harness.reporting.presentation import esc
 from harness.reporting.release_check import ReleaseRules, validate_release
@@ -226,7 +232,7 @@ def check(root):
     def identity(root):
         manifest = read_json(root / "report-manifest.json")
         data = read_json(root / "results.json")
-        adapter = BENCHMARKS.get(data["plan"]["benchmark"])
+        adapter = validate_plan(data["plan"])
         expected = {"results.json": file_sha256(root / "results.json")}
         methods = data["plan"]["methods"]
         expected_trials = [
@@ -234,20 +240,10 @@ def check(root):
         ]
         if [(row["method"], row["task"], row["round"]) for row in data["rows"]] != expected_trials:
             raise ValueError("Missing or duplicate trials")
-        if set(data["scores"]) != set(methods) or not methods or len(set(methods)) != len(methods):
-            raise ValueError("Invalid participants")
-        for m in methods:
-            for k, (_, _, count) in adapter.METRICS.items():
-                values = {
-                    r["round"]: r["values"][k]
-                    for r in data["rows"]
-                    if r["method"] == m and k in r["values"]
-                }
-                if (
-                    set(values) != set(range(count))
-                    or median(values.values()) != data["scores"][m][k]
-                ):
-                    raise ValueError("Invalid trial aggregate")
+        for row in data["rows"]:
+            validate_values(adapter, row["task"], row["values"])
+        if not same_json_record(aggregate(adapter, methods, data["rows"]), data["scores"]):
+            raise ValueError("Invalid trial aggregate")
         for lang in ("en", "zh"):
             for page, (path, html) in zip(PAGES, pages(data, lang), strict=True):
                 if (root / path).read_text() != html:

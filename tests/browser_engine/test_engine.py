@@ -115,3 +115,39 @@ def test_duplicate_trial_fails_even_with_refreshed_manifest(fixture, tmp_path):
     write_json(root / "report-manifest.json", manifest)
     with pytest.raises(ValueError, match="duplicate"):
         check(root)
+
+
+def test_retry_replaces_incomplete_cache(tmp_path):
+    import subprocess
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "demo").write_bytes(b"partial")
+    archive = tmp_path / "fixture.tar"
+    (tmp_path / "item").write_text("original")
+    subprocess.run(["tar", "-cf", archive, "-C", tmp_path, "item"], check=True)
+    dest = tmp_path / "demo"
+    with pytest.raises(ValueError):
+        blood.unpack(cache, dest, archive.as_uri(), "0" * 64)
+    assert (cache / "demo").read_bytes() == b"partial"
+    blood.unpack(cache, dest, archive.as_uri(), file_sha256(archive))
+    assert (dest / "item").read_text() == "original"
+
+
+def test_report_rejects_extra_observation_even_when_pages_agree(fixture, tmp_path):
+    from harness.browser_engine.report import pages
+
+    root = tmp_path / "report"
+    build(fixture, root)
+    model = read_json(root / "results.json")
+    model["rows"][0]["values"]["crawl"] = 42
+    write_json(root / "results.json", model)
+    for lang in ("en", "zh"):
+        for path, html in pages(model, lang):
+            (root / path).write_text(html)
+    manifest = read_json(root / "report-manifest.json")
+    for path in manifest["files"]:
+        manifest["files"][path] = file_sha256(root / path)
+    write_json(root / "report-manifest.json", manifest)
+    with pytest.raises(ValueError, match="Invalid measurement"):
+        check(root)

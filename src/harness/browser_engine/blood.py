@@ -3,7 +3,6 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -48,15 +47,18 @@ URL = "http://127.0.0.1:1234"
 
 def unpack(cache, directory, url, digest, *, strip=False):
     archive = cache / directory.name
-    if not archive.exists():
-        with tempfile.NamedTemporaryFile(dir=cache) as tmp:
+    if archive.is_symlink():
+        raise ValueError("Bad archive: " + directory.name)
+    if not archive.exists() or file_sha256(archive) != digest:
+        with tempfile.TemporaryDirectory(dir=cache) as stage:
+            tmp = os.path.join(stage, "download")
             subprocess.run(
-                ["curl", "-fsSL", "--retry", "2", "--max-time", "450", url, "-o", tmp.name],
+                ["curl", "-fsSL", "--retry", "2", "--max-time", "450", url, "-o", tmp],
                 check=True,
             )
-            if file_sha256(tmp.name) != digest:
+            if file_sha256(tmp) != digest:
                 raise ValueError("Unexpected download: " + url)
-            shutil.copyfile(tmp.name, archive)
+            os.replace(tmp, archive)
     if archive.is_symlink() or file_sha256(archive) != digest:
         raise ValueError("Bad archive: " + directory.name)
     directory.mkdir()

@@ -109,26 +109,9 @@ def run(benchmark, methods, cache, output, preflight):
         )
 
 
-def collect(run):
+def validate_plan(meta):
     import json
-    from math import isfinite
-    from statistics import median
 
-    reject_evidence_symlinks(run)
-    inventory = read_json(run / "inventory.json")
-    actual = {
-        str(f.relative_to(run)): file_sha256(f)
-        for f in run.rglob("*")
-        if f.is_file() and f.parent != run
-    }
-    actual["plan.json"] = file_sha256(run / "plan.json")
-    if actual != inventory or any(
-        p.name not in {"inventory.json", "plan.json", "scored.json"}
-        for p in run.iterdir()
-        if p.is_file()
-    ):
-        raise ValueError("Evidence hash mismatch")
-    meta = read_json(run / "plan.json")
     adapter = BENCHMARKS.get(meta["benchmark"])
     methods = meta["methods"]
     if (
@@ -168,6 +151,56 @@ def collect(run):
                 or meta["binaries"][key] != METHODS[key].implementation_identity()
             ):
                 raise ValueError("Method identity mismatch")
+    return adapter
+
+
+def validate_values(adapter, task, values):
+    from math import isfinite
+
+    if (
+        not isinstance(values, dict)
+        or set(values) != adapter.FIELDS[task]
+        or any(type(v) not in (int, float) or not isfinite(v) or v <= 0 for v in values.values())
+    ):
+        raise ValueError("Invalid measurement: " + task)
+
+
+def aggregate(adapter, methods, rows):
+    from statistics import median
+
+    scores = {}
+    for method in methods:
+        scores[method] = {}
+        for metric, (_, _, count) in adapter.METRICS.items():
+            values = [
+                row["values"][metric]
+                for row in rows
+                if row["method"] == method and metric in row["values"]
+            ]
+            if len(values) != count:
+                raise ValueError("Unexpected observation count")
+            scores[method][metric] = median(values)
+    return scores
+
+
+def collect(run):
+    reject_evidence_symlinks(run)
+    inventory = read_json(run / "inventory.json")
+    actual = {
+        str(f.relative_to(run)): file_sha256(f)
+        for f in run.rglob("*")
+        if f.is_file() and f.parent != run
+    }
+    actual["plan.json"] = file_sha256(run / "plan.json")
+    if actual != inventory or any(
+        p.name not in {"inventory.json", "plan.json", "scored.json"}
+        for p in run.iterdir()
+        if p.is_file()
+    ):
+        raise ValueError("Evidence hash mismatch")
+    meta = read_json(run / "plan.json")
+    adapter = validate_plan(meta)
+    methods = meta["methods"]
     rows = []
     required = {"plan.json"}
     for smoke in [True, False]:
@@ -187,10 +220,7 @@ def collect(run):
             ):
                 raise ValueError("Invalid attempt: " + key)
             values = row["values"]
-            if set(values) != adapter.FIELDS[task] or any(
-                type(v) not in (int, float) or not isfinite(v) or v <= 0 for v in values.values()
-            ):
-                raise ValueError("Invalid measurement: " + key)
+            validate_values(adapter, task, values)
             urls = adapter.check_trial(task, values, artifact, smoke)
             if urls and not smoke:
                 if population is not None and urls != population:
@@ -204,13 +234,7 @@ def collect(run):
                 rows.append(row)
     if required != set(inventory):
         raise ValueError("Unexpected evidence")
-    scores = {
-        m: {
-            k: median(row["values"][k] for row in rows if row["method"] == m and k in row["values"])
-            for k in adapter.METRICS
-        }
-        for m in methods
-    }
+    scores = aggregate(adapter, methods, rows)
     return dict(plan=meta, rows=rows, scores=scores, inventory=file_sha256(run / "inventory.json"))
 
 
