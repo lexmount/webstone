@@ -319,3 +319,25 @@ def test_timeout_stops_child_holding_pipe_after_launcher_exits(tmp_path):
         provider._run([sys.executable, "-c", launcher], time.monotonic() + 0.6)
     time.sleep(1.1)
     assert not marker.exists()
+
+
+@pytest.mark.parametrize("exit_code", [0, 2])
+def test_launcher_exit_stops_detached_browser_before_next_case(tmp_path, exit_code):
+    import sys
+    import time
+
+    from harness.web_fetch.providers import build_provider
+
+    marker = tmp_path / "unexpected-write"
+    child = f"import time,pathlib; time.sleep(0.6); pathlib.Path({str(marker)!r}).touch()"
+    launcher = (
+        "import subprocess,sys; "
+        f"subprocess.Popen([sys.executable,'-c',{child!r}], start_new_session=True,"
+        "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); "
+        f"sys.exit({exit_code})"
+    )
+    provider = build_provider("local", dict(type="markdown_cli", engine="chromium"))
+    process, _, _ = provider._run([sys.executable, "-c", launcher], time.monotonic() + 5)
+    assert process.returncode == exit_code
+    time.sleep(0.9)
+    assert not marker.exists()

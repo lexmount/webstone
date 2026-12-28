@@ -176,14 +176,15 @@ class MarkdownCliProvider(Provider):
             if self._cancelled.is_set():
                 raise subprocess.TimeoutExpired(command, 0)
             return process, out, err
-        except subprocess.TimeoutExpired:
-            stopped = terminate_owned_process_tree(process)
-            await_owned_process_exit(process)
-            if not stopped:
-                raise ProcessCleanupError("Could not confirm CLI process cleanup") from None
-            raise
         finally:
-            self._active = None
+            # The launcher may have exited while detached browser processes remain.
+            try:
+                stopped = terminate_owned_process_tree(process)
+                await_owned_process_exit(process)
+                if not stopped:
+                    raise ProcessCleanupError("Could not confirm CLI process cleanup")
+            finally:
+                self._active = None
 
     @property
     def cancellation_cleanup_seconds(self):
