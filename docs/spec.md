@@ -438,7 +438,7 @@ the experiment.
    guide and the [site catalog](https://github.com/lexmount/webstone-site/blob/main/benchmarks/catalog.json).
    Name the existing owner and any interface it lacks. For example, changing
    a browser build selects a method configuration. Adding a second suite
-   under Browser Engine selects a benchmark. Neither needs a new results page.
+   under Performance & Standards selects a benchmark. Neither needs a new results page.
 2. **Freeze inputs.** For Webstone-owned tasks, submit a dataset PR and pin
    the reviewed main commit with the shared pinning command. For an upstream
    executable benchmark, bind the exact public source commits, checksums and

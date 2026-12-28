@@ -4,6 +4,7 @@ from pathlib import Path
 
 from bs4 import BeautifulSoup
 
+from harness.browser_engine import comparison
 from harness.browser_engine.pipeline import (
     BENCHMARKS,
     aggregate,
@@ -46,11 +47,20 @@ def pages(data, lang):
         return messages[s] if lang == "zh" else s
 
     prefix = "zh-" if lang == "zh" else ""
-    names = {k: esc(v["name"] + " " + v["version"]) for k, v in meta["binaries"].items()}
-    labels = {
-        k: t(label) + " (" + t(unit if unit != "mib" else "MiB") + ")"
-        for k, (label, unit, _) in adapter.METRICS.items()
+    short = {k: esc(v["name"]) for k, v in meta["binaries"].items()}
+    names = {
+        k: short[k] + "<small>" + esc(v["version"]) + "</small>"
+        for k, v in meta["binaries"].items()
     }
+    labels = {
+        k: t(label) + " (" + adapter.DISPLAY[k][0] + ")"
+        for k, (label, _, _) in adapter.METRICS.items()
+    }
+    samples = {}
+
+    def fmt(metric, value):
+        return f"{value * adapter.DISPLAY[metric][1]:,.1f}"
+
     scores = data["scores"]
     winners = shell.numeric_winners(scores.values(), adapter.DIRECTIONS)
     rows = []
@@ -65,7 +75,8 @@ def pages(data, lang):
         for metric, label in labels.items():
             value = scores[key][metric]
             cells += shell.numeric_cell(
-                f"{value:,.2f}",
+                fmt(metric, value)
+                + f'<i aria-hidden="true"><b style="width:{100 * value / max(s[metric] for s in scores.values()):.4f}%"></b></i>',
                 value,
                 metric,
                 adapter.DIRECTIONS[metric],
@@ -76,6 +87,7 @@ def pages(data, lang):
                 for row in data["rows"]
                 if row["method"] == key and metric in row["values"]
             ]
+            samples[key, metric] = values
             d = distribution(values)
             stats.append(
                 shell.cells(
@@ -83,11 +95,11 @@ def pages(data, lang):
                         names[key],
                         label,
                         str(d["n"]),
-                        *(f"{d[k]:,.2f}" for k in ("mean", "p50", "p95")),
+                        *(fmt(metric, d[k]) for k in ("mean", "p50", "p95")),
                     ]
                 )
             )
-        rows.append(f'<tr><td data-sort-text="{names[key]}">{names[key]}</td>{cells}</tr>')
+        rows.append(f'<tr><td data-sort-text="{short[key]}">{names[key]}</td>{cells}</tr>')
     for row in data["rows"]:
         for metric, value in row["values"].items():
             trials.append(
@@ -96,10 +108,10 @@ def pages(data, lang):
                         names[row["method"]],
                         labels[metric],
                         str(row["round"] + 1),
-                        f"{value:,.3f}",
+                        fmt(metric, value),
                         f'<code title="{row["sha256"]}">{row["sha256"][:12]}</code>',
                     ]
-                )
+                ).replace("<tr>", f'<tr data-trial="{metric}">', 1)
             )
     sources = [
         shell.cells([esc(repo), f'<a href="https://github.com/{repo}/tree/{sha}">{sha[:12]}</a>'])
@@ -122,19 +134,34 @@ def pages(data, lang):
         + cmd
         + "check ./report"
     )
+    lead, finding = (
+        adapter.findings(scores, short, samples, t)
+        if len(scores) > 1 and not meta.get("synthetic")
+        else (t(adapter.GUIDE), "")
+    )
+    platform = esc(meta["host"].split("-arm")[0].replace("macOS-", "macOS "))
+    environment = " · ".join(
+        [
+            esc(meta["cpu"]),
+            platform,
+            t("{count} trials per browser").format(count=sum(adapter.TASKS.values())),
+        ]
+    )
     fills = {
         "home": {
-            "lead": f"<p>{esc(meta['cpu'])} · {esc(meta['host'])}</p><p>"
-            + t(adapter.GUIDE)
-            + "</p>",
-            "core-comparison": shell.table(
+            "lead": f'<p class="intro">{lead}</p><small>{environment}</small>',
+            "core-comparison": f"<h2>{t('Median results')}</h2><p>{t('Lower is better. Bars compare browsers within each column. Select a heading to sort.')}</p>"
+            + shell.table(
                 [t("Browser"), *labels.values()],
                 rows,
                 primary_column=1,
                 ascending=adapter.DIRECTIONS[next(iter(labels))] == "min",
             ),
-            "summary": scope,
-            "coverage": "<p>"
+            "summary": (f'<p class="reading">{finding}</p>' if finding else "")
+            + comparison.comparisons(adapter, short, samples, t, prefix),
+            "coverage": f"<h2>{t('What this test covers')}</h2>"
+            + scope
+            + "<p>"
             + t(
                 "All trials passed automated checks. No independent review. Local execution has no metered API price."
             )
@@ -142,7 +169,11 @@ def pages(data, lang):
             + download,
         },
         "datasets": {
-            "definition": scope,
+            "definition": scope
+            + "".join(
+                f"<h3>{t(adapter.METRICS[key][0])}</h3><p>{t(note)}</p>"
+                for key, (_, _, note) in adapter.DISPLAY.items()
+            ),
             "inventory": shell.table([t("Source"), t("Revision")], sources, sortable=False),
         },
         "methodology": {
@@ -153,14 +184,26 @@ def pages(data, lang):
                 "Fresh processes run one at a time in rotating order. Warmups are excluded. CPU and peak RSS cover the browser tree during the crawl, sampled about every 10 ms. Shared pages can count more than once."
             )
             + "</p>",
-            "notes": shell.table(
+            "notes": "<p>"
+            + t(
+                "P50 is the median. P95 uses the nearest rank. With three runs P95 is the largest observation. A single size reading has no distribution."
+            )
+            + "</p>"
+            + shell.table(
                 [t("Browser"), t("Metric"), t("Observations"), t("Mean"), "P50", "P95"],
                 stats,
                 sortable=False,
             ),
         },
         "results": {
-            "lead": download,
+            "lead": comparison.trial_filter(labels, t)
+            + " · "
+            + download
+            + "<p>"
+            + t(
+                "Each crawl produces three readings. The hash identifies the underlying file, so these readings share a hash."
+            )
+            + "</p>",
             "inventory": shell.table(
                 [t("Browser"), t("Metric"), t("Round"), t("Results"), "SHA-256"],
                 trials,
@@ -168,14 +211,18 @@ def pages(data, lang):
             ),
         },
         "reproduce": {
-            "commands": "<pre>"
+            "commands": "<p>"
+            + t(
+                "For a native run, use an Apple Silicon Mac with uv, Node 24, npm, Go 1.27 and Xcode Command Line Tools. Keep ports 1234 and 19222 free. Run these commands from a Webstone checkout."
+            )
+            + "</p><pre>"
             + esc(
                 "uv run --frozen python -m harness.browser_engine.example --output ./run"
                 if meta.get("synthetic")
                 else commands
             )
             + "</pre>",
-            "notes": '<a href="https://github.com/lexmount/webstone/tree/main/examples/browser_engine">Webstone · Browser Engine</a>',
+            "notes": '<a href="https://github.com/lexmount/webstone/tree/main/examples/browser_engine">Webstone · Performance &amp; Standards</a>',
         },
     }
     for page in PAGES:
@@ -189,20 +236,18 @@ def pages(data, lang):
                 base=None,
                 title=heading,
                 heading=heading,
-                style=STYLE
-                + shell.TABLE_STYLE
-                + "pre{white-space:pre-wrap;overflow-wrap:anywhere}.scroll table{table-layout:auto;width:max-content;min-width:100%}td,th{white-space:nowrap}td:first-child{white-space:normal;max-width:165px;overflow-wrap:anywhere}",
+                style=STYLE + shell.TABLE_STYLE + comparison.STYLE,
                 shell_css=False,
-                script=shell.TABLE_SCRIPT,
+                script=shell.TABLE_SCRIPT + "\n" + comparison.SCRIPT,
                 header=shell.header(
                     language=lang,
-                    brand="Browser Engine",
+                    brand=t("Performance & Standards"),
                     home=prefix + "index.html",
                     current=prefix + page.route,
                     links=[(prefix + p.route, t(p.title)) for p in PAGES],
                     switch=(("" if prefix else "zh-") + page.route, "en" if prefix else "zh"),
                 ),
-                eyebrow="Webstone",
+                eyebrow="Webstone / " + adapter.NAME if page.key != "home" else "Webstone",
                 notice="",
                 role=page.role,
                 body=compose(page.role, fills[page.key]),

@@ -153,3 +153,19 @@ def test_report_rejects_extra_observation_even_when_pages_agree(fixture, tmp_pat
     write_json(root / "report-manifest.json", manifest)
     with pytest.raises(ValueError, match="Invalid measurement"):
         check(root)
+
+
+def test_findings_distinguish_medians_from_overlapping_trials():
+    names = {"a": "Alpha", "b": "Beta"}
+    scores = {
+        "a": dict(crawl=1200, rss=20, cpu=3, automation=500),
+        "b": dict(crawl=1500, rss=10, cpu=1, automation=300),
+    }
+    samples = {("a", "crawl"): [1100, 1200, 1600], ("b", "crawl"): [1400, 1500, 1550]}
+    lead, note = blood.findings(scores, names, samples, str)
+    assert "Alpha" in lead and "3.0 times" in lead
+    assert "Beta checked" in note and "slowest" not in note
+    samples["a", "crawl"][-1] = 1250
+    assert "slowest" in blood.findings(scores, names, samples, str)[1]
+    scores["b"]["crawl"] = scores["a"]["crawl"]
+    assert "tie" in blood.findings(scores, names, samples, str)[0]

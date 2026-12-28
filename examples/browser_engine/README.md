@@ -1,10 +1,12 @@
-# Browser Engine
+# Performance & Standards
 
 Measure browser implementations on fixed workloads. Performance and standards
 conformance answer different questions. Each benchmark declares its own metrics
 and populations. The current benchmark measures performance only.
 
-## Blood Browser Benchmarks
+## Blood Bench
+
+Blood Bench is the short display name for the Blood Browser benchmarks. The CLI and saved results retain their original IDs.
 
 The [upstream protocol](https://github.com/context-dot-dev/blood-browser/blob/cef8ae911829962dbe3bb9b825526a9039ddd0e2/docs/BENCHMARKS.md)
 uses two Lightpanda demo revisions. [Source pins](../../src/harness/browser_engine/blood.py)

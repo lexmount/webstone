@@ -986,5 +986,17 @@ def test_engine_mobile_table_sorts_and_scrolls_inside_page(tmp_path, browser):
             page.locator('[data-sort-column="1"]').click()
             assert "Example 1" in first.inner_text()
             assert "Example 0" in page.locator("tbody tr:has(.win)").inner_text()
+            page.locator('[aria-controls="plot-capture"]').click()
+            plot = page.locator("#plot-capture")
+            assert plot.is_visible()
+            assert not page.locator("#plot-crawl").is_visible()
+            assert plot.locator(".track i").count() == 40
+            plot.get_by_role("link").click()
+            page.wait_for_selector("tbody tr:visible")
+            assert page.locator("select").input_value() == "capture"
+            assert page.locator("tbody tr:visible").count() == 40
+            page.locator("select").select_option("")
+            page.wait_for_selector('[data-trial="crawl"]:visible')
+            assert page.locator("tbody tr:visible").count() == 66
     finally:
         page.close()

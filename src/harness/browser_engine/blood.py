@@ -28,7 +28,7 @@ SOURCES = {
         "b18e25b7108243c9601fc2e9b77c177c1d40bfffa25c054c86637e01c3a025ec",
     ),
 }
-NAME = "Blood Browser Benchmarks"
+NAME = "Blood Bench"
 ID = "blood-browser-benchmarks"
 DEFINITION = "local-arm64"
 SCOPE = "Lightpanda demo on Apple Silicon. Three fresh sessions each for a serial crawl of 933 URLs and 100 product checks, 20 cold screenshots and one unpacked size observation. Peak RSS includes shared mappings. The private 240-page replay is excluded."
@@ -226,3 +226,74 @@ def trial(root, flags, method, spec, task, artifact, smoke):
 
 
 GUIDE = "Lower is better. Each column shows the median of complete trials."
+
+# Display units are independent of the units in the measurement receipts.
+DISPLAY = {
+    "crawl": (
+        "s",
+        0.001,
+        "All browsers visited the same 933 URLs in sequence. The client waits for a link and retries every 5 ms. That wait counts toward elapsed time.",
+    ),
+    "cpu": (
+        "s",
+        1,
+        "The CPU clock adds work across the browser and its child processes. It can advance faster than wall time when several cores are active.",
+    ),
+    "rss": (
+        "MiB",
+        1,
+        "Each point is the largest sum of resident memory sampled during one crawl. Shared pages may be counted in several processes. This is not Linux PSS.",
+    ),
+    "automation": (
+        "s",
+        0.001,
+        "One batch opens 100 fresh shopping sessions. Each must return the expected price, image, related items and reviews. The timer covers the entire batch.",
+    ),
+    "capture": (
+        "ms",
+        1,
+        "Each fresh process renders the same local page. Timing ends when the complete 800 × 600 PNG is available. One warmup is excluded. Check the slowest launches as well as the median.",
+    ),
+    "size": (
+        "MiB",
+        1,
+        "The installed size includes the executable or its required distribution folder. One measurement per build suffices because the files do not change between runs.",
+    ),
+}
+
+
+def findings(scores, names, samples, t):
+    """Contrast the crawl winner with the runner-up on the same three crawls."""
+    order = sorted(scores, key=lambda k: scores[k]["crawl"])
+    first, second = order[:2]
+    a, b = scores[first], scores[second]
+    if a["crawl"] == b["crawl"]:
+        return t("The fastest crawl was a tie."), t(GUIDE)
+    lead = t("{a} finished the 933-URL crawl in {time:.1f} s, {gap:.1f} s ahead of {b}.").format(
+        a=names[first],
+        b=names[second],
+        time=a["crawl"] / 1000,
+        gap=(b["crawl"] - a["crawl"]) / 1000,
+    )
+    if a["cpu"] > b["cpu"] and a["rss"] > b["rss"]:
+        lead += t(
+            " It used {cpu:.1f} times as much CPU time and {rss:.1f} times as much peak memory."
+        ).format(cpu=a["cpu"] / b["cpu"], rss=a["rss"] / b["rss"])
+    shop = min(order, key=lambda k: scores[k]["automation"])
+    if shop == first or scores[shop]["automation"] == a["automation"]:
+        return lead, t(GUIDE)
+    note = t(
+        "The order changed on the shopping task. {b} checked 100 product pages in {batch:.1f} s. {a} took {other:.1f} s. The crawl waits for a link. The shop script opens a fresh context each time and checks four product fields."
+    ).format(
+        a=names[first],
+        b=names[shop],
+        batch=scores[shop]["automation"] / 1000,
+        other=a["automation"] / 1000,
+    )
+    slow = max(samples[first, "crawl"])
+    fast = min(min(samples[k, "crawl"]) for k in order[1:])
+    if round(slow / 1000, 1) < round(fast / 1000, 1):
+        note += t(
+            " Even the slowest crawl by {a} ({slow:.1f} s) finished before the fastest by any other browser ({fast:.1f} s)."
+        ).format(a=names[first], slow=slow / 1000, fast=fast / 1000)
+    return lead, note
