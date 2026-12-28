@@ -297,6 +297,12 @@ make ci
 
 ## 社区实践
 
+4 款工具接入评测，4 个项目用测试改进网页读取。Webfold 独立复测了浏览器兼容性，Benchmark Almanac 和 ScrapingBee 引用了评测结果。
+
+![Webstone 生态图。截至 2026 年 12 月 28 日的近 30 天，Hugging Face 上 14 个数据集合计下载 54,856 次，PyPI 包下载 749 次。](https://webstone.lexmount.io/community/overview-zh-20261228.webp)
+
+[查看 11 个项目速览图](https://webstone.lexmount.io/community/projects-zh-20261228.webp) · [按项目类型筛选](https://webstone.lexmount.io/#community)
+
 GitHub Star 数截至 2026 年 12 月 28 日
 
 | 用途 | 类型 | 项目与出处 | 具体做法 |

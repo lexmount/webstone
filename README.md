@@ -292,6 +292,12 @@ make ci
 
 ## Webstone in the community
 
+Four tools joined the benchmarks. Four projects used the tests to improve page reading. Webfold reran the browser suite, and Benchmark Almanac and ScrapingBee cited the results.
+
+![Webstone community overview. In the 30 days ending December 28, 2026, 14 Hugging Face datasets had 54,856 downloads and the PyPI package had 749.](https://webstone.lexmount.io/community/overview-en-20261228.webp)
+
+[View all 11 projects in one image](https://webstone.lexmount.io/community/projects-en-20261228.webp) · [Filter by project type](https://webstone.lexmount.io/#community)
+
 GitHub stars as of December 28, 2026
 
 | Use case | Type | Project and source | How it uses Webstone or LexBench |
