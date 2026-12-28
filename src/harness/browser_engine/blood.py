@@ -242,7 +242,7 @@ DISPLAY = {
     "rss": (
         "MiB",
         1,
-        "Each point is the largest sum of resident memory sampled during one crawl. Shared pages may be counted in several processes. This is not Linux PSS.",
+        "Each reading is the largest sum of resident memory sampled during one crawl. Shared pages may be counted in several processes. This is not Linux PSS.",
     ),
     "automation": (
         "s",
@@ -269,7 +269,7 @@ def findings(scores, names, samples, t):
     a, b = scores[first], scores[second]
     if a["crawl"] == b["crawl"]:
         return t("The fastest crawl was a tie."), t(GUIDE)
-    lead = t("{a} finished the 933-URL crawl in {time:.1f} s, {gap:.1f} s ahead of {b}.").format(
+    lead = t("{a} finished the 933-URL crawl in {time:.2f} s, {gap:.2f} s ahead of {b}.").format(
         a=names[first],
         b=names[second],
         time=a["crawl"] / 1000,
@@ -277,13 +277,13 @@ def findings(scores, names, samples, t):
     )
     if a["cpu"] > b["cpu"] and a["rss"] > b["rss"]:
         lead += t(
-            " It used {cpu:.1f} times as much CPU time and {rss:.1f} times as much peak memory."
+            " It used {cpu:.2f} times as much CPU time and {rss:.2f} times as much peak memory."
         ).format(cpu=a["cpu"] / b["cpu"], rss=a["rss"] / b["rss"])
     shop = min(order, key=lambda k: scores[k]["automation"])
     if shop == first or scores[shop]["automation"] == a["automation"]:
         return lead, t(GUIDE)
     note = t(
-        "The order changed on the shopping task. {b} checked 100 product pages in {batch:.1f} s. {a} took {other:.1f} s. The crawl waits for a link. The shop script opens a fresh context each time and checks four product fields."
+        "The order changed on the shopping task. {b} checked 100 product pages in {batch:.2f} s. {a} took {other:.2f} s. The crawl waits for a link. The shop script opens a fresh context each time and checks four product fields."
     ).format(
         a=names[first],
         b=names[shop],
@@ -292,8 +292,8 @@ def findings(scores, names, samples, t):
     )
     slow = max(samples[first, "crawl"])
     fast = min(min(samples[k, "crawl"]) for k in order[1:])
-    if round(slow / 1000, 1) < round(fast / 1000, 1):
+    if round(slow / 1000, 2) < round(fast / 1000, 2):
         note += t(
-            " Even the slowest crawl by {a} ({slow:.1f} s) finished before the fastest by any other browser ({fast:.1f} s)."
+            " Even the slowest crawl by {a} ({slow:.2f} s) finished before the fastest by any other browser ({fast:.2f} s)."
         ).format(a=names[first], slow=slow / 1000, fast=fast / 1000)
     return lead, note

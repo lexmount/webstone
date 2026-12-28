@@ -1,6 +1,8 @@
 """Shared report roles over the selected benchmark's metric definitions."""
 
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from bs4 import BeautifulSoup
 
@@ -8,6 +10,7 @@ from harness.browser_engine import comparison
 from harness.browser_engine.pipeline import (
     BENCHMARKS,
     aggregate,
+    collect,
     plan,
     saved,
     validate_plan,
@@ -59,7 +62,7 @@ def pages(data, lang):
     samples = {}
 
     def fmt(metric, value):
-        return f"{value * adapter.DISPLAY[metric][1]:,.1f}"
+        return f"{value * adapter.DISPLAY[metric][1]:,.2f}"
 
     scores = data["scores"]
     winners = shell.numeric_winners(scores.values(), adapter.DIRECTIONS)
@@ -75,8 +78,7 @@ def pages(data, lang):
         for metric, label in labels.items():
             value = scores[key][metric]
             cells += shell.numeric_cell(
-                fmt(metric, value)
-                + f'<i aria-hidden="true"><b style="width:{100 * value / max(s[metric] for s in scores.values()):.4f}%"></b></i>',
+                f'<a href="{prefix}trials.html#{metric}/{key}">{fmt(metric, value)}</a>',
                 value,
                 metric,
                 adapter.DIRECTIONS[metric],
@@ -101,6 +103,7 @@ def pages(data, lang):
             )
         rows.append(f'<tr><td data-sort-text="{short[key]}">{names[key]}</td>{cells}</tr>')
     for row in data["rows"]:
+        stem = f"trials/{row['task']}-{row['round']}-{row['method']}"
         for metric, value in row["values"].items():
             trials.append(
                 shell.cells(
@@ -109,16 +112,22 @@ def pages(data, lang):
                         labels[metric],
                         str(row["round"] + 1),
                         fmt(metric, value),
-                        f'<code title="{row["sha256"]}">{row["sha256"][:12]}</code>',
+                        f"<details><summary>{t('Original record')}</summary>"
+                        f"<code>{value} {adapter.METRICS[metric][1]}</code>"
+                        f"<code>{stem}.json</code><code>{stem}{adapter.extension(row['task'])}</code>"
+                        f"<code>SHA-256 {row['sha256']}</code></details>",
                     ]
-                ).replace("<tr>", f'<tr data-trial="{metric}">', 1)
+                ).replace("<tr>", f'<tr data-trial="{metric}" data-method="{row["method"]}">', 1)
             )
     sources = [
         shell.cells([esc(repo), f'<a href="https://github.com/{repo}/tree/{sha}">{sha[:12]}</a>'])
         for repo, sha, _ in meta["sources"].values()
     ]
     scope = "<p>" + t(adapter.SCOPE) + "</p>"
-    download = f'<a href="results.json">{t("Download trial records")}</a>'
+    download = (
+        f'<a href="evidence.zip" download>{t("Download evidence (ZIP)")}</a> · '
+        f'<a href="results.json" download>{t("Download trial records")} (JSON)</a>'
+    )
     cmd = "uv run --frozen --extra browser-engine webstone browser-engine "
     commands = (
         cmd
@@ -149,24 +158,22 @@ def pages(data, lang):
     )
     fills = {
         "home": {
-            "lead": f'<p class="intro">{lead}</p><small>{environment}</small>',
-            "core-comparison": f"<h2>{t('Median results')}</h2><p>{t('Lower is better. Bars compare browsers within each column. Select a heading to sort.')}</p>"
+            "lead": f'<p class="intro">{lead}</p><small>{environment}</small><p>{download}</p>',
+            "core-comparison": f"<h2>{t('Median results')}</h2><p>{t('Lower is better. Select a heading to sort or a value to inspect its trials.')}</p>"
             + shell.table(
                 [t("Browser"), *labels.values()],
                 rows,
                 primary_column=1,
                 ascending=adapter.DIRECTIONS[next(iter(labels))] == "min",
             ),
-            "summary": (f'<p class="reading">{finding}</p>' if finding else "")
-            + comparison.comparisons(adapter, short, samples, t, prefix),
+            "summary": (f'<p class="reading">{finding}</p>' if finding else ""),
             "coverage": f"<h2>{t('What this test covers')}</h2>"
             + scope
             + "<p>"
             + t(
                 "All trials passed automated checks. No independent review. Local execution has no metered API price."
             )
-            + "</p>"
-            + download,
+            + "</p>",
         },
         "datasets": {
             "definition": scope
@@ -196,22 +203,28 @@ def pages(data, lang):
             ),
         },
         "results": {
-            "lead": comparison.trial_filter(labels, t)
-            + " · "
-            + download
+            "lead": comparison.trial_filter(labels, short, t)
             + "<p>"
+            + download
+            + "</p><p>"
             + t(
                 "Each crawl produces three readings. The hash identifies the underlying file, so these readings share a hash."
             )
             + "</p>",
             "inventory": shell.table(
-                [t("Browser"), t("Metric"), t("Round"), t("Results"), "SHA-256"],
+                [t("Browser"), t("Metric"), t("Round"), t("Results"), t("Evidence")],
                 trials,
                 sortable=False,
             ),
         },
         "reproduce": {
-            "commands": "<p>"
+            "commands": f"<h2>{t('Verify the saved run')}</h2><p>{download}</p><p>"
+            + t(
+                "Extract the archive into an empty directory. From a Webstone checkout, run the commands below to verify the files and recompute the medians without launching a browser. Compare the scores with results.json."
+            )
+            + "</p><pre>"
+            + esc("unzip evidence.zip -d audit\n" + cmd + "score ./audit")
+            + f"</pre><h2>{t('Run the benchmark again')}</h2><p>"
             + t(
                 "For a native run, use an Apple Silicon Mac with uv, Node 24, npm, Go 1.27 and Xcode Command Line Tools. Keep ports 1234 and 19222 free. Run these commands from a Webstone checkout."
             )
@@ -256,9 +269,21 @@ def pages(data, lang):
         )
 
 
+def evidence_paths(adapter, methods):
+    paths = {"plan.json", "inventory.json"}
+    for smoke, directory in ((True, "preflight"), (False, "trials")):
+        for job in plan(adapter, methods, smoke):
+            _, task, _, key = job.payload
+            paths.update(f"{directory}/{key}{ext}" for ext in (".json", adapter.extension(task)))
+    return paths
+
+
 def build(run, root):
     data = saved(run)
     root.mkdir(parents=True)
+    with ZipFile(root / "evidence.zip", "x") as archive:
+        for name in sorted(evidence_paths(validate_plan(data["plan"]), data["plan"]["methods"])):
+            archive.writestr(ZipInfo(name), (run / name).read_bytes(), compress_type=ZIP_DEFLATED)
     write_json(root / "results.json", data)
     for lang in ("en", "zh"):
         for path, html in pages(data, lang):
@@ -289,6 +314,18 @@ def check(root):
             validate_values(adapter, row["task"], row["values"])
         if not same_json_record(aggregate(adapter, methods, data["rows"]), data["scores"]):
             raise ValueError("Invalid trial aggregate")
+        # Only materialize filenames derived from the validated plan.
+        paths = evidence_paths(adapter, methods)
+        with TemporaryDirectory() as tmp, ZipFile(root / "evidence.zip") as archive:
+            if sorted(archive.namelist()) != sorted(paths):
+                raise ValueError("Unexpected evidence archive contents")
+            for name in paths:
+                path = Path(tmp) / name
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(archive.read(name))
+            if not same_json_record(collect(Path(tmp)), data):
+                raise ValueError("Report differs from archived evidence")
+        expected["evidence.zip"] = file_sha256(root / "evidence.zip")
         for lang in ("en", "zh"):
             for page, (path, html) in zip(PAGES, pages(data, lang), strict=True):
                 if (root / path).read_text(encoding="utf-8") != html:

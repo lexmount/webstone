@@ -52,6 +52,26 @@ publication receipt. See [submissions](../../CONTRIBUTING.md#add-a-method).
 Use the median within each metric. A browser has 27 measured trials across
 four workloads. CPU and RSS come from the same crawl. There is no combined score.
 
+## Audit a report
+
+Select a median to see its trials. Expand a record for the unrounded reading,
+the receipt and output filenames, and the SHA-256 of the output. Each JSON
+receipt uses zero-based rounds. The table starts at one. The archive includes
+preflight checks and warmups, which do not contribute to the medians.
+
+Download `evidence.zip` and `results.json` into an empty directory outside the
+checkout. From the repository root, set `audit` to that directory and run:
+
+```sh
+unzip "$audit/evidence.zip" -d "$audit/run"
+uv run --frozen --extra browser-engine webstone browser-engine score "$audit/run"
+cmp "$audit/run/scored.json" "$audit/results.json"
+```
+
+The scorer verifies the file inventory, checks logs and images, and computes
+medians from full-precision readings. The receipts retain the measured timings
+and peak RSS. Logs and PNGs alone cannot reconstruct process counters or clocks.
+
 ## Offline example
 
 On any host with uv, generate synthetic evidence, then exercise the same score,
