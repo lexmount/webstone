@@ -299,3 +299,23 @@ global.WebSocket = class {
     )
     assert result.stdout == b"<html>complete</html>"
     assert result.stderr == b"new"
+
+
+def test_timeout_stops_child_holding_pipe_after_launcher_exits(tmp_path):
+    import subprocess
+    import sys
+    import time
+
+    from harness.web_fetch.providers import build_provider
+
+    marker = tmp_path / "late"
+    child = (
+        "import pathlib,time; print('ready', flush=True); time.sleep(1.3); "
+        f"pathlib.Path({str(marker)!r}).touch()"
+    )
+    launcher = f"import subprocess,sys; subprocess.Popen([sys.executable,'-c',{child!r}])"
+    provider = build_provider("local", dict(type="markdown_cli", engine="chromium"))
+    with pytest.raises(subprocess.TimeoutExpired):
+        provider._run([sys.executable, "-c", launcher], time.monotonic() + 0.6)
+    time.sleep(1.1)
+    assert not marker.exists()

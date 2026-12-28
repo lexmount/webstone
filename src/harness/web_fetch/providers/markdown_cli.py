@@ -8,6 +8,7 @@ import threading
 import time
 from pathlib import Path
 
+from harness.process_ownership import ProcessCleanupError, owned_environment
 from harness.web_fetch.markdown_delivery import CALL_SECONDS
 from harness.web_fetch.models import ProviderResult, report_family
 from harness.web_fetch.native_routes import native_input
@@ -157,13 +158,16 @@ class MarkdownCliProvider(Provider):
     def _run(self, command, deadline, data=None):
         if self._cancelled.is_set() or time.monotonic() >= deadline:
             raise subprocess.TimeoutExpired(command, 0)
+        owner, environment = owned_environment()
         process = subprocess.Popen(
             command,
             stdin=subprocess.DEVNULL if data is None else subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             start_new_session=True,
+            env=environment,
         )
+        process._webstone_owner = owner
         self._active = process
         try:
             if self._cancelled.is_set():
@@ -173,9 +177,10 @@ class MarkdownCliProvider(Provider):
                 raise subprocess.TimeoutExpired(command, 0)
             return process, out, err
         except subprocess.TimeoutExpired:
-            if process.poll() is None:
-                terminate_owned_process_tree(process)
+            stopped = terminate_owned_process_tree(process)
             await_owned_process_exit(process)
+            if not stopped:
+                raise ProcessCleanupError("Could not confirm CLI process cleanup") from None
             raise
         finally:
             self._active = None
