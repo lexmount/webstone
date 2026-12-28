@@ -926,7 +926,8 @@ def _publish_bound(track: BoundTrack, release: PublicationSnapshot, *, create: b
     write_receipt(track.receipt, {**settled, "verified": False, "phase": "binding"})
     operations.clear(identity)
     track.bind(profile, slug=slug, share_url=share_url, version=version, release=release)
-    write_receipt(track.receipt, {**settled, "verified": True})
+    write_receipt(track.receipt, {**settled, "verified": True,
+                                  "public_delivery": {"url": share_url, "version": version}})
     print(json.dumps({"slug": slug, "url": share_url, "version": version}, ensure_ascii=False))
 
 

@@ -1046,3 +1046,20 @@ def test_public_lifecycle_never_creates_anonymous_access_by_default(
     with pytest.raises(ValueError, match="explicit public"):
         owner.main(create=create)
     assert not wire
+
+
+@BOUND_TRACKS
+def test_verified_public_delivery_exports_only_the_checked_address_and_version(
+        tmp_path, monkeypatch, wire, owner, marker):
+    from harness.results.export import read_receipt
+
+    base = 'https://yours.example.invalid'
+    _, wire.respond = lifecycle_site(monkeypatch, tmp_path, owner, marker, base=base)
+    owner.main(create=True)
+    assert read_receipt(owner.RECEIPT) == {"url": base + "/v/token", "version": "ver_new"}
+    original = receipt_of(owner)
+    for patch in ({"share_url": base + "/s/site-1"}, {"verified": False},
+                  {VERSION_FIELDS[owner][0]: "ver_different"}):
+        owner.RECEIPT.write_text(json.dumps({**original, **patch}), encoding="utf-8")
+        with pytest.raises(ValueError, match="audience"):
+            read_receipt(owner.RECEIPT)

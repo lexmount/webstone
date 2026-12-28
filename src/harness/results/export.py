@@ -85,16 +85,24 @@ def read_receipt(path: Path | str) -> dict[str, Any]:
         url = str(base).rstrip("/") + "/s/" + str(receipt["slug"])
     if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError("The publication receipt does not record a public HTTPS report URL")
-    parsed = urlsplit(url)
-    yours = "/artifact-site/" in parsed.path or (parsed.hostname or "").startswith("yours.")
-    if (receipt.get("publication_pending") or receipt.get("pending") or receipt.get("moderation")
-            or ("visibility" in receipt and receipt["visibility"] not in ("public", "unlisted"))
-            or ((yours or "mainAudience" in receipt) and
-                receipt.get("mainAudience") not in ("anyone", "public"))):
-        raise ValueError("Public audience not confirmed. Keep this report restricted and "
-                         "use a separately authorized public measurement record.")
     version = next((receipt[key] for key in ("versionId", "version", "expected_version")
                     if receipt.get(key) is not None), None)
+    parsed = urlsplit(url)
+    yours = "/artifact-site/" in parsed.path or (parsed.hostname or "").startswith("yours.")
+    # Independent public shares have their own access policy. Only the exact
+    # link and version checked without credentials qualify for export.
+    delivery = receipt.get("public_delivery")
+    if delivery is not None:
+        allowed = (receipt.get("verified") is True and bool(version) and
+                   delivery == {"url": url, "version": version})
+    else:
+        allowed = (("visibility" not in receipt or receipt["visibility"] in ("public", "unlisted"))
+                   and ((not yours and "mainAudience" not in receipt)
+                        or receipt.get("mainAudience") in ("anyone", "public")))
+    if (not allowed or receipt.get("publication_pending") or receipt.get("pending")
+            or receipt.get("moderation")):
+        raise ValueError("Public audience not confirmed. Keep this report restricted and "
+                         "use a separately authorized public measurement record.")
     return {"url": url, "version": version}
 
 
