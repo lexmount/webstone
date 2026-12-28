@@ -93,6 +93,7 @@ For an explicitly requested full review, set `independent_result_review_scope: a
 15. When publication is requested and authorized, publish to the Yours host and site bound by the track's current profile, following that host's current `for-agents.md`. Never embed a default deployment hostname or borrow a target from another report. Build and validate before the external write, bind the returned slug, share URL, and version in the current profile, use optimistic locking for later updates, and verify the unauthenticated share page. Use the track's `make` target or publish command when available (`uv run --frozen python -m harness.<track> --help` lists its commands); do not reconstruct a target from prose or an earlier receipt. Export the whole deployed tree only when the specific report publisher requires it or when diagnosing a release failure.
 16. Make summary and interpretation routes presentation-ready and run the language passes described in [presentation quality](references/presentation-quality.md#reader-facing-structure).
 
+For a new track or benchmark, use the [extension workflow](../../../docs/spec.md#extending-webstone-and-the-website). Verify the runnable example, shared presentation checks and exported metric populations before selecting a publication target.
 ## Frozen report extensions
 
 When adding saved methods to an existing publication, inspect both frozen task

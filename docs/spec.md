@@ -7,6 +7,7 @@ does not yet meet a rule here, [Migration](#migration) applies.
 
 [Model](#model) · [Stages](#stages-and-artifacts) · [One pipeline per track](#one-pipeline-per-track) · [Extension points](#extension-points) · [Report instances](#report-instances) · [Report templates](#report-templates) · [Commands](#command-surface) · [Rules](#rules) · [Where a change goes](#where-a-change-goes) · [Enforcement](#enforcement) · [Migration](#migration)
 
+[Extend a group, track, benchmark, dataset, method or result](#extending-webstone-and-the-website)
 ## Model
 
 Webstone evaluates Web tools along one pipeline. An evaluation is a combination
@@ -417,3 +418,50 @@ inventory. A change may leave a violation in code it does not rewrite, and may
 not add one anywhere. A migration preserves frozen evidence and published
 reports, moves callers atomically, and removes the code it replaces in the same
 change.
+
+## Extending Webstone and the website
+
+Start with the smallest change that expresses the request. A reader can reach
+one measurement through several layers. Changing the navigation does not change
+the experiment.
+
+| What changes | Owner | What to verify |
+| --- | --- | --- |
+| Navigation group | Site catalog `navigationGroups` and track `groupId` | Existing and new deep links, translated navigation, no duplicate track |
+| Track | Webstone CLI and shared stage registry, site `tracks` | A distinct measurement contract, runnable offline example, discovery and Overview |
+| Benchmark | Track adapter, site benchmark and definition | Case selection, scorer, units, direction, samples, historical definition |
+| Dataset | [Dataset workflow](benchmarks.md) or the original third-party distribution | Public immutable inputs, source rights, hashes, selection and expected population |
+| Product, method or participant | [Method integration](../CONTRIBUTING.md#add-a-method) and site identity registry | Same product across releases, distinct configurations, one measured entry per method |
+| Run, report or result edition | External evidence and profile, track template, site result file | Exact methods, evidence, denominators, public links, edition lineage |
+
+1. **Identify the contract.** Find a working neighbor in `webstone tracks`, its
+   guide and the [site catalog](https://github.com/lexmount/webstone-site/blob/main/benchmarks/catalog.json).
+   Name the existing owner and any interface it lacks. For example, changing
+   a browser build selects a method configuration. Adding a second suite
+   under Browser Engine selects a benchmark. Neither needs a new results page.
+2. **Freeze inputs.** For Webstone-owned tasks, submit a dataset PR and pin
+   the reviewed main commit with the shared pinning command. For an upstream
+   executable benchmark, bind the exact public source commits, checksums and
+   evaluator. Verify downloads without a developer cache. Do not import third-party
+   pages into Git. Keep selection rules, retries and resource limits fixed.
+3. **Exercise the public path.** From a clean checkout follow the guide with
+   only declared dependencies. For a new track register its stages, execution
+   owner, synthetic example, report template and release check. Run a bounded
+   real sample, then score the saved evidence offline. Test incomplete or
+   mismatched inputs, a failed attempt and a second method. Demonstrate that
+   the next instance can change data without editing shared dispatch or markup.
+4. **Trace a number.** Follow one measurement from raw evidence to its
+   population, aggregate, rendered cell, export and downloaded site JSON.
+   Test a missing value, a tie and a metric where lower wins. Check that a
+   changed hash, incorrect highlight or broken target blocks publication.
+5. **Deliver in dependency order.** Land required inputs and integration
+   before publishing a maintainer comparison. Use the shared report shell,
+   release gate and authorized host. Export the saved scores with the receipt.
+   Follow the [site workflow](https://github.com/lexmount/webstone-site/blob/main/docs/submitting-results.md)
+   for catalog review, first listings, result versions, bilingual checks and
+   deployment. Verify the live overview, exact version, report and download.
+   Software, dataset and website releases have separate version authorities.
+
+In the PR, list the affected layers, reused owners, interface changes, clean
+setup commands and the evidence for each changed boundary. Link prerequisites.
+A documentation-only change needs only the applicable checks.

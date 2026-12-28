@@ -128,6 +128,21 @@
       "variants": [
         "native-services"
       ]
+    },
+    "browser-engine": {
+      "renderer": "src/harness/browser_engine/report.py",
+      "entrypoint": "src/harness/browser_engine/cli.py",
+      "example": "examples/browser_engine/README.md",
+      "example_version": 1,
+      "example_build": "uv run --frozen python -m harness.browser_engine.example --output /tmp/browser-engine-example",
+      "build": "uv run --frozen webstone browser-engine report /absolute/run --output /absolute/report",
+      "check": "uv run --frozen webstone browser-engine check /absolute/report",
+      "execution_owner": "src/harness/browser_engine/pipeline.py",
+      "execution_tests": "tests/browser_engine",
+      "tests": "tests/browser_engine",
+      "variants": [
+        "local"
+      ]
     }
   }
 }

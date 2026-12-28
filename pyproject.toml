@@ -30,6 +30,7 @@ Repository = "https://github.com/lexmount/webstone"
 Issues = "https://github.com/lexmount/webstone/issues"
 
 [project.optional-dependencies]
+browser-engine = ["psutil>=7,<8"]
 dataset-publish = ["huggingface-hub==1.31.0", "pyyaml>=6,<7"]
 tree = ["apted==1.0.3", "rapidfuzz==3.14.1"]
 headless-eval = [
@@ -202,6 +203,7 @@ include = ["harness*", "lexbench_webfetch*", "lexbench_websearch*"]
 "harness.trajectory_replay" = ["messages.json", "resources/fixtures/*.html"]
 "harness.browser_use" = ["messages.json"]
 "harness.captcha" = ["*.json", "assets/*.css", "assets/*.js"]
+"harness.browser_engine" = ["*.json"]
 "harness.lexbench" = ["assets/*.js", "assets/*.cjs", "template/*"]
 "harness.web_fetch" = ["messages.json", "report-translations.json", "data/*.json", "data/latency-certifiers/*.txt", "data/native-answer-policies/*", "templates/*.html", "assets/methodology/*.png", "assets/*.js", "html_to_markdown.mjs"]
 "harness.web_fetch.providers" = ["codex_capture.cjs"]

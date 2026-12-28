@@ -7,6 +7,7 @@ description: Integrate new leaderboard methods, prepare or resume Webstone evalu
 
 Webstone is agent-oriented evaluation software. This skill plans the work; CLI commands execute existing deterministic owners. Do not invent a universal pipeline, infer scores from screenshots or substitute missing timing/cost with zero.
 
+For a new or changed group, track, benchmark, dataset, method or result, follow the [extension workflow](https://github.com/lexmount/webstone/blob/main/docs/spec.md#extending-webstone-and-the-website). Identify the owning registry before changing a shared stage.
 ## New leaderboard methods
 
 For listing requests, check published site results by method and configuration, including aliases. A catalog entry alone does not count. If the method has no published result, follow [Add a method](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#add-a-method). Prepare a Webstone integration PR with setup, pinned version and a runnable smoke test, or link an existing integration in an evaluation request. Stop before site submission. Self-reported scores can accompany the request.
@@ -49,6 +50,7 @@ Include independently sourced references and accepted/rejected controls that run
 through the public preparation and scoring APIs. Keep input loading, scoring and
 runnable synthetic examples available from this repository.
 
+For [Browser Engine](https://github.com/lexmount/webstone/tree/main/examples/browser_engine), select the pinned upstream workloads and local releases through the track CLI. Compare complete rounds on one host. Keep the crawl timer, CPU seconds and peak RSS separate.
 For CAPTCHA, distinguish backend acceptance, risk scores, page access and local
 checks. Retain real acceptance receipts and unknown challenge observations;
 disclose excluded broken fixtures.

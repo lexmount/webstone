@@ -13,6 +13,8 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 
 ## Add a method
 
+For changes spanning the harness and website, follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website).
+
 To get a new browser, provider or configuration on the leaderboard, open a PR here first. Name the track and benchmark, pin the version, document setup and include a smoke test with a sample input and expected output. Reuse an existing adapter with a runnable configuration whenever possible. If the interface needs an extension, explain why and follow the [provider contract](docs/provider-contract.md).
 
 If Webstone already supports the exact setup, [request an evaluation](https://github.com/lexmount/webstone/issues/new) with the configuration and test command. You can link your own measurements for context. Leave the site catalog and first result to the maintainers.

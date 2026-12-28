@@ -30,8 +30,8 @@ PAGES = tuple(
 TEMPLATE = TrackTemplate(
     "captcha", 1, (Variant("native-services", 1, PAGES, frozenset({"review", "changes"})),)
 )
-STYLE = (Path(__file__).parent / "assets/report.css").read_text(encoding="utf-8")
-SCRIPT = (Path(__file__).parent / "assets/report.js").read_text(encoding="utf-8")
+STYLE = shell.TABLE_STYLE + (Path(__file__).parent / "assets/report.css").read_text(encoding="utf-8")
+SCRIPT = shell.TABLE_SCRIPT + (Path(__file__).parent / "assets/report.js").read_text(encoding="utf-8")
 
 
 def build(run_dir, output, *, content=None):

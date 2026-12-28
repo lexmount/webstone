@@ -963,3 +963,28 @@ def test_packaged_fetch_diagnosis_after_route_change(browser, display):
         expect(button).to_be_focused()
     finally:
         page.close()
+
+
+def test_engine_mobile_table_sorts_and_scrolls_inside_page(tmp_path, browser):
+    from harness.browser_engine.example import example
+    from harness.browser_engine.report import build
+
+    run, report = tmp_path / "run", tmp_path / "report"
+    example(run)
+    build(run, report)
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    try:
+        for prefix in ("", "zh-"):
+            page.goto((report / (prefix + "index.html")).as_uri())
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+            assert page.locator(".scroll").evaluate("el => el.scrollWidth > el.clientWidth")
+            assert page.locator("tbody td").evaluate_all(
+                "cells => cells.every(cell => cell.scrollWidth <= cell.clientWidth + 1)"
+            )
+            first = page.locator("tbody tr").first
+            assert "Example 0" in first.inner_text()
+            page.locator('[data-sort-column="1"]').click()
+            assert "Example 1" in first.inner_text()
+            assert "Example 0" in page.locator("tbody tr:has(.win)").inner_text()
+    finally:
+        page.close()

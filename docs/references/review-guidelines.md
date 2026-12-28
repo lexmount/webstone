@@ -324,3 +324,15 @@ The repository owner set these rules across review sessions. They apply to every
 
 - Write for a reader without context: say what breaks and for whom.
 - When the owner must decide something, give the options with evidence and a recommended default.
+
+**Cross-repository extensions**
+
+Apply [the extension workflow](../spec.md#extending-webstone-and-the-website).
+Identify the affected layers before reviewing files. Trace one real case through
+each changed boundary. Ask what a second benchmark, browser or report would
+have to edit. Request changes when shared code selects an instance by name,
+a new pipeline duplicates an existing stage, the clean setup depends on an
+undeclared local asset, or an exported number loses its evidence, unit or
+population. Name the existing owner, the failing scenario and the smallest
+reusable change. Verify independent first-listing and dataset prerequisites
+before recommending publication.

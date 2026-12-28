@@ -33,6 +33,8 @@ class Track(NamedTuple):
 
 # Track name, as ``--track`` selects it -> entry points.
 TRACKS = {
+    "browser-engine": Track("browser-engine", "harness.browser_engine.cli", "Measure browser engines on pinned workloads",
+                            "Browser Engine", "examples/browser_engine/README.md", extra="browser-engine"),
     "captcha": Track("captcha", "harness.captcha.cli", "Run CAPTCHA service evaluation stages",
                      "CAPTCHA", "examples/captcha/README.md", experimental=True),
     "webfetch": Track("webfetch", "harness.web_fetch.cli",

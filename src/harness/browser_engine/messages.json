@@ -1,0 +1,13 @@
+{
+"ms":"ms","MiB":"MiB",
+"Results":"结果","Inputs":"测试输入","Methodology":"测试方法","Trials":"逐轮数据","Reproduce":"复现",
+"Browser":"浏览器","Round":"轮次","Metric":"指标","Observations":"样本数","Mean":"平均值","Evidence":"证据","Source":"来源","Revision":"提交",
+"Crawl · 933 URLs":"爬取 933 个网址","Crawl CPU":"爬取 CPU 时间","Peak RSS":"峰值 RSS","Puppeteer × 100":"商品脚本 100 次","Cold screenshot":"启动到截图","Installed size":"解压体积",
+"seconds":"秒","Synthetic example":"模拟示例",
+"Lower is better. Each column shows the median of complete trials.":"各列均为完整测试的中位数，越低越好。",
+"Fresh processes run one at a time in rotating order. Warmups are excluded. CPU and peak RSS cover the browser tree during the crawl, sampled about every 10 ms. Shared pages can count more than once.":"每轮启动新进程，逐个运行，轮换顺序。预热不计入结果。爬取期间每约 10 毫秒采样一次浏览器进程树。RSS 可能重复计算共享内存。",
+"All trials passed automated checks. No independent review. Local execution has no metered API price.":"全部试次通过程序校验，未做独立复核。本地执行没有按调用计费的 API 价格。",
+"Download trial records":"下载逐轮数据",
+"Lightpanda demo on Apple Silicon. Three fresh sessions each for a serial crawl of 933 URLs and 100 product checks, 20 cold screenshots and one unpacked size observation. Peak RSS includes shared mappings. The private 240-page replay is excluded.":"本机运行 Lightpanda 的示例网站。串行爬取 933 个网址、连续检查商品页 100 次，各测三轮。另测 20 次冷启动截图和一次解压体积。RSS 包含共享内存。未公开录制文件的 240 页回放不计入结果。",
+"The crawler waits for a link after navigation. Its 5 ms retry interval can change the ranking. The script checks price, image, related products and reviews. Screenshot timing ends at a complete 800 × 600 PNG. Size includes the executable or the required distribution folder.":"爬虫导航后等待链接出现，每隔 5 毫秒重试一次，间隔会影响排名。商品脚本检查价格、图片、关联商品和评论。截图计时到完整输出 800 × 600 的 PNG。体积按可执行文件或所需的完整发行目录计算。"
+}

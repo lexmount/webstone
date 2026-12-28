@@ -33,6 +33,7 @@ OWNER_OPTIONS = {
     "trajectory-replay": "run",
     "browser-use": "run",
     "captcha": "run",
+    "browser-engine": "run",
     "workflow": "--profile",
     "results": "--repo",
     "headless-run": "--cohort",

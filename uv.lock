@@ -4703,6 +4703,9 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+browser-engine = [
+    { name = "psutil" },
+]
 browser-use-eval = [
     { name = "docker" },
     { name = "json-repair" },
@@ -4796,6 +4799,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=11,<13" },
     { name = "playwright", marker = "extra == 'browser-use-eval'", specifier = ">=1.52,<2" },
     { name = "playwright", marker = "extra == 'headless-eval'", specifier = "==1.58.0" },
+    { name = "psutil", marker = "extra == 'browser-engine'", specifier = ">=7,<8" },
     { name = "psutil", marker = "extra == 'browser-use-eval'", specifier = ">=7,<8" },
     { name = "psutil", marker = "extra == 'test'", specifier = ">=7,<8" },
     { name = "pypdf", marker = "extra == 'headless-eval'", specifier = ">=5,<7" },
@@ -4823,7 +4827,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'test'", specifier = "==0.54.0" },
     { name = "webarena-verified", marker = "extra == 'browser-use-eval'", git = "https://github.com/lexmount/webarena-verified.git?rev=da7b992eb10de78000f11a7f34fd4590c171fbd6" },
 ]
-provides-extras = ["dataset-publish", "tree", "headless-eval", "reference-audit", "webmainbench-eval", "browser-use-eval", "test", "oss-eval", "web-extract-eval"]
+provides-extras = ["browser-engine", "dataset-publish", "tree", "headless-eval", "reference-audit", "webmainbench-eval", "browser-use-eval", "test", "oss-eval", "web-extract-eval"]
 
 [[package]]
 name = "word2number"

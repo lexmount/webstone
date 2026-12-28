@@ -19,6 +19,10 @@ HEAD = f"<style>{CSS}</style><script>{SCRIPT}</script>"
 """Shell assets for a page that does not link a stylesheet already containing ``CSS``."""
 HEAD_SCRIPT = f"<script>{SCRIPT}</script>"
 
+# Opt-in assets for shell.table. Some tracks already own their browser events.
+TABLE_STYLE = "main{max-width:1160px;margin:auto;padding:24px}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}th,td{padding:10px;border-bottom:1px solid var(--line,#ccc);text-align:left}th button{font:inherit;background:none;border:0;color:inherit;cursor:pointer}.scroll{overflow:auto}td{vertical-align:top}.comparison-winner{color:var(--good,#13704b);font-weight:bold}"
+TABLE_SCRIPT = """document.querySelectorAll('[data-sort-column]').forEach(b=>b.addEventListener('click',()=>{const th=b.closest('th'),table=b.closest('table'),i=+b.dataset.sortColumn,desc=th.getAttribute('aria-sort')!=='descending';table.querySelectorAll('th').forEach(h=>h.setAttribute('aria-sort','none'));th.setAttribute('aria-sort',desc?'descending':'ascending');const rows=[...table.tBodies[0].rows];rows.sort((a,b)=>{const xt=a.cells[i].dataset.sortText,yt=b.cells[i].dataset.sortText;if(xt!==undefined&&yt!==undefined)return(desc?-1:1)*xt.localeCompare(yt);const x=a.cells[i].dataset.sort,y=b.cells[i].dataset.sort;if(x===undefined)return y===undefined?0:1;if(y===undefined)return -1;return (desc?-1:1)*(+x-+y)});rows.forEach(r=>table.tBodies[0].append(r));}));"""
+
 _MESSAGES = _HERE / "messages.json"
 
 
@@ -82,7 +86,7 @@ def empty_state(message):
     return f'<p class="shell-empty" data-empty-state>{message}</p>'
 
 
-def table(headers, rows, sortable=True, *, bounded=False, primary_column=None, significance=False,
+def table(headers, rows, sortable=True, *, bounded=False, primary_column=None, ascending=False, significance=False,
           query_count=None, hidden_columns=(), table_id="", caption="", classes="", header_html=False,
           empty=None, action_columns=()):
     """A scrollable table; sortable headers carry the accessible controls the presentation check requires.
@@ -98,7 +102,7 @@ def table(headers, rows, sortable=True, *, bounded=False, primary_column=None, s
     head = "".join(
         '<th' + (' data-extra-column hidden' if i in hidden_columns else '')
         + (' data-unsortable' if i in action_columns else
-           f' aria-sort="{"descending" if i == primary_column else "none"}"')
+           f' aria-sort="{("ascending" if ascending else "descending") if i == primary_column else "none"}"')
         + (' data-primary-metric' if i == primary_column else '')
         + ('>' + label(h) + '</th>' if i in action_columns else
            f'><button type="button" aria-label="{esc(h)}" data-sort-column="{i}">{label(h)}</button></th>')
