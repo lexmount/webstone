@@ -217,7 +217,7 @@ def build(run, root):
     write_json(root / "results.json", data)
     for lang in ("en", "zh"):
         for path, html in pages(data, lang):
-            (root / path).write_text(html)
+            (root / path).write_text(html, encoding="utf-8")
     write_json(
         root / "report-manifest.json",
         dict(
@@ -246,7 +246,7 @@ def check(root):
             raise ValueError("Invalid trial aggregate")
         for lang in ("en", "zh"):
             for page, (path, html) in zip(PAGES, pages(data, lang), strict=True):
-                if (root / path).read_text() != html:
+                if (root / path).read_text(encoding="utf-8") != html:
                     raise ValueError("Report differs from measured trials: " + path)
                 check_page(BeautifulSoup(html, "html.parser"), page)
                 expected[path] = file_sha256(root / path)

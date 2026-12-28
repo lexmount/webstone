@@ -41,12 +41,15 @@ def example(root):
                 count = 10 if smoke else 933
                 path.write_text(
                     "".join(f"fetch url={blood.URL}/amiibo/{i}\n" for i in range(count))
-                    + f"Crawler results urls={count}\n"
+                    + f"Crawler results urls={count}\n",
+                    encoding="utf-8",
                 )
             elif task == "automation":
-                path.write_text(f"total runs {2 if smoke else 100}\ntotal duration (ms) {n}\n")
+                path.write_text(
+                    f"total runs {2 if smoke else 100}\ntotal duration (ms) {n}\n", encoding="utf-8"
+                )
             elif task == "size":
-                path.write_text(str(n * 2**20))
+                path.write_text(str(n * 2**20), encoding="utf-8")
             else:
                 path = path.with_suffix(".png")
                 im = Image.new("RGB", (800, 600), "white")

@@ -49,14 +49,16 @@ def test_reports_trace_to_trials_and_synthetic_results_stay_local(fixture, tmp_p
     root = tmp_path / "report"
     build(fixture, root)
     for prefix in ("", "zh-"):
-        home = BeautifulSoup((root / (prefix + "index.html")).read_text(), "html.parser")
+        home = BeautifulSoup(
+            (root / (prefix + "index.html")).read_text(encoding="utf-8"), "html.parser"
+        )
         assert len(home.select("td.win")) == 6
         assert home.select_one('a[href="results.json"]')
         assert (
             len(
-                BeautifulSoup((root / (prefix + "trials.html")).read_text(), "html.parser").select(
-                    "tbody tr"
-                )
+                BeautifulSoup(
+                    (root / (prefix + "trials.html")).read_text(encoding="utf-8"), "html.parser"
+                ).select("tbody tr")
             )
             == 66
         )
@@ -77,9 +79,9 @@ def test_rehashed_wrong_report_cannot_ship(fixture, tmp_path, before, after):
     root = tmp_path / "report"
     build(fixture, root)
     path = root / "index.html"
-    html = path.read_text()
+    html = path.read_text(encoding="utf-8")
     assert before in html
-    path.write_text(html.replace(before, after, 1))
+    path.write_text(html.replace(before, after, 1), encoding="utf-8")
     manifest = read_json(root / "report-manifest.json")
     manifest["files"][path.name] = file_sha256(path)
     write_json(root / "report-manifest.json", manifest)
@@ -93,7 +95,7 @@ def test_scores_fail_closed_when_evidence_changes(fixture, tmp_path):
     root = tmp_path / "run"
     shutil.copytree(fixture, root)
     path = root / "trials/crawl-1-sample.bin"
-    path.write_text("ERROR")
+    path.write_text("ERROR", encoding="utf-8")
     with pytest.raises(ValueError):
         saved(root)
     path.unlink()
@@ -124,14 +126,14 @@ def test_retry_replaces_incomplete_cache(tmp_path):
     cache.mkdir()
     (cache / "demo").write_bytes(b"partial")
     archive = tmp_path / "fixture.tar"
-    (tmp_path / "item").write_text("original")
+    (tmp_path / "item").write_text("original", encoding="utf-8")
     subprocess.run(["tar", "-cf", archive, "-C", tmp_path, "item"], check=True)
     dest = tmp_path / "demo"
     with pytest.raises(ValueError):
         blood.unpack(cache, dest, archive.as_uri(), "0" * 64)
     assert (cache / "demo").read_bytes() == b"partial"
     blood.unpack(cache, dest, archive.as_uri(), file_sha256(archive))
-    assert (dest / "item").read_text() == "original"
+    assert (dest / "item").read_text(encoding="utf-8") == "original"
 
 
 def test_report_rejects_extra_observation_even_when_pages_agree(fixture, tmp_path):
@@ -144,7 +146,7 @@ def test_report_rejects_extra_observation_even_when_pages_agree(fixture, tmp_pat
     write_json(root / "results.json", model)
     for lang in ("en", "zh"):
         for path, html in pages(model, lang):
-            (root / path).write_text(html)
+            (root / path).write_text(html, encoding="utf-8")
     manifest = read_json(root / "report-manifest.json")
     for path in manifest["files"]:
         manifest["files"][path] = file_sha256(root / path)

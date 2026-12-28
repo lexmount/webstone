@@ -84,8 +84,8 @@ def prepare(root, cache, methods):
     (demo / "public/amiibo").rename(root / "unused")
     (root / "site/public/amiibo").rename(demo / "public/amiibo")
     bench = root / "protocol/bench"
-    html = re.search("small:'([^']+)'", (bench / "main.mjs").read_text())[1]
-    (demo / "public/small.html").write_text(html)
+    html = re.search("small:'([^']+)'", (bench / "main.mjs").read_text(encoding="utf-8"))[1]
+    (demo / "public/small.html").write_text(html, encoding="utf-8")
     flags = json.loads(
         subprocess.check_output(
             [
@@ -155,13 +155,13 @@ def validate(task, log, smoke=False):
 
 def check_trial(task, values, path, smoke):
     if task in ("crawl", "automation"):
-        log = path.read_text()
+        log = path.read_text(encoding="utf-8")
         result = validate(task, log, smoke)
         if task == "automation" and result != values:
             raise ValueError("Script timer mismatch")
         if task == "crawl":
             return sorted(re.findall(r"\bfetch url=(\S+)", log))
-    if task == "size" and int(path.read_text()) / 2**20 != values["size"]:
+    if task == "size" and int(path.read_text(encoding="utf-8")) / 2**20 != values["size"]:
         raise ValueError("Size mismatch")
 
 
@@ -198,7 +198,7 @@ def trial(root, flags, method, spec, task, artifact, smoke):
     if task == "size":
         files = binary.parent.rglob("*") if spec.bundle else [binary]
         size = sum(f.stat().st_size for f in files if f.is_file())
-        artifact.write_text(str(size))
+        artifact.write_text(str(size), encoding="utf-8")
         return {"size": size / 2**20}
     with tempfile.TemporaryDirectory() as profile:
         if task == "capture":
@@ -218,7 +218,11 @@ def trial(root, flags, method, spec, task, artifact, smoke):
             address = endpoint.get("webSocketDebuggerUrl") or "ws://127.0.0.1:19222"
             cmd, env = client(root, task, address, smoke)
             stats = native.measure(browser.pid, cmd, env, root / "demo", artifact)
-            return stats if task == "crawl" else validate(task, artifact.read_text(), smoke)
+            return (
+                stats
+                if task == "crawl"
+                else validate(task, artifact.read_text(encoding="utf-8"), smoke)
+            )
 
 
 GUIDE = "Lower is better. Each column shows the median of complete trials."
