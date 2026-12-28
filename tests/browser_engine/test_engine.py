@@ -163,9 +163,32 @@ def test_findings_distinguish_medians_from_overlapping_trials():
     }
     samples = {("a", "crawl"): [1100, 1200, 1600], ("b", "crawl"): [1400, 1500, 1550]}
     lead, note = blood.findings(scores, names, samples, str)
-    assert "Alpha" in lead and "3.0 times" in lead
+    assert "Alpha" in lead and "3.00 times" in lead
     assert "Beta checked" in note and "slowest" not in note
     samples["a", "crawl"][-1] = 1250
     assert "slowest" in blood.findings(scores, names, samples, str)[1]
     scores["b"]["crawl"] = scores["a"]["crawl"]
     assert "tie" in blood.findings(scores, names, samples, str)[0]
+
+
+def test_download_replays_offline_and_rejects_rehashed_corruption(fixture, tmp_path):
+    from zipfile import ZipFile
+
+    from harness.browser_engine.pipeline import score
+
+    report, audit = tmp_path / "report", tmp_path / "audit"
+    build(fixture, report)
+    archive = report / "evidence.zip"
+    with ZipFile(archive) as bundle:
+        bundle.extractall(audit)
+    assert score(audit) == read_json(report / "results.json")
+    with ZipFile(archive, "w") as bundle:
+        for path in audit.rglob("*"):
+            if path.is_file() and path.name != "scored.json":
+                content = b"wrong" if path.name == "capture-0-sample.png" else path.read_bytes()
+                bundle.writestr(str(path.relative_to(audit)), content)
+    manifest = read_json(report / "report-manifest.json")
+    manifest["files"][archive.name] = file_sha256(archive)
+    write_json(report / "report-manifest.json", manifest)
+    with pytest.raises(ValueError, match="Evidence hash mismatch"):
+        check(report)

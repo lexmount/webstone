@@ -986,17 +986,21 @@ def test_engine_mobile_table_sorts_and_scrolls_inside_page(tmp_path, browser):
             page.locator('[data-sort-column="1"]').click()
             assert "Example 1" in first.inner_text()
             assert "Example 0" in page.locator("tbody tr:has(.win)").inner_text()
-            page.locator('[aria-controls="plot-capture"]').click()
-            plot = page.locator("#plot-capture")
-            assert plot.is_visible()
-            assert not page.locator("#plot-crawl").is_visible()
-            assert plot.locator(".track i").count() == 40
-            plot.get_by_role("link").click()
+            capture = first.locator('[data-metric="capture"] a')
+            assert capture.inner_text() == "2.00"
+            capture.click()
             page.wait_for_selector("tbody tr:visible")
-            assert page.locator("select").input_value() == "capture"
-            assert page.locator("tbody tr:visible").count() == 40
-            page.locator("select").select_option("")
+            assert page.locator("#metric").input_value() == "capture"
+            assert page.locator("#method").input_value() == "sample"
+            visible = page.locator("tbody tr:visible")
+            assert visible.count() == 20
+            visible.first.locator("summary").click()
+            assert "capture-0-sample.png" in visible.first.inner_text()
+            page.locator("#method").select_option("")
+            page.wait_for_selector('[data-method="chromium"]:visible')
+            assert visible.count() == 40
+            page.locator("#metric").select_option("")
             page.wait_for_selector('[data-trial="crawl"]:visible')
-            assert page.locator("tbody tr:visible").count() == 66
+            assert visible.count() == 66
     finally:
         page.close()
