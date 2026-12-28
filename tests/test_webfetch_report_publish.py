@@ -485,3 +485,29 @@ def test_default_publication_preserves_main_access_without_creating_a_share(tmp_
     assert result['url'] == 'https://reports.example/s/site-one'
     assert result['visibility'] == visibility
     assert not any(path.endswith('/shares') for path in service.requests)
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_new_report_starts_restricted_and_records_the_organization(tmp_path, monkeypatch, staged):
+    config = fixture(tmp_path, mode="create")
+    monkeypatch.setattr(shared, "STAGED_UPLOAD_THRESHOLD", 0 if staged else 10**9)
+
+    class Organization(Service):
+        audience = "private"
+
+        def __call__(self, path, data=None, content_type=None, *, method=None, extra_headers=None):
+            if path == "/api/sites":
+                assert b'name="privateUntilFiled"\r\n\r\ntrue' in data
+            if path.endswith("/commit"):
+                assert json.loads(data)["privateUntilFiled"] is True
+            if path.endswith("/sharing"):
+                if method == "PUT":
+                    assert json.loads(data) == {"audience": "tenant"}
+                    self.audience = "tenant"
+                return 200, json.dumps({"visibility": "private", "mainAudience": self.audience}).encode()
+            return super().__call__(path, data, content_type, method=method, extra_headers=extra_headers)
+
+    service = Organization()
+    assert report_publish.publish(config, transport=service)["mainAudience"] == "tenant"
+    assert json.loads(config.receipt.read_bytes())["mainAudience"] == "tenant"
+    assert not any(path.endswith("/shares") for path in service.requests)

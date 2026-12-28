@@ -166,7 +166,7 @@ def _archive_entries(bundle):
     return files
 
 
-def upload_large_archive(request, archive, slug=None, expected=None, title=None, *, max_workers=1, resume=False):
+def upload_large_archive(request, archive, slug=None, expected=None, title=None, *, max_workers=1, resume=False, private_until_filed=False):
     """Upload unpacked bytes to staging and commit the full tree once."""
     if slug and not expected:
         raise ValueError('An existing site requires an exported version baseline')
@@ -233,10 +233,11 @@ def upload_large_archive(request, archive, slug=None, expected=None, title=None,
         # The manual only guarantees atomic expected_version enforcement on
         # /versions and /edit. Also recheck before chunk commit; this read is
         # explicitly not claimed to be an atomic server-side lock.
+        commit = b'{"privateUntilFiled":true}' if private_until_filed else b'{}'
         for attempt in range(4):
             check_baseline()
             try:
-                _, raw = request(endpoint + '/commit' + query, b'{}', 'application/json')
+                _, raw = request(endpoint + '/commit' + query, commit, 'application/json')
                 break
             except HTTPError as error:
                 if error.code != 429 or attempt == 3:
@@ -380,11 +381,11 @@ def activated_version(result):
     return version
 
 
-def release_multipart(archive, title, digest, upload_name):
+def release_multipart(archive, title, digest, upload_name, *, private_until_filed=False):
     return multipart_archive(
         archive,
         title,
-        boundary_prefix="----" + upload_name,
+        boundary_prefix="----" + upload_name, private_until_filed=private_until_filed,
         filename=upload_name + ".zip",
         boundary_seed=(digest + "|" + title).encode(),
     )
@@ -466,6 +467,8 @@ def _publish_receipt(config: ReceiptRelease, mode: str, *, transport=None):
         local_guard()
         previous_receipt = write_receipt(config.receipt, value)
 
+    restricted_create = mode == "create" and requested.visibility in (None, "private")
+
     def finish(value):
         version = activated_version(value)
         saved_url = value.get('share_url') or (profile.get('publication') or {}).get('share_url')
@@ -480,7 +483,7 @@ def _publish_receipt(config: ReceiptRelease, mode: str, *, transport=None):
                 raise ValueError('Saved report URL differs from the configured service')
         if mode == 'reuse' and requested.visibility is None and value.get('share_url'):
             return {'slug': value['slug'], 'versionId': version, 'url': saved_url,
-                    **({'visibility': value['visibility']} if value.get('visibility') else {})}
+                    **{key: value[key] for key in ("visibility", "mainAudience") if key in value}}
         slug = quote(value['slug'], safe='')
         path = '/api/sites/'+slug+'/sharing'
         status, raw = send(path)
@@ -488,17 +491,32 @@ def _publish_receipt(config: ReceiptRelease, mode: str, *, transport=None):
         visibility = requested.visibility or sharing.get('visibility')
         if visibility not in {'private', 'unlisted', 'public'}:
             raise ValueError('Publication did not return its current access state')
-        if requested.visibility is not None and sharing.get('visibility') != visibility:
-            status, raw = send(path, json_bytes({'visibility': visibility}),
-                               'application/json', method='PUT')
+        audience = sharing.get("mainAudience")
+        wanted = {"private": "private", "unlisted": "anyone", "public": "public"}.get(requested.visibility)
+        if restricted_create:
+            visibility = "private"
+            if audience and requested.visibility is None:
+                wanted = "tenant"
+        change = None
+        if audience and wanted and audience != wanted:
+            change = {"audience": wanted}
+        elif not audience and requested.visibility and sharing.get("visibility") != visibility:
+            change = {"visibility": visibility}
+        if change:
+            status, raw = send(path, json_bytes(change), 'application/json', method='PUT')
             sharing = response_json(status, raw, operation='sharing update')
-        if sharing.get('visibility') != visibility or sharing.get('moderation'):
+        if (sharing.get('visibility') != visibility or sharing.get('moderation') or sharing.get("pending")
+                or (audience and wanted and sharing.get("mainAudience") != wanted)):
             raise ValueError('Requested sharing is not active; inspect the saved publication')
+        value.pop("mainAudience", None)
+        if sharing.get("mainAudience"):
+            value["mainAudience"] = sharing["mainAudience"]
         value.update(share_url=(saved_url if saved_url and requested.visibility is None else base+'/s/'+slug), visibility=visibility,
                      publication_pending=False)
         save(value)
         return {'slug': value['slug'], 'versionId': version,
-                'url': value['share_url'], 'visibility': visibility}
+                'url': value['share_url'], 'visibility': visibility,
+                **({"mainAudience": value["mainAudience"]} if "mainAudience" in value else {})}
 
     if mode == "reuse":
         if not config.check_reuse:
@@ -570,12 +588,14 @@ def _publish_receipt(config: ReceiptRelease, mode: str, *, transport=None):
                     return send(path, data, content_type, method=method, extra_headers=headers)
 
                 raw = upload_large_archive(
-                    staged_send, release.archive, identity["slug"], expected, title=config.title, max_workers=4
+                    staged_send, release.archive, identity["slug"], expected, title=config.title, max_workers=4,
+                    private_until_filed=restricted_create,
                 )
                 status = 200
             else:
                 body, content_type = release_multipart(
-                    release.archive, config.title, release.sha256, config.upload_name
+                    release.archive, config.title, release.sha256, config.upload_name,
+                    private_until_filed=restricted_create,
                 )
                 endpoint = (
                     "/api/sites"
@@ -822,6 +842,8 @@ def _publish_bound(track: BoundTrack, release: PublicationSnapshot, *, create: b
         result = json.loads(track.receipt.read_bytes()) if track.receipt.exists() else {}
         if result and result.get("slug") != bound_slug:
             raise ValueError(f"site receipt differs from the bound {track.label} site")
+        if not (target.share_url or result.get("share_url")) and target.visibility != "public":
+            raise ValueError("Creating anonymous access requires explicit public visibility")
         slug = bound_slug
         status, raw = send(f"/api/sites/{quote(slug)}")
         remote_version = site_version(response_json(status, raw, operation="site lookup"))
@@ -840,6 +862,8 @@ def _publish_bound(track: BoundTrack, release: PublicationSnapshot, *, create: b
             result.update(response_json(status, raw, operation="site version upload"))
         share_url = str(target.share_url or result.get("share_url") or "")
     else:
+        if target.visibility != "public":
+            raise ValueError("Creating anonymous access requires explicit public visibility")
         slug = pending_created_site(track.receipt, base, release.sha256)
         if slug:
             result = json.loads(track.receipt.read_bytes())

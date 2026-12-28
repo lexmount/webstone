@@ -5,6 +5,12 @@ description: Design, run, audit, revise, and release evidence-backed benchmark r
 
 # Benchmark report
 
+Keep new Yours reports organization-only by default. Verify `mainAudience`
+and preserve existing permissions on updates. A website submission never
+authorizes anonymous access. Follow [report hosting](../../../docs/report-hosting.md#optional-sharing)
+for public measurements with a restricted report.
+
+
 Produce a report whose conclusions can be traced to frozen inputs, measured outputs, scoring rules, and the declared result-review coverage. Optimize for a reader deciding what the benchmark means, not for preserving the author's workflow.
 
 Reports are optional; `AGENTS.md` owns the build and publication authorization rule.

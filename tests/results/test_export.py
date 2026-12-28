@@ -181,3 +181,24 @@ def test_methods_that_share_a_submission_id_are_rejected() -> None:
     with pytest.raises(ValueError, match="a-b, A_B"):
         submission(benchmark="b", definition="d", task_count=1, providers=methods,
                    receipt=None, track="T", scope="Synthetic scope.")
+
+
+@pytest.mark.parametrize("access", [
+    {"visibility": "private"}, {"mainAudience": "tenant", "visibility": "unlisted"},
+    {"mainAudience": "login"}, {"mainAudience": "people"}, {"mainAudience": "passcode"},
+    {"visibility": "unlisted", "publication_pending": True}, {},
+])
+def test_internal_or_unverified_yours_receipt_stays_local(tmp_path, access):
+    path = tmp_path / "receipt.json"
+    record = dict(url="https://reports.example/artifact-site/s/work", **access)
+    path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(ValueError, match="audience"):
+        read_receipt(path)
+
+
+def test_public_yours_receipt_requires_confirmed_access(tmp_path):
+    path = tmp_path / "receipt.json"
+    record = dict(url="https://reports.example/artifact-site/s/work",
+                  mainAudience="anyone", visibility="unlisted")
+    path.write_text(json.dumps(record), encoding="utf-8")
+    assert read_receipt(path)["url"].endswith("/s/work")

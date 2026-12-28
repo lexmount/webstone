@@ -336,3 +336,9 @@ undeclared local asset, or an exported number loses its evidence, unit or
 population. Name the existing owner, the failing scenario and the smallest
 reusable change. Verify independent first-listing and dataset prerequisites
 before recommending publication.
+
+### Report access
+
+Trace the intended audience through creation, retry, sharing and export.
+Verify that a missing share cannot grant anonymous access and that website
+checks never widen report permissions. Keep internal URLs out of public results.

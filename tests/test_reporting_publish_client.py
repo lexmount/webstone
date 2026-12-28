@@ -257,7 +257,7 @@ def lifecycle_site(monkeypatch, tmp_path, owner, marker, base=BASE, *, uploaded=
     with zipfile.ZipFile(archive, 'w') as bundle:
         bundle.writestr('index.html', marker)
     profile = tmp_path / 'profile.json'
-    profile.write_text(json.dumps({'publication': {'base_url': base, 'title': 'Title'}}), encoding='utf-8')
+    profile.write_text(json.dumps({'publication': {'base_url': base, 'title': 'Title', 'visibility': 'public'}}), encoding='utf-8')
     attestation = tmp_path / 'attestation.json'
     attestation.write_text('{}', encoding='utf-8')
     for name, value in (('ARCHIVE', archive), ('PROFILE', profile), ('ATTESTATION', attestation),
@@ -395,7 +395,7 @@ VERSION_FIELDS = {browser_use: ('versionId', 'version'), replay: ('version', 've
 
 def bound_profile(owner, **fields):
     owner.PROFILE.write_text(json.dumps({'publication': {
-        'base_url': BASE, 'site_slug': 'site-1', 'expected_version': 'ver_old', **fields,
+        'base_url': BASE, 'site_slug': 'site-1', 'expected_version': 'ver_old', 'visibility': 'public', **fields,
     }}), encoding='utf-8')
 
 
@@ -1031,3 +1031,18 @@ def test_receipt_release_rejects_a_requested_title_or_share_link_it_would_ignore
         target=PublicationTarget(base_url=BASE, **{field: value}))
     with pytest.raises(ValueError, match=message):
         publish(release, "update", transport=refuse)
+
+
+@BOUND_TRACKS
+@pytest.mark.parametrize("create", [True, False])
+def test_public_lifecycle_never_creates_anonymous_access_by_default(
+        tmp_path, monkeypatch, wire, owner, marker, create):
+    archive, wire.respond = lifecycle_site(monkeypatch, tmp_path, owner, marker, active="ver_old")
+    if create:
+        owner.PROFILE.write_text(json.dumps({"publication": {"base_url": BASE}}), encoding="utf-8")
+    else:
+        bound_profile(owner, visibility=None)
+        saved_receipt(owner, archive, verified=True)
+    with pytest.raises(ValueError, match="explicit public"):
+        owner.main(create=create)
+    assert not wire

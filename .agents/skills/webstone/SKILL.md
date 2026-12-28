@@ -5,6 +5,12 @@ description: Integrate new leaderboard methods, prepare or resume Webstone evalu
 
 # Webstone workflow
 
+Keep new Yours reports organization-only by default. Verify `mainAudience`
+and preserve existing permissions on updates. A website submission never
+authorizes anonymous access. Follow [report hosting](../../../docs/report-hosting.md#optional-sharing)
+for public measurements with a restricted report.
+
+
 Webstone is agent-oriented evaluation software. This skill plans the work; CLI commands execute existing deterministic owners. Do not invent a universal pipeline, infer scores from screenshots or substitute missing timing/cost with zero.
 
 For a new or changed group, track, benchmark, dataset, method or result, follow the [extension workflow](https://github.com/lexmount/webstone/blob/main/docs/spec.md#extending-webstone-and-the-website). Identify the owning registry before changing a shared stage.

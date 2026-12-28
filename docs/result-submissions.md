@@ -20,6 +20,11 @@ webstone results status 123 --verify-published
 
 ### Export a scored run
 
+Use a public receipt only after the owner has authorized that audience. A
+restricted report stays internal. For a separately approved public summary,
+use the HTTPS address of the merged measurement record as the receipt's `url`.
+Keep internal receipts intact. See [report hosting](report-hosting.md#optional-sharing).
+
 `webstone <track> export` is the last pipeline stage. It reads the scored results of a run directory and writes the submission, so no measurement is typed by hand. `--receipt` names the publication receipt that the track's `publish` stage wrote; its public report URL becomes `source.url` and `reportUrl`. Without a receipt the submission is marked unpublished (`source.kind: unpublished-run`, no URL). `validate` and `submit` reject it because it has no public evidence: publish the report, then export again with the receipt.
 
 | Track | `RUN_DIR` | Submission benchmark |

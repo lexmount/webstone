@@ -1683,8 +1683,8 @@ presentation validator. This does not certify the cohort or add result reviews;
 its visible evidence-state and review-scope disclosures remain intact. Without
 this explicit binding, publication retains the certified-evidence gate.
 
-The profile-bound publisher accepts the same binding. Use `--visibility unlisted`
-for ordinary link sharing at the existing `/s/<slug>` address; `private` and
+The profile-bound publisher accepts the same binding. Only with explicit authorization, use `--visibility unlisted`
+for anonymous link access at the existing `/s/<slug>` address; `private` and
 `public` must follow the requested access scope. The publisher verifies the
 actual access state without creating an independent share link.
 `uv run --frozen python -m harness.web_fetch site-verify` checks a published

@@ -20,6 +20,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from harness.record_schema import RecordSchema
 
@@ -84,6 +85,14 @@ def read_receipt(path: Path | str) -> dict[str, Any]:
         url = str(base).rstrip("/") + "/s/" + str(receipt["slug"])
     if not isinstance(url, str) or not url.startswith("https://"):
         raise ValueError("The publication receipt does not record a public HTTPS report URL")
+    parsed = urlsplit(url)
+    yours = "/artifact-site/" in parsed.path or (parsed.hostname or "").startswith("yours.")
+    if (receipt.get("publication_pending") or receipt.get("pending") or receipt.get("moderation")
+            or ("visibility" in receipt and receipt["visibility"] not in ("public", "unlisted"))
+            or ((yours or "mainAudience" in receipt) and
+                receipt.get("mainAudience") not in ("anyone", "public"))):
+        raise ValueError("Public audience not confirmed. Keep this report restricted and "
+                         "use a separately authorized public measurement record.")
     version = next((receipt[key] for key in ("versionId", "version", "expected_version")
                     if receipt.get(key) is not None), None)
     return {"url": url, "version": version}

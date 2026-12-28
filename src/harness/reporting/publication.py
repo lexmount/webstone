@@ -454,13 +454,17 @@ def response_json(status: int, raw: bytes, *, operation: str) -> dict:
 
 def multipart_archive(
     archive: Path, title: str, *, boundary_prefix: str, filename: str, boundary_seed: bytes | None = None,
+    private_until_filed: bool = False,
 ) -> tuple[bytes, str]:
     """Build the same body for the same release so a retried operation replays identical bytes."""
     seed = boundary_seed if boundary_seed is not None else title.encode() + b'\0' + file_sha256(archive).encode()
     boundary = boundary_prefix + hashlib.sha256(seed).hexdigest()[:32]
+    parts = [('mode', 'zip'), ('title', title)]
+    if private_until_filed:
+        parts.append(('privateUntilFiled', 'true'))
     fields = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
-        for key, value in (('mode', 'zip'), ('title', title))
+        for key, value in parts
     ]
     fields.append(
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '

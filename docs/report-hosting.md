@@ -77,6 +77,22 @@ Only `en` and `zh` are supported. Unsupported codes fail before a run starts or 
 
 ## Optional sharing
 
+The default audience for a new Webstone report is the organization. For a
+receipt-based upload, start with restricted creation and check the main link
+through the sharing API. Record `mainAudience` in the receipt. A service that
+only reports `visibility: private` cannot distinguish organization access from
+owner access. Keep it restricted. Updating a report preserves access unless
+the owner explicitly requests a change. Independent shares have separate access.
+
+Publishing a website, opening a PR or returning a link does not grant anonymous
+access to a Yours report. Never use a sharing change to fix a website check.
+Publish only approved measurements in the public repository and use the
+[public measurement record](https://github.com/lexmount/webstone-site/blob/main/docs/submitting-results.md#restricted-reports)
+when the full report is internal. Exclude the report URL and any delivery tokens.
+For Browser Use and Browser Trajectory Replay, public-only workflows require
+a pre-existing share or explicit `publication.visibility` set to `public` with
+owner authorization before a new share can be created.
+
 Upload to Yours only when the user has authorized publication to the selected target. Until then, keep the report local.
 
 To share a report, open Yours ([Global .com](https://yours.lexmount.com/artifact-site) · [China .cn](https://yours.lexmount.cn/artifact-site)) and install the skill provided there. Use it to publish the report bundle and set access permissions. Keep the remaining run files local for rebuilding and auditing.
