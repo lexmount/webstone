@@ -299,19 +299,19 @@ make ci
 
 2026 年 12 月 28 日
 
-| 项目与出处 | 用途 |
-| --- | --- |
-| [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
-| [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) | 用 LexBench-Web-Fetch 比较两种读取模式后，改为默认读取整页。 |
-| [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) | 根据 Webstone 失败用例，修复 Markdown 和语义树漏掉 iframe 内容的问题。 |
-| [pageon](https://github.com/hupe1980/pageon/pull/21) | 修复滚动页面内容不全的问题后，用 Webstone 的网页回测。 |
-| [Diting](https://github.com/lexmount/webstone/pull/537) | 将自托管搜索接口接入 Web Search。 |
-| [EveryInfra](https://github.com/lexmount/webstone/pull/527) | 将搜索和网页读取接口分别接入 Web Search 和 Web Fetch。 |
-| [TinyFish](https://github.com/lexmount/webstone/pull/504) | 接入 Web Search 评分器，评估 TinySearch 返回的前五条结果。 |
-| [MrScraper](https://github.com/lexmount/webstone/pull/473) | 接入 Web Extract，按指定结构核对接口返回的 JSON 字段。 |
-| [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) | 在同一台主机上用上游 LexBench-Headless-Browser 套件对比 Webfold 和 Chrome。 |
-| [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) | 汇编 LexBench 公开成绩，区分重新评分和重新运行。 |
-| [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | 在网页抓取工具迁移指南中引用 LexBench 评测结果。 |
+| 用途 | 项目与出处 | 具体做法 |
+| --- | --- | --- |
+| **改进网页读取** | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
+|  | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) | 用 LexBench-Web-Fetch 比较两种读取模式后，改为默认读取整页。 |
+|  | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) | 根据 Webstone 失败用例，修复 Markdown 和语义树漏掉 iframe 内容的问题。 |
+|  | [pageon](https://github.com/hupe1980/pageon/pull/21) | 修复滚动页面内容不全的问题后，用 Webstone 的网页回测。 |
+| **评测搜索、抓取和提取接口** | [Diting](https://github.com/lexmount/webstone/pull/537) | 将自托管搜索接口接入 Web Search。 |
+|  | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | 将搜索和网页读取接口分别接入 Web Search 和 Web Fetch。 |
+|  | [TinyFish](https://github.com/lexmount/webstone/pull/504) | 接入 Web Search 评分器，评估 TinySearch 返回的前五条结果。 |
+|  | [MrScraper](https://github.com/lexmount/webstone/pull/473) | 接入 Web Extract，按指定结构核对接口返回的 JSON 字段。 |
+| **对比浏览器兼容性** | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) | 在同一台主机上用上游 LexBench-Headless-Browser 套件对比 Webfold 和 Chrome。 |
+| **汇编和引用评测结果** | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) | 汇编 LexBench 公开成绩，区分重新评分和重新运行。 |
+|  | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | 在网页抓取工具迁移指南中引用 LexBench 评测结果。 |
 
 ## 引用 Webstone
 
