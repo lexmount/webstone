@@ -82,7 +82,9 @@ def test_web_fetch_run_exports_through_the_stage_command(tmp_path: Path, monkeyp
     results.write_text(complete, encoding="utf-8")
 
     receipt = tmp_path / "receipt.json"
-    receipt.write_text(json.dumps({"share_url": RECEIPT["url"], "versionId": "v2"}),
+    receipt.write_text(json.dumps({"share_url": RECEIPT["url"], "versionId": "v2",
+                                   "host": "https://reports.example.com", "slug": "fixture",
+                                   "mainAudience": "public"}),
                        encoding="utf-8")
     output = tmp_path / "submission.json"
     main(["webfetch", "export", str(run), "--receipt", str(receipt), "--output", str(output)])
@@ -158,7 +160,8 @@ def test_trajectory_replay_results_export(tmp_path: Path, monkeypatch) -> None:
 def test_receipts_name_the_public_report(tmp_path: Path) -> None:
     receipt = tmp_path / "receipt.json"
     receipt.write_text(json.dumps({"host": "https://reports.example.com/", "slug": "abc",
-                                   "expected_version": "v3"}), encoding="utf-8")
+                                   "expected_version": "v3", "mainAudience": "public"}),
+                       encoding="utf-8")
     assert read_receipt(receipt) == {"url": "https://reports.example.com/s/abc", "version": "v3"}
     receipt.write_text(json.dumps({"slug": "abc"}), encoding="utf-8")
     with pytest.raises(ValueError, match="public HTTPS"):
@@ -199,6 +202,21 @@ def test_internal_or_unverified_yours_receipt_stays_local(tmp_path, access):
 def test_public_yours_receipt_requires_confirmed_access(tmp_path):
     path = tmp_path / "receipt.json"
     record = dict(url="https://reports.example/artifact-site/s/work",
+                  base_url="https://reports.example/artifact-site", slug="work",
                   mainAudience="anyone", visibility="unlisted")
     path.write_text(json.dumps(record), encoding="utf-8")
     assert read_receipt(path)["url"].endswith("/s/work")
+
+
+def test_access_cannot_transfer_to_a_different_share_or_mount(tmp_path):
+    path = tmp_path / "receipt.json"
+    base = "https://custom.example/reports"
+    binding = dict(base_url=base, slug="abc", mainAudience="public")
+    for url in (base + "/v/token", base + "/s/other", base + "/more/s/abc"):
+        for record in (dict(url=url), dict(binding, share_url=url)):
+            path.write_text(json.dumps(record), encoding="utf-8")
+            with pytest.raises(ValueError, match="audience"):
+                read_receipt(path)
+    external = "https://github.com/example/project/pull/42#measurement-report"
+    path.write_text(json.dumps(dict(url=external)), encoding="utf-8")
+    assert read_receipt(path)["url"] == external

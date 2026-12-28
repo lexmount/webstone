@@ -511,3 +511,27 @@ def test_new_report_starts_restricted_and_records_the_organization(tmp_path, mon
     assert report_publish.publish(config, transport=service)["mainAudience"] == "tenant"
     assert json.loads(config.receipt.read_bytes())["mainAudience"] == "tenant"
     assert not any(path.endswith("/shares") for path in service.requests)
+
+
+@pytest.mark.parametrize("link", ["/s/site-one", "/v/restricted"])
+def test_update_never_applies_public_main_access_to_independent_link(tmp_path, link):
+    from harness.results.export import read_receipt
+
+    config = fixture(tmp_path)
+    receipt = json.loads(config.receipt.read_bytes())
+    receipt["share_url"] = receipt["base_url"] + link
+    config.receipt.write_text(json.dumps(receipt), encoding="utf-8")
+
+    class PublicMain(Service):
+        def __call__(self, path, data=None, content_type=None, *, method=None, extra_headers=None):
+            if path.endswith("/sharing"):
+                assert data is None
+                return 200, b'{"visibility":"unlisted","mainAudience":"anyone"}'
+            return super().__call__(path, data, content_type, method=method, extra_headers=extra_headers)
+
+    report_publish.publish(config, transport=PublicMain())
+    if link.startswith("/v/"):
+        with pytest.raises(ValueError, match="audience"):
+            read_receipt(config.receipt)
+    else:
+        assert read_receipt(config.receipt)["url"] == receipt["share_url"]

@@ -20,7 +20,7 @@ from collections.abc import Callable, Iterable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from harness.record_schema import RecordSchema
 
@@ -88,17 +88,25 @@ def read_receipt(path: Path | str) -> dict[str, Any]:
     version = next((receipt[key] for key in ("versionId", "version", "expected_version")
                     if receipt.get(key) is not None), None)
     parsed = urlsplit(url)
-    yours = "/artifact-site/" in parsed.path or (parsed.hostname or "").startswith("yours.")
-    # Independent public shares have their own access policy. Only the exact
-    # link and version checked without credentials qualify for export.
+    slug = receipt.get("slug")
+    mounted = (base or slug or "mainAudience" in receipt or "visibility" in receipt
+               or (parsed.hostname or "").startswith("yours.")
+               or re.search(r"/(?:artifact-site|s|v)/", unquote(parsed.path)))
     delivery = receipt.get("public_delivery")
     if delivery is not None:
+        # The independent share was checked without credentials for this version.
         allowed = (receipt.get("verified") is True and bool(version) and
                    delivery == {"url": url, "version": version})
+    elif mounted:
+        # Main-link access never applies to an independent share, even for
+        # the same work. Match the configured service mount and work exactly.
+        allowed = (isinstance(base, str) and isinstance(slug, str)
+                   and re.fullmatch(r"[A-Za-z0-9_-]+", slug)
+                   and url == base.rstrip("/") + "/s/" + slug
+                   and receipt.get("mainAudience") in ("anyone", "public")
+                   and receipt.get("visibility", "public") in ("public", "unlisted"))
     else:
-        allowed = (("visibility" not in receipt or receipt["visibility"] in ("public", "unlisted"))
-                   and ((not yours and "mainAudience" not in receipt)
-                        or receipt.get("mainAudience") in ("anyone", "public")))
+        allowed = True  # External evidence such as a repository measurement record.
     if (not allowed or receipt.get("publication_pending") or receipt.get("pending")
             or receipt.get("moderation")):
         raise ValueError("Public audience not confirmed. Keep this report restricted and "
