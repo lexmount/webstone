@@ -292,21 +292,21 @@ make ci
 
 ## Webstone in the community
 
-December 28, 2026
+GitHub stars as of December 28, 2026
 
-| Use case | Project and source | How it uses Webstone or LexBench |
-| --- | --- | --- |
-| **Improve page reading** | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) | Scores saved pages against Webstone’s main content requirements. |
-|  | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) | Made full-page reading the default after comparing both modes on LexBench-Web-Fetch. |
-|  | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
-|  | [pageon](https://github.com/hupe1980/pageon/pull/21) | Retested Webstone pages after fixing incomplete reads on scrollable pages. |
-| **Evaluate search, fetch and extraction APIs** | [Diting](https://github.com/lexmount/webstone/pull/537) | Added its self-hosted search API to Web Search. |
-|  | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | Integrated its search and page reader APIs with Web Search and Web Fetch. |
-|  | [TinyFish](https://github.com/lexmount/webstone/pull/504) | Connected TinySearch to the Web Search scorer to evaluate the first five results. |
-|  | [MrScraper](https://github.com/lexmount/webstone/pull/473) | Added its JSON API to Web Extract to check fields against a supplied schema. |
-| **Compare browser compatibility** | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) | Ran the upstream LexBench-Headless-Browser suite against Webfold and Chrome on the same host. |
-| **Compile and cite published results** | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) | Compiled published LexBench results and separated changes in scoring from new runs. |
-|  | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Cited LexBench results in a guide to switching browsers for web scraping. |
+| Use case | Type | Project and source | How it uses Webstone or LexBench |
+| --- | --- | --- | --- |
+| **Improve page reading** | Web toolkit | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Scores saved pages against Webstone’s main content requirements. |
+|  | Coding agent | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | Made full-page reading the default after comparing both modes on LexBench-Web-Fetch. |
+|  | Browser engine | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,943](https://github.com/lightpanda-io/browser) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
+|  | Browser engine | [pageon](https://github.com/hupe1980/pageon/pull/21) [★ 1](https://github.com/hupe1980/pageon) | Retested Webstone pages after fixing incomplete reads on scrollable pages. |
+| **Evaluate search, fetch and extraction APIs** | Browser engine | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | Added its self-hosted search API to Web Search. |
+|  | Web API | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | Integrated its search and page reader APIs with Web Search and Web Fetch. |
+|  | Web API | [TinyFish](https://github.com/lexmount/webstone/pull/504) | Connected TinySearch to the Web Search scorer to evaluate the first five results. |
+|  | Web API | [MrScraper](https://github.com/lexmount/webstone/pull/473) | Added its JSON API to Web Extract to check fields against a supplied schema. |
+| **Compare browser compatibility** | Browser engine | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | Ran the upstream LexBench-Headless-Browser suite against Webfold and Chrome on the same host. |
+| **Compile and cite published results** | Benchmark catalog | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 12](https://github.com/brianlzhou/benchmark-almanac) | Compiled published LexBench results and separated changes in scoring from new runs. |
+|  | Technical blog | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Cited LexBench results in a guide to switching browsers for web scraping. |
 
 ## Cite Webstone
 
