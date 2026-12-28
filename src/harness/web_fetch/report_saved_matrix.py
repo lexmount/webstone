@@ -912,7 +912,7 @@ def _saved_retry_budget(manifest, split_role=None):
 def _parameter_execution(root, record, case, contract, sources, baseline=None, split_role=None):
     """Check actual native requests against the authorized configuration, not just themselves."""
     from harness.web_fetch.native_routes import (
-        native_route_cell, _request_parameters, verify_native_route_contract,
+        native_cell_key, native_route_cell, _request_parameters, verify_native_route_contract,
     )
     from harness.web_fetch.providers.base import build_provider
     from harness.runtime_env import expand_env
@@ -957,7 +957,7 @@ def _parameter_execution(root, record, case, contract, sources, baseline=None, s
     verify_native_route_contract(root, projection, dataset, [record])
     provider = build_provider(record['provider'], config)
     key, expected = native_route_cell(provider, EvalCase(**case), timeout_seconds=contract['timeout_seconds'])
-    cells = {tuple((c['method'], c['track'], c['task_kind'], c['input_media_kind'])): c for c in native['cells']}
+    cells = {native_cell_key(c['method'], c): c for c in native['cells']}
     actual = cells[key]
     for field in ('provider_type', 'transport', 'interface', 'endpoint_sha256'):
         if actual.get(field) != expected.get(field):

@@ -121,6 +121,29 @@ def declared_input_media_kind(case, *, required=True):
 
 # Native parameter values come from the immutable provider configuration and its
 # pinned implementation, not a case URL, expected text, or provider outcome.
+def request_locale(case):
+    """Language is an input on page tasks, not an override for access controls."""
+    get = case.get if isinstance(case, dict) else lambda k: getattr(case, k, None)
+    tag = get('target_language')
+    if get('track') not in {'dynamic', 'challenge'} or not tag:
+        return ''
+    if not isinstance(tag, str) or not re.fullmatch(r'[a-z]{2,3}(?:-[A-Z]{2})?', tag):
+        raise ValueError('Invalid navigation language')
+    return tag
+
+
+def _locale_fields(case):
+    locale = request_locale(case)
+    return {'target_language': locale} if locale else {}
+
+
+def native_cell_key(method, row):
+    key = method, row.get('track', 'web'), row.get('task_kind', 'body'), declared_input_media_kind(row)
+    # Preserve existing four-part receipts when language is not a request input.
+    locale = request_locale(row)
+    return (*key, locale) if locale else key
+
+
 def native_input(case, *, diagnostic=False):
     """Keep benchmark identity, prompts and scoring evidence on the harness side."""
     media = declared_input_media_kind(case, required=False)
@@ -131,7 +154,7 @@ def native_input(case, *, diagnostic=False):
         # Guided hints belong to historical inputs, never to a new provider call.
         hints = dict(NATIVE_RETRIEVAL_HINTS)
     return EvalCase('native-input', '', getattr(case, 'url', ''), case.track, [], track=case.track,
-                    task_kind=case.task_kind, retrieval_hints=hints,
+                    task_kind=case.task_kind, retrieval_hints=hints, target_language=request_locale(case),
                     source_benchmark={'input_media_kind': media} if media else {})
 
 
@@ -139,7 +162,7 @@ def native_route_cell(provider, case, *, timeout_seconds=DEFAULT_CALL_TIMEOUT_SE
     media = declared_input_media_kind(case)
     case = native_input(case)
     kind, track = case.task_kind, case.track
-    key = (provider.name, track, kind, media)
+    key = native_cell_key(provider.name, vars(case))
     config, method = provider.config, provider.type
     route = provider.native_route(case)
     if not isinstance(route, NativeRoute):
@@ -148,7 +171,7 @@ def native_route_cell(provider, case, *, timeout_seconds=DEFAULT_CALL_TIMEOUT_SE
     endpoint = None
     if transport == 'http':
         endpoint, _ = provider.native_http_arguments(case, timeout_seconds)
-    cell = {'method': key[0], 'provider_type': method, 'track': track, 'task_kind': kind, 'input_media_kind': media,
+    cell = {'method': key[0], **_locale_fields(case), 'provider_type': method, 'track': track, 'task_kind': kind, 'input_media_kind': media,
             'transport': transport, 'interface': interface, 'answer_fields': fields,
             'configured_parameters': provider.native_configured_parameters(),
             'unspecified_parameters': 'native defaults from the bound implementation',
@@ -249,7 +272,7 @@ class NativeRouteLedger:
         for case in cases:
             media = declared_input_media_kind(case) if self.providers else None
             if self.providers:
-                self.inventory.append({'case_id': case.id, 'track': case.track,
+                self.inventory.append({'case_id': case.id, **_locale_fields(case), 'track': case.track,
                                        'task_kind': case.task_kind, 'input_media_kind': media,
                                        'input_url_sha256': canonical_json_sha256(case.url)})
             for provider in self.providers.values():
@@ -389,7 +412,7 @@ def verify_native_route_contract(source, manifest, dataset, records):
             or doc.get('dataset_sha256') != manifest.get('dataset_sha256')
             or doc.get('runtime_source_sha256') != manifest.get('runtime_source_sha256')):
         raise ValueError('Native route contract differs from the frozen execution')
-    cells = {(c['method'], c['track'], c['task_kind'], c['input_media_kind']): c for c in doc['cells']}
+    cells = {native_cell_key(c['method'], c): c for c in doc['cells']}
     for cell in cells.values():
         policy = cell.get('answer_selection_policy')
         if policy is not None:
@@ -424,12 +447,12 @@ def verify_native_route_contract(source, manifest, dataset, records):
         case = cases[row['case_id']]
         media = declared_input_media_kind(case)
         if (canonical_json_sha256(case['url']) != inventory[row['case_id']]['input_url_sha256']
-                or inventory[row['case_id']] != {'case_id': row['case_id'], 'track': case.get('track', 'web'),
+                or inventory[row['case_id']] != {'case_id': row['case_id'], **_locale_fields(case), 'track': case.get('track', 'web'),
                 'task_kind': case.get('task_kind', 'body'), 'input_media_kind': media,
                 'input_url_sha256': canonical_json_sha256(row['url'])}
                 or datetime.fromisoformat(doc['frozen_at']) > datetime.fromisoformat(row['started_at'])):
             raise ValueError('Native input type or pre-call freeze differs')
-        key = row['provider'], case.get('track', 'web'), case.get('task_kind', 'body'), media
+        key = native_cell_key(row['provider'], case)
         metadata = row.get('provider_metadata', {})
         final_receipt = metadata.get('native_route_receipt', {})
         attempts = metadata.get('retry', {}).get('attempts', [])

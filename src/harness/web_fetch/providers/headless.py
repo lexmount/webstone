@@ -29,8 +29,8 @@ from lexbench_webfetch.paths import validate_http_url
 from harness.web_fetch.markdown import converter_package, require_converter
 from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.network_dns import validate_dns_mode, validate_native_dns_library
+from harness.web_fetch.native_routes import request_locale
 from harness.web_fetch.providers.base import (
-    request_locale,
     Provider, await_owned_process_exit, terminate_owned_process_tree,
 )
 from harness.platform_capabilities import sandbox_exec_available, sandbox_exec_command

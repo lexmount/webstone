@@ -18,7 +18,8 @@ from harness.web_fetch.models import ProviderResult
 from harness.web_fetch.native_projection import json_object, native_answer_projection
 from harness.web_fetch.native_routes import NativeRoute, checked_url_slot, declared_input_media_kind
 from harness.web_fetch.network_dns import validate_dns_mode
-from harness.web_fetch.providers.base import Provider, request_locale
+from harness.web_fetch.native_routes import request_locale
+from harness.web_fetch.providers.base import Provider
 from harness.web_fetch.providers.runtime_identity import validate_runtime_identity
 from harness.web_fetch.retrieval_hints import native_default_case, plan_for_case
 

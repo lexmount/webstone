@@ -28,8 +28,8 @@ from harness.web_fetch.network_dns import (
     validate_dns_mode,
     validate_native_dns_library,
 )
+from harness.web_fetch.native_routes import request_locale
 from harness.web_fetch.providers.base import (
-    request_locale,
     Provider,
     await_owned_process_exit,
     terminate_owned_process_tree,

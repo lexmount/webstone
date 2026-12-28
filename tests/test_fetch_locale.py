@@ -71,3 +71,25 @@ class PageLanguageTests(unittest.TestCase):
 
             self.assertEqual(request(self.page)["locale"], "en-US")
             self.assertNotIn("locale", request(replace(self.page, target_language="")))
+
+    def test_mixed_language_cohort_freezes_distinct_calls_without_reference_text(self):
+        from harness.web_fetch.native_routes import NativeRouteLedger, native_input
+
+        english = replace(
+            self.page,
+            track="challenge",
+            expected_any=["secret reference"],
+            source_benchmark={"input_media_kind": "html_page"},
+        )
+        default = replace(english, id="other", target_language="")
+        browser = build_provider(
+            "browser", dict(type="moli_webfetch", uniform_native_parameters=True)
+        )
+        ledger = NativeRouteLedger([english, default], [browser])
+        self.assertEqual(len(ledger.cells), 2)
+        self.assertEqual(native_input(english).expected_any, [])
+        self.assertEqual(native_input(english).target_language, "en-US")
+        self.assertEqual(
+            sum("--accept-lang" in c["request_parameters"]["argv"] for c in ledger.cells.values()),
+            1,
+        )
