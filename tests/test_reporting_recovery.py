@@ -41,7 +41,8 @@ def test_retry_recovers_same_site_and_version(tmp_path, monkeypatch, track, fail
         files[key] = path
         if hasattr(owner, key):
             monkeypatch.setattr(owner, key, path)
-    publication = {"base_url": "https://example.invalid", "title": "Shared lifecycle"}
+    publication = {"base_url": "https://example.invalid", "title": "Shared lifecycle",
+                   "visibility": "public"}
     if failure == "version-response":
         publication.update(
             site_slug="site-1",
