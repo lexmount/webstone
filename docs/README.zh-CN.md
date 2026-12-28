@@ -10,7 +10,7 @@
 [![Leaderboard](https://img.shields.io/badge/Leaderboard-webstone.lexmount.io-51735b)](https://webstone.lexmount.io)
 [![Datasets](https://img.shields.io/badge/%F0%9F%A4%97-Datasets-ffd21e)](https://huggingface.co/Lexmount)
 
-[快速开始](#快速开始) · [评测流程](#评测流程) · [设计原则](#设计原则) · [报告](#报告) · [提交结果](#提交评测结果) · [数据集与代码](#数据集与代码) · [版本](#版本) · [参与贡献](../CONTRIBUTING.md)
+[快速开始](#快速开始) · [评测流程](#评测流程) · [设计原则](#设计原则) · [报告](#报告) · [提交结果](#提交评测结果) · [数据集与代码](#数据集与代码) · [版本](#版本) · [Webstone Community](#webstone-community) · [参与贡献](../CONTRIBUTING.md)
 
 </div>
 
@@ -295,28 +295,22 @@ make ci
 [仓库规范](spec.md) · [代码结构](architecture.md) · [安全](../SECURITY.md) · [第三方内容](../THIRD_PARTY.md) · [Apache 2.0](../LICENSE)
 
 
-## 社区实践
+## Webstone Community
 
-4 款工具接入评测，4 个项目用测试改进网页读取。Webfold 独立复测了浏览器兼容性，Benchmark Almanac 和 ScrapingBee 引用了评测结果。
-
-![Webstone 生态图。截至 2026 年 12 月 28 日的近 30 天，Hugging Face 上 14 个数据集合计下载 54,856 次，PyPI 包下载 749 次。](https://webstone.lexmount.io/community/overview-zh-20261228.webp)
-
-[查看 11 个项目速览图](https://webstone.lexmount.io/community/projects-zh-20261228.webp) · [按项目类型筛选](https://webstone.lexmount.io/#community)
-
-GitHub Star 数截至 2026 年 12 月 28 日
+社区项目及 GitHub Star 数截至 2026-12-28 · [调研提示词](community-research.md)
 
 | 用途 | 类型 | 项目与出处 | 具体做法 |
 | --- | --- | --- | --- |
-| **改进网页读取** | 网页工具库 | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
-|  | 编程智能体 | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | 用 LexBench-Web-Fetch 比较两种读取模式后，改为默认读取整页。 |
+| **网页读取** | 网页工具库 | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
+|  | 编程智能体 | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | 用 LexBench-Web-Fetch 测试 30 页，保留所需内容的页面从 8 页增至 18 页，因而改为默认读取整页。 |
 |  | 浏览器引擎 | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,943](https://github.com/lightpanda-io/browser) | 根据 Webstone 失败用例，修复 Markdown 和语义树漏掉 iframe 内容的问题。 |
 |  | 浏览器引擎 | [pageon](https://github.com/hupe1980/pageon/pull/21) [★ 1](https://github.com/hupe1980/pageon) | 修复滚动页面内容不全的问题后，用 Webstone 的网页回测。 |
-| **评测搜索、抓取和提取接口** | 浏览器引擎 | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | 将自托管搜索接口接入 Web Search。 |
+| **接口评测** | 浏览器引擎 | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | 将自托管搜索接口接入 Web Search。 |
 |  | 网页接口 | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | 将搜索和网页读取接口分别接入 Web Search 和 Web Fetch。 |
 |  | 网页接口 | [TinyFish](https://github.com/lexmount/webstone/pull/504) | 接入 Web Search 评分器，评估 TinySearch 返回的前五条结果。 |
 |  | 网页接口 | [MrScraper](https://github.com/lexmount/webstone/pull/473) | 接入 Web Extract，按指定结构核对接口返回的 JSON 字段。 |
-| **对比浏览器兼容性** | 浏览器引擎 | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | 在同一台主机上用上游 LexBench-Headless-Browser 套件对比 Webfold 和 Chrome。 |
-| **汇编和引用评测结果** | 评测目录 | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 12](https://github.com/brianlzhou/benchmark-almanac) | 汇编 LexBench 公开成绩，区分重新评分和重新运行。 |
+| **浏览器兼容性** | 浏览器引擎 | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | 同机复测 LexBench-Headless-Browser，Webfold 通过 1,925 项，Chrome 通过全部 1,928 项。 |
+| **结果引用** | 评测目录 | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 12](https://github.com/brianlzhou/benchmark-almanac) | 汇编 LexBench 公开成绩，区分重新评分和重新运行。 |
 |  | 技术博客 | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | 在网页抓取工具迁移指南中引用 LexBench 评测结果。 |
 
 ## 引用 Webstone

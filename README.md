@@ -10,7 +10,7 @@
 [![Leaderboard](https://img.shields.io/badge/Leaderboard-webstone.lexmount.io-51735b)](https://webstone.lexmount.io)
 [![Datasets](https://img.shields.io/badge/%F0%9F%A4%97-Datasets-ffd21e)](https://huggingface.co/Lexmount)
 
-[Quickstart](#quickstart) · [Tracks](#evaluation-tracks) · [Approach](#evaluation-approach) · [Reports](#reports) · [Submit results](#submit-benchmark-results) · [Datasets and code](#datasets-and-code) · [Versions](#versions) · [Contributing](CONTRIBUTING.md)
+[Quickstart](#quickstart) · [Tracks](#evaluation-tracks) · [Approach](#evaluation-approach) · [Reports](#reports) · [Submit results](#submit-benchmark-results) · [Datasets and code](#datasets-and-code) · [Versions](#versions) · [Webstone Community](#webstone-community) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -290,28 +290,22 @@ make ci
 
 [Specification](docs/spec.md) · [Architecture](docs/architecture.md) · [Security](SECURITY.md) · [Third-party content](THIRD_PARTY.md) · [Apache 2.0](LICENSE)
 
-## Webstone in the community
+## Webstone Community
 
-Four tools joined the benchmarks. Four projects used the tests to improve page reading. Webfold reran the browser suite, and Benchmark Almanac and ScrapingBee cited the results.
-
-![Webstone community overview. In the 30 days ending December 28, 2026, 14 Hugging Face datasets had 54,856 downloads and the PyPI package had 749.](https://webstone.lexmount.io/community/overview-en-20261228.webp)
-
-[View all 11 projects in one image](https://webstone.lexmount.io/community/projects-en-20261228.webp) · [Filter by project type](https://webstone.lexmount.io/#community)
-
-GitHub stars as of December 28, 2026
+Projects and GitHub stars as of 2026-12-28 · [Research prompt](docs/community-research.md)
 
 | Use case | Type | Project and source | How it uses Webstone or LexBench |
 | --- | --- | --- | --- |
-| **Improve page reading** | Web toolkit | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Scores saved pages against Webstone’s main content requirements. |
-|  | Coding agent | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | Made full-page reading the default after comparing both modes on LexBench-Web-Fetch. |
+| **Page reading** | Web toolkit | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Scores saved pages against Webstone’s main content requirements. |
+|  | Coding agent | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | Made full-page reading the default after it preserved required content on 18 of 30 LexBench-Web-Fetch pages, up from 8. |
 |  | Browser engine | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,943](https://github.com/lightpanda-io/browser) | Fixed missing iframe content in Markdown and semantic trees after Webstone tasks failed. |
 |  | Browser engine | [pageon](https://github.com/hupe1980/pageon/pull/21) [★ 1](https://github.com/hupe1980/pageon) | Retested Webstone pages after fixing incomplete reads on scrollable pages. |
-| **Evaluate search, fetch and extraction APIs** | Browser engine | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | Added its self-hosted search API to Web Search. |
+| **API evaluation** | Browser engine | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | Added its self-hosted search API to Web Search. |
 |  | Web API | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | Integrated its search and page reader APIs with Web Search and Web Fetch. |
 |  | Web API | [TinyFish](https://github.com/lexmount/webstone/pull/504) | Connected TinySearch to the Web Search scorer to evaluate the first five results. |
 |  | Web API | [MrScraper](https://github.com/lexmount/webstone/pull/473) | Added its JSON API to Web Extract to check fields against a supplied schema. |
-| **Compare browser compatibility** | Browser engine | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | Ran the upstream LexBench-Headless-Browser suite against Webfold and Chrome on the same host. |
-| **Compile and cite published results** | Benchmark catalog | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 12](https://github.com/brianlzhou/benchmark-almanac) | Compiled published LexBench results and separated changes in scoring from new runs. |
+| **Browser compatibility** | Browser engine | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | Reran LexBench-Headless-Browser on the same machine. Webfold passed 1,925 of 1,928 tests and Chrome passed all 1,928. |
+| **Citations** | Benchmark catalog | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 12](https://github.com/brianlzhou/benchmark-almanac) | Compiled published LexBench results and separated changes in scoring from new runs. |
 |  | Technical blog | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Cited LexBench results in a guide to switching browsers for web scraping. |
 
 ## Cite Webstone
