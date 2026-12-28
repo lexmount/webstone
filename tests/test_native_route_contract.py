@@ -126,18 +126,15 @@ def test_single_task_cannot_select_parameters_by_target_url(tmp_path, monkeypatc
         NativeRouteLedger(cases[:1], [provider])
 
 
-@pytest.mark.parametrize('method', ['moli_webfetch', 'diting'])
-def test_native_target_substitution_is_rejected_before_normalization(tmp_path, monkeypatch, method):
+def test_native_target_substitution_is_rejected_before_normalization(tmp_path, monkeypatch):
+    method = 'moli_webfetch'
     from harness.web_fetch.native_routes import NativeRouteLedger
     from harness.web_fetch.providers.base import build_provider
 
     _, cases, *_ = _route_http_fixture(tmp_path)
     provider = build_provider(method, {'type': method, 'uniform_native_parameters': True})
     wrong = 'https://example.test/substitute'
-    if method == 'moli_webfetch':
-        monkeypatch.setattr(provider, 'native_cli_command', lambda case: ['moli', 'fetch', wrong])
-    else:
-        monkeypatch.setattr(provider, '_mcp_tool_request', lambda case, timeout: ('diting_fetch', {'url': wrong}))
+    monkeypatch.setattr(provider, 'native_cli_command', lambda case: ['moli', 'fetch', wrong])
     with pytest.raises(ValueError, match='target differs'):
         NativeRouteLedger(cases, [provider])
 

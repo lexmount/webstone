@@ -1,0 +1,375 @@
+{
+  "diting": {
+    "version": "0.22.0",
+    "interface": "cli",
+    "output": "markdown",
+    "source": "stdout",
+    "binary_sha256": "5d992cd29f49b241d450c40f33120645b331507bee446e0f297ea6c2676cb272",
+    "arguments": {
+      "web": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "auto",
+        "--disable-css"
+      ],
+      "dynamic": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "browser",
+        "--wait-until",
+        "domstable",
+        "--wait-ms",
+        "2000"
+      ],
+      "articles": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "auto",
+        "--disable-css"
+      ],
+      "challenge": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "auto",
+        "--disable-css"
+      ],
+      "risk_control": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "browser",
+        "--wait-until",
+        "domstable",
+        "--wait-ms",
+        "2000"
+      ],
+      "web_media": [
+        "markdown",
+        "--timeout",
+        "45000",
+        "--full-document",
+        "--tier",
+        "auto",
+        "--disable-css"
+      ],
+      "document": [
+        "markdown",
+        "--timeout",
+        "45000"
+      ]
+    }
+  },
+  "moli-webfetch": {
+    "version": "1.1.37",
+    "interface": "cli",
+    "output": "markdown",
+    "source": "stdout",
+    "binary_sha256": "062110eb37bc0e6efd65306077c104a774269b31e414183e2939f3511fb8f357",
+    "arguments": {
+      "web": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "done"
+      ],
+      "dynamic": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "domstable",
+        "--realtime",
+        "--with-frames",
+        "--viewport",
+        "1440x6000",
+        "--delay-ms",
+        "3000"
+      ],
+      "articles": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "done",
+        "--mock",
+        "--with-frames",
+        "--disable-css",
+        "--delay-ms",
+        "1500"
+      ],
+      "challenge": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "done",
+        "--mock",
+        "--with-frames",
+        "--disable-css",
+        "--delay-ms",
+        "1500"
+      ],
+      "risk_control": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "domstable",
+        "--realtime",
+        "--with-frames",
+        "--viewport",
+        "1440x6000",
+        "--delay-ms",
+        "3000"
+      ],
+      "web_media": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "done",
+        "--mock",
+        "--with-frames",
+        "--disable-css",
+        "--delay-ms",
+        "1500"
+      ],
+      "document": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--timeout-ms",
+        "45000",
+        "--fail-with-body",
+        "--block-private-networks",
+        "--wait-until",
+        "done"
+      ]
+    }
+  },
+  "lightpanda": {
+    "version": "1.0.11",
+    "interface": "cli",
+    "output": "markdown",
+    "source": "stdout",
+    "binary_sha256": "0abcfce928daa82d7ff7235351abc5b3f4fe906f5ce7a87d3765cced1e01ca53",
+    "arguments": {
+      "web": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "done"
+      ],
+      "dynamic": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "done"
+      ],
+      "articles": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "networkalmostidle",
+        "--load-resources",
+        "iframe",
+        "--with-frames"
+      ],
+      "challenge": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "networkalmostidle",
+        "--load-resources",
+        "iframe",
+        "--with-frames"
+      ],
+      "risk_control": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "done"
+      ],
+      "web_media": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "networkalmostidle",
+        "--load-resources",
+        "iframe",
+        "--with-frames"
+      ],
+      "document": [
+        "fetch",
+        "--dump",
+        "markdown",
+        "--terminate-ms",
+        "45000",
+        "--http-timeout",
+        "45000",
+        "--wait-until",
+        "done"
+      ]
+    }
+  },
+  "obscura": {
+    "version": "0.3.0",
+    "interface": "cli",
+    "output": "markdown",
+    "source": "stdout",
+    "binary_sha256": "ac4e36617fdf7fb8c1377191d30b8dd650a883debc3acc965a6b3785ec008097",
+    "arguments": {
+      "web": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ],
+      "dynamic": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ],
+      "articles": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ],
+      "challenge": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ],
+      "risk_control": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown",
+        "--wait",
+        "3"
+      ],
+      "web_media": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ],
+      "document": [
+        "fetch",
+        "--quiet",
+        "--timeout",
+        "45",
+        "--dump",
+        "markdown"
+      ]
+    }
+  },
+  "chromium": {
+    "version": "159.0.8154.112",
+    "interface": "CLI --dump-dom",
+    "source": "html",
+    "output": "markdown",
+    "converter": "node-html-markdown",
+    "converter_version": "2.0.0",
+    "binary_sha256": "c01383e99875e796823e462bc00809b55b04d0047abd57f0bfecd5364a7b58d1",
+    "flags": [
+      "--headless",
+      "--disable-gpu",
+      "--dump-dom"
+    ]
+  },
+  "kitesurf-local": {
+    "version": "2026.12.7",
+    "interface": "local CDP",
+    "source": "html",
+    "output": "markdown",
+    "converter": "node-html-markdown",
+    "converter_version": "2.0.0",
+    "image": "ghcr.io/cloudflare/kitesurf:2026.12.7",
+    "endpoint": "ws://127.0.0.1:18787/devtools/browser"
+  }
+}

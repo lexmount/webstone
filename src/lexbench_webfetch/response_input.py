@@ -124,6 +124,24 @@ def safe_named_links(links, base_url):
     return result
 
 
+class InvalidDocument(ValueError):
+    """The engine returned a different document type on a Markdown route."""
+
+
+def check_document(text: str, fmt: str) -> None:
+    """Reject obvious non-Markdown payloads without reprocessing the answer."""
+    if fmt != "markdown":
+        raise InvalidDocument("Expected Markdown output")
+    if (
+        not text.strip()
+        or "\x00" in text
+        or re.match(
+            r"^(?:[\s\ufeff]|<!--.*?-->)*(?:<!doctype\s+html\b|<(?:html|head|body)\b|%PDF-|PK\x03\x04)", text, re.I | re.S
+        )
+    ):
+        raise InvalidDocument("Expected a Markdown document")
+
+
 def answer_format(metadata=None):
     """Read the persisted answer representation, never the origin HTTP MIME."""
     metadata = metadata or {}

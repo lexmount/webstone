@@ -259,6 +259,11 @@ def main(argv: list[str] | None = None) -> None:
 
     input_raw = read_dataset_bytes(args.dataset)
     dataset = json.loads(input_raw)
+    if any(row.get("content_scopes") for row in dataset.get("cases", [])):
+        from harness.web_fetch.markdown_delivery import CALL_SECONDS
+        if args.timeout not in (None, CALL_SECONDS):
+            parser.error("LB-WF requires a common 45-second deadline")
+        args.timeout = CALL_SECONDS
     if args.timeout is None:
         paths = ([args.provider_config] if args.provider_config else
                  [ROOT / 'configs/providers.example.json', ROOT / 'configs/providers.resources.json'])

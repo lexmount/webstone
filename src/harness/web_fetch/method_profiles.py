@@ -1,4 +1,4 @@
-"""Dataset-bound method recommendations; explicit provider settings win.
+"""Versioned method recommendations; explicit provider settings win.
 
 Profiles are collection defaults, never task definitions or scoring rules.
 The registry is data so shared run owners do not name individual methods.
@@ -10,7 +10,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 
-from harness.web_fetch.reference_inputs import read_dataset_bytes
+from harness.web_fetch.markdown_delivery import CALL_SECONDS
 
 PROFILE_PATH = Path(__file__).with_name('data') / 'method-profiles.json'
 
@@ -54,36 +54,26 @@ def merge_settings(defaults: dict, overrides: dict) -> dict:
 
 def resolve_method_profile(provider_type: str, config: dict, dataset: dict,
                            dataset_path: Path) -> tuple[dict, float | None]:
+    # The benchmark selects its input once. Profiles depend only on engine identity.
     selected = config.get('parameter_profile', 'auto')
     if selected == 'none':
         return config, None
     profiles = json.loads(PROFILE_PATH.read_bytes())['profiles']
     if selected != 'auto':
-        candidates = [p for p in profiles if p['id'] == selected and p['provider_type'] == provider_type]
+        candidates = [p for p in profiles
+                      if p['id'] == selected and p['provider_type'] == provider_type]
         if not candidates:
             raise ValueError('Unknown parameter_profile for provider type: ' + str(selected))
     else:
         candidates = [p for p in profiles if p['provider_type'] == provider_type
                       and not _identity_errors(p, config)]
-        if not candidates:
-            return config, None
-        # A certifier retains the original source identity while freezing its
-        # execution input; transformed reference/scope metadata is not a new edition.
-        source = dataset.get('comparison', {}).get('input_dataset_sha256')
-        digests = {source} if isinstance(source, str) else set()
-        try:
-            digests.add(hashlib.sha256(read_dataset_bytes(dataset_path)).hexdigest())
-        except FileNotFoundError:
-            if dataset_path.exists():
-                raise
-        candidates = [p for p in candidates if digests.intersection(p['dataset_sha256'])]
     if not candidates:
         return config, None
     if len(candidates) != 1:
-        raise ValueError('Ambiguous dataset-bound method profile')
+        raise ValueError('Ambiguous native method profile')
     profile = candidates[0]
     effective = merge_settings(profile['provider_defaults'], config)
     effective['parameter_profile'] = profile['id']
     effective['parameter_profile_sha256'] = hashlib.sha256(
         json.dumps(profile, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
-    return effective, profile['timeout_seconds']
+    return effective, CALL_SECONDS

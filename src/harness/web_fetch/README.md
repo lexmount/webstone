@@ -5,18 +5,37 @@ For native Codex single-fetch and autonomous multiple-fetch collection, see
 subagent dispatch, the retained capture boundary and offline trajectory audits;
 both methods reuse the shared scorer and saved-report pipeline.
 
-For Moli on LexBench-Web-Fetch v5.0.0, see the
-[recommended category parameters](MOLI.md). Registered inputs select the profile
-automatically when the provider configuration declares `moli 1.1.37` and does
-not disable native mode or complete diagnostic logs;
-provider configuration can replace whole-category options or
-disable the recommendation. The selected profile and effective native commands
-are retained with the existing run evidence.
+## Native Markdown delivery
 
-For Diting on LexBench-Web-Fetch v5.0.0, see the
-[recommended Diting category parameters](DITING.md). Registered inputs select
-`lexbench-web-fetch-v5.0.0-diting` automatically when the provider configuration
-declares `expected_version: "0.22.0"` without disabling `uniform_native_parameters`.
+[Local methods](../../../configs/providers.webfetch-local.json) use one of two declared
+routes. Diting, Moli, Lightpanda and Obscura return their own Markdown.
+Chromium and the local Kitesurf container supply full rendered HTML to the
+same [converter](data/html-markdown.json). Only these two engines use it.
+Configure the converter once per category for both engines. Report the original
+interface, converter version and options. Hosted Kitesurf is outside this cohort.
+
+Webstone selects one [dataset revision](../../../docs/benchmarks.md#use-benchmark-inputs)
+for the cohort. [Moli](MOLI.md) and [Diting](DITING.md) select defaults by
+engine identity. A provider cannot choose a dataset, revision or case list.
+
+For Main and Full, issue one run with the same 45-second call deadline.
+Use zero retries for parameter comparisons. Score both scopes from the same
+submission. Freeze the engine, command and options per broad category before
+collection. Only the requested URL and any benchmark-specified language vary
+within a category. Keep identifiers, selectors, prompts, references, prior
+outcomes and domain-specific rules out of the command. Never choose a response
+or switch formats after reading an answer.
+
+Pass the one delivered Markdown document to the scorer. A protocol wrapper may
+be unpacked to its declared field. No trimming, text extraction, content
+selection, URL mining, translation, additional downloads, title injection or
+fallback is permitted. The shared HTML conversion above is the only exception
+to direct delivery. An explicit file task requires original file bytes.
+
+Choose parameters on a mix of previous misses and passes within each category.
+Evaluate the locked candidate and baseline on disjoint cases, retaining failed
+calls. Publish the denominators separately. A diagnostic sample cannot update
+the full leaderboard.
 
 ## Main and full content
 
@@ -1126,21 +1145,10 @@ executes retained source code: reproduce with the matching implementation when
 the policy hash differs. Historical declarations without this policy binding
 continue to prove field reconstruction only, not a pre-call selection rule.
 
-Resource tasks may select a declared native output: Firecrawl image/link/video
-fields, Cloudflare's generic media-element scrape, and Crawl4AI media fields.
-Moli uses native HTML for resource discovery and native Markdown for webpage
-body/structure, without caller-authored extraction scripts.
-File tasks may collect Moli's raw output, Firecrawl rawBase64, or Crawl4AI's
-native downloaded files. No caller follows returned links to manufacture files.
-Document text uses the product's own URL handling; Crawl4AI direct PDFs select
-its native PDF strategies. Moli direct PDF/DOCX responses remain original
-file bytes, not extracted text; a body contract cannot pass on bytes alone.
-The fixed mode never uses the legacy Moli external
-document parser or Cloudflare download-then-upload converter. Unsupported or
-incomplete native output remains incomplete under the unchanged scoring rules.
-Cloudflare's fixed media selectors are independent of reference answers, and
-native resource/PDF routes retain product-default internal timeouts.
-
+For scoped Web Fetch runs, the [delivery contract](#native-markdown-delivery)
+also applies to resource pages and document bodies. Separate resource fields,
+scrape responses and legacy conversion routes remain available only outside
+this comparison. File downloads must preserve the engine's own bytes.
 
 Native workers receive the caller deadline and fixed native capacity options,
 and record effective limits. In fixed-native mode, the outer deadline does not

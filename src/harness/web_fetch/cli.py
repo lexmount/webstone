@@ -237,6 +237,9 @@ def command_run_live(benchmark, args: argparse.Namespace) -> int:
     prepared = [prepare_provider(build_provider(name, provider_configs[name]), dataset_meta, args.dataset)
                 for name in names]
     providers = [provider for provider, _ in prepared]
+    from harness.web_fetch.markdown_delivery import applies, CALL_SECONDS
+    if args.timeout is None and applies(cases):
+        args.timeout = CALL_SECONDS
     if args.timeout is None:
         args.timeout = max((recommended or benchmark.default_timeout for _, recommended in prepared),
                            default=benchmark.default_timeout)

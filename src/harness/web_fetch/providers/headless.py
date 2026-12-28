@@ -717,6 +717,12 @@ class HeadlessProvider(Provider):
         self._implementation_identity = identity
         return dict(identity)
 
+    def check_markdown_request(self, case, timeout):
+        engine = self.config["engine"]
+        if (self.type != "headless_markdown" or "markdown" not in engine_definition(engine).commands
+                or output_mode_for_case(engine, self.type, case) != "markdown"):
+            raise ValueError("LB-WF requires native Markdown without a converter")
+
     def fetch(self, case: EvalCase, timeout: float) -> ProviderResult:
         validate_http_url(case.url)
         if not math.isfinite(timeout) or timeout <= 0:

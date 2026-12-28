@@ -387,6 +387,26 @@ def metadata_matches(metadata: dict[str, Any], expected: dict[str, Any]) -> bool
     return True
 
 
+def cli_description(engine, meta, language):
+    if meta.get("source") == "html" and meta.get("converter") == "node-html-markdown":
+        from harness.web_fetch.providers.markdown_cli import CONVERTER
+        converter = json.loads(CONVERTER.read_bytes())
+        options = meta.get("converter_options")
+        if options not in converter["presets"]:
+            return None
+        return f'{meta["interface"]} · HTML → node-html-markdown {meta["converter_version"]} · {json.dumps(options)}'
+    if (meta.get("interface"), meta.get("source"), meta.get("output")) != ("cli", "stdout", "markdown"):
+        return None
+    from harness.web_fetch.providers.markdown_cli import METHODS
+    # Never expose arbitrary process arguments from a submitted record.
+    method = json.loads(METHODS.read_bytes()).get(engine, {})
+    args = meta.get("arguments")
+    if args not in method.get("arguments", {}).values():
+        return None
+    label = report_method_catalog(language)["messages"]["cli_markdown"]
+    return label + " · " + " ".join(args)
+
+
 def method_page_model(name: str, label: str, records: list[dict[str, Any]], *, language="zh", scope) -> dict[str, str]:
     """Resolve method-specific evidence into provider-neutral page fields."""
     if not records:
@@ -435,4 +455,11 @@ def method_page_model(name: str, label: str, records: list[dict[str, Any]], *, l
                 if field in profile:
                     model[field] = profile[field].format(record_count=len(records))
             break
+    if records[0].get("provider_type") == "markdown_cli":
+        descriptions = dict.fromkeys(cli_description(item.get("engine"), item, language) for item in metadata)
+        converted = any(item.get("converter") for item in metadata)
+        model["endpoint"] = metadata[0].get("interface", info["endpoint"]) if converted else info["endpoint"]
+        model["contract"] = "HTML → node-html-markdown → Markdown" if converted else info["contract"]
+        model["freshness"] = info["freshness"]
+        model["configuration"] = " / ".join(filter(None, descriptions)) or info["output"]
     return model

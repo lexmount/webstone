@@ -1,0 +1,33 @@
+{
+  "providers": {
+    "diting": {
+      "type": "markdown_cli",
+      "engine": "diting",
+      "binary": "${DITING_BINARY:-diting}"
+    },
+    "moli-webfetch": {
+      "type": "markdown_cli",
+      "engine": "moli-webfetch",
+      "binary": "${MOLI_BINARY:-moli}"
+    },
+    "lightpanda": {
+      "type": "markdown_cli",
+      "engine": "lightpanda",
+      "binary": "${LIGHTPANDA_BINARY:-lightpanda}"
+    },
+    "obscura": {
+      "type": "markdown_cli",
+      "engine": "obscura",
+      "binary": "${OBSCURA_BINARY:-obscura}"
+    },
+    "chromium": {
+      "type": "markdown_cli",
+      "engine": "chromium",
+      "binary": "${CHROMIUM_BINARY:-chrome-headless-shell}"
+    },
+    "kitesurf-local": {
+      "type": "markdown_cli",
+      "engine": "kitesurf-local"
+    }
+  }
+}
