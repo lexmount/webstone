@@ -51,45 +51,36 @@ Configure the `pypi` GitHub environment with maintainer approval and the matchin
 
 ## Web Fetch comparison
 
-`webfetch.yml` runs only on manual dispatch. Once the workflow is on the default
-branch, select a reviewed branch containing the workflow, the six methods in
-`configs/providers.webfetch-local.json` (see #554), and verified Linux x64
-binary hashes for that build. Keep the macOS pins for local use. Check the
-runner supports `ci-docker-<run ID>-<attempt>` on isolated Linux x64 guests
-with Docker, OpenSSL 3 and the browser runtime libraries.
+Dispatch `webfetch.yml` manually from a reviewed branch once the workflow is
+on the default branch. Supply a reviewed Linux amd64 image built with the
+[Web Fetch job interface](https://github.com/lexmount/webstone/pull/557).
+The image contains all six providers, the frozen inputs and the scorer.
+The selected Git branch supplies the workflow and launcher. The measured
+revision comes from the image, so check its source commit before dispatch.
 
-Prepare a reviewed, read-only input image available to the guests by digest.
-Never include credentials, restricted datasets or private binaries in a public
-image. Its entry point is never started. Use this layout inside the image:
-
-- `/webfetch/inputs/dataset.json` and its relative reference files for the same
-  LexBench Web Fetch cases across all jobs.
-- `/webfetch/inputs/plans/<engine>.json` and the sample evidence each plan
-  references, following the [execution contract](../../docs/benchmark-execution.md).
-  Plan one call per case, one worker per method, and at most 5,400 seconds.
-- `/webfetch/inputs/observer/browser` with its runtime files when independent
-  browser observations are required.
-- `/webfetch/engines/<engine>/browser` and sibling files for each CLI method.
-  Each job extracts only its own engine. Kitesurf uses the image digest in the
-  method registry and listens only on loopback.
-
-Set the repository variable `WEBFETCH_RECIPIENT_PEM` to a public RSA X.509
-certificate. Keep the private key offline. Inputs and job logs are public.
-Use a reviewed image and branch without sensitive data.
+Provision six disposable Linux x64 workers for concurrent execution, using
+the label `ci-docker-<run ID>-<attempt>`, Docker, GNU tar and OpenSSL 3.
+Restrict egress to public destinations at the worker boundary. Set the
+repository variable `WEBFETCH_RECIPIENT_PEM` to a public RSA X.509 certificate.
+Keep its private key offline. Dispatch inputs and workflow logs are public.
 
 ```sh
-gh workflow run webfetch.yml --ref "$BRANCH" -f bundle="$IMAGE@sha256:$DIGEST"
+gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
 ```
 
-The six jobs can run concurrently. A failed job does not cancel the others.
-Download the encrypted artifacts within seven days. From an empty directory
-for each method, decrypt a trusted result with OpenSSL 3:
+Start with a smoke check. Use `mode=full` for measurements only after checking
+the plan and time budget. Each job runs the image's offline plan, then one
+provider with 2 CPUs, 4 GiB of memory and 512 MiB of shared memory. Failed
+jobs can be retried independently. A completed collection can include
+failed cases. Interrupted jobs may have incomplete evidence.
+
+Download the encrypted artifacts within seven days. In an empty directory
+for each provider, decrypt a trusted result with OpenSSL 3:
 
 ```sh
 openssl cms -decrypt -binary -inform DER -in evidence.cms -recip cert.pem -inkey key.pem | tar -xz
 ```
 
-Check `receipt.json` for the same commit, bundle, provider and dataset hashes
-across all six methods. Check attempts and workflow state before combining
-`evidence/calls/results.jsonl` with the existing reporting tools. A completed
-collection can include failed cases. No report is published by this workflow.
+Compare the commit, image, dataset revision and mode in each `job.json`.
+Use only complete full runs from the same batch for reporting. The workflow
+does not publish results.

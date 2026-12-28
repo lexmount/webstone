@@ -3,10 +3,15 @@ name: Web Fetch comparison
 on:
   workflow_dispatch:
     inputs:
-      bundle:
-        description: Reviewed Docker input bundle pinned by SHA-256 digest
+      image:
+        description: Reviewed Web Fetch image pinned by SHA-256 digest
         required: true
         type: string
+      mode:
+        description: Run one diagnostic case or the full suite
+        type: choice
+        options: [smoke, full]
+        default: smoke
 
 permissions:
   contents: read
@@ -26,24 +31,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
-        with:
-          version: "0.7.8"
-          enable-cache: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
-        with:
-          node-version: "22"
-      - name: Collect and seal one result
+      - name: Run one provider and seal its evidence
+        id: collect
         timeout-minutes: 100
         env:
           ENGINE: ${{ matrix.engine }}
-          UV_PYTHON: "3.11"
-          BUNDLE: ${{ inputs.bundle }}
+          IMAGE: ${{ inputs.image }}
+          MODE: ${{ inputs.mode }}
           RECIPIENT: ${{ vars.WEBFETCH_RECIPIENT_PEM }}
         run: bash scripts/webfetch-ci.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.collect.outputs.sealed == 'true' }}
         with:
-          name: webfetch-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.engine }}
+          name: webfetch-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.mode }}-${{ matrix.engine }}
           path: ${{ runner.temp }}/evidence.cms
           if-no-files-found: error
           retention-days: 7
