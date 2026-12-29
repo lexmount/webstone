@@ -5,6 +5,7 @@ import hashlib
 import os
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,7 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert set(workflow["on"]) == {"workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
     job = workflow["jobs"]["measure"]
+    assert job["steps"][-1]["timeout-minutes"] == "100"
     assert job["runs-on"] == "ci-docker-${{ github.run_id }}-${{ github.run_attempt }}"
     assert job["strategy"]["fail-fast"] == "false"
     assert sorted(job["strategy"]["matrix"]["engine"]) == [
@@ -28,8 +30,8 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert not any("upload-artifact" in step.get("uses", "") for step in job["steps"])
 
 
-@pytest.mark.parametrize(("mode", "code"), [("smoke", 1), ("full", 0)])
-def test_image_job_and_evidence(tmp_path, mode, code):
+@pytest.fixture
+def launcher(tmp_path):
     tools = tmp_path / "bin"
     tools.mkdir()
     # Exercise the launcher offline. No engine, registry or real mount is needed.
@@ -40,10 +42,23 @@ def test_image_job_and_evidence(tmp_path, mode, code):
 echo "$*" >> "$RUNNER_TEMP/commands"
 case "$1" in
     create) echo example ;;
+    start)
+        if [[ -n ${STALL:-} ]]; then
+            mkdir "$RUNNER_TEMP/container"
+            echo completed > "$RUNNER_TEMP/container/sentinel"
+        fi ;;
+    stop) touch "$RUNNER_TEMP/stopped" ;;
+    rm) rm -rf "$RUNNER_TEMP/container" ;;
     cp)
         if [[ $2 == - ]]; then tar -tf - | grep -qx "out/";
+        elif [[ -n ${STALL:-} ]]; then
+            test -f "$RUNNER_TEMP/stopped"
+            tar -cf - -C "$RUNNER_TEMP/container" sentinel
         else echo sample; exit "${COPY_CODE:-0}"; fi ;;
-    wait) echo "$EXIT_CODE" ;;
+    wait)
+        if [[ -n ${WAIT_ERROR:-} ]]; then exit 1; fi
+        if [[ -n ${STALL:-} ]]; then exec sleep 15; fi
+        echo "$EXIT_CODE" ;;
 esac
 """,
     }.items():
@@ -55,9 +70,16 @@ esac
     image = "example.org/webfetch@sha256:" + "e" * 64
     output = tmp_path / "artifacts"
     env = dict(os.environ, RUNNER_TEMP=str(tmp_path), PATH=f"{tools}:{os.environ['PATH']}",
-               ARTIFACT_DIR=str(output), MODE=mode, ENGINE="diting", IMAGE=image,
-               EXIT_CODE=str(code))
+               ARTIFACT_DIR=str(output), ENGINE="diting", IMAGE=image)
     cmd = ["bash", str(ROOT / "scripts/webfetch-ci.sh")]
+    return cmd, env, output
+
+
+@pytest.mark.parametrize(("mode", "code"), [("smoke", 1), ("full", 0)])
+def test_image_job_and_evidence(tmp_path, launcher, mode, code):
+    cmd, base, output = launcher
+    env = dict(base, MODE=mode, EXIT_CODE=str(code))
+    image = env["IMAGE"]
     assert subprocess.run(cmd, env=dict(env, IMAGE="example.org/webfetch:latest")).returncode != 0
     assert subprocess.run(cmd, env=env).returncode != 0
     output.mkdir()
@@ -67,7 +89,8 @@ esac
     calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert calls[1].endswith(f"--network none {image} plan")
     assert calls[2].endswith(f"-e WEBSTONE_IMAGE_ID={image} {image} {mode} diting")
-    assert "--cpus 2 --memory 4g --memory-swap 4g --shm-size 512m" in calls[2]
+    for call in calls[1:3]:
+        assert "--cpus 4 --memory 6g --memory-swap 6g --shm-size 512m" in call
     assert calls[3] == "cp - example:/"
     assert calls[-1] == "rm -fv example"
     directory = output / (f"{mode}-diting" + ("-partial" if code else ""))
@@ -80,3 +103,36 @@ esac
     assert list(output.iterdir()) == [directory]
     assert subprocess.run(cmd, env=env).returncode != 0
     assert (directory / "evidence.tar.gz").read_bytes() == archive
+
+
+def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", STALL="1", WEBFETCH_COLLECTION_SECONDS="1")
+    result = subprocess.run(cmd, env=env, timeout=10, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert not (tmp_path / "container").exists()
+    partial = output / "full-diting-partial"
+    assert list(output.iterdir()) == [partial]
+    with tarfile.open(partial / "evidence.tar.gz") as archive:
+        assert archive.extractfile("sentinel").read() == b"completed\n"
+    receipt = (partial / "timeout.txt").read_text(encoding="utf-8")
+    assert "timeout mode=full engine=diting budget_seconds=1 exit=124" in receipt
+    sums = {}
+    for line in (partial / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
+        digest, name = line.split()
+        assert line in result.stdout
+        sums[name] = digest
+    assert sums == {
+        name: hashlib.sha256((partial / name).read_bytes()).hexdigest()
+        for name in ("evidence.tar.gz", "timeout.txt")
+    }
+
+
+def test_wait_client_error_is_not_a_provider_timeout(launcher):
+    cmd, base, output = launcher
+    output.mkdir()
+    assert subprocess.run(cmd, env=dict(base, MODE="smoke", WAIT_ERROR="1")).returncode != 0
+    partial = output / "smoke-diting-partial"
+    assert (partial / "client-error.txt").is_file()
+    assert not (partial / "timeout.txt").exists()

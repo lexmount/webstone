@@ -71,9 +71,17 @@ gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f
 
 Start with a smoke check. Use `mode=full` for measurements only after checking
 the plan and time budget. Each job runs the image's offline plan, then one
-provider with 2 CPUs, 4 GiB of memory and 512 MiB of shared memory. Failed
-jobs can be retried independently. A completed collection can include
-failed cases. Interrupted jobs may have incomplete evidence.
+provider with 4 CPUs, 6 GiB of memory and 512 MiB of shared memory.
+A completed collection can include failed cases.
+
+The first 90 minutes of the 100-minute step cover image pull, setup, the
+offline plan and collection. The launcher reserves the last ten minutes for
+shutdown and archiving. On a collection timeout it stops the container and
+stores completed output and a `timeout.txt` receipt in the `-partial` directory.
+The manifest covers both files. The job fails even when archiving succeeds.
+A Docker client failure produces a `client-error.txt` receipt instead.
+Worker loss, cancellation or storage failure can still interrupt archiving.
+Reconcile unfinished calls before retrying any failed provider.
 
 Retrieve the run from the runner operator's read-only SSH endpoint within
 seven days. The operator supplies the host, port and approved SSH account.
