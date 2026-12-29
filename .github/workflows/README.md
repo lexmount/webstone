@@ -51,23 +51,51 @@ Configure the `pypi` GitHub environment with maintainer approval and the matchin
 
 ## Benchmark comparison
 
-Dispatch `webfetch.yml` manually from a reviewed branch once the workflow is
-on the default branch. The filename keeps existing dispatch and runner routes.
-Supply a reviewed Linux amd64 image by digest. The image selects the track,
-providers, frozen inputs and scorer. See the
-[Web Fetch example](https://github.com/lexmount/webstone/pull/557).
-The selected Git branch supplies the workflow and launcher. The measured
-revision comes from the image, so check its source commit before dispatch.
-
-By default both jobs use GitHub-hosted Ubuntu 24.04 workers. For disposable
-self-hosted Linux x64 workers, set the repository variable `BENCHMARK_RUNNER_PREFIX`.
-The requested label is `<prefix>-<run ID>-<attempt>`. Provide Docker, Node.js 22
-or later, GNU tar and GNU coreutils. Isolate workers from private networks.
-Dispatch inputs, provider IDs and logs are public.
+Open **Actions → Benchmark comparison → Run workflow**. Leave the workflow
+on the default branch. Enter the reviewed experiment branch in `source_branch`
+and start with `smoke`. The experiment can be unmerged and does not need
+its own workflow. To use a prebuilt image instead, leave the branch and
+Dockerfile fields empty and supply `image` by digest.
 
 ```sh
-gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
+gh workflow run webfetch.yml --ref main -f source_branch="$BRANCH" -f mode=smoke
+gh workflow run webfetch.yml --ref main -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
 ```
+
+### Build from a branch
+
+Use a branch in this repository with reviewed, trusted writers. Check the
+Dockerfile, dependencies and rights to distribute the image before dispatch.
+The build fetches the branch tip once, logs its full commit and passes
+`git archive` of that commit to Docker for Linux amd64. It sets the build
+argument `WEBSTONE_COMMIT`. Provide a single `deploy/<track>/Dockerfile`,
+or set `dockerfile` to one such path when several tracks are present.
+See the [Web Fetch example](https://github.com/lexmount/webstone/pull/557).
+The experiment supplies the image contents. The default branch owns the
+host scripts, job definitions and evidence handling.
+
+The build reuses the registry tag for the same commit and Dockerfile path.
+Keep write access restricted to trusted publishers. The plan and every
+measurement pull the same immutable digest. A new dispatch can pick up
+a newer branch tip. Use the recorded image digest for an exact repeat
+with a registry accessible to the runners. Keep the image until all
+jobs and retries finish.
+
+By default the build uses `ghcr.io/<owner>/<repository>-benchmark` and
+the workflow token. Allow package creation and grant the repository
+access if the package already exists. Only the build job requests package
+write access. Check package visibility and retention before use.
+A runner fleet can supply `CI_IMAGE_REPOSITORY` (a registry and repository
+without a tag) and Docker authentication on each worker instead. The
+workflow never sends its GitHub token to that registry. Image storage
+is separate from raw measurement evidence.
+
+By default jobs use GitHub-hosted Ubuntu 24.04 workers. For disposable
+self-hosted Linux x64 workers, set the repository variable `BENCHMARK_RUNNER_PREFIX`.
+The requested label is `<prefix>-<run ID>-<attempt>`. Provide Git, Docker
+with Buildx, Node.js 22 or later, GNU tar and GNU coreutils. Isolate
+workers from private networks. Dispatch inputs, provider IDs and logs
+are public. No benchmark starts when a branch is pushed or merged.
 
 ### Image interface
 

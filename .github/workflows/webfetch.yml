@@ -3,9 +3,14 @@ name: Benchmark comparison
 on:
   workflow_dispatch:
     inputs:
+      source_branch:
+        description: Reviewed branch in this repository to build (leave blank for a pinned image)
+        type: string
+      dockerfile:
+        description: Optional path when the branch has multiple deploy/*/Dockerfile entries
+        type: string
       image:
-        description: Reviewed benchmark image pinned by SHA-256 digest
-        required: true
+        description: Existing image pinned by SHA-256 digest (leave blank to build)
         type: string
       mode:
         description: Run a diagnostic sample or the full suite
@@ -21,12 +26,42 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    if: inputs.source_branch != ''
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ${{ vars.BENCHMARK_RUNNER_PREFIX && format('{0}-{1}-{2}', vars.BENCHMARK_RUNNER_PREFIX, github.run_id, github.run_attempt) || 'ubuntu-24.04' }}
+    timeout-minutes: 90
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Build or reuse the reviewed commit
+        id: publish
+        env:
+          SOURCE_BRANCH: ${{ inputs.source_branch }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
+          IMAGE: ${{ inputs.image }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PACKAGE_TOKEN: ${{ github.token }}
+        run: bash scripts/benchmark-image.sh build
+
   plan:
-    if: github.ref_type == 'branch'
+    needs: build
+    if: >-
+      !cancelled() && github.ref_type == 'branch' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    permissions:
+      contents: read
+      packages: read
     runs-on: ${{ vars.BENCHMARK_RUNNER_PREFIX && format('{0}-{1}-{2}', vars.BENCHMARK_RUNNER_PREFIX, github.run_id, github.run_attempt) || 'ubuntu-24.04' }}
     timeout-minutes: 110
     outputs:
       providers: ${{ steps.discover.outputs.providers }}
+      digest: ${{ needs.build.outputs.digest }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -36,10 +71,17 @@ jobs:
         timeout-minutes: 100
         env:
           IMAGE: ${{ inputs.image }}
+          BUILT_DIGEST: ${{ needs.build.outputs.digest }}
+          PACKAGE_TOKEN: ${{ github.token }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
         run: bash scripts/benchmark-ci.sh plan
 
   measure:
     needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    permissions:
+      contents: read
+      packages: read
     name: Measure (${{ matrix.provider }})
     runs-on: ${{ vars.BENCHMARK_RUNNER_PREFIX && format('{0}-{1}-{2}', vars.BENCHMARK_RUNNER_PREFIX, github.run_id, github.run_attempt) || 'ubuntu-24.04' }}
     timeout-minutes: 110
@@ -58,6 +100,8 @@ jobs:
         env:
           PROVIDER: ${{ matrix.provider }}
           IMAGE: ${{ inputs.image }}
+          BUILT_DIGEST: ${{ needs.plan.outputs.digest }}
+          PACKAGE_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
         run: bash scripts/benchmark-ci.sh measure
       - name: Publish opted-in evidence

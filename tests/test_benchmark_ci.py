@@ -20,14 +20,28 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
                          Loader=yaml.BaseLoader)
     assert set(workflow["on"]) == {"workflow_dispatch"}
     assert workflow["permissions"] == {"contents": "read"}
+    inputs = workflow["on"]["workflow_dispatch"]["inputs"]
+    assert all("required" not in inputs[name] for name in ("source_branch", "image", "dockerfile"))
+    assert inputs["mode"]["default"] == "smoke"
+    build = workflow["jobs"]["build"]
+    assert build["if"] == "inputs.source_branch != ''"
+    assert build["permissions"] == {"contents": "read", "packages": "write"}
+    assert build["steps"][0]["with"]["persist-credentials"] == "false"
+    assert build["steps"][-1]["run"] == "bash scripts/benchmark-image.sh build"
+    assert build["outputs"]["digest"] == "${{ steps.publish.outputs.digest }}"
     plan = workflow["jobs"]["plan"]
-    assert plan["if"] == "github.ref_type == 'branch'"
+    assert plan["needs"] == "build"
+    assert "github.ref_type == 'branch'" in plan["if"]
+    assert "needs.build.result == 'success' || needs.build.result == 'skipped'" in plan["if"]
+    assert plan["outputs"]["digest"] == "${{ needs.build.outputs.digest }}"
+    assert plan["steps"][-1]["env"]["BUILT_DIGEST"] == "${{ needs.build.outputs.digest }}"
     assert plan["steps"][-1]["id"] == "discover"
     assert plan["steps"][-1]["run"] == "bash scripts/benchmark-ci.sh plan"
     assert plan["outputs"]["providers"] == "${{ steps.discover.outputs.providers }}"
     job = workflow["jobs"]["measure"]
     assert job["needs"] == "plan"
-    assert job["runs-on"] == plan["runs-on"]
+    assert job["runs-on"] == plan["runs-on"] == build["runs-on"]
+    assert plan["permissions"] == job["permissions"] == {"contents": "read", "packages": "read"}
     collect, upload = job["steps"][-2:]
     assert collect["run"] == "bash scripts/benchmark-ci.sh measure"
     for step in (plan["steps"][-1], collect):
@@ -40,6 +54,7 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert job["strategy"]["matrix"] == {
         "provider": "${{ fromJSON(needs.plan.outputs.providers) }}",
     }
+    assert collect["env"]["BUILT_DIGEST"] == "${{ needs.plan.outputs.digest }}"
     assert collect["env"]["PROVIDER"] == "${{ matrix.provider }}"
     assert "CI_ARTIFACT_DIR" not in collect["env"]
     opt_in = workflow["on"]["workflow_dispatch"]["inputs"]["upload_evidence"]
@@ -282,3 +297,130 @@ def test_recovery_deadline_discards_unsealed_stage(tmp_path, launcher):
     assert not list(output.iterdir())
     calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert calls[-1].startswith("rm -fv ")
+
+
+@pytest.fixture
+def source(tmp_path, launcher):
+    _, base, _ = launcher
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(*args, cwd=origin):
+        return subprocess.check_output(["git", *args], cwd=cwd, text=True).strip()
+
+    git("init", "-q", "-b", "experiment/compare")
+    for track in ("preview", "second"):
+        folder = origin / "deploy" / track
+        folder.mkdir(parents=True)
+        (folder / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
+    git("add", "deploy/preview")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "one track")
+    commit = git("rev-parse", "HEAD")
+    git("init", "-q", cwd=tmp_path)
+    git("remote", "add", "origin", str(origin), cwd=tmp_path)
+    docker = tmp_path / "bin/docker"
+    docker.write_text("""#!/usr/bin/env bash
+set -eu
+test -z "${PACKAGE_TOKEN:-}"
+echo "$*" >> "$RUNNER_TEMP/commands"
+case "$1" in
+    login) test "$2" = ghcr.io && test "$(cat)" = test-token ;;
+    buildx)
+        if [[ -n ${CACHE_ERROR:-} ]]; then echo "$CACHE_ERROR" >&2; exit 1; fi
+        echo "Digest:    $DIGEST" ;;
+    build)
+        test ! -e "$DOCKER_CONFIG/config.json"
+        tar -tf - > "$RUNNER_TEMP/members"
+        exit "${BUILD_STATUS:-0}" ;;
+    push) echo "tag: digest: $DIGEST size: 42" ;;
+    *) exit 1 ;;
+esac
+""", encoding="utf-8")
+    env = dict(base, IMAGE="", SOURCE_BRANCH="experiment/compare", DEFAULT_BRANCH="main",
+               GITHUB_REF="refs/heads/main", GITHUB_REPOSITORY="Example/Project",
+               GITHUB_ACTOR="tester", PACKAGE_TOKEN="test-token", DIGEST="sha256:" + "a" * 64,
+               CI_IMAGE_REPOSITORY="", DOCKERFILE="")
+
+    def build(**options):
+        return subprocess.run(["bash", str(ROOT / "scripts/benchmark-image.sh"), "build"],
+                              cwd=tmp_path, env={**env, **options}, capture_output=True, text=True,
+                              timeout=10)
+
+    return build, commit, git
+
+
+def test_build_committed_tree_and_pin_publish_result(tmp_path, source):
+    build, commit, _ = source
+    result = build(CACHE_ERROR="manifest unknown")
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "commands").read_text()
+    assert "login ghcr.io " in calls
+    assert f"--build-arg WEBSTONE_COMMIT={commit} -f deploy/preview/Dockerfile" in calls
+    assert f"push ghcr.io/example/project-benchmark:{commit}-" in calls
+    assert (tmp_path / "step-output").read_text() == "digest=sha256:" + "a" * 64 + "\n"
+    assert (tmp_path / "members").read_text().splitlines() == [
+        "deploy/", "deploy/preview/", "deploy/preview/Dockerfile"]
+    assert "test-token" not in calls + result.stdout + result.stderr
+
+
+def test_reuse_commit_with_runner_registry(tmp_path, source):
+    build, commit, _ = source
+    result = build(CI_IMAGE_REPOSITORY="registry.example.org:5000/team/cache")
+    assert result.returncode == 0, result.stderr
+    calls = (tmp_path / "commands").read_text().splitlines()
+    assert len(calls) == 1 and calls[0].startswith(
+        f"buildx imagetools inspect registry.example.org:5000/team/cache:{commit}-")
+    assert (tmp_path / "step-output").read_text() == "digest=sha256:" + "a" * 64 + "\n"
+
+
+def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
+    build, _, git = source
+    git("add", "deploy/second")
+    git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "two tracks")
+    assert build().returncode != 0
+    assert not (tmp_path / "step-output").exists()
+    for track in ("preview", "second"):
+        assert build(DOCKERFILE=f"deploy/{track}/Dockerfile").returncode == 0
+    tags = [s for s in (tmp_path / "commands").read_text().splitlines() if s.startswith("buildx")]
+    assert len(set(tags)) == 2
+
+
+@pytest.mark.parametrize("options", [
+    {"GITHUB_REF": "refs/heads/other"}, {"IMAGE": "busybox"}, {"SOURCE_BRANCH": "../bad"},
+    {"SOURCE_BRANCH": "missing"}, {"DOCKERFILE": "deploy/../Dockerfile"},
+    {"DOCKERFILE": "deploy/missing/Dockerfile"}, {"CACHE_ERROR": "access denied"},
+    {"DIGEST": "mutable"}, {"CACHE_ERROR": "manifest unknown", "BUILD_STATUS": "1"},
+])
+def test_invalid_build_cannot_feed_the_matrix(tmp_path, source, options):
+    build, _, _ = source
+    assert build(**options).returncode != 0
+    assert not (tmp_path / "step-output").exists()
+    assert "push " not in (tmp_path / "commands").read_text()
+
+
+def test_branch_plan_and_measure_use_identical_pinned_image(tmp_path, launcher):
+    cmd, base, output = launcher
+    digest = "sha256:" + "b" * 64
+    opts = dict(IMAGE="", BUILT_DIGEST=digest,
+                CI_IMAGE_REPOSITORY="registry.example.org/team/image")
+    result, message = discover(launcher, '{"providers":["diting"]}', **opts)
+    assert result.returncode == 0 and message == 'providers=["diting"]\n'
+    output.mkdir()
+    subprocess.run(cmd, env=dict(base, MODE="smoke", EXIT_CODE="0", **opts), check=True)
+    calls = (tmp_path / "commands").read_text()
+    assert calls.count(f"pull --platform linux/amd64 registry.example.org/team/image@{digest}") == 2
+    assert calls.count(f"WEBSTONE_IMAGE_ID=registry.example.org/team/image@{digest}") == 2
+
+
+def test_prebuilt_package_uses_token_only_for_own_image(tmp_path, launcher):
+    token = "token-for-test"
+    digest = "@sha256:" + "e" * 64
+    for repo in ("ghcr.io/team/repo-benchmark", "ghcr.io/team/repo-benchmark-extra"):
+        result, _ = discover(launcher, '{"providers":["diting"]}', IMAGE=repo + digest,
+                             GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor", PACKAGE_TOKEN=token)
+        assert result.returncode == 0
+        assert token not in result.stdout + result.stderr
+    calls = (tmp_path / "commands").read_text()
+    assert token not in calls
+    assert calls.count("login ghcr.io ") == 1
+    assert calls.count("pull --platform linux/amd64") == 2

@@ -2,10 +2,12 @@
 # Use the image's own plan, providers, dataset and scoring code.
 set -euo pipefail
 umask 077
-[[ "$IMAGE" =~ ^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]] || {
-    echo "Expected a digest-pinned benchmark image" >&2
+if [[ -n ${BUILT_DIGEST:-} ]]; then
+    [[ -z ${IMAGE:-} && $BUILT_DIGEST =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
+elif [[ -n ${DOCKERFILE:-} || ! ${IMAGE:-} =~ ^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]]; then
+    echo "Supply a source branch or a digest-pinned image. Dockerfile paths require a branch." >&2
     exit 1
-}
+fi
 case "${1:-}" in
     plan) : "${GITHUB_OUTPUT:?Missing job output file}" ;;
     measure)
@@ -48,7 +50,8 @@ trap cleanup EXIT
 collect() {
     limits=(--platform linux/amd64 --init --user 10001:10001 --cpus 4 --memory 6g
             --memory-swap 6g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges)
-    docker pull --platform linux/amd64 "$IMAGE" >/dev/null
+    IMAGE=$(bash scripts/benchmark-image.sh pull)
+    unset PACKAGE_TOKEN
     if [[ $1 == plan ]]; then
         touch "$root/planning"
         # Bound the plan before parsing. Keep image output out of public logs.
