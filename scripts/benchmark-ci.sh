@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# Use the image's own plan, providers, dataset and scoring code.
+set -euo pipefail
+umask 077
+[[ "$IMAGE" =~ ^[a-z0-9][a-z0-9./:_-]*@sha256:[a-f0-9]{64}$ ]] || {
+    echo "Expected a digest-pinned benchmark image" >&2
+    exit 1
+}
+case "${1:-}" in
+    plan) : "${GITHUB_OUTPUT:?Missing job output file}" ;;
+    measure)
+        [[ "$MODE" == smoke || "$MODE" == full ]] || exit 1
+        [[ "$PROVIDER" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ && "$PROVIDER" != *-partial ]] || exit 1
+        [[ "$ARTIFACT_DIR" == /* ]] && mountpoint -q "$ARTIFACT_DIR" && [[ -w "$ARTIFACT_DIR" ]] || {
+            echo "A writable job artifact mount is required" >&2
+            exit 1
+        }
+        ;;
+    *) echo "Expected plan or measure" >&2; exit 1 ;;
+esac
+
+# Shorter budgets are useful for diagnostics. Never allow timeout's unlimited 0.
+budget=${BENCHMARK_COLLECTION_SECONDS:-5400}
+recovery=${BENCHMARK_RECOVERY_SECONDS:-480}
+[[ "$budget" =~ ^[1-9][0-9]{0,3}$ && "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
+(( budget <= 5400 && recovery <= 480 )) || exit 1
+
+root=$(mktemp -d "$RUNNER_TEMP/benchmark.XXXXXXXX")
+# Name both containers before creation so cleanup can work even if the client hangs.
+container=${root##*/}
+export root container budget
+cleanup() {
+    if [[ -f "$root/planning" ]]; then
+        timeout -k 5s 20s docker rm -fv "$container-plan" >/dev/null || true
+    fi
+    if [[ -f "$root/creating" ]]; then
+        timeout -k 5s 20s docker rm -fv "$container" >/dev/null || true
+    fi
+    if [[ -f "$root/staging" ]]; then
+        timeout -k 5s 20s rm -rf -- "$stage" || true
+    fi
+    rm -rf -- "$root"
+}
+trap cleanup EXIT
+
+collect() {
+    limits=(--platform linux/amd64 --init --user 10001:10001 --cpus 4 --memory 6g
+            --memory-swap 6g --shm-size 512m --cap-drop ALL --security-opt no-new-privileges)
+    docker pull --platform linux/amd64 "$IMAGE" >/dev/null
+    if [[ $1 == plan ]]; then
+        touch "$root/planning"
+        # Bound the plan before parsing. Keep image output out of public logs.
+        docker run --rm --name "$container-plan" "${limits[@]}" --network none \
+            -e "WEBSTONE_IMAGE_ID=$IMAGE" "$IMAGE" plan 2>/dev/null | head -c 65537 > "$root/plan.json"
+        rm -f "$root/planning"
+        return
+    fi
+    touch "$root/creating"
+    docker create --name "$container" "${limits[@]}" -e "WEBSTONE_IMAGE_ID=$IMAGE" \
+        "$IMAGE" "$MODE" "$PROVIDER" >/dev/null
+    # Seed a fresh output directory for the numeric Docker user without cp -a.
+    mkdir -m 1777 "$root/out"
+    tar -C "$root" -cf - out | docker cp - "$container:/"
+    touch "$root/collecting"
+    docker start "$container" >/dev/null
+    docker wait "$container"
+}
+
+archive() {
+    local name="$MODE-$PROVIDER" files=(evidence.tar.gz)
+    if [[ -n "$receipt" ]]; then
+        # Killing the wait client alone leaves the provider running.
+        timeout -k 5s 45s docker stop --time 15 "$container" >/dev/null ||
+            timeout -k 5s 15s docker kill "$container" >/dev/null
+    fi
+    if [[ "$status" != 0 ]]; then name="$name-partial"; fi
+    mkdir "$stage"
+    touch "$root/staging"
+    (
+        cd "$stage"
+        docker cp "$container:/out/." - | gzip -1 > evidence.tar.gz
+        if [[ -n "$receipt" ]]; then
+            printf '%s mode=%s provider=%s budget_seconds=%s exit=%s image=%s\n' \
+                "$receipt" "$MODE" "$PROVIDER" "$budget" "$status" "$IMAGE" > "$receipt.txt"
+            files+=("$receipt.txt")
+        fi
+        sha256sum "${files[@]}" > SHA256SUMS
+        chmod 0644 "${files[@]}" SHA256SUMS
+        chmod 0755 .
+        cat SHA256SUMS
+    )
+    mv -T -- "$stage" "$ARTIFACT_DIR/$name"
+}
+
+# One process-group deadline for all setup and collection, then one for recovery.
+# The 100-minute step leaves two minutes for kill escalation and final cleanup.
+export -f collect archive
+if [[ $1 == plan ]]; then
+    timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
+        echo "Offline plan failed or exceeded its budget" >&2
+        exit 1
+    }
+    node - "$root/plan.json" >> "$GITHUB_OUTPUT" <<'JS'
+const data = require("node:fs").readFileSync(process.argv[2]);
+function fail(message) {
+    console.error(message);
+    process.exit(1);
+}
+if (data.length > 65536) fail("Plan exceeds 64 KiB");
+let plan;
+try {
+    plan = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(data));
+} catch {
+    fail("Expected one JSON plan on stdout");
+}
+// Only the validated array may influence the job matrix.
+const ids = plan?.providers;
+if (!Array.isArray(ids) || !ids.length || ids.length > 256 || new Set(ids).size !== ids.length)
+    fail("Expected 1 to 256 unique providers");
+if (!ids.every(id => typeof id === "string" && /^[a-z0-9][a-z0-9._-]{0,99}$/.test(id)
+    && !id.endsWith("-partial"))) fail("Invalid provider ID");
+console.log("providers=" + JSON.stringify(ids));
+JS
+    exit 0
+fi
+
+stage="$ARTIFACT_DIR/.staging.$container"
+export stage
+receipt=
+status=$(timeout -k 5s "$budget" bash -euo pipefail -c 'collect measure') || {
+    status=$?
+    case "$status" in
+        124|137) receipt=timeout ;;
+        *) receipt=client-error ;;
+    esac
+    if [[ ! -f "$root/collecting" ]]; then
+        echo "Benchmark setup failed for $PROVIDER ($receipt, exit $status)" >&2
+        exit 1
+    fi
+}
+export status receipt
+timeout -k 5s "$recovery" bash -euo pipefail -c archive
+if [[ "$status" != 0 ]]; then
+    echo "Benchmark $MODE failed for $PROVIDER (exit $status)" >&2
+    exit 1
+fi

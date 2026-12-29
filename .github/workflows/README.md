@@ -49,19 +49,20 @@ Project requirements remain in [AGENTS.md](../../AGENTS.md), with benchmark-spec
 
 Configure the `pypi` GitHub environment with maintainer approval and the matching PyPI publisher before a release. No PyPI password or long-lived token belongs in this repository. The [publication guide](../../docs/result-submissions.md#pypi-publication) lists the exact publisher fields. This workflow neither chooses a new version nor creates a tag; [software release authorization](../../docs/releases.md) remains separate.
 
-## Web Fetch comparison
+## Benchmark comparison
 
 Dispatch `webfetch.yml` manually from a reviewed branch once the workflow is
-on the default branch. Supply a reviewed Linux amd64 image built with the
-[Web Fetch job interface](https://github.com/lexmount/webstone/pull/557).
-The image contains all six providers, the frozen inputs and the scorer.
+on the default branch. The filename keeps existing dispatch and runner routes.
+Supply a reviewed Linux amd64 image by digest. The image selects the track,
+providers, frozen inputs and scorer. See the
+[Web Fetch example](https://github.com/lexmount/webstone/pull/557).
 The selected Git branch supplies the workflow and launcher. The measured
 revision comes from the image, so check its source commit before dispatch.
 
-Provision six disposable Linux x64 workers for concurrent execution, using
-the label `ci-docker-<run ID>-<attempt>`, Docker, GNU tar, GNU coreutils and
-mountpoint. Attach a fresh writable filesystem at `/workspace/artifacts` for
-each job. Isolate it from other jobs and retain it after worker teardown.
+Use disposable Linux x64 workers with the label `ci-docker-<run ID>-<attempt>`,
+Docker, Node.js 22 or later, GNU tar, GNU coreutils and mountpoint.
+Attach a fresh writable filesystem at `/workspace/artifacts` for each
+measurement job. Isolate it from other jobs and retain it after worker teardown.
 Keep the mount outside the measurement container. Restrict egress to public
 destinations at the worker boundary. Dispatch inputs and workflow logs are public.
 
@@ -69,14 +70,30 @@ destinations at the worker boundary. Dispatch inputs and workflow logs are publi
 gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
 ```
 
-Start with a smoke check. Use `mode=full` for measurements only after checking
-the plan and time budget. Each job runs the image's offline plan, then one
-provider with 4 CPUs, 6 GiB of memory and 512 MiB of shared memory.
-A completed collection can include failed cases.
+### Image interface
 
-The first 90 minutes of the 100-minute step cover image pull, setup, the
-offline plan and collection under one deadline. Shutdown, copying, checksums
-and publication share the next eight minutes. The last two minutes allow
+1. The planning job runs the image once with the argument `plan` and networking
+   disabled. Print a single UTF-8 JSON object (up to 64 KiB) to stdout, for
+   example `{"providers":["extract-a","extract-b"],"tasks":50}`. Only
+   `providers` reaches the matrix. Supply 1–256 unique public IDs, each up to
+   100 characters. Start with a lowercase ASCII letter or digit, then use
+   lowercase letters, digits, dots, underscores or hyphens. The suffix
+   `-partial` is reserved. An invalid or failed plan stops the run.
+2. Each ID gets one job, with up to six running at once. The same image
+   receives two arguments, `smoke <provider>` or `full <provider>`.
+   Each container runs as UID 10001 with 4 CPUs, 6 GiB of memory and 512 MiB
+   of shared memory. The worker sets `WEBSTONE_IMAGE_ID` to the pinned image
+   reference. No credentials or companion services are supplied.
+3. Write the job identity to `/out/job.json` and evidence under `/out/run/`.
+   Return zero for a completed collection, which can include failed cases.
+   Return nonzero on execution failure and leave any partial evidence in place.
+
+Start with a smoke check. Use `mode=full` only after checking the plan and
+time budget. A dispatch runs every listed provider.
+
+Each stage has its own 90-minute deadline including image pull and setup.
+For measurements, shutdown, copying, checksums and publication share
+the next eight minutes. The last two minutes allow
 for forced termination and cleanup. A setup timeout removes the temporary
 containers. On a collection timeout the launcher stops the container and
 stores completed output and a `timeout.txt` receipt in the `-partial` directory.

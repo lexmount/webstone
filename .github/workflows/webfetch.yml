@@ -1,14 +1,14 @@
-name: Web Fetch comparison
+name: Benchmark comparison
 
 on:
   workflow_dispatch:
     inputs:
       image:
-        description: Reviewed Web Fetch image pinned by SHA-256 digest
+        description: Reviewed benchmark image pinned by SHA-256 digest
         required: true
         type: string
       mode:
-        description: Run one diagnostic case or the full suite
+        description: Run a diagnostic sample or the full suite
         type: choice
         options: [smoke, full]
         default: smoke
@@ -17,16 +17,33 @@ permissions:
   contents: read
 
 jobs:
-  measure:
-    name: Web Fetch (${{ matrix.engine }})
+  plan:
     if: github.ref_type == 'branch'
+    runs-on: ci-docker-${{ github.run_id }}-${{ github.run_attempt }}
+    timeout-minutes: 110
+    outputs:
+      providers: ${{ steps.discover.outputs.providers }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Discover providers offline
+        id: discover
+        timeout-minutes: 100
+        env:
+          IMAGE: ${{ inputs.image }}
+        run: bash scripts/benchmark-ci.sh plan
+
+  measure:
+    needs: plan
+    name: Measure (${{ matrix.provider }})
     runs-on: ci-docker-${{ github.run_id }}-${{ github.run_attempt }}
     timeout-minutes: 110
     strategy:
       fail-fast: false
       max-parallel: 6
       matrix:
-        engine: [diting, moli-webfetch, lightpanda, obscura, chromium, kitesurf-local]
+        provider: ${{ fromJSON(needs.plan.outputs.providers) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -34,8 +51,8 @@ jobs:
       - name: Run one provider and archive its evidence
         timeout-minutes: 100
         env:
-          ENGINE: ${{ matrix.engine }}
+          PROVIDER: ${{ matrix.provider }}
           IMAGE: ${{ inputs.image }}
           MODE: ${{ inputs.mode }}
           ARTIFACT_DIR: /workspace/artifacts
-        run: bash scripts/webfetch-ci.sh
+        run: bash scripts/benchmark-ci.sh measure
