@@ -11,10 +11,12 @@ case "${1:-}" in
     measure)
         [[ "$MODE" == smoke || "$MODE" == full ]] || exit 1
         [[ "$PROVIDER" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ && "$PROVIDER" != *-partial ]] || exit 1
-        [[ "$ARTIFACT_DIR" == /* ]] && mountpoint -q "$ARTIFACT_DIR" && [[ -w "$ARTIFACT_DIR" ]] || {
-            echo "A writable job artifact mount is required" >&2
-            exit 1
-        }
+        if [[ -n ${CI_ARTIFACT_DIR:-} ]]; then
+            [[ "$CI_ARTIFACT_DIR" == /* && -d "$CI_ARTIFACT_DIR" && -w "$CI_ARTIFACT_DIR" ]] || {
+                echo "Runner evidence directory is unavailable" >&2
+                exit 1
+            }
+        fi
         ;;
     *) echo "Expected plan or measure" >&2; exit 1 ;;
 esac
@@ -90,6 +92,10 @@ archive() {
         cat SHA256SUMS
     )
     mv -T -- "$stage" "$ARTIFACT_DIR/$name"
+    # Only temporary archives are eligible for explicit publication.
+    if [[ -z ${CI_ARTIFACT_DIR:-} ]]; then
+        printf 'archive=%s\n' "$ARTIFACT_DIR/$name" >> "$GITHUB_OUTPUT"
+    fi
 }
 
 # One process-group deadline for all setup and collection, then one for recovery.
@@ -124,6 +130,13 @@ JS
     exit 0
 fi
 
+if [[ -n ${CI_ARTIFACT_DIR:-} ]]; then
+    ARTIFACT_DIR=$CI_ARTIFACT_DIR
+else
+    : "${GITHUB_OUTPUT:?Missing job output file}"
+    ARTIFACT_DIR=$(mktemp -d "$RUNNER_TEMP/evidence.XXXXXXXX")
+fi
+export ARTIFACT_DIR
 stage="$ARTIFACT_DIR/.staging.$container"
 export stage
 receipt=

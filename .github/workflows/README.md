@@ -59,12 +59,11 @@ providers, frozen inputs and scorer. See the
 The selected Git branch supplies the workflow and launcher. The measured
 revision comes from the image, so check its source commit before dispatch.
 
-Use disposable Linux x64 workers with the label `ci-docker-<run ID>-<attempt>`,
-Docker, Node.js 22 or later, GNU tar, GNU coreutils and mountpoint.
-Attach a fresh writable filesystem at `/workspace/artifacts` for each
-measurement job. Isolate it from other jobs and retain it after worker teardown.
-Keep the mount outside the measurement container. Restrict egress to public
-destinations at the worker boundary. Dispatch inputs and workflow logs are public.
+By default both jobs use GitHub-hosted Ubuntu 24.04 workers. For disposable
+self-hosted Linux x64 workers, set the repository variable `BENCHMARK_RUNNER_PREFIX`.
+The requested label is `<prefix>-<run ID>-<attempt>`. Provide Docker, Node.js 22
+or later, GNU tar and GNU coreutils. Isolate workers from private networks.
+Dispatch inputs, provider IDs and logs are public.
 
 ```sh
 gh workflow run webfetch.yml --ref "$BRANCH" -f image="$IMAGE@sha256:$DIGEST" -f mode=smoke
@@ -102,21 +101,24 @@ A Docker client failure produces a `client-error.txt` receipt instead.
 Worker loss, cancellation or storage failure can still interrupt archiving.
 Reconcile unfinished calls before retrying any failed provider.
 
-Retrieve the run from the runner operator's read-only SSH endpoint within
-seven days. The operator supplies the host, port and approved SSH account.
-The example uses modern scp with SFTP support. Each attempt contains isolated
-worker directories. Use the provider directory name to identify the method.
+### Evidence storage
 
-```sh
-scp -P "$PORT" -r "$ACCOUNT@$HOST:/runs/$RUN_ID" .
-```
+By default the worker writes to a fresh temporary directory. These files expire
+with the worker. To keep them on GitHub, explicitly select `upload_evidence`
+when dispatching (or pass `-f upload_evidence=true`). Only do this for data
+approved for publication, including partial responses. Download the artifacts
+from the run page or with `gh run download RUN_ID`.
 
-Each completed provider directory contains `evidence.tar.gz` and `SHA256SUMS`.
+A runner may instead provide `CI_ARTIFACT_DIR`, an absolute, writable directory
+dedicated to that job. The runner manages persistence, access and retrieval.
+In this mode the workflow never uploads evidence to GitHub, even if requested.
+An unavailable configured directory fails the job before collection.
+
+Each archive includes `evidence.tar.gz` and `SHA256SUMS`.
 Compare the digest to the job log, run `sha256sum -c SHA256SUMS` in that
 directory and unpack trusted archives into separate empty directories.
 Keep directories ending in `-partial` for diagnostics only. Ignore hidden
-staging directories. No page content is uploaded to GitHub. Restrict storage
-and SSH access to approved readers. The archives contain raw responses.
+staging directories. Archives contain raw responses.
 
 Compare the commit, image, dataset revision and mode in each `job.json`.
 Use only complete full runs from the same batch for reporting. The workflow
