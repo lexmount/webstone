@@ -273,6 +273,7 @@ def cleanup_browser_runtime(
 # Adapters register themselves on import; each module names only its own engine.
 from harness.environments.browser import (  # noqa: E402
     chromium,  # noqa: F401
+    clearcote,  # noqa: F401
     diting,  # noqa: F401
     kitesurf,  # noqa: F401
     lightpanda,  # noqa: F401
