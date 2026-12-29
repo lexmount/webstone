@@ -232,10 +232,14 @@ def test_image_job_and_evidence(tmp_path, launcher, mode, code):
     assert (directory / "evidence.tar.gz").read_bytes() == archive
 
 
-def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher):
+@pytest.mark.parametrize("built", [False, True])
+def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher, built):
     cmd, base, output = launcher
     output.mkdir()
     env = dict(base, MODE="full", STALL="1", BENCHMARK_COLLECTION_SECONDS="1")
+    if built:
+        env.update(IMAGE="", BUILT_DIGEST="sha256:" + "b" * 64,
+                   CI_IMAGE_REPOSITORY="registry.example.org/team/image")
     result = subprocess.run(cmd, env=env, timeout=10, capture_output=True, text=True)
     assert result.returncode != 0
     assert not (tmp_path / "container").exists()
@@ -245,6 +249,8 @@ def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher):
         assert archive.extractfile("sentinel").read() == b"completed\n"
     receipt = (partial / "timeout.txt").read_text(encoding="utf-8")
     assert "timeout mode=full provider=diting budget_seconds=1 exit=124" in receipt
+    expected = "registry.example.org/team/image@sha256:" + "b" * 64 if built else base["IMAGE"]
+    assert receipt.rstrip().endswith(f" image={expected}")
     sums = {}
     for line in (partial / "SHA256SUMS").read_text(encoding="utf-8").splitlines():
         digest, name = line.split()
@@ -259,9 +265,14 @@ def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher):
 def test_wait_client_error_is_not_a_provider_timeout(launcher):
     cmd, base, output = launcher
     output.mkdir()
-    assert subprocess.run(cmd, env=dict(base, MODE="smoke", WAIT_ERROR="1")).returncode != 0
+    digest = "sha256:" + "a" * 64
+    env = dict(base, MODE="smoke", WAIT_ERROR="1", IMAGE="", BUILT_DIGEST=digest,
+               GITHUB_REPOSITORY="Team/Project", GITHUB_ACTOR="actor", PACKAGE_TOKEN="test-token",
+               CI_IMAGE_REPOSITORY="")
+    assert subprocess.run(cmd, env=env).returncode != 0
     partial = output / "smoke-diting-partial"
-    assert (partial / "client-error.txt").is_file()
+    receipt = (partial / "client-error.txt").read_text(encoding="utf-8")
+    assert receipt.rstrip().endswith(f" image=ghcr.io/team/project-benchmark@{digest}")
     assert not (partial / "timeout.txt").exists()
 
 
@@ -353,12 +364,12 @@ def test_build_committed_tree_and_pin_publish_result(tmp_path, source):
     build, commit, _ = source
     result = build(CACHE_ERROR="manifest unknown")
     assert result.returncode == 0, result.stderr
-    calls = (tmp_path / "commands").read_text()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8")
     assert "login ghcr.io " in calls
     assert f"--build-arg WEBSTONE_COMMIT={commit} -f deploy/preview/Dockerfile" in calls
     assert f"push ghcr.io/example/project-benchmark:{commit}-" in calls
-    assert (tmp_path / "step-output").read_text() == "digest=sha256:" + "a" * 64 + "\n"
-    assert (tmp_path / "members").read_text().splitlines() == [
+    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+    assert (tmp_path / "members").read_text(encoding="utf-8").splitlines() == [
         "deploy/", "deploy/preview/", "deploy/preview/Dockerfile"]
     assert "test-token" not in calls + result.stdout + result.stderr
 
@@ -367,10 +378,10 @@ def test_reuse_commit_with_runner_registry(tmp_path, source):
     build, commit, _ = source
     result = build(CI_IMAGE_REPOSITORY="registry.example.org:5000/team/cache")
     assert result.returncode == 0, result.stderr
-    calls = (tmp_path / "commands").read_text().splitlines()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert len(calls) == 1 and calls[0].startswith(
         f"buildx imagetools inspect registry.example.org:5000/team/cache:{commit}-")
-    assert (tmp_path / "step-output").read_text() == "digest=sha256:" + "a" * 64 + "\n"
+    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
 
 
 def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
@@ -381,7 +392,7 @@ def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
     assert not (tmp_path / "step-output").exists()
     for track in ("preview", "second"):
         assert build(DOCKERFILE=f"deploy/{track}/Dockerfile").returncode == 0
-    tags = [s for s in (tmp_path / "commands").read_text().splitlines() if s.startswith("buildx")]
+    tags = [s for s in (tmp_path / "commands").read_text(encoding="utf-8").splitlines() if s.startswith("buildx")]
     assert len(set(tags)) == 2
 
 
@@ -395,7 +406,7 @@ def test_invalid_build_cannot_feed_the_matrix(tmp_path, source, options):
     build, _, _ = source
     assert build(**options).returncode != 0
     assert not (tmp_path / "step-output").exists()
-    assert "push " not in (tmp_path / "commands").read_text()
+    assert "push " not in (tmp_path / "commands").read_text(encoding="utf-8")
 
 
 def test_branch_plan_and_measure_use_identical_pinned_image(tmp_path, launcher):
@@ -407,7 +418,7 @@ def test_branch_plan_and_measure_use_identical_pinned_image(tmp_path, launcher):
     assert result.returncode == 0 and message == 'providers=["diting"]\n'
     output.mkdir()
     subprocess.run(cmd, env=dict(base, MODE="smoke", EXIT_CODE="0", **opts), check=True)
-    calls = (tmp_path / "commands").read_text()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8")
     assert calls.count(f"pull --platform linux/amd64 registry.example.org/team/image@{digest}") == 2
     assert calls.count(f"WEBSTONE_IMAGE_ID=registry.example.org/team/image@{digest}") == 2
 
@@ -420,7 +431,7 @@ def test_prebuilt_package_uses_token_only_for_own_image(tmp_path, launcher):
                              GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor", PACKAGE_TOKEN=token)
         assert result.returncode == 0
         assert token not in result.stdout + result.stderr
-    calls = (tmp_path / "commands").read_text()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8")
     assert token not in calls
     assert calls.count("login ghcr.io ") == 1
     assert calls.count("pull --platform linux/amd64") == 2

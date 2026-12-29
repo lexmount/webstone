@@ -66,6 +66,8 @@ collect() {
     # Seed a fresh output directory for the numeric Docker user without cp -a.
     mkdir -m 1777 "$root/out"
     tar -C "$root" -cf - out | docker cp - "$container:/"
+    # Recovery runs in another process. Record the exact image used by create.
+    printf '%s\n' "$IMAGE" > "$root/image"
     touch "$root/collecting"
     docker start "$container" >/dev/null
     docker wait "$container"
@@ -153,6 +155,8 @@ status=$(timeout -k 5s "$budget" bash -euo pipefail -c 'collect measure') || {
         echo "Benchmark setup failed for $PROVIDER ($receipt, exit $status)" >&2
         exit 1
     fi
+    IFS= read -r IMAGE < "$root/image"
+    export IMAGE
 }
 export status receipt
 timeout -k 5s "$recovery" bash -euo pipefail -c archive
