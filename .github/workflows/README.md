@@ -75,8 +75,10 @@ provider with 4 CPUs, 6 GiB of memory and 512 MiB of shared memory.
 A completed collection can include failed cases.
 
 The first 90 minutes of the 100-minute step cover image pull, setup, the
-offline plan and collection. The launcher reserves the last ten minutes for
-shutdown and archiving. On a collection timeout it stops the container and
+offline plan and collection under one deadline. Shutdown, copying, checksums
+and publication share the next eight minutes. The last two minutes allow
+for forced termination and cleanup. A setup timeout removes the temporary
+containers. On a collection timeout the launcher stops the container and
 stores completed output and a `timeout.txt` receipt in the `-partial` directory.
 The manifest covers both files. The job fails even when archiving succeeds.
 A Docker client failure produces a `client-error.txt` receipt instead.

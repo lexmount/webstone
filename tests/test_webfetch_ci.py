@@ -41,7 +41,8 @@ def launcher(tmp_path):
         "docker": """
 echo "$*" >> "$RUNNER_TEMP/commands"
 case "$1" in
-    create) echo example ;;
+    pull|run|create)
+        if [[ $1 == "${STALL_SETUP:-}" ]]; then exec sleep 15; fi ;;
     start)
         if [[ -n ${STALL:-} ]]; then
             mkdir "$RUNNER_TEMP/container"
@@ -50,7 +51,10 @@ case "$1" in
     stop) touch "$RUNNER_TEMP/stopped" ;;
     rm) rm -rf "$RUNNER_TEMP/container" ;;
     cp)
-        if [[ $2 == - ]]; then tar -tf - | grep -qx "out/";
+        if [[ $2 == - ]]; then
+            tar -tf - | grep -qx "out/"
+            if [[ ${STALL_SETUP:-} == seed ]]; then exec sleep 15; fi
+        elif [[ -n ${STALL_COPY:-} ]]; then exec sleep 15
         elif [[ -n ${STALL:-} ]]; then
             test -f "$RUNNER_TEMP/stopped"
             tar -cf - -C "$RUNNER_TEMP/container" sentinel
@@ -91,8 +95,9 @@ def test_image_job_and_evidence(tmp_path, launcher, mode, code):
     assert calls[2].endswith(f"-e WEBSTONE_IMAGE_ID={image} {image} {mode} diting")
     for call in calls[1:3]:
         assert "--cpus 4 --memory 6g --memory-swap 6g --shm-size 512m" in call
-    assert calls[3] == "cp - example:/"
-    assert calls[-1] == "rm -fv example"
+    container = calls[2].split()[2]
+    assert calls[3] == f"cp - {container}:/"
+    assert calls[-1] == f"rm -fv {container}"
     directory = output / (f"{mode}-diting" + ("-partial" if code else ""))
     archive = (directory / "evidence.tar.gz").read_bytes()
     assert gzip.decompress(archive) == b"sample\n"
@@ -136,3 +141,32 @@ def test_wait_client_error_is_not_a_provider_timeout(launcher):
     partial = output / "smoke-diting-partial"
     assert (partial / "client-error.txt").is_file()
     assert not (partial / "timeout.txt").exists()
+
+
+@pytest.mark.parametrize("step", ["pull", "run", "create", "seed"])
+def test_setup_deadline_removes_owned_container(tmp_path, launcher, step):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", STALL_SETUP=step, WEBFETCH_COLLECTION_SECONDS="1")
+    result = subprocess.run(cmd, env=env, timeout=10, capture_output=True, text=True)
+    assert result.returncode != 0
+    assert "setup failed for diting (timeout" in result.stderr
+    assert not list(output.iterdir())
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
+    assert not any(call.startswith("start ") for call in calls)
+    if step == "pull":
+        assert len(calls) == 1
+    else:
+        call = calls[1 if step == "run" else 2].split()
+        assert calls[-1] == f"rm -fv {call[call.index('--name') + 1]}"
+
+
+def test_recovery_deadline_discards_unsealed_stage(tmp_path, launcher):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", EXIT_CODE="0", STALL_COPY="1", WEBFETCH_RECOVERY_SECONDS="1")
+    result = subprocess.run(cmd, env=env, timeout=10)
+    assert result.returncode == 124
+    assert not list(output.iterdir())
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
+    assert calls[-1].startswith("rm -fv ")
