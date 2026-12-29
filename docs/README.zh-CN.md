@@ -297,13 +297,14 @@ make ci
 
 ## Webstone Community
 
-社区项目及 GitHub Star 数截至 2026-12-28 · [调研提示词](community-research.md)
+社区项目及 GitHub Star 数截至 2026-12-29 · [调研提示词](community-research.md)
 
 | 用途 | 类型 | 项目与出处 | 具体做法 |
 | --- | --- | --- | --- |
 | **网页读取** | 网页工具库 | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
-|  | 编程智能体 | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,090](https://github.com/can1357/oh-my-pi) | 用 LexBench-Web-Fetch 测试 30 页，保留所需内容的页面从 8 页增至 18 页，因而改为默认读取整页。 |
-|  | 浏览器引擎 | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,943](https://github.com/lightpanda-io/browser) | 根据 Webstone 失败用例，修复 Markdown 和语义树漏掉 iframe 内容的问题。 |
+|  | 编程智能体 | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,131](https://github.com/can1357/oh-my-pi) | 用 LexBench-Web-Fetch 测试 30 页，保留所需内容的页面从 8 页增至 18 页，因而改为默认读取整页。 |
+|  | 浏览器引擎 | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 43,981](https://github.com/lightpanda-io/browser) | 根据 Webstone 失败用例，修复 Markdown 和语义树漏掉 iframe 内容的问题。 |
+|  | 浏览器引擎 | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,644](https://github.com/lexmount/moli) | 针对 LexBench-Web-Fetch v5 的八类任务，分别为 Moli 1.1.31 配置抓取参数。 |
 |  | 浏览器引擎 | [pageon](https://github.com/hupe1980/pageon/pull/21) [★ 1](https://github.com/hupe1980/pageon) | 修复滚动页面内容不全的问题后，用 Webstone 的网页回测。 |
 | **接口评测** | 浏览器引擎 | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 29](https://github.com/yinnho/diting) | 将自托管搜索接口接入 Web Search。 |
 |  | 网页接口 | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | 将搜索和网页读取接口分别接入 Web Search 和 Web Fetch。 |
