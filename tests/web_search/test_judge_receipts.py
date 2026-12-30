@@ -699,7 +699,7 @@ def test_preexisting_repair_cannot_hide_reasoning_in_the_original(run_judge, mon
     body = json.dumps(prior["response"]).encode()
     prior["attempts"][0].update(response_bytes_base64=base64.b64encode(body).decode(),
                                 response_sha256=hashlib.sha256(body).hexdigest())
-    next(run_judge.output.glob("????????????????.json")).write_text(json.dumps(call))
+    next(run_judge.output.glob("????????????????.json")).write_text(json.dumps(call), encoding="utf-8")
     with pytest.raises(ValueError, match="reasoning"):
         validate_model_evidence(evidence)
     with pytest.raises(ValueError, match="reasoning"):
