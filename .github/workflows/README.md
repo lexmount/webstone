@@ -118,9 +118,11 @@ are public. No benchmark starts when a branch is pushed or merged.
 Start with a smoke check. Use `mode=full` only after checking the plan and
 time budget. A dispatch runs every listed provider.
 
-Each stage has its own 90-minute deadline including image pull and setup.
+Planning and smoke collection each have 90 minutes including image pull and setup.
+Full collection has 200 minutes per provider, with a 215-minute step and a
+225-minute job. Allow additional time for worker startup when setting its lifetime.
 For measurements, shutdown, copying, checksums and publication share
-the next eight minutes. The last two minutes allow
+the next eight minutes. At least two more minutes allow
 for forced termination and cleanup. A setup timeout removes the temporary
 containers. On a collection timeout the launcher stops the container and
 stores completed output and a `timeout.txt` receipt in the `-partial` directory.
