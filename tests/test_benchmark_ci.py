@@ -53,7 +53,10 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     for step in (plan["steps"][-1], collect):
         assert step["env"]["IMAGE"] == "${{ inputs.image }}"
     assert plan["steps"][-1]["timeout-minutes"] == "100"
-    assert "timeout-minutes" not in job and "timeout-minutes" not in collect
+    assert job["timeout-minutes"] == (
+        "${{ inputs.mode == 'full' && vars.BENCHMARK_RUNNER_PREFIX && 450 || 360 }}"
+    )
+    assert "timeout-minutes" not in collect
     assert "vars.BENCHMARK_RUNNER_PREFIX" in job["runs-on"]
     assert "github.run_id, github.run_attempt" in job["runs-on"]
     assert job["runs-on"].endswith("|| 'ubuntu-24.04' }}")
