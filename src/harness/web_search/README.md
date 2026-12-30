@@ -361,7 +361,13 @@ in both directions without narrowing the columns to fit every method.
 
 For explicitly authorized model annotations, run `uv run --frozen python -m harness.web_search judge`
 with `--report`, `--output`, `--model` and `--base-url`. Supply the credential through
-`SEARCH_JUDGE_API_KEY`; do not put credentials in CLI arguments. The runner freezes
+`SEARCH_JUDGE_API_KEY`; do not put credentials in CLI arguments. For L1 and L2 the default Bifrost request sends
+`enable_thinking=false` inside `extra_params`. Use `--thinking-transport direct`
+when the gateway requires that field at the top level. If a response reports
+reasoning tokens or reasoning content despite this setting, judging stops.
+Check the gateway configuration before resuming. A different request format
+requires a new judge output directory and reuses the saved search responses.
+The runner freezes
 its contract, retains each response, resumes completed queries and refuses changed
 inputs. Import its `relevance.json` through the existing report `--relevance` option.
 When adding providers, `--reuse-evidence` first verifies the original provider
