@@ -118,13 +118,14 @@ are public. No benchmark starts when a branch is pushed or merged.
 Start with a smoke check. Use `mode=full` only after checking the plan and
 time budget. A dispatch runs every listed provider.
 
-Planning and smoke collection each have 90 minutes including image pull and setup.
-Full collection has 200 minutes per provider, with a 215-minute step and a
-225-minute job. Allow additional time for worker startup when setting its lifetime.
-For measurements, shutdown, copying, checksums and publication share
-the next eight minutes. At least two more minutes allow
-for forced termination and cleanup. A setup timeout removes the temporary
-containers. On a collection timeout the launcher stops the container and
+The offline plan has a 90-minute deadline. Measurement jobs use the runner
+lifetime and the platform's job limits. Each provider runs in its own job.
+Allow time for the image pull, retries and evidence transfer. Once collection
+ends, the launcher allows up to eight minutes for shutdown and archiving.
+
+For local diagnostics, set `BENCHMARK_COLLECTION_SECONDS` to a positive
+number of seconds to test timeout recovery. A setup timeout removes the
+temporary containers. On a collection timeout the launcher stops the container and
 stores completed output and a `timeout.txt` receipt in the `-partial` directory.
 The manifest covers both files. The job fails even when archiving succeeds.
 A Docker client failure produces a `client-error.txt` receipt instead.

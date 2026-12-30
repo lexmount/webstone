@@ -46,9 +46,8 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert collect["run"] == "bash scripts/benchmark-ci.sh measure"
     for step in (plan["steps"][-1], collect):
         assert step["env"]["IMAGE"] == "${{ inputs.image }}"
-    assert collect["timeout-minutes"] == "${{ inputs.mode == 'full' && 215 || 100 }}"
-    assert job["timeout-minutes"] == "${{ inputs.mode == 'full' && 225 || 110 }}"
     assert plan["steps"][-1]["timeout-minutes"] == "100"
+    assert "timeout-minutes" not in job and "timeout-minutes" not in collect
     assert "vars.BENCHMARK_RUNNER_PREFIX" in job["runs-on"]
     assert "github.run_id, github.run_attempt" in job["runs-on"]
     assert job["runs-on"].endswith("|| 'ubuntu-24.04' }}")
@@ -247,6 +246,17 @@ def test_image_job_and_evidence(tmp_path, launcher, mode, code):
     assert (directory / "evidence.tar.gz").read_bytes() == archive
 
 
+@pytest.mark.parametrize("mode", ["smoke", "full"])
+def test_measurement_has_no_default_collection_deadline(launcher, mode):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE=mode, WAIT_ERROR="1")
+    env.pop("BENCHMARK_COLLECTION_SECONDS", None)
+    assert subprocess.run(cmd, env=env, timeout=10).returncode != 0
+    receipt = output / f"{mode}-diting-partial" / "client-error.txt"
+    assert "budget_seconds=none " in receipt.read_text(encoding="utf-8")
+
+
 @pytest.mark.parametrize("built", [False, True])
 def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher, built):
     cmd, base, output = launcher
@@ -383,7 +393,8 @@ def test_build_committed_tree_and_pin_publish_result(tmp_path, source):
     assert "login ghcr.io " in calls
     assert f"--build-arg WEBSTONE_COMMIT={commit} -f deploy/preview/Dockerfile" in calls
     assert f"push ghcr.io/example/project-benchmark:{commit}-" in calls
-    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+    output = (tmp_path / "step-output").read_text(encoding="utf-8")
+    assert output == "digest=sha256:" + "a" * 64 + "\n"
     assert (tmp_path / "members").read_text(encoding="utf-8").splitlines() == [
         "deploy/", "deploy/preview/", "deploy/preview/Dockerfile"]
     assert "test-token" not in calls + result.stdout + result.stderr
@@ -396,7 +407,8 @@ def test_reuse_commit_with_runner_registry(tmp_path, source):
     calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert len(calls) == 1 and calls[0].startswith(
         f"buildx imagetools inspect registry.example.org:5000/team/cache:{commit}-")
-    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+    output = (tmp_path / "step-output").read_text(encoding="utf-8")
+    assert output == "digest=sha256:" + "a" * 64 + "\n"
 
 
 def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
@@ -407,7 +419,8 @@ def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
     assert not (tmp_path / "step-output").exists()
     for track in ("preview", "second"):
         assert build(DOCKERFILE=f"deploy/{track}/Dockerfile").returncode == 0
-    tags = [s for s in (tmp_path / "commands").read_text(encoding="utf-8").splitlines() if s.startswith("buildx")]
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
+    tags = [s for s in calls if s.startswith("buildx")]
     assert len(set(tags)) == 2
 
 
@@ -443,7 +456,8 @@ def test_prebuilt_package_uses_token_only_for_own_image(tmp_path, launcher):
     digest = "@sha256:" + "e" * 64
     for repo in ("ghcr.io/team/repo-benchmark", "ghcr.io/team/repo-benchmark-extra"):
         result, _ = discover(launcher, '{"providers":["diting"]}', IMAGE=repo + digest,
-                             GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor", PACKAGE_TOKEN=token)
+                             GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor",
+                             PACKAGE_TOKEN=token)
         assert result.returncode == 0
         assert token not in result.stdout + result.stderr
     calls = (tmp_path / "commands").read_text(encoding="utf-8")

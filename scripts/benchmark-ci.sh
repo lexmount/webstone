@@ -23,13 +23,15 @@ case "${1:-}" in
     *) echo "Expected plan or measure" >&2; exit 1 ;;
 esac
 
-# Shorter budgets are useful for diagnostics. Never allow timeout's unlimited 0.
+# Measurement follows the runner lifetime unless a diagnostic sets a deadline.
 limit=5400
 if [[ $1 == measure && ${MODE:-} == full ]]; then limit=12000; fi
-budget=${BENCHMARK_COLLECTION_SECONDS:-$limit}
+budget=${BENCHMARK_COLLECTION_SECONDS:-}
+if [[ $1 == plan || -z ${CI_ARTIFACT_DIR:-} ]]; then budget=${budget:-$limit}; fi
 recovery=${BENCHMARK_RECOVERY_SECONDS:-480}
-[[ "$budget" =~ ^[1-9][0-9]{0,4}$ && "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
-(( budget <= limit && recovery <= 480 )) || exit 1
+[[ -z "$budget" || "$budget" =~ ^[1-9][0-9]{0,4}$ ]] || exit 1
+[[ "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
+(( ${budget:-0} <= limit && recovery <= 480 )) || exit 1
 
 root=$(mktemp -d "$RUNNER_TEMP/benchmark.XXXXXXXX")
 # Name both containers before creation so cleanup can work even if the client hangs.
@@ -90,7 +92,7 @@ archive() {
         docker cp "$container:/out/." - | gzip -1 > evidence.tar.gz
         if [[ -n "$receipt" ]]; then
             printf '%s mode=%s provider=%s budget_seconds=%s exit=%s image=%s\n' \
-                "$receipt" "$MODE" "$PROVIDER" "$budget" "$status" "$IMAGE" > "$receipt.txt"
+                "$receipt" "$MODE" "$PROVIDER" "${budget:-none}" "$status" "$IMAGE" > "$receipt.txt"
             files+=("$receipt.txt")
         fi
         sha256sum "${files[@]}" > SHA256SUMS
@@ -105,8 +107,6 @@ archive() {
     fi
 }
 
-# One process-group deadline for all setup and collection, then one for recovery.
-# Each step reserves at least two minutes after recovery for final cleanup.
 export -f collect archive
 if [[ $1 == plan ]]; then
     timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
@@ -147,12 +147,12 @@ export ARTIFACT_DIR
 stage="$ARTIFACT_DIR/.staging.$container"
 export stage
 receipt=
-status=$(timeout -k 5s "$budget" bash -euo pipefail -c 'collect measure') || {
+measure=(bash -euo pipefail -c 'collect measure')
+if [[ -n $budget ]]; then measure=(timeout -k 5s "$budget" "${measure[@]}"); fi
+status=$("${measure[@]}") || {
     status=$?
-    case "$status" in
-        124|137) receipt=timeout ;;
-        *) receipt=client-error ;;
-    esac
+    receipt=client-error
+    if [[ -n $budget && ($status == 124 || $status == 137) ]]; then receipt=timeout; fi
     if [[ ! -f "$root/collecting" ]]; then
         echo "Benchmark setup failed for $PROVIDER ($receipt, exit $status)" >&2
         exit 1
