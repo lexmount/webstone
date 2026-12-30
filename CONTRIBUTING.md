@@ -13,9 +13,11 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 
 ## Choose a contribution
 
+A category groups tracks. Each track contains benchmarks with a common goal. A method can compete on several benchmarks. Each result identifies the method, benchmark and version.
+
 | Change | Where to start and what to include |
 | --- | --- |
-| Topic | Propose the question, audience and tracks in a website issue. Reuse a navigation group when possible. A topic has no score. |
+| Category | Reuse an existing category when possible. For a new one, open a website issue with the audience, question and tracks it covers. |
 | Track | Explain why existing tracks cannot compare these methods fairly. Define the environment, input, output, timing and common metrics. Follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website). |
 | Benchmark | Propose the dataset revision by [dataset PR](docs/benchmarks.md#historical-bindings-and-new-revisions). Pin the accepted inputs and add positive and negative scoring controls. Nominate one shareable example ID and its exact input before testing, or explain why none can be shared. |
 | Method | Follow [Add a method](#add-a-method). Include the runnable configuration, version and smoke test. Maintainers run and publish the first comparison. |
