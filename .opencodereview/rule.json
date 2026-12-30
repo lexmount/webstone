@@ -5,5 +5,11 @@
       "rule": "docs/references/review-guidelines.md",
       "merge_system_rule": true
     }
+  ],
+  "include": [
+    "**/*.md",
+    "**/*.markdown",
+    "**/test_*.py",
+    "**/*_test.py"
   ]
 }
