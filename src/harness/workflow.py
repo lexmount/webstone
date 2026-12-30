@@ -319,7 +319,9 @@ def _artifact_sha256(root: Path, relative: str, *, typed: bool = False) -> str:
     return digest
 
 
-def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
+def execute(profile: Path, output: Path, *, publish: bool = False,
+            submit_results: bool = False, provider_urls: dict | None = None,
+            public_report_request: str | None = None) -> dict:
     """Run registered owners in order; completed stages are verified, never replayed."""
     from harness.cli import TRACKS
 
@@ -377,6 +379,25 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
         checkpointed.extend(Path(path) for path in stage['outputs'])
     if any('publish' in stage['command'].split('-') for stage in stages) and not publish:
         raise ValueError('Publishing requires the explicit --publish option')
+    if submit_results:
+        final = stages[-1]
+        if final['command'] != 'export' or len(final['outputs']) != 1:
+            raise ValueError('--submit-results needs a final export stage with one JSON output')
+        from harness.results.export import export_parser
+
+        parser = export_parser(selects_benchmark=True)
+        if {'-h', '--help'}.intersection(final['args']):
+            raise ValueError('Export help cannot submit results')
+        args = parser.parse_args(final['args'])
+        if args.output not in (Path(final['outputs'][0]), Path('{run}') / final['outputs'][0]):
+            raise ValueError('The declared output must match the final export --output')
+        if args.measurement_pr is not None:
+            if args.measurement_pr < 1:
+                raise ValueError('Expected a positive --measurement-pr number')
+        elif not args.receipt or not (public_report_request or '').strip():
+            raise ValueError('Use --measurement-pr or --receipt with --public-report-request')
+    elif provider_urls or public_report_request:
+        raise ValueError('Submission options require --submit-results')
     output = unlinked_path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     journal = unlinked_path(output / 'workflow-state.json')
@@ -397,8 +418,19 @@ def execute(profile: Path, output: Path, *, publish: bool = False) -> dict:
             atomic_bytes(frozen, raw)
         elif frozen.read_bytes() != raw:
             raise ValueError('Frozen workflow profile changed')
+        if 'submission' in state and not submit_results:
+            raise ValueError('Resume this submission with --submit-results')
         try:
-            return _execute_stages(stages, plan, output, state, journal)
+            _execute_stages(stages, plan, output, state, journal)
+            state['active_stage'] = None
+            state.pop('error_type', None)
+            if submit_results:
+                _submit_export(output, final['outputs'][0], state, journal,
+                               provider_urls, public_report_request)
+            else:
+                state['status'] = 'complete'
+            atomic_json(journal, state)
+            return state
         except BaseException as error:
             state.update(status='interrupted' if isinstance(error, KeyboardInterrupt)
                          else 'failed', error_type=type(error).__name__)
@@ -448,10 +480,31 @@ def _execute_stages(stages, plan, output, state, journal):
             state.update(status=receipt['status'])
             atomic_json(journal, state)
             raise
-    state.update(status='complete', active_stage=None)
-    state.pop('error_type', None)
-    atomic_json(journal, state)
-    return state
+
+
+def _submit_export(output, relative, state, journal, provider_urls, public_report_request):
+    from harness.results import ResultsClient, SubmissionError
+    from harness.results.cli import read_report
+
+    report = read_report(_artifact(output, relative))
+    _verify_checkpointed_artifacts(output, state)
+    client = ResultsClient()
+    if 'submission' not in state:
+        state['submission'] = client.submit(
+            report, provider_urls, public_report_request=public_report_request)
+        state['status'] = 'waiting_for_review'
+        atomic_json(journal, state)
+    status = client.status(state['submission']['number'], verify_published=True,
+                           expected_report=report)
+    state['submission'] = status
+    if status['state'] == 'closed':
+        raise SubmissionError(f"Result PR closed without merge: {status['url']}")
+    if status.get('published'):
+        state['status'] = 'complete'
+    elif status['state'] == 'open':
+        state['status'] = 'waiting_for_review'
+    else:
+        state['status'] = 'waiting_for_deployment'
 
 
 def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
@@ -469,9 +522,25 @@ def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    from harness.results.cli import provider_urls_from_args
+
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--profile', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--publish', action='store_true')
+    parser.add_argument('--submit-results', action='store_true',
+                        help='Submit the final export for review and verify deployment on resume')
+    parser.add_argument('--provider-url', action='append', default=[], metavar='ID=HTTPS_URL')
+    parser.add_argument('--public-report-request', help='Public report link authorization')
     args = parser.parse_args()
-    print(json.dumps(execute(args.profile, args.output, publish=args.publish)))
+
+    try:
+        state = execute(args.profile, args.output, publish=args.publish,
+                        submit_results=args.submit_results,
+                        provider_urls=provider_urls_from_args(args.provider_url),
+                        public_report_request=args.public_report_request)
+    except ValueError as error:
+        parser.error(str(error))
+    print(json.dumps(state))
+    if state['status'] != 'complete':
+        raise SystemExit(3)
