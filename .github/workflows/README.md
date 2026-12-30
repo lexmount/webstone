@@ -118,13 +118,17 @@ are public. No benchmark starts when a branch is pushed or merged.
 Start with a smoke check. Use `mode=full` only after checking the plan and
 time budget. A dispatch runs every listed provider.
 
-Planning and smoke collection each have 90 minutes including image pull and setup.
-Full collection has 200 minutes per provider, with a 215-minute step and a
-225-minute job. Allow additional time for worker startup when setting its lifetime.
-For measurements, shutdown, copying, checksums and publication share
-the next eight minutes. At least two more minutes allow
-for forced termination and cleanup. A setup timeout removes the temporary
-containers. On a collection timeout the launcher stops the container and
+The offline plan has a 90-minute deadline. With managed evidence storage,
+measurement jobs use the runner lifetime and platform limits. With temporary
+storage, collection keeps the 90-minute smoke and 200-minute full deadlines
+so the worker can still export partial results before it disappears.
+Each provider runs in its own job.
+Allow time for the image pull, retries and evidence transfer. Once collection
+ends, the launcher allows up to eight minutes for shutdown and archiving.
+
+For local diagnostics, set `BENCHMARK_COLLECTION_SECONDS` to a positive
+number of seconds to test timeout recovery. A setup timeout removes the
+temporary containers. On a collection timeout the launcher stops the container and
 stores completed output and a `timeout.txt` receipt in the `-partial` directory.
 The manifest covers both files. The job fails even when archiving succeeds.
 A Docker client failure produces a `client-error.txt` receipt instead.
@@ -143,6 +147,13 @@ A runner may instead provide `CI_ARTIFACT_DIR`, an absolute, writable directory
 dedicated to that job. The runner manages persistence, access and retrieval.
 In this mode the workflow never uploads evidence to GitHub, even if requested.
 An unavailable configured directory fails the job before collection.
+
+With managed storage, the launcher takes a diagnostic copy of `/out` after
+each ten minutes of waiting for the provider. The container keeps running.
+If the worker disappears, look for a `*.partial.tar.gz` file in the job
+directory. Its name includes its SHA-256. A copy may contain unfinished
+writes or omit recent calls. Never score it. A failed copy leaves the previous
+one in place and prints a warning. The final archive supersedes these copies.
 
 Each archive includes `evidence.tar.gz` and `SHA256SUMS`.
 Compare the digest to the job log, run `sha256sum -c SHA256SUMS` in that

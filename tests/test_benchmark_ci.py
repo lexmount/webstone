@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -46,9 +48,8 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert collect["run"] == "bash scripts/benchmark-ci.sh measure"
     for step in (plan["steps"][-1], collect):
         assert step["env"]["IMAGE"] == "${{ inputs.image }}"
-    assert collect["timeout-minutes"] == "${{ inputs.mode == 'full' && 215 || 100 }}"
-    assert job["timeout-minutes"] == "${{ inputs.mode == 'full' && 225 || 110 }}"
     assert plan["steps"][-1]["timeout-minutes"] == "100"
+    assert "timeout-minutes" not in job and "timeout-minutes" not in collect
     assert "vars.BENCHMARK_RUNNER_PREFIX" in job["runs-on"]
     assert "github.run_id, github.run_attempt" in job["runs-on"]
     assert job["runs-on"].endswith("|| 'ubuntu-24.04' }}")
@@ -86,7 +87,7 @@ case "$1" in
             exit "${PLAN_STATUS:-0}"
         fi ;;
     start)
-        if [[ -n ${STALL:-} ]]; then
+        if [[ -n ${STALL:-} || -n ${SLOW:-} ]]; then
             mkdir "$RUNNER_TEMP/container"
             echo completed > "$RUNNER_TEMP/container/sentinel"
         fi ;;
@@ -97,11 +98,32 @@ case "$1" in
             tar -tf - | grep -qx "out/"
             if [[ ${STALL_SETUP:-} == seed ]]; then exec sleep 15; fi
         elif [[ -n ${STALL_COPY:-} ]]; then exec sleep 15
+        elif [[ -n ${SLOW:-} ]]; then
+            if [[ $SLOW == replacement ]]; then
+                n=$(grep -c '^wait ' "$RUNNER_TEMP/commands")
+                if (( n == 2 )); then echo incomplete; exit 1; fi
+                if (( n == 3 )); then echo updated > "$RUNNER_TEMP/container/sentinel"; fi
+            fi
+            tar -cf - -C "$RUNNER_TEMP/container" sentinel
         elif [[ -n ${STALL:-} ]]; then
             test -f "$RUNNER_TEMP/stopped"
             tar -cf - -C "$RUNNER_TEMP/container" sentinel
         else echo sample; exit "${COPY_CODE:-0}"; fi ;;
     wait)
+        if [[ -n ${SLOW:-} ]]; then
+            if [[ -f $RUNNER_TEMP/waiting && $SLOW == finish ]]; then echo 0; exit; fi
+            if [[ $SLOW == replacement ]]; then
+                n=$(grep -c '^wait ' "$RUNNER_TEMP/commands")
+                if (( n > 1 )); then
+                    mkdir "$RUNNER_TEMP/$n"
+                    cp "$CI_ARTIFACT_DIR"/*.partial.tar.gz "$RUNNER_TEMP/$n/"
+                fi
+                if (( n == 4 )); then echo 0; exit; fi
+                trap '' TERM
+            fi
+            touch "$RUNNER_TEMP/waiting"
+            exec sleep 30
+        fi
         if [[ -n ${WAIT_ERROR:-} ]]; then exit 1; fi
         if [[ -n ${STALL:-} ]]; then exec sleep 15; fi
         echo "$EXIT_CODE" ;;
@@ -247,6 +269,66 @@ def test_image_job_and_evidence(tmp_path, launcher, mode, code):
     assert (directory / "evidence.tar.gz").read_bytes() == archive
 
 
+@pytest.mark.parametrize("mode", ["smoke", "full"])
+def test_measurement_has_no_default_collection_deadline(launcher, mode):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE=mode, WAIT_ERROR="1")
+    env.pop("BENCHMARK_COLLECTION_SECONDS", None)
+    assert subprocess.run(cmd, env=env, timeout=10).returncode != 0
+    receipt = output / f"{mode}-diting-partial" / "client-error.txt"
+    assert "budget_seconds=none " in receipt.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("outcome", ["finish", "worker-loss", "replacement"])
+def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome):
+    cmd, base, output = launcher
+    output.mkdir()
+    # Accelerate the wait client only. Never shorten the provider's lifetime.
+    clock = output.parent / "bin/timeout"
+    clock.write_text(
+        '#!/usr/bin/env bash\nif [[ "$*" == *"docker wait "* ]]; then\n'
+        '    exec /usr/bin/timeout -k 0.1 0.2 docker wait "${!#}"\nfi\n'
+        'exec /usr/bin/timeout "$@"\n', encoding="utf-8")
+    clock.chmod(0o755)
+    env = dict(base, MODE="full", SLOW=outcome)
+    env.pop("BENCHMARK_COLLECTION_SECONDS", None)
+    with subprocess.Popen(cmd, env=env, start_new_session=True) as process:
+        try:
+            if outcome != "worker-loss":
+                assert process.wait(timeout=5) == 0
+                archive = output / "full-diting/evidence.tar.gz"
+                assert list(output.iterdir()) == [archive.parent]
+            else:
+                end = time.monotonic() + 5
+                while not list(output.glob("*.partial.tar.gz")) and time.monotonic() < end:
+                    time.sleep(0.05)
+                os.killpg(process.pid, signal.SIGKILL)
+                assert process.wait(timeout=2) != 0
+                archive, = output.glob("*.partial.tar.gz")
+                assert hashlib.sha256(archive.read_bytes()).hexdigest() in archive.name
+                assert not (output / "full-diting").exists()
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+    if outcome == "replacement":
+        copies = []
+        for n in (2, 3, 4):
+            snapshot, = (output.parent / str(n)).glob("*.partial.tar.gz")
+            data = snapshot.read_bytes()
+            assert hashlib.sha256(data).hexdigest() in snapshot.name
+            copies.append(data)
+        assert copies[0] == copies[1]
+        with tarfile.open(snapshot) as tar:
+            assert tar.extractfile("sentinel").read() == b"updated\n"
+        assert not (output.parent / "stopped").exists()
+    with tarfile.open(archive) as tar:
+        expected = b"updated\n" if outcome == "replacement" else b"completed\n"
+        assert tar.extractfile("sentinel").read() == expected
+    calls = (output.parent / "commands").read_text(encoding="utf-8").splitlines()
+    assert sum(line.startswith("start ") for line in calls) == 1
+
+
 @pytest.mark.parametrize("built", [False, True])
 def test_stalled_provider_keeps_completed_evidence(tmp_path, launcher, built):
     cmd, base, output = launcher
@@ -383,7 +465,8 @@ def test_build_committed_tree_and_pin_publish_result(tmp_path, source):
     assert "login ghcr.io " in calls
     assert f"--build-arg WEBSTONE_COMMIT={commit} -f deploy/preview/Dockerfile" in calls
     assert f"push ghcr.io/example/project-benchmark:{commit}-" in calls
-    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+    output = (tmp_path / "step-output").read_text(encoding="utf-8")
+    assert output == "digest=sha256:" + "a" * 64 + "\n"
     assert (tmp_path / "members").read_text(encoding="utf-8").splitlines() == [
         "deploy/", "deploy/preview/", "deploy/preview/Dockerfile"]
     assert "test-token" not in calls + result.stdout + result.stderr
@@ -396,7 +479,8 @@ def test_reuse_commit_with_runner_registry(tmp_path, source):
     calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert len(calls) == 1 and calls[0].startswith(
         f"buildx imagetools inspect registry.example.org:5000/team/cache:{commit}-")
-    assert (tmp_path / "step-output").read_text(encoding="utf-8") == "digest=sha256:" + "a" * 64 + "\n"
+    output = (tmp_path / "step-output").read_text(encoding="utf-8")
+    assert output == "digest=sha256:" + "a" * 64 + "\n"
 
 
 def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
@@ -407,7 +491,8 @@ def test_multiple_tracks_require_an_explicit_recipe(tmp_path, source):
     assert not (tmp_path / "step-output").exists()
     for track in ("preview", "second"):
         assert build(DOCKERFILE=f"deploy/{track}/Dockerfile").returncode == 0
-    tags = [s for s in (tmp_path / "commands").read_text(encoding="utf-8").splitlines() if s.startswith("buildx")]
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
+    tags = [s for s in calls if s.startswith("buildx")]
     assert len(set(tags)) == 2
 
 
@@ -443,7 +528,8 @@ def test_prebuilt_package_uses_token_only_for_own_image(tmp_path, launcher):
     digest = "@sha256:" + "e" * 64
     for repo in ("ghcr.io/team/repo-benchmark", "ghcr.io/team/repo-benchmark-extra"):
         result, _ = discover(launcher, '{"providers":["diting"]}', IMAGE=repo + digest,
-                             GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor", PACKAGE_TOKEN=token)
+                             GITHUB_REPOSITORY="Team/Repo", GITHUB_ACTOR="actor",
+                             PACKAGE_TOKEN=token)
         assert result.returncode == 0
         assert token not in result.stdout + result.stderr
     calls = (tmp_path / "commands").read_text(encoding="utf-8")
