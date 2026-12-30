@@ -17,6 +17,11 @@ on:
         type: choice
         options: [smoke, full]
         default: smoke
+      dns_mode:
+        description: Resolver for the whole measurement container
+        type: choice
+        options: [system, public_doh]
+        default: system
       upload_evidence:
         description: Publish raw evidence to GitHub when the runner has no managed storage
         type: boolean
@@ -101,6 +106,7 @@ jobs:
           BUILT_DIGEST: ${{ needs.plan.outputs.digest }}
           PACKAGE_TOKEN: ${{ github.token }}
           MODE: ${{ inputs.mode }}
+          BENCHMARK_DNS_MODE: ${{ inputs.dns_mode }}
         run: bash scripts/benchmark-ci.sh measure
       - name: Publish opted-in evidence
         if: ${{ !cancelled() && inputs.upload_evidence && steps.collect.outputs.archive != '' }}
