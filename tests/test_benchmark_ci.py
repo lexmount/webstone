@@ -91,7 +91,7 @@ case "$1" in
             printf '%s' "$PLAN"
             exit "${PLAN_STATUS:-0}"
         fi ;;
-    inspect) echo "${RESOLVER_IP:-172.17.0.3}" ;;
+    inspect) echo "${RESOLVER_IP:-192.0.2.53}" ;;
     exec) exit "${PROBE_EXIT:-0}" ;;
     start)
         if [[ -n ${STALL:-} || -n ${SLOW:-} ]]; then
@@ -558,7 +558,7 @@ def test_public_dns_for_all_processes_in_the_measurement(launcher, tmp_path, exi
     assert proxy.endswith("-u https://cloudflare-dns.com/dns-query")
     assert any(c.startswith(f"exec {name} nslookup ") for c in calls)
     bench = next(line for line in calls if line.startswith("create "))
-    assert "--dns 172.17.0.3 " in bench and "--cap-add" not in bench
+    assert "--dns 192.0.2.53 " in bench and "--cap-add" not in bench
     assert f"rm -fv {name}" in calls
     path = output / ("full-diting-partial" if exit_code else "full-diting")
     receipt = (path / "dns.txt").read_bytes()
