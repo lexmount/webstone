@@ -11,6 +11,10 @@ fi
 case "${1:-}" in
     plan) : "${GITHUB_OUTPUT:?Missing job output file}" ;;
     measure)
+        case "${BENCHMARK_DNS_MODE:-system}" in
+            system|public_doh) ;;
+            *) echo "Invalid DNS mode" >&2; exit 1 ;;
+        esac
         [[ "$MODE" == smoke || "$MODE" == full ]] || exit 1
         [[ "$PROVIDER" =~ ^[a-z0-9][a-z0-9._-]{0,99}$ && "$PROVIDER" != *-partial ]] || exit 1
         if [[ -n ${CI_ARTIFACT_DIR:-} ]]; then
@@ -44,12 +48,32 @@ cleanup() {
     if [[ -f "$root/creating" ]]; then
         timeout -k 5s 20s docker rm -fv "$container" >/dev/null || true
     fi
+    if [[ -f "$root/resolver" ]]; then
+        timeout -k 5s 20s docker rm -fv "$container-dns" >/dev/null || true
+    fi
     if [[ -f "$root/staging" ]]; then
         timeout -k 5s 20s rm -rf -- "$stage" || true
     fi
     rm -rf -- "$root"
 }
 trap cleanup EXIT
+
+# Pin dnsproxy v0.87.2. Each disposable runner has its own Docker bridge.
+# Only proxy bootstrap uses system DNS. No fallback, host port or shared cache.
+start_resolver() {
+    local proxy=adguard/dnsproxy@sha256:4be08f3e982c1e09226b9d1bcd1a09e2b6d73c018175b63c38f6f09cce6cd907
+    local endpoint=https://cloudflare-dns.com/dns-query
+    local name="$container-dns"
+    touch "$root/resolver"
+    timeout -k 5s 180 docker run -d --name "$name" --platform linux/amd64 --network bridge \
+        --user 10001:10001 --read-only --cap-drop ALL --cap-add NET_BIND_SERVICE \
+        --security-opt no-new-privileges --memory 128m --pids-limit 64 \
+        "$proxy" --listen=0.0.0.0 --port=53 --timeout=5s -u "$endpoint" >/dev/null
+    resolver=$(docker inspect -f '{{.NetworkSettings.Networks.bridge.IPAddress}}' "$name")
+    [[ $resolver =~ ^[0-9]+(\.[0-9]+){3}$ ]] || return 1
+    timeout -k 5s 20 docker exec "$name" nslookup -type=A example.com 127.0.0.1 >/dev/null
+    printf 'mode=public_doh\nendpoint=%s\nproxy=%s\n' "$endpoint" "$proxy" > "$root/dns.txt"
+}
 
 collect() {
     limits=(--platform linux/amd64 --init --user 10001:10001 --cpus 4 --memory 6g
@@ -63,6 +87,11 @@ collect() {
             -e "WEBSTONE_IMAGE_ID=$IMAGE" "$IMAGE" plan 2>/dev/null | head -c 65537 > "$root/plan.json"
         rm -f "$root/planning"
         return
+    fi
+    if [[ ${BENCHMARK_DNS_MODE:-system} == public_doh ]]; then
+        local resolver
+        start_resolver
+        limits+=(--network bridge --dns "$resolver")
     fi
     touch "$root/creating"
     docker create --name "$container" "${limits[@]}" -e "WEBSTONE_IMAGE_ID=$IMAGE" \
@@ -126,6 +155,10 @@ archive() {
                 "$receipt" "$MODE" "$PROVIDER" "${budget:-none}" "$status" "$IMAGE" > "$receipt.txt"
             files+=("$receipt.txt")
         fi
+        if [[ -f "$root/dns.txt" ]]; then
+            cp "$root/dns.txt" dns.txt
+            files+=(dns.txt)
+        fi
         sha256sum "${files[@]}" > SHA256SUMS
         chmod 0644 "${files[@]}" SHA256SUMS
         chmod 0755 .
@@ -138,7 +171,7 @@ archive() {
     fi
 }
 
-export -f collect archive checkpoint
+export -f collect archive checkpoint start_resolver
 if [[ $1 == plan ]]; then
     timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
         echo "Offline plan failed or exceeded its budget" >&2

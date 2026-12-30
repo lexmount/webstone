@@ -25,6 +25,8 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     inputs = workflow["on"]["workflow_dispatch"]["inputs"]
     assert all("required" not in inputs[name] for name in ("source_branch", "image", "dockerfile"))
     assert inputs["mode"]["default"] == "smoke"
+    assert inputs["dns_mode"]["options"] == ["system", "public_doh"]
+    assert inputs["dns_mode"]["default"] == "system"
     build = workflow["jobs"]["build"]
     assert build["if"] == "inputs.source_branch != ''"
     assert build["permissions"] == {"contents": "read", "packages": "write"}
@@ -45,6 +47,8 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert job["runs-on"] == plan["runs-on"] == build["runs-on"]
     assert plan["permissions"] == job["permissions"] == {"contents": "read", "packages": "read"}
     collect, upload = job["steps"][-2:]
+    assert collect["env"]["BENCHMARK_DNS_MODE"] == "${{ inputs.dns_mode }}"
+    assert "BENCHMARK_DNS_MODE" not in plan["steps"][-1]["env"]
     assert collect["run"] == "bash scripts/benchmark-ci.sh measure"
     for step in (plan["steps"][-1], collect):
         assert step["env"]["IMAGE"] == "${{ inputs.image }}"
@@ -81,11 +85,14 @@ echo "$*" >> "$RUNNER_TEMP/commands"
 case "$1" in
     pull|run|create)
         if [[ $1 == "${STALL_SETUP:-}" ]]; then exec sleep 15; fi
+        if [[ $1 == run && $2 == -d ]]; then exit "${RESOLVER_EXIT:-0}"; fi
         if [[ $1 == run ]]; then
             echo private-diagnostic >&2
             printf '%s' "$PLAN"
             exit "${PLAN_STATUS:-0}"
         fi ;;
+    inspect) echo "${RESOLVER_IP:-172.17.0.3}" ;;
+    exec) exit "${PROBE_EXIT:-0}" ;;
     start)
         if [[ -n ${STALL:-} || -n ${SLOW:-} ]]; then
             mkdir "$RUNNER_TEMP/container"
@@ -288,10 +295,10 @@ def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome
     clock = output.parent / "bin/timeout"
     clock.write_text(
         '#!/usr/bin/env bash\nif [[ "$*" == *"docker wait "* ]]; then\n'
-        '    exec /usr/bin/timeout -k 0.1 0.2 docker wait "${!#}"\nfi\n'
-        'exec /usr/bin/timeout "$@"\n', encoding="utf-8")
+        '    exec "$REAL_TIMEOUT" -k 0.1 0.2 docker wait "${!#}"\nfi\n'
+        'exec "$REAL_TIMEOUT" "$@"\n', encoding="utf-8")
     clock.chmod(0o755)
-    env = dict(base, MODE="full", SLOW=outcome)
+    env = dict(base, MODE="full", SLOW=outcome, REAL_TIMEOUT=shutil.which("timeout"))
     env.pop("BENCHMARK_COLLECTION_SECONDS", None)
     with subprocess.Popen(cmd, env=env, start_new_session=True) as process:
         try:
@@ -536,3 +543,46 @@ def test_prebuilt_package_uses_token_only_for_own_image(tmp_path, launcher):
     assert token not in calls
     assert calls.count("login ghcr.io ") == 1
     assert calls.count("pull --platform linux/amd64") == 2
+
+
+@pytest.mark.parametrize("exit_code", [0, 1])
+def test_public_dns_for_all_processes_in_the_measurement(launcher, tmp_path, exit_code):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", EXIT_CODE=str(exit_code), BENCHMARK_DNS_MODE="public_doh")
+    assert subprocess.run(cmd, env=env).returncode == exit_code
+    calls = (tmp_path / "commands").read_text().splitlines()
+    proxy = next(line for line in calls if line.startswith("run -d"))
+    name = proxy.split()[3]
+    assert "--user 10001:10001 --read-only" in proxy and "--publish" not in proxy
+    assert proxy.endswith("-u https://cloudflare-dns.com/dns-query")
+    assert any(c.startswith(f"exec {name} nslookup ") for c in calls)
+    bench = next(line for line in calls if line.startswith("create "))
+    assert "--dns 172.17.0.3 " in bench and "--cap-add" not in bench
+    assert f"rm -fv {name}" in calls
+    path = output / ("full-diting-partial" if exit_code else "full-diting")
+    receipt = (path / "dns.txt").read_bytes()
+    assert b"mode=public_doh" in receipt and b"adguard/dnsproxy@sha256:" in receipt
+    assert hashlib.sha256(receipt).hexdigest() + "  dns.txt" in (path / "SHA256SUMS").read_text()
+
+
+@pytest.mark.parametrize("failure", [
+    {"RESOLVER_EXIT": "1"}, {"PROBE_EXIT": "1"}, {"RESOLVER_IP": "invalid"},
+])
+def test_no_fallback_when_resolver_fails(launcher, tmp_path, failure):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", EXIT_CODE="0", BENCHMARK_DNS_MODE="public_doh", **failure)
+    assert subprocess.run(cmd, env=env).returncode != 0
+    calls = (tmp_path / "commands").read_text().splitlines()
+    assert not any(c.startswith("create ") for c in calls)
+    assert calls[-1].startswith("rm -fv ") and calls[-1].endswith("-dns")
+    assert not list(output.iterdir())
+
+
+def test_unknown_dns_mode_stops_before_pull(launcher, tmp_path):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE="full", EXIT_CODE="0", BENCHMARK_DNS_MODE="unexpected")
+    assert subprocess.run(cmd, env=env).returncode != 0
+    assert not (tmp_path / "commands").exists()

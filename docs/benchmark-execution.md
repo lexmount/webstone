@@ -57,6 +57,22 @@ configuration and does not establish a benchmark speed ranking.
 For a resumed preflight, retain elapsed time from its first start, including
 interruption downtime. Do not divide the resumed tail's duration by all saved calls.
 
+## Container DNS for Web Fetch
+
+The Benchmark comparison workflow keeps the plan offline and defaults to
+`dns_mode=system` for measurements. On a disposable Linux runner with a
+dedicated Docker daemon, select `dns_mode=public_doh` for the entire matrix
+when local DNS returns private addresses for public sites. Each job starts a
+digest-pinned DNS proxy on its Docker bridge. The proxy uses system DNS to
+bootstrap the fixed Cloudflare endpoint. It has no fallback or shared cache.
+A failed readiness check stops the job before measurement.
+
+The container and its child processes use that proxy as their system
+resolver. A client with a built-in resolver can choose its own transport.
+The in-image network preflight still records `system` and checks for private
+answers. Retain the checksummed `dns.txt` beside the archive to identify the
+outer resolver and its version. Keep runs with different settings separate.
+
 ## Resource admission
 
 Use `harness.benchmark_execution.ExecutionPolicy` and its bounded scheduler, or a
