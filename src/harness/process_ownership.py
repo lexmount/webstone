@@ -159,27 +159,48 @@ def _linux_owned_pid(pid, owner, *, earliest_tick=None):
 
 def terminate_process_owner(owner, *, timeout=2):
     """Stop every marked process; observation failures never prove completion."""
+    return _cleanup_failure(owner, timeout=timeout) is None
+
+
+def _cleanup_failure(owner, *, timeout=2) -> str | None:
+    """Return a safe reason for inconclusive cleanup, or None on confirmation."""
     deadline = time.monotonic() + timeout
     empty_observations = 0
+    reason = 'cleanup deadline reached'
     try:
-        while True:
-            remaining, complete = process_snapshot(owner, deadline=deadline)
+        while time.monotonic() < deadline:
+            try:
+                remaining, complete = process_snapshot(owner, deadline=deadline)
+            except subprocess.TimeoutExpired:
+                # A slow ps can exhaust its own limit before the cleanup deadline.
+                # Never count an interrupted scan towards either empty observation.
+                remaining, complete = set(), False
+                reason = 'process listing timed out'
+            else:
+                if remaining:
+                    reason = 'owned processes still observed'
+                elif not complete:
+                    reason = 'incomplete process snapshot'
+                else:
+                    reason = 'second empty snapshot pending'
             empty_observations = empty_observations + 1 if not remaining and complete else 0
             if empty_observations >= 2:
-                return True
+                _remaining(deadline)
+                return None
             for pid in remaining:
                 _remaining(deadline)
                 try:
                     _signal_owned_process(pid, owner, deadline=deadline)
-                except (FileNotFoundError, ProcessLookupError):
-                    pass
                 except OSError:
                     pass
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(min(.01, _remaining(deadline)))
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return False
+            delay = deadline - time.monotonic()
+            if delay > 0:
+                time.sleep(min(.01, delay))
+    except TimeoutError:
+        return 'cleanup deadline reached'
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return f'inspection failed ({type(exc).__name__})'
+    return reason
 
 
 def _darwin_info(pid, flavor, size):
@@ -329,7 +350,8 @@ def terminate_owned_process_tree(process):
         return True
     owner = getattr(process, '_webstone_owner', None)
     if isinstance(owner, str):
-        return terminate_process_owner(owner)
+        process._webstone_cleanup_failure = _cleanup_failure(owner)
+        return process._webstone_cleanup_failure is None
     leader_exited = process.poll() is not None
     if leader_exited:
         # A reaped unmarked leader leaves no retained identity. Its numeric

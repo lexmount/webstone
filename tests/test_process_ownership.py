@@ -272,3 +272,52 @@ def test_signal_time_disappearance_does_not_skip_remaining_children(monkeypatch)
     assert terminate_process_owner('owner')
     assert signaled == [28]
     assert sorted(closed) == [27, 28]
+
+
+def test_transient_listing_timeout_requires_two_new_empty_snapshots(monkeypatch):
+    from harness import process_ownership as ownership
+
+    calls = []
+
+    def snapshot(owner, *, deadline):
+        calls.append(deadline)
+        if len(calls) == 2:
+            raise subprocess.TimeoutExpired('ps', 1)
+        return set(), True
+
+    monkeypatch.setattr(ownership, 'process_snapshot', snapshot)
+    assert terminate_process_owner('owner')
+    assert len(calls) == 4
+    assert len(set(calls)) == 1
+
+
+@pytest.mark.parametrize('failure', ['timeout', 'incomplete', 'survivor', 'denied'])
+def test_cleanup_stays_unconfirmed_on_observation_failure(monkeypatch, failure):
+    from types import SimpleNamespace
+
+    from harness import process_ownership as ownership
+
+    def snapshot(owner, *, deadline):
+        if failure == 'timeout':
+            raise subprocess.TimeoutExpired('ps', 1)
+        if failure == 'denied':
+            raise PermissionError('private details')
+        return ({27}, True) if failure == 'survivor' else (set(), False)
+
+    monkeypatch.setattr(ownership, 'process_snapshot', snapshot)
+    monkeypatch.setattr(ownership, '_signal_owned_process', lambda *args, **kw: None)
+    clock = [0.0]
+    monkeypatch.setattr(ownership.time, 'monotonic', lambda: clock[0])
+    def advance(delay):
+        clock[0] += delay
+
+    monkeypatch.setattr(ownership.time, 'sleep', advance)
+    process = SimpleNamespace(_webstone_owner='owner')
+    assert not ownership.terminate_owned_process_tree(process)
+    assert clock[0] <= 2
+    assert process._webstone_cleanup_failure == {
+        'timeout': 'process listing timed out',
+        'incomplete': 'incomplete process snapshot',
+        'survivor': 'owned processes still observed',
+        'denied': 'inspection failed (PermissionError)',
+    }[failure]

@@ -233,7 +233,9 @@ class MarkdownCliProvider(Provider):
                 confirmed = stop()
                 await_owned_process_exit(process)
                 if not confirmed:
-                    raise ProcessCleanupError("Could not confirm CLI process cleanup")
+                    reason = getattr(process, "_webstone_cleanup_failure", None)
+                    message = "Could not confirm CLI process cleanup"
+                    raise ProcessCleanupError(f"{message} ({reason})" if reason else message)
             finally:
                 self._stop_active = None
 

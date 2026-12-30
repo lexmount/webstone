@@ -435,3 +435,28 @@ def test_cancel_and_worker_share_one_process_cleanup(monkeypatch, confirmed):
         with pytest.raises(expected):
             worker.result(timeout=3)
     assert len(cleanups) == 1
+
+
+def test_cli_reports_failed_inspection_without_private_details(monkeypatch):
+    import subprocess
+    import time
+
+    from harness import process_ownership
+    from harness.web_fetch.providers import build_provider, markdown_cli
+
+    class Process:
+        def communicate(self, data, timeout):
+            return b"ok", b""
+
+        def wait(self, timeout):
+            return 0
+
+    def denied(owner, *, deadline):
+        raise PermissionError("private details")
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Process())
+    monkeypatch.setattr(process_ownership, "process_snapshot", denied)
+    provider = build_provider("local", dict(type="markdown_cli", engine="chromium"))
+    with pytest.raises(markdown_cli.ProcessCleanupError, match="PermissionError") as exc:
+        provider._run(["browser"], time.monotonic() + 5)
+    assert "private details" not in str(exc.value)
