@@ -372,7 +372,7 @@ def test_clearcote_browser_adapter_launch_contract() -> None:
     assert adapter.has(*FULL_CDP, CONTEXT_REQUEST_COOKIE_SHARING, HOST_RESOLVER_RULES)
     assert not adapter.has(REFERENCE)
     # Opt-in: it has an image but must not join a run that names no engines.
-    assert adapter.configured_image() == "lex-webstone-clearcote:local"
+    assert adapter.image == "lex-webstone-clearcote:local"
     assert "clearcote" in container_engines()
     assert "clearcote" not in default_engines()
     assert default_engines() == ("chromium", "moli")
