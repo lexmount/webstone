@@ -285,6 +285,8 @@ Published versions, changes and dependency snapshots are listed in [GitHub Relea
 
 Read [CONTRIBUTING](CONTRIBUTING.md) for code ownership, tests and PR conventions, or [open an issue](https://github.com/lexmount/webstone/issues) with a reproducible example.
 
+Keep the conversation in the issue or pull request. If you need to discuss something privately, leave a public contact email there and a maintainer will email you. Never post credentials.
+
 ```sh
 make setup-test
 make ci
