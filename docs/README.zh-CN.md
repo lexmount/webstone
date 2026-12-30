@@ -319,6 +319,8 @@ make ci
 | **工程贡献** | [agents.nix](https://github.com/sudosubin/agents.nix/pull/309333) [★ 26](https://github.com/sudosubin/agents.nix) | 软件包管理 | 把 Nix 用户可安装的 Webstone 技能从 0.12.0 更新到 0.13.0。 |
 |  | [TristanIsK](https://github.com/lexmount/webstone/pull/559) | 贡献者 | 让评测任务直接从实验分支构建并复用镜像。 |
 |  | [DX39062](https://github.com/lexmount/webstone/pull/538) | 贡献者 | 修复回放等待网页文字出现时提前超时的问题。 |
+| **方法复用** | [LiveStage](https://github.com/lexmount/livestage/blob/main/README.md) [★ 10](https://github.com/lexmount/livestage) | 评测框架 | 同属 Lexmount，复用 Webstone 的调度器和报告模板评测桌面智能体。 |
+|  | [AI-Skills](https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md) [★ 1](https://github.com/luotiandong799-coder/AI-Skills) | 智能体技能 | 借鉴 Web Fetch 的验收方法，分别检查请求是否成功、页面是否仍有效、内容是否齐全。 |
 | **新闻报道** | [The Primary](https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist) | 新闻媒体 | 12 月 28 日 · 结合 532 个 Web Fetch 任务解释为什么 HTTP 200 仍可能拿不到正文。 |
 |  | [Data Phoenix](https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests) | 新闻媒体 | 报道了 Moli 与 Chromium 请求成功率相同、达标数却相差 90 项的原因。 |
 |  | [Agents Report](https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/) | 技术博客 | 解读 Web Fetch 的八类任务如何检验智能体读取网页的能力。 |
