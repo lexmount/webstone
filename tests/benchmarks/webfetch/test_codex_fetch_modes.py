@@ -428,12 +428,17 @@ def test_reaped_leader_never_signals_a_reused_unrelated_group(monkeypatch, marke
     if marked:
         process._webstone_owner = 'synthetic-owner'
     owners = []
-    monkeypatch.setattr(base, 'terminate_process_owner', lambda owner:owners.append(owner) or True)
+
+    def snapshot(owner, *, deadline):
+        owners.append(owner)
+        return set(), True
+
+    monkeypatch.setattr(base, 'process_snapshot', snapshot)
     monkeypatch.setattr(subprocess, 'run', lambda *a, **kw:SimpleNamespace(
         stdout='42000 1 42000\n42001 42000 42000\n'))
     monkeypatch.setattr(os, 'killpg', lambda *a:pytest.fail('Signaled an unrelated reused process group'))
     assert base.terminate_owned_process_tree(process) is marked
-    assert owners == (['synthetic-owner'] if marked else [])
+    assert owners == (['synthetic-owner'] * 2 if marked else [])
 
 
 def test_unavailable_identity_signals_reject_before_starting_a_cli(monkeypatch):
