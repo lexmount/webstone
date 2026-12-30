@@ -473,6 +473,16 @@ class ResultsClient:
             version = next_version(previous, release["kind"])
         except ValueError as error:
             raise SubmissionError(str(error)) from error
+        if previous and release["kind"] != "protocol":
+            path = f"results/{benchmark}/{benchmark}-{previous}-report.json"
+            baseline = self._file(path, base)["benchmarks"][0]
+            candidate = report["benchmarks"][0]
+            for key in ("taskCount", "definitionId", "categoryTotals"):
+                if candidate.get(key) != baseline.get(key):
+                    raise SubmissionError(
+                        f"{key} differs from {benchmark} {previous}. Check coverage and the "
+                        "benchmark definition. Only use a protocol release for a new protocol."
+                    )
         normalized = copy.deepcopy(report)
         normalized.update(id=f"{benchmark}-{version}", version=version, release=release)
         content = _json(normalized)
@@ -683,11 +693,11 @@ class ResultsClient:
                 "head": f"{login}:{branch}",
                 "title": f"feat(results): publish {prepared['benchmark']} {prepared['version']}",
                 "body": (
-                    "Public benchmark result submission.\n\n"
+                    "Public benchmark result submission.\n\n## Comparability\n\n"
                     f"- Definition: `{result['definitionId']}`\n"
                     f"- Cases: {result['taskCount']}\n- Methods: {len(result['providers'])}\n"
                     f"- Evidence: {report['source']['url']}\n\n{report['datasetDifference']}\n\n"
-                    "Review evidence, denominators and configuration before approval. "
+                    "## Verification\n\nCheck case IDs, failures and scoring against baseline. "
                     "Merging is not proof that deployment has completed." + review
                 ),
             },
