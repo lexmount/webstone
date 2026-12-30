@@ -392,3 +392,46 @@ echo "Expected"
     assert (output / row["artifact_path"]).read_bytes() == b"Expected\n"
     assert any(p.read_bytes() == b"failed call\n" for p in output.rglob("*.log"))
     assert any(p.read_bytes() == b"partial\n" for p in output.rglob("*.bin"))
+
+
+@pytest.mark.parametrize("confirmed", [True, False])
+def test_cancel_and_worker_share_one_process_cleanup(monkeypatch, confirmed):
+    import subprocess
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from harness.web_fetch.providers import build_provider, markdown_cli
+
+    communicating = threading.Event()
+    cancelled = threading.Event()
+    unwinding = threading.Event()
+    cleanups = []
+
+    class Process:
+        def communicate(self, data, timeout):
+            communicating.set()
+            assert cancelled.wait(3)
+            unwinding.set()
+            raise subprocess.TimeoutExpired("browser", timeout)
+
+        def wait(self, timeout):
+            return 0
+
+    def stop(process):
+        cleanups.append(process)
+        cancelled.set()
+        assert unwinding.wait(3)
+        return confirmed
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: Process())
+    monkeypatch.setattr(markdown_cli, "terminate_owned_process_tree", stop)
+    provider = build_provider("local", dict(type="markdown_cli", engine="chromium"))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        worker = pool.submit(provider._run, ["browser"], time.monotonic() + 5)
+        assert communicating.wait(3)
+        provider.cancel()
+        expected = subprocess.TimeoutExpired if confirmed else markdown_cli.ProcessCleanupError
+        with pytest.raises(expected):
+            worker.result(timeout=3)
+    assert len(cleanups) == 1

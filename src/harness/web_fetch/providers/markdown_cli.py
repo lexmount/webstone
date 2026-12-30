@@ -64,7 +64,7 @@ class MarkdownCliProvider(Provider):
         self.converter = (
             json.loads(CONVERTER.read_bytes()) if self.method.get("converter") else None
         )
-        self._active = None
+        self._stop_active = None
         self._verified = None
         self._cancelled = threading.Event()
 
@@ -206,7 +206,20 @@ class MarkdownCliProvider(Provider):
             env=environment,
         )
         process._webstone_owner = owner
-        self._active = process
+
+        # Cancellation and the worker can reach cleanup at the same deadline.
+        # Concurrent process scans can see each other's short-lived inspectors.
+        cleanup_lock = threading.Lock()
+        stopped = None
+
+        def stop():
+            nonlocal stopped
+            with cleanup_lock:
+                if stopped is None:
+                    stopped = terminate_owned_process_tree(process)
+                return stopped
+
+        self._stop_active = stop
         try:
             if self._cancelled.is_set():
                 raise subprocess.TimeoutExpired(command, 0)
@@ -217,12 +230,12 @@ class MarkdownCliProvider(Provider):
         finally:
             # The launcher may have exited while detached browser processes remain.
             try:
-                stopped = terminate_owned_process_tree(process)
+                confirmed = stop()
                 await_owned_process_exit(process)
-                if not stopped:
+                if not confirmed:
                     raise ProcessCleanupError("Could not confirm CLI process cleanup")
             finally:
-                self._active = None
+                self._stop_active = None
 
     @property
     def cancellation_cleanup_seconds(self):
@@ -233,6 +246,6 @@ class MarkdownCliProvider(Provider):
 
     def cancel(self):
         self._cancelled.set()
-        process = self._active
-        if process is not None:
-            terminate_owned_process_tree(process)
+        stop = self._stop_active
+        if stop is not None:
+            stop()
