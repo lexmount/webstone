@@ -627,3 +627,41 @@ def test_interrupted_format_repair_keeps_original_and_recovers_without_paid_call
     restored = run_judge_request(path, 'q', request, config, 'fixture', prior_call=original)
     assert len(spent) == 1 and restored['format_repair']['prior_call'] == original
     assert json.loads(path.read_bytes()) == restored
+
+
+def test_direct_judge_disables_thinking_and_replays_without_spending(run_judge, monkeypatch):
+    calls = []
+
+    def respond(request, **kwargs):
+        calls.append(json.loads(request.data))
+        assert calls[-1]["enable_thinking"] is False
+        assert "extra_params" not in calls[-1]
+        assert not any(k.lower().startswith("x-bf-") for k in request.headers)
+        return Response(answer(request))
+
+    monkeypatch.setattr(urllib.request, "urlopen", respond)
+    args = ["--disable-thinking", "--thinking-transport", "direct"]
+    run_judge(args)
+    run_judge(args)
+    with pytest.raises(ValueError, match="different inputs"):
+        run_judge(["--disable-thinking"])
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("signal", ["usage", "message"])
+def test_judge_rejects_observed_reasoning_when_disabled(run_judge, monkeypatch, signal):
+    def respond(request, **kwargs):
+        payload = json.loads(answer(request))
+        if signal == "usage":
+            payload["usage"] = {"completion_tokens_details": {"reasoning_tokens": 17}}
+        else:
+            payload["choices"][0]["message"]["reasoning_content"] = "unexpected"
+        return Response(json.dumps(payload).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", respond)
+    with pytest.raises(ValueError, match="thinking|reasoning"):
+        run_judge(["--disable-thinking"])
+    assert not (run_judge.output / "relevance.json").exists()
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: pytest.fail("repeated request"))
+    with pytest.raises(ValueError, match="thinking|reasoning"):
+        run_judge(["--disable-thinking", "--repair-format"])
