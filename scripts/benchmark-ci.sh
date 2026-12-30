@@ -74,7 +74,38 @@ collect() {
     printf '%s\n' "$IMAGE" > "$root/image"
     touch "$root/collecting"
     docker start "$container" >/dev/null
-    docker wait "$container"
+    if [[ -z ${CI_ARTIFACT_DIR:-} || -n $budget ]]; then
+        docker wait "$container"
+        return
+    fi
+    # Refresh diagnostic evidence while the same container keeps running.
+    # Only the wait client expires. Its stdout is reserved for the exit code.
+    local result rc
+    while true; do
+        if result=$(timeout -k 5s 600 docker wait "$container"); then
+            printf '%s\n' "$result"
+            return
+        else
+            rc=$?
+            [[ $rc == 124 ]] || return "$rc"
+        fi
+        if ! timeout -k 5s "$recovery" bash -euo pipefail -c checkpoint >&2; then
+            echo "Failed to checkpoint $PROVIDER. Keeping the previous copy." >&2
+        fi
+    done
+}
+
+checkpoint() {
+    local tmp="$snapshot.tmp" digest file old
+    docker cp "$container:/out/." - | gzip -1 > "$tmp"
+    digest=$(sha256sum < "$tmp")
+    file="$snapshot.${digest%% *}.partial.tar.gz"
+    chmod 0644 "$tmp"
+    mv -T -- "$tmp" "$file"
+    for old in "$snapshot".*.partial.tar.gz; do
+        if [[ "$old" != "$file" ]]; then rm -f -- "$old"; fi
+    done
+    echo "Saved diagnostic checkpoint for $PROVIDER: ${file##*/}"
 }
 
 archive() {
@@ -107,7 +138,7 @@ archive() {
     fi
 }
 
-export -f collect archive
+export -f collect archive checkpoint
 if [[ $1 == plan ]]; then
     timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
         echo "Offline plan failed or exceeded its budget" >&2
@@ -145,7 +176,8 @@ else
 fi
 export ARTIFACT_DIR
 stage="$ARTIFACT_DIR/.staging.$container"
-export stage
+snapshot="$ARTIFACT_DIR/$MODE-$PROVIDER.$container"
+export stage snapshot recovery
 receipt=
 measure=(bash -euo pipefail -c 'collect measure')
 if [[ -n $budget ]]; then measure=(timeout -k 5s "$budget" "${measure[@]}"); fi
@@ -162,6 +194,7 @@ status=$("${measure[@]}") || {
 }
 export status receipt
 timeout -k 5s "$recovery" bash -euo pipefail -c archive
+rm -f -- "$snapshot.tmp" "$snapshot".*.partial.tar.gz
 if [[ "$status" != 0 ]]; then
     echo "Benchmark $MODE failed for $PROVIDER (exit $status)" >&2
     exit 1

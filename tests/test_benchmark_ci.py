@@ -5,8 +5,10 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tarfile
+import time
 from pathlib import Path
 
 import pytest
@@ -85,7 +87,7 @@ case "$1" in
             exit "${PLAN_STATUS:-0}"
         fi ;;
     start)
-        if [[ -n ${STALL:-} ]]; then
+        if [[ -n ${STALL:-} || -n ${SLOW:-} ]]; then
             mkdir "$RUNNER_TEMP/container"
             echo completed > "$RUNNER_TEMP/container/sentinel"
         fi ;;
@@ -96,11 +98,18 @@ case "$1" in
             tar -tf - | grep -qx "out/"
             if [[ ${STALL_SETUP:-} == seed ]]; then exec sleep 15; fi
         elif [[ -n ${STALL_COPY:-} ]]; then exec sleep 15
+        elif [[ -n ${SLOW:-} ]]; then
+            tar -cf - -C "$RUNNER_TEMP/container" sentinel
         elif [[ -n ${STALL:-} ]]; then
             test -f "$RUNNER_TEMP/stopped"
             tar -cf - -C "$RUNNER_TEMP/container" sentinel
         else echo sample; exit "${COPY_CODE:-0}"; fi ;;
     wait)
+        if [[ -n ${SLOW:-} ]]; then
+            if [[ -f $RUNNER_TEMP/waiting && $SLOW == finish ]]; then echo 0; exit; fi
+            touch "$RUNNER_TEMP/waiting"
+            exec sleep 30
+        fi
         if [[ -n ${WAIT_ERROR:-} ]]; then exit 1; fi
         if [[ -n ${STALL:-} ]]; then exec sleep 15; fi
         echo "$EXIT_CODE" ;;
@@ -255,6 +264,43 @@ def test_measurement_has_no_default_collection_deadline(launcher, mode):
     assert subprocess.run(cmd, env=env, timeout=10).returncode != 0
     receipt = output / f"{mode}-diting-partial" / "client-error.txt"
     assert "budget_seconds=none " in receipt.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("outcome", ["finish", "worker-loss"])
+def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome):
+    cmd, base, output = launcher
+    output.mkdir()
+    # Accelerate the wait client only. Never shorten the provider's lifetime.
+    clock = output.parent / "bin/timeout"
+    clock.write_text(
+        '#!/usr/bin/env bash\nif [[ "$*" == *"docker wait "* ]]; then\n'
+        '    exec /usr/bin/timeout 0.2 docker wait "${!#}"\nfi\n'
+        'exec /usr/bin/timeout "$@"\n', encoding="utf-8")
+    clock.chmod(0o755)
+    env = dict(base, MODE="full", SLOW=outcome)
+    env.pop("BENCHMARK_COLLECTION_SECONDS", None)
+    with subprocess.Popen(cmd, env=env, start_new_session=True) as process:
+        try:
+            if outcome == "finish":
+                assert process.wait(timeout=5) == 0
+                archive = output / "full-diting/evidence.tar.gz"
+                assert list(output.iterdir()) == [archive.parent]
+            else:
+                end = time.monotonic() + 5
+                while not list(output.glob("*.partial.tar.gz")) and time.monotonic() < end:
+                    time.sleep(0.05)
+                os.killpg(process.pid, signal.SIGKILL)
+                assert process.wait(timeout=2) != 0
+                archive, = output.glob("*.partial.tar.gz")
+                assert hashlib.sha256(archive.read_bytes()).hexdigest() in archive.name
+                assert not (output / "full-diting").exists()
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+    with tarfile.open(archive) as tar:
+        assert tar.extractfile("sentinel").read() == b"completed\n"
+    calls = (output.parent / "commands").read_text(encoding="utf-8").splitlines()
+    assert sum(line.startswith("start ") for line in calls) == 1
 
 
 @pytest.mark.parametrize("built", [False, True])

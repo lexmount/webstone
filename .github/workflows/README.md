@@ -145,6 +145,13 @@ dedicated to that job. The runner manages persistence, access and retrieval.
 In this mode the workflow never uploads evidence to GitHub, even if requested.
 An unavailable configured directory fails the job before collection.
 
+With managed storage, the launcher takes a diagnostic copy of `/out` after
+each ten minutes of waiting for the provider. The container keeps running.
+If the worker disappears, look for a `*.partial.tar.gz` file in the job
+directory. Its name includes its SHA-256. A copy may contain unfinished
+writes or omit recent calls. Never score it. A failed copy leaves the previous
+one in place and prints a warning. The final archive supersedes these copies.
+
 Each archive includes `evidence.tar.gz` and `SHA256SUMS`.
 Compare the digest to the job log, run `sha256sum -c SHA256SUMS` in that
 directory and unpack trusted archives into separate empty directories.
