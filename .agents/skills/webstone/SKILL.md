@@ -13,7 +13,7 @@ for public measurements with a restricted report.
 
 Webstone is agent-oriented evaluation software. This skill plans the work; CLI commands execute existing deterministic owners. Do not invent a universal pipeline, infer scores from screenshots or substitute missing timing/cost with zero.
 
-For a new or changed group, track, benchmark, dataset, method or result, follow the [extension workflow](https://github.com/lexmount/webstone/blob/main/docs/spec.md#extending-webstone-and-the-website). Identify the owning registry before changing a shared stage.
+For a new or changed category, track, benchmark, dataset, method or result, follow the [extension workflow](https://github.com/lexmount/webstone/blob/main/docs/spec.md#extending-webstone-and-the-website). Identify the owning registry before changing a shared stage.
 Before the first run or a refresh, check the [contribution guide](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#choose-a-contribution) and [site catalog](https://github.com/lexmount/webstone-site/blob/main/benchmarks/catalog.json). Strongly recommend an optional screen recording of the same `example.taskId` or `demoTaskId` for each method. Match the input, mode and seed. Keep raw captures private. Record the task, method, edition and measured or replay status for handoff. Refresh the demo with new results or omit it. Never reuse an earlier clip as current, include replays in scores or publish without explicit permission. Missing demos do not block results.
 
 ## New leaderboard methods

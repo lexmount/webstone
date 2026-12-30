@@ -84,7 +84,6 @@ jobs:
       packages: read
     name: Measure (${{ matrix.provider }})
     runs-on: ${{ vars.BENCHMARK_RUNNER_PREFIX && format('{0}-{1}-{2}', vars.BENCHMARK_RUNNER_PREFIX, github.run_id, github.run_attempt) || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ inputs.mode == 'full' && 225 || 110 }}
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -96,7 +95,6 @@ jobs:
           persist-credentials: false
       - name: Run one provider and archive its evidence
         id: collect
-        timeout-minutes: ${{ inputs.mode == 'full' && 215 || 100 }}
         env:
           PROVIDER: ${{ matrix.provider }}
           IMAGE: ${{ inputs.image }}

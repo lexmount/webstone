@@ -563,4 +563,126 @@ def test_repository_identity_is_case_insensitive_for_submission_and_rebase(setup
     assert client.submit(REPORT)["version"] == "v1.1.0"
     api.versions = ["v1", "v1.1.0"]
     assert client.rebase(7)["version"] == "v1.2.0"
-    assert ResultsClient(api, "Lexmount/Webstone-Site").website == "https://webstone.dev.lexmount.net"
+    assert ResultsClient(api, "Lexmount/Webstone-Site").website == "https://webstone.lexmount.io"
+
+
+def test_workflow_waits_for_its_own_live_measurement(tmp_path, monkeypatch, setup_client):
+    from io import BytesIO
+
+    from harness import workflow
+
+    api, client = setup_client
+    monkeypatch.setattr("harness.results.ResultsClient", lambda: client)
+    output = tmp_path / "run"
+    profile = tmp_path / "plan.json"
+    profile.write_text(json.dumps({
+        "schema": "webstone_workflow/1", "track": "web-search",
+        "stages": [
+            {"id": "run", "command": "run", "inputs": [], "outputs": ["calls"],
+             "args": [], "timeout_seconds": 10},
+            {"id": "export", "command": "export", "inputs": ["calls"],
+             "outputs": ["result.json"], "timeout_seconds": 10,
+             "args": ["{run}/calls", "--measurement-pr", "504", "--output", "{run}/result.json"]},
+        ],
+    }), encoding="utf-8")
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv[4])
+        if argv[4] == "run":
+            (output / "calls").mkdir()
+        else:
+            (output / "result.json").write_text(json.dumps(REPORT), encoding="utf-8")
+        return 0
+
+    monkeypatch.setattr(workflow, "run_command", run)
+    assert workflow.execute(profile, output)["status"] == "complete"
+    assert not api.calls
+    assert workflow.execute(profile, output, submit_results=True)["status"] == "waiting_for_review"
+    assert api.prs[0]["number"] == 7
+    with pytest.raises(ValueError, match="--submit-results"):
+        workflow.execute(profile, output)
+    api.prs[0].update(merged=True, merge_commit_sha="f" * 40)
+    live = {}
+    monkeypatch.setattr("harness.results.client._publication_open",
+                        lambda request: BytesIO(json.dumps(live).encode()))
+    pending = workflow.execute(profile, output, submit_results=True)
+    assert pending["status"] == "waiting_for_deployment"
+    live.update(api.saved_report)
+    state = workflow.execute(profile, output, submit_results=True)
+    assert state["status"] == "complete" and state["submission"]["published"]
+    assert calls == ["run", "export"]
+    assert sum(method == "POST" and path.endswith("/pulls") for method, path, _ in api.calls) == 1
+    api.saved_report["benchmarks"][0]["taskCount"] = 99
+    with pytest.raises(SubmissionError, match="export"):
+        workflow.execute(profile, output, submit_results=True)
+
+
+@pytest.mark.parametrize("args", [
+    ["--receipt", "share.json", "--output", "{run}/result.json"],
+    ["--measurement-pr", "504", "--output", "{run}/other.json"],
+    ["--measurement-pr", "0", "--output", "{run}/result.json"],
+    ["--output", "{run}/result.json"],
+])
+def test_invalid_submission_stops_before_collection(tmp_path, monkeypatch, args):
+    from harness import workflow
+
+    profile = tmp_path / "plan.json"
+    profile.write_text(json.dumps({
+        "schema": "webstone_workflow/1", "track": "webfetch",
+        "stages": [
+            {"id": "collect", "command": "run", "args": [], "inputs": [],
+             "outputs": ["calls"], "timeout_seconds": 10},
+            {"id": "export", "command": "export", "inputs": ["calls"],
+             "outputs": ["result.json"], "timeout_seconds": 10, "args": ["calls", *args]},
+        ],
+    }), encoding="utf-8")
+    monkeypatch.setattr(workflow, "run_command", lambda *a, **kw: pytest.fail("provider called"))
+    with pytest.raises(ValueError):
+        workflow.execute(profile, tmp_path / "run", submit_results=True)
+
+
+def test_workflow_cli_reports_pending_then_closed_without_resubmission(
+    tmp_path, monkeypatch, capsys, setup_client,
+):
+    from harness.cli import main as webstone
+
+    api, client = setup_client
+    monkeypatch.setattr("harness.results.ResultsClient", lambda: client)
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps({
+        "schema": "webstone_workflow/1", "track": "webfetch",
+        "stages": [
+            {"id": "collect", "command": "run", "inputs": [], "outputs": ["calls/results.jsonl"],
+             "args": ["--delay", "0", "--max-failure-retries", "0", "--no-report",
+                      "--output", "{run}/calls"], "timeout_seconds": 60},
+            {"id": "export", "command": "export", "inputs": ["calls/results.jsonl"],
+             "outputs": ["result.json"], "timeout_seconds": 60,
+             "args": ["{run}/calls", "--measurement-pr", "123", "--output", "{run}/result.json"]},
+        ],
+    }), encoding="utf-8")
+    from tests.results.test_export import CATALOG as export_catalog
+
+    api.catalog = copy.deepcopy(export_catalog)
+    api.catalog["providerUrls"]["fixture"] = "https://example.com/fixture"
+    api.original_catalog = copy.deepcopy(api.catalog)
+    original = api.request
+
+    def route(method, path, body=None):
+        if method == "GET" and "/contents/results/lexbench-webfetch?" in path:
+            return []
+        return original(method, path, body)
+
+    api.request = route
+    args = ["workflow", "--profile", str(profile), "--output", str(tmp_path / "run"),
+            "--submit-results"]
+    with pytest.raises(SystemExit) as pending:
+        webstone(args)
+    assert pending.value.code == 3
+    assert json.loads(capsys.readouterr().out)["submission"]["number"] == 7
+    assert api.saved_report["benchmarks"][0]["reportUrl"] is None
+    api.prs[0]["state"] = "closed"
+    with pytest.raises(SystemExit) as closed:
+        webstone(args)
+    assert closed.value.code == 2
+    assert "closed without merge" in capsys.readouterr().err
