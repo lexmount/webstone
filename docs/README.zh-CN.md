@@ -56,6 +56,8 @@ webstone <track> run | score | report | check | package | publish | export
 
 Track 包括 `webfetch`、`web-search`、`web-extract`、`trajectory-replay` 和 `browser-use`（`webstone tracks` 以 JSON 列出）。Web Fetch 是默认 Track，它的阶段也可以直接在顶层运行（`webstone run` 等同于 `webstone webfetch run`）。对已保存证据重新评分用 `score`；`webstone webfetch compose` 根据多个运行目录写出已保存矩阵的说明文件。`make <stage> TRACK=<track> ARGS="..."` 运行同样的命令。阶段及其产物的定义见[仓库规范](spec.md#command-surface)。
 
+用 [webstone workflow --submit-results](agent-workflows.md#submit-and-verify-a-workflow-result) 可以提交评测结果。网站部署后，重新运行同一条命令即可核对榜单上的数据。
+
 ## 评测流程
 
 按任务选择评测流程，各指南提供任务约定、环境配置和可运行示例。
