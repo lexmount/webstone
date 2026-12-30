@@ -46,7 +46,9 @@ def test_only_manual_jobs_archive_outputs_per_attempt():
     assert collect["run"] == "bash scripts/benchmark-ci.sh measure"
     for step in (plan["steps"][-1], collect):
         assert step["env"]["IMAGE"] == "${{ inputs.image }}"
-    assert collect["timeout-minutes"] == "100"
+    assert collect["timeout-minutes"] == "${{ inputs.mode == 'full' && 215 || 100 }}"
+    assert job["timeout-minutes"] == "${{ inputs.mode == 'full' && 225 || 110 }}"
+    assert plan["steps"][-1]["timeout-minutes"] == "100"
     assert "vars.BENCHMARK_RUNNER_PREFIX" in job["runs-on"]
     assert "github.run_id, github.run_attempt" in job["runs-on"]
     assert job["runs-on"].endswith("|| 'ubuntu-24.04' }}")
@@ -130,6 +132,19 @@ def discover(launcher, plan, **options):
                             timeout=10)
     assert "private-diagnostic" not in result.stdout + result.stderr
     return result, target.read_text(encoding="utf-8") if target.exists() else ""
+
+
+@pytest.mark.parametrize(("mode", "budget", "accepted"), [
+    ("full", "12000", True), ("full", "12001", False), ("full", "0", False),
+    ("smoke", "5400", True), ("smoke", "5401", False),
+])
+def test_collection_budget_by_mode(launcher, mode, budget, accepted):
+    cmd, base, output = launcher
+    output.mkdir()
+    env = dict(base, MODE=mode, BENCHMARK_COLLECTION_SECONDS=budget, EXIT_CODE="0")
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) == accepted, result.stderr
+    assert (output.parent / "commands").exists() == accepted
 
 
 def test_discover_and_run_another_track(tmp_path, launcher):

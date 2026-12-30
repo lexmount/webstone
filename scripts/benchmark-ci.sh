@@ -24,10 +24,12 @@ case "${1:-}" in
 esac
 
 # Shorter budgets are useful for diagnostics. Never allow timeout's unlimited 0.
-budget=${BENCHMARK_COLLECTION_SECONDS:-5400}
+limit=5400
+if [[ $1 == measure && ${MODE:-} == full ]]; then limit=12000; fi
+budget=${BENCHMARK_COLLECTION_SECONDS:-$limit}
 recovery=${BENCHMARK_RECOVERY_SECONDS:-480}
-[[ "$budget" =~ ^[1-9][0-9]{0,3}$ && "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
-(( budget <= 5400 && recovery <= 480 )) || exit 1
+[[ "$budget" =~ ^[1-9][0-9]{0,4}$ && "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
+(( budget <= limit && recovery <= 480 )) || exit 1
 
 root=$(mktemp -d "$RUNNER_TEMP/benchmark.XXXXXXXX")
 # Name both containers before creation so cleanup can work even if the client hangs.
@@ -104,7 +106,7 @@ archive() {
 }
 
 # One process-group deadline for all setup and collection, then one for recovery.
-# The 100-minute step leaves two minutes for kill escalation and final cleanup.
+# Each step reserves at least two minutes after recovery for final cleanup.
 export -f collect archive
 if [[ $1 == plan ]]; then
     timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
