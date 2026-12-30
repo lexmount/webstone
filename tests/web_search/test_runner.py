@@ -1485,3 +1485,34 @@ def test_explicit_version_recovery_retains_other_paid_calls(tmp_path, monkeypatc
     assert runner.physical_call_counts(changed, output)=={'good':1, 'wrong':2}
     assert json.loads((output/'receipt.json').read_bytes())['certified']
     assert 'ResponseVersionMismatch' in (output/'resume-1/previous-results.jsonl').read_text(encoding='utf-8')
+
+
+def test_reference_identity_uses_decoded_http_content(tmp_path):
+    import gzip
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from threading import Thread
+    from harness.web_search.runner import capture_references
+
+    page = ("<p>发起 HTTPS 网络请求。</p>" * 10).encode()
+
+    class Origin(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Encoding", "gzip")
+            self.end_headers()
+            self.wfile.write(gzip.compress(page))
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Origin) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        url = f"http://127.0.0.1:{server.server_port}/reference"
+        profile = {"protocol": {}, "cases": [{"anchors": [url]}],
+                   "reference_checks": {url: {"contains": ["发起 HTTPS 网络请求。"]}}}
+        try:
+            with patch.dict(os.environ, NO_PROXY="127.0.0.1"):
+                record = capture_references(profile, tmp_path, "before")[url]
+        finally:
+            server.shutdown()
+            worker.join()
+    assert record["available"]
+    assert (tmp_path / record["path"]).read_bytes() == page
