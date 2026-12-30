@@ -50,6 +50,12 @@ Each run needs a new `--output` directory; the runner refuses an existing one so
 docker build -f examples/trajectory_replay/public_webarena/docker/moli.Dockerfile -t lex-webstone-moli:local .
 ```
 
+Clearcote is opt-in and Linux x64 only. Build its image, then add `clearcote` to `--engines`; the same version check applies:
+
+```text
+docker build --platform linux/amd64 -f examples/trajectory_replay/public_webarena/docker/clearcote.Dockerfile -t lex-webstone-clearcote:local .
+```
+
 `--env-file` selects the file for ordinary settings, and an exported variable wins over it. Site logins, the Rainbond API token and the LLM diagnostics key ignore both and read only the repository `.env`. The variable names of a login come from `credentials_env` in the runtime config.
 
 ## Evidence and publication

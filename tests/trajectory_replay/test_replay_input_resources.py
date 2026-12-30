@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from harness.environments.browser import container_engines
+from harness.environments.browser import default_engines
 from harness.trajectory_replay import report_inputs
 from harness.trajectory_replay.core import runner as core_runner
 
@@ -17,7 +17,7 @@ def run_family(runner, *, suite_path, **options):
     benchmark = (runner.CuratedReplay if hasattr(runner, 'CuratedReplay')
                  else runner.PublicWebArenaReplay)(suite_path=suite_path)
     return core_runner.run_replay(benchmark, core_runner.ReplayOptions(
-        engines=container_engines(), **options))
+        engines=default_engines(), **options))
 
 
 @pytest.mark.parametrize(('family', 'resolved'), [('curated', False), ('human', True)])

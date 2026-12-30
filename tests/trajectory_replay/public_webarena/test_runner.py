@@ -12,7 +12,7 @@ import pytest
 
 from harness import env_file, runtime_env
 from harness.environments.browser import (
-    container_engines,
+    default_engines,
     engine_cdp_port,
     start_browser_container,
 )
@@ -43,7 +43,7 @@ def run_evaluation(*, engines=None, **kwargs):
     )
     options = {key: value for key, value in kwargs.items() if key not in _BENCHMARK_ARGS}
     return core_runner.run_replay(benchmark, core_runner.ReplayOptions(
-        engines=container_engines() if engines is None else engines, **options))
+        engines=default_engines() if engines is None else engines, **options))
 
 
 def test_task_execution_writes_redacted_evaluator_network_evidence(tmp_path, monkeypatch):

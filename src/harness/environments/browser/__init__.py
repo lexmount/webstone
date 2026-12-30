@@ -59,6 +59,8 @@ class BrowserAdapter:
     image: str | None = None
     image_env: str | None = None
     cdp_port: int | None = None
+    # False keeps a browser with an image out of runs that name no engines.
+    measured_by_default: bool = True
     # Command that prints the version inside the container image.
     version_command: tuple[str, ...] | None = None
     local_command: LocalCommand | None = None
@@ -117,8 +119,13 @@ def reference_engine() -> str:
 
 
 def container_engines() -> tuple[str, ...]:
-    """Engines with a container image; the default measured set, in registry order."""
+    """Engines with a container image, in registry order."""
     return tuple(name for name, adapter in BROWSERS.items() if adapter.image is not None)
+
+
+def default_engines() -> tuple[str, ...]:
+    """Container engines a run measures when neither a profile nor ``--engines`` names any."""
+    return tuple(name for name in container_engines() if BROWSERS.get(name).measured_by_default)
 
 
 def local_engines() -> tuple[str, ...]:

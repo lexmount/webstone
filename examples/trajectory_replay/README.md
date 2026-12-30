@@ -23,12 +23,23 @@ Run:
 
 The default tasks come from [LexBench-Trajectory-Replay on Hugging Face](https://huggingface.co/datasets/Lexmount/LexBench-Trajectory-Replay), at the immutable revision in the code's data lock. The verified local cache works offline after the first download. An explicit `--suite` remains available on the Python CLI for historical inputs.
 
-The script calls `python -m harness.trajectory_replay run --benchmark curated`. Every replay benchmark (`curated`, `public-webarena`, `webarena-verified`) runs through that one `run` verb. For the curated and public benchmarks, `--profile <file>` takes the measured browsers from the profile's `methods[].engine` list; `--engines` narrows that list, and without a profile every registered browser runs.
+The script calls `python -m harness.trajectory_replay run --benchmark curated`. Every replay benchmark (`curated`, `public-webarena`, `webarena-verified`) runs through that one `run` verb. For the curated and public benchmarks, `--profile <file>` takes the measured browsers from the profile's `methods[].engine` list; `--engines` narrows that list, and without a profile the default browsers, Chromium and Moli, run.
+
+### Add Clearcote
+
+Clearcote has an image but is opt-in, so `run.sh` neither builds nor measures it. The image is Linux x64 only and serves this suite and the [WebArena replay](public_webarena/README.md):
+
+    docker build --platform linux/amd64 -f examples/trajectory_replay/public_webarena/docker/clearcote.Dockerfile -t lex-webstone-clearcote:local .
+
+Build the Chromium and Moli images too, then name the engines:
+
+    uv run --frozen --extra browser-use-eval python -m harness.trajectory_replay run --benchmark curated --engines chromium,moli,clearcote --ground-truth-evidence examples/trajectory_replay/ground_truth_validation.json --output <new-directory>
 
 Use `./examples/trajectory_replay/run.sh --no-report` to save scores and evidence without generating local HTML. Build the report later with `uv run --frozen python examples/trajectory_replay/rebuild_report.py --artifacts <evidence-directory>`; it selects the exact suite bound by the saved manifest. The default report is generated from the data alone; `--content <file.json>` adds authored findings and analysis notes for one report instance (`moli-timing-content.json` holds the Moli screencast timing study). Publishing a report requires a separate explicit request and authorization.
 
-Run the small real-container smoke test before a release (requires the two
-evaluation images, which the command above builds):
+Run the small real-container smoke test before a release (requires the
+Chromium and Moli images, which the command above builds, and the Clearcote image;
+add `-k "not clearcote"` to skip it):
 
     RUN_BROWSER_USE_SMOKE=1 uv run --frozen --all-extras python -m pytest -q -m real_smoke
 

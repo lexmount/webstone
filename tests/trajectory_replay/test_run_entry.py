@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from harness.environments.browser import container_engines
+from harness.environments.browser import default_engines
 from harness.trajectory_replay import cli, runner
 from harness.trajectory_replay.core import runner as core_runner
 from harness.trajectory_replay.core.suite import TaskSuite
@@ -205,7 +205,7 @@ def test_direct_cli_requires_explicit_inputs_and_keeps_report_with_run(monkeypat
     assert options.reports_dir == output / "report"
     assert benchmark.suite_path == "suite.json"
     assert options.ground_truth_evidence_path == "qualification.json"
-    assert options.engines == container_engines()
+    assert options.engines == default_engines()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS system aliases")

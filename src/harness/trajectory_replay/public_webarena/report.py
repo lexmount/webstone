@@ -11,7 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 from harness.distribution import bundled_data_path
-from harness.environments.browser import container_engines, engine_label
+from harness.environments.browser import default_engines, engine_label
 from harness.reporting import explorer
 from harness.trajectory_replay.core.report import (
     EVIDENCE_DIALOG_JS,
@@ -372,7 +372,7 @@ def _load_public_research() -> tuple[dict[str, Any], dict[str, Any]]:
 
 def _research_page(manifest: dict[str, Any], summary: dict[str, Any]) -> str:
     compared_engines = engine_names(
-        summary_engines(summary) or container_engines(), f"{t('public.research.and', 'and')} "
+        summary_engines(summary) or default_engines(), f"{t('public.research.and', 'and')} "
     )
     adoption, catalog = _load_public_research()
     records = adoption.get("records") or []
@@ -1720,7 +1720,7 @@ def _appendix_page(manifest: dict[str, Any]) -> str:
     else:
         suite_argument = '&lt;frozen-suite.json&gt;'
     engine_arguments = _e(",".join(
-        (manifest.get("protocol") or {}).get("engines") or container_engines()
+        (manifest.get("protocol") or {}).get("engines") or default_engines()
     ))
     run_command = (
         "uv run --frozen python -m harness.trajectory_replay.public_webarena.cli "
