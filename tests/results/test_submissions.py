@@ -253,6 +253,8 @@ def test_submit_preserves_coverage_evidence_for_review(setup_client):
     client.submit(report)
     body = api.calls[-1][2]["body"]
     assert "## Comparability" in body
+    assert "Cases: 2" in body
+    assert "first" in body and "best" in body
     assert report["datasetDifference"] in body
     assert report["source"]["url"] in body
 

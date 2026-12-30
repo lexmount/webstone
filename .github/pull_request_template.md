@@ -8,6 +8,6 @@ Only link authorized public recordings. Label separate replays. -->
 
 ## Comparability
 
-<!-- For affected results only. Link evidence. Compare expected and accounted
-cases per method, dataset and scorer revisions against the baseline.
-Explain exclusions, retries, changes in conditions and likely impact. -->
+<!-- Results only. Give measured/expected cases per method (e.g. 50/50,
+including timeouts), link evidence and explain any material exclusions,
+extra attempts or scoring changes. Check the next-run notes in CONTRIBUTING.md. -->

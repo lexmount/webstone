@@ -144,13 +144,25 @@ Follow the [release guide](docs/releases.md). Version changes require an explici
 
 ## Comparing results
 
-Before submitting a new result or updating one, reconcile each method's run
-with the benchmark manifest. In the PR's `## Comparability` section, link
-public evidence and explain expected versus accounted cases, including
-failures, retries and exclusions. Identify the dataset split and revision,
-scoring rules and baseline. Explain any changes and how much they could
-affect the comparison. Group methods that share the same evidence.
+Before a first run or refresh, note the intended case count and check the
+relevant item below. Save outcomes as you go, including timeouts and failures.
 
-Use `datasetDifference` for this explanation in Webstone submissions. A complete run can span machines, operators or days. Show how the batches
-fit together. Keep incomplete runs out of the ranking. The [reviewer and
-maintainer](docs/references/review-guidelines.md#result-comparability) check the evidence before approval.
+- Browser Use: save executed and evaluable totals, exclusions, and whether
+  scores use the first attempt or the best of several. Keep both rates when available.
+- Web Fetch: record Main or Full content and the retry policy. If the scorer
+  changes materially, compare the same saved responses before pooling scores.
+- Search and SimpleQA: keep the scored query count separate from timing calls.
+  Preserve the answer set and candidate pool for rescoring.
+- Headless and WebMainBench: count only measured tasks. Check redirects on
+  frozen pages before a full run.
+
+For each new or updated method, put the final count against the expected
+count and an evidence link in the PR's `## Comparability` section. Group
+methods with identical coverage. Use `datasetDifference` for the scope note. For example,
+“Both methods covered 50/50 tasks across two shifts, including two timeouts.”
+Explain exclusions, retries or scoring changes that could affect the order.
+A different operator, build or dataset label alone needs no investigation.
+
+The [reviewer and maintainer](docs/references/review-guidelines.md#result-comparability)
+check the comparison. Apply these checks on the next run. Leave older rows
+alone unless there is evidence of a material problem.
