@@ -273,7 +273,7 @@ def http_call(url, body=None, header=None, timeout=20):
             ]
         elif not header:
             # A redirect must not carry a provider credential to another host.
-            command += ["--location", "--max-redirs", "5"]
+            command += ["--location", "--max-redirs", "5", "--compressed"]
         start = time.perf_counter()
         try:
             call = subprocess.run(
