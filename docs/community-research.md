@@ -23,7 +23,9 @@ organization for direct use. Include them in the community table and
 identify shared ownership when counting external adoption.
 
 Read open and closed issues, PRs, comments and linked follow-ups in both
-lexmount/webstone and lexmount/webstone-site. Check the contributor's role.
+lexmount/webstone and lexmount/webstone-site. Read the full PR bodies,
+including measurement tables in fixes and links from result submissions.
+Check the contributor's role.
 Link the implementation and the latest evaluation request together. Separate
 requests, adapter tests, sample runs and published comparisons. Include
 tooling and packaging contributions separately from downstream adoption.

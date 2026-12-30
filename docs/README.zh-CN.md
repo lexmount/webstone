@@ -311,8 +311,8 @@ make ci
 |  | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,725](https://github.com/lexmount/moli) | 浏览器引擎 | 为 Moli 1.1.31 提交 8 套 Web Fetch 配置，每类任务一套。 |
 |  | [pageon](https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b) [★ 1](https://github.com/hupe1980/pageon) | 浏览器引擎 | 用同一套 Webstone 评分器对比 pageon 和 Chromium。 |
 | **接口评测** | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 30](https://github.com/yinnho/diting) | 浏览器引擎 | 接入自托管搜索，计划分别评测 Web Fetch 正文与整页模式。 [#571](https://github.com/lexmount/webstone/issues/571) |
-|  | [EveryInfra](https://github.com/lexmount/webstone/pull/527) | 网页接口 | 接入搜索和网页读取接口，已用模拟响应验证命令行流程。 [#568](https://github.com/lexmount/webstone/issues/568) |
-|  | [TinyFish](https://github.com/lexmount/webstone/pull/504) | 网页接口 | 用 3 条真实查询试跑 TinySearch，申请在两个基准上评估前五条结果。 [#569](https://github.com/lexmount/webstone/issues/569) |
+|  | [EveryInfra](https://github.com/lexmount/webstone/pull/579#measurement-report) | 网页接口 | EveryInfra Web 的 745 个结果位中有 540 条有用，Read 通过 530 项抓取任务中的 102 项。 [#568](https://github.com/lexmount/webstone/issues/568) |
+|  | [TinyFish](https://github.com/lexmount/webstone/pull/576#measurement-report) | 网页接口 | TinySearch 的 745 个结果位中有 610 条有用，另在 831 道事实题中找到 558 道的标注来源。 [#569](https://github.com/lexmount/webstone/issues/569) |
 |  | [MrScraper](https://github.com/lexmount/webstone/pull/473) | 网页接口 | 提交 JSON 接口适配器，申请在 Zyte 和 SWDE 上测试商品字段提取。 [#567](https://github.com/lexmount/webstone/issues/567) |
 | **浏览器兼容性** | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | 浏览器引擎 | 同机复测 1,928 项 LexBench 兼容性测试，Webfold 通过 1,925 项，Chrome 全部通过。 |
 |  | [Clearcote](https://github.com/lexmount/webstone/pull/560) [★ 338](https://github.com/clearcotelabs/clearcote-browser) | 浏览器引擎 | 与 Chromium 试跑回放任务，两者本地均通过 25/30，容器内均通过 27/30。 [#570](https://github.com/lexmount/webstone/issues/570) |
