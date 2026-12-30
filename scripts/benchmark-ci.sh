@@ -23,13 +23,15 @@ case "${1:-}" in
     *) echo "Expected plan or measure" >&2; exit 1 ;;
 esac
 
-# Shorter budgets are useful for diagnostics. Never allow timeout's unlimited 0.
+# Measurement follows the runner lifetime unless a diagnostic sets a deadline.
 limit=5400
 if [[ $1 == measure && ${MODE:-} == full ]]; then limit=12000; fi
-budget=${BENCHMARK_COLLECTION_SECONDS:-$limit}
+budget=${BENCHMARK_COLLECTION_SECONDS:-}
+if [[ $1 == plan || -z ${CI_ARTIFACT_DIR:-} ]]; then budget=${budget:-$limit}; fi
 recovery=${BENCHMARK_RECOVERY_SECONDS:-480}
-[[ "$budget" =~ ^[1-9][0-9]{0,4}$ && "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
-(( budget <= limit && recovery <= 480 )) || exit 1
+[[ -z "$budget" || "$budget" =~ ^[1-9][0-9]{0,4}$ ]] || exit 1
+[[ "$recovery" =~ ^[1-9][0-9]{0,2}$ ]] || exit 1
+(( ${budget:-0} <= limit && recovery <= 480 )) || exit 1
 
 root=$(mktemp -d "$RUNNER_TEMP/benchmark.XXXXXXXX")
 # Name both containers before creation so cleanup can work even if the client hangs.
@@ -72,7 +74,38 @@ collect() {
     printf '%s\n' "$IMAGE" > "$root/image"
     touch "$root/collecting"
     docker start "$container" >/dev/null
-    docker wait "$container"
+    if [[ -z ${CI_ARTIFACT_DIR:-} || -n $budget ]]; then
+        docker wait "$container"
+        return
+    fi
+    # Refresh diagnostic evidence while the same container keeps running.
+    # Only the wait client expires. Its stdout is reserved for the exit code.
+    local result rc
+    while true; do
+        if result=$(timeout -k 5s 600 docker wait "$container"); then
+            printf '%s\n' "$result"
+            return
+        else
+            rc=$?
+            [[ $rc == 124 || $rc == 137 ]] || return "$rc"
+        fi
+        if ! timeout -k 5s "$recovery" bash -euo pipefail -c checkpoint >&2; then
+            echo "Failed to checkpoint $PROVIDER. Keeping the previous copy." >&2
+        fi
+    done
+}
+
+checkpoint() {
+    local tmp="$snapshot.tmp" digest file old
+    docker cp "$container:/out/." - | gzip -1 > "$tmp"
+    digest=$(sha256sum < "$tmp")
+    file="$snapshot.${digest%% *}.partial.tar.gz"
+    chmod 0644 "$tmp"
+    mv -T -- "$tmp" "$file"
+    for old in "$snapshot".*.partial.tar.gz; do
+        if [[ "$old" != "$file" ]]; then rm -f -- "$old"; fi
+    done
+    echo "Saved diagnostic checkpoint for $PROVIDER: ${file##*/}"
 }
 
 archive() {
@@ -90,7 +123,7 @@ archive() {
         docker cp "$container:/out/." - | gzip -1 > evidence.tar.gz
         if [[ -n "$receipt" ]]; then
             printf '%s mode=%s provider=%s budget_seconds=%s exit=%s image=%s\n' \
-                "$receipt" "$MODE" "$PROVIDER" "$budget" "$status" "$IMAGE" > "$receipt.txt"
+                "$receipt" "$MODE" "$PROVIDER" "${budget:-none}" "$status" "$IMAGE" > "$receipt.txt"
             files+=("$receipt.txt")
         fi
         sha256sum "${files[@]}" > SHA256SUMS
@@ -105,9 +138,7 @@ archive() {
     fi
 }
 
-# One process-group deadline for all setup and collection, then one for recovery.
-# Each step reserves at least two minutes after recovery for final cleanup.
-export -f collect archive
+export -f collect archive checkpoint
 if [[ $1 == plan ]]; then
     timeout -k 5s "$budget" bash -euo pipefail -c 'collect plan' || {
         echo "Offline plan failed or exceeded its budget" >&2
@@ -145,14 +176,15 @@ else
 fi
 export ARTIFACT_DIR
 stage="$ARTIFACT_DIR/.staging.$container"
-export stage
+snapshot="$ARTIFACT_DIR/$MODE-$PROVIDER.$container"
+export stage snapshot recovery
 receipt=
-status=$(timeout -k 5s "$budget" bash -euo pipefail -c 'collect measure') || {
+measure=(bash -euo pipefail -c 'collect measure')
+if [[ -n $budget ]]; then measure=(timeout -k 5s "$budget" "${measure[@]}"); fi
+status=$("${measure[@]}") || {
     status=$?
-    case "$status" in
-        124|137) receipt=timeout ;;
-        *) receipt=client-error ;;
-    esac
+    receipt=client-error
+    if [[ -n $budget && ($status == 124 || $status == 137) ]]; then receipt=timeout; fi
     if [[ ! -f "$root/collecting" ]]; then
         echo "Benchmark setup failed for $PROVIDER ($receipt, exit $status)" >&2
         exit 1
@@ -162,6 +194,7 @@ status=$(timeout -k 5s "$budget" bash -euo pipefail -c 'collect measure') || {
 }
 export status receipt
 timeout -k 5s "$recovery" bash -euo pipefail -c archive
+rm -f -- "$snapshot.tmp" "$snapshot".*.partial.tar.gz
 if [[ "$status" != 0 ]]; then
     echo "Benchmark $MODE failed for $PROVIDER (exit $status)" >&2
     exit 1
