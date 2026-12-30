@@ -10,13 +10,25 @@ Read the previous community table and note its cutoff. Search for
 changes since then and for earlier work the table missed.
 
 Search GitHub code, commits, issues and pull requests, Google, X, Hugging Face,
-company engineering blogs, benchmark reports and papers. Try exact strings
+news outlets, company blogs, benchmark reports and papers. Search news in
+multiple languages by paper title, arXiv ID, author names and key results.
+Follow links to the original article and check its date, outlet and cited
+experiment. List reporting under News and keep it separate from citations
+in catalogs and independent replications. Count syndicated copies once. Try exact strings
 such as "lexmount/webstone", "webstone.lexmount.io", "lexbench_webfetch",
 "LexBench-Web-Fetch" and "Lexmount/LexBench-Headless-Browser". Repeat with
 other track names and dataset IDs. Check external contributions to Webstone
 as well as downstream repositories. Check sibling projects in the same
 organization for direct use. Include them in the community table and
 identify shared ownership when counting external adoption.
+
+Read open and closed issues, PRs, comments and linked follow-ups in both
+lexmount/webstone and lexmount/webstone-site. Read the full PR bodies,
+including measurement tables in fixes and links from result submissions.
+Check the contributor's role.
+Link the implementation and the latest evaluation request together. Separate
+requests, adapter tests, sample runs and published comparisons. Include
+tooling and packaging contributions separately from downstream adoption.
 
 Open each original source. Identify the project, the component it used, what
 it tested or cited, and the decision or measured result. Distinguish an
@@ -40,6 +52,6 @@ date. Downloads are not unique users or evidence of product adoption.
 Keep charts and download trends in the report.
 ```
 
-Review the evidence before updating either README or the website. Each can
-publish its own snapshot. Keep the two README translations in sync and check
-that every source opens without signing in.
+Check the English and Chinese READMEs, the website and the community report
+against the same dated list, including News. Verify every source without
+signing in. Keep the research process independent of the build.
