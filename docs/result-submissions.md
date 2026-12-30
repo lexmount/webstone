@@ -18,6 +18,12 @@ webstone results submit report.json --provider-url your-method=https://example.c
 webstone results status 123 --verify-published
 ```
 
+For scores alone, use a public measurement record as `source.url`, set
+`source.kind` to `measurement` and omit `reportUrl`. To attach a report,
+pass `--public-report-request` with a short, public-safe summary of the
+owner’s request. The SDK accepts `public_report_request`. The summary goes
+in the public pull request. Keep private correspondence out of it.
+
 ### Export a scored run
 
 Use a public receipt only after the owner has authorized that audience. A

@@ -69,6 +69,10 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("--provider-url", action="append", default=[], metavar="ID=HTTPS_URL")
         if name == "submit":
             command.add_argument(
+                "--public-report-request",
+                help="Public-safe summary of the owner's request to post this report on the site",
+            )
+            command.add_argument(
                 "--dry-run",
                 action="store_true",
                 help="Show the proposed version and files without GitHub writes",
@@ -112,7 +116,10 @@ def main(argv: list[str] | None = None) -> None:
             result = (
                 client.check(report, urls)
                 if args.command == "validate"
-                else client.submit(report, urls, dry_run=args.dry_run)
+                else client.submit(
+                    report, urls, dry_run=args.dry_run,
+                    public_report_request=args.public_report_request,
+                )
             )
         elif args.command == "rebase":
             result = client.rebase(args.number)

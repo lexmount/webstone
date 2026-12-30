@@ -28,7 +28,7 @@ CATALOG = {
 REPORT = {
     "release": {"kind": "results", "summary": "Publish synthetic evaluation results."},
     "datasetDifference": "Synthetic fixture with two cases; no measured provider calls.",
-    "source": {"kind": "report-page", "url": "https://example.com/evidence"},
+    "source": {"kind": "measurement", "url": "https://example.com/evidence"},
     "benchmarks": [
         {
             "id": "fixture-results",
@@ -238,6 +238,28 @@ def test_submit_uses_personal_fork_and_never_mutates_input_or_upstream_main(setu
         if method != "GET"
     )
     assert not any(method in {"PATCH", "PUT"} for method, _, _ in api.calls)
+
+
+@pytest.mark.parametrize("field", ["source", "reportUrl"])
+def test_report_permission_precedes_any_public_write(setup_client, field):
+    api, client = setup_client
+    report = copy.deepcopy(REPORT)
+    if field == "source":
+        report["source"]["kind"] = "report-page"
+    else:
+        report["benchmarks"][0]["reportUrl"] = "https://example.org/report"
+    client.submit(report, dry_run=True)
+    for request in (None, "  "):
+        with pytest.raises(SubmissionError, match="public report request"):
+            client.submit(report, public_report_request=request)
+    assert all(method == "GET" for method, _, _ in api.calls)
+    request = "The author asked to include the full report on Webstone."
+    client.submit(report, public_report_request=request)
+    body = api.calls[-1][2]["body"]
+    decision = json.loads(body.split("Report review: ")[1])
+    assert decision["id"] == "result/" + api.saved_report["id"]
+    assert decision["action"] == "link"
+    assert decision["publicRequest"] == request
 
 
 def test_dry_run_and_duplicate_submission_do_not_create_extra_prs(setup_client):

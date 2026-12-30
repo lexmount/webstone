@@ -537,7 +537,12 @@ class ResultsClient:
         raise SubmissionError("GitHub is still preparing your fork. Retry the same submit command.")
 
     def submit(
-        self, report: dict, provider_urls: dict[str, str] | None = None, *, dry_run: bool = False
+        self,
+        report: dict,
+        provider_urls: dict[str, str] | None = None,
+        *,
+        dry_run: bool = False,
+        public_report_request: str | None = None,
     ) -> dict:
         prepared = self._prepare(report, provider_urls)
         if dry_run:
@@ -547,6 +552,23 @@ class ResultsClient:
                 "version": prepared["version"],
                 "files": [item["path"] for item in prepared["entries"]],
             }
+        review = ""
+        decision = None
+        linked = report["benchmarks"][0].get("reportUrl")
+        if report["source"].get("kind") == "report-page" or linked:
+            if not isinstance(public_report_request, str) or not public_report_request.strip():
+                raise SubmissionError(
+                    "A report link requires an explicit public report request. "
+                    "For scores alone, use a public measurement record and omit reportUrl."
+                )
+            _reject_credentials(public_report_request)
+            decision = {
+                "action": "link",
+                "publicRequest": public_report_request.strip(),
+                "reason": "Link the requested report to the submitted result edition.",
+                "compared": {},
+            }
+
         login = self.transport.request("GET", "/user")["login"]
         payload_identity = identity(report)
         digest = hashlib.sha256(
@@ -650,6 +672,9 @@ class ResultsClient:
                 )
             prepared.update(file=saved_file, version=saved["version"])
         result = report["benchmarks"][0]
+        if decision:
+            decision["id"] = f"result/{prepared['benchmark']}-{prepared['version']}"
+            review = "\n\nReport review: " + json.dumps(decision)
         pr = self._request(
             "POST",
             "pulls",
@@ -663,7 +688,7 @@ class ResultsClient:
                     f"- Cases: {result['taskCount']}\n- Methods: {len(result['providers'])}\n"
                     f"- Evidence: {report['source']['url']}\n\n{report['datasetDifference']}\n\n"
                     "Review evidence, denominators and configuration before approval. "
-                    "Merging is not proof that deployment has completed."
+                    "Merging is not proof that deployment has completed." + review
                 ),
             },
         )
