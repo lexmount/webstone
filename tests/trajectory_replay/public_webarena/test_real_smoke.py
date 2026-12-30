@@ -121,7 +121,8 @@ def test_real_runner_replays_one_task_and_records_resources(engine: str, tmp_pat
         ),
     )
 
-    rows = [json.loads(line) for line in (output / "attempts.jsonl").read_text().splitlines()]
+    attempts = (output / "attempts.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in attempts.splitlines()]
     assert [(row["engine"], row["status"]) for row in rows[-1:]] == [(engine, "pass")]
     resource = rows[-1]["resource"]
     assert resource["cpu_ms"] > 0
