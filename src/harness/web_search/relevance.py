@@ -32,7 +32,7 @@ def verify_protocol(profile, evidence, revision=None, *, authority=None):
     config = judge["configuration"]
     if judge["name"] != frozen["name"] or any(config.get(k) != frozen[k] for k in ("temperature", "max_tokens")):
         raise ValueError("Relevance model differs from the frozen protocol")
-    if _thinking_setting(config) != frozen["enable_thinking"]:
+    if thinking_setting(config) != frozen["enable_thinking"]:
         raise ValueError("Relevance thinking mode differs from the frozen protocol")
     actual = hashlib.sha256(judge["prompt"].encode()).hexdigest()
     if actual == frozen["prompt_sha256"]:
@@ -229,6 +229,7 @@ def repaired_messages(packet, call, expected, *, configuration=None):
         raise ValueError("Invalid format-repair provenance")
     if configuration and configuration.get("receipt_schema") in (2, 3):
         validate_physical_receipts(prior, configuration)
+    _check_thinking(prior["request"], prior["response"])
     repaired = reference_repair_messages(packet, expected)
     if dict(prior["request"], messages=repaired) != call["request"]:
         raise ValueError("Format repair changed model configuration")
@@ -374,12 +375,16 @@ class ThinkingModeError(ValueError):
     """The gateway ignored the declared judge mode."""
 
 
-def _thinking_setting(params):
-    return params.get("enable_thinking", params.get("extra_params", {}).get("enable_thinking"))
+def thinking_setting(params):
+    """Read either wire format without allowing contradictory controls."""
+    extra = params.get("extra_params", {})
+    if "enable_thinking" in params and "enable_thinking" in extra:
+        raise ValueError("Ambiguous judge thinking controls")
+    return params.get("enable_thinking", extra.get("enable_thinking"))
 
 
 def _check_thinking(request, response):
-    if _thinking_setting(request) is not False:
+    if thinking_setting(request) is not False:
         return
     details = (response.get("usage") or {}).get("completion_tokens_details") or {}
     if details.get("reasoning_tokens") or any(

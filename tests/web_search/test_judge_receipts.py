@@ -665,3 +665,42 @@ def test_judge_rejects_observed_reasoning_when_disabled(run_judge, monkeypatch, 
     monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **kw: pytest.fail("repeated request"))
     with pytest.raises(ValueError, match="thinking|reasoning"):
         run_judge(["--disable-thinking", "--repair-format"])
+
+
+def test_direct_l1_judgments_feed_report_scores(run_judge, monkeypatch):
+    from harness.web_search import report
+    from harness.web_search.output_levels import assessed_levels
+
+    profile, rows = report.check(None)
+    profile["methods"][0]["adapter"] = "everyinfra"
+    monkeypatch.setattr(urllib.request, "urlopen", lambda request, **kw: Response(answer(request)))
+    run_judge(["--level", "l1", "--thinking-transport", "direct"])
+    evidence = json.loads((run_judge.output / "relevance.json").read_bytes())
+    views = assessed_levels(profile, rows, relevance={"l1": evidence})
+    assert views["l1"]["relevance_scores"][0]["ndcg"] == 1
+
+
+def test_preexisting_repair_cannot_hide_reasoning_in_the_original(run_judge, monkeypatch):
+    def respond(request, **kwargs):
+        raw = json.loads(answer(request))
+        if not list(run_judge.output.glob("????????????????.json")):
+            raw["choices"][0]["message"]["content"] = "{"
+        return Response(json.dumps(raw).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", respond)
+    args = ["--disable-thinking", "--repair-format"]
+    with pytest.raises(ValueError):
+        run_judge(args)
+    run_judge(args)
+    evidence = json.loads((run_judge.output / "relevance.json").read_bytes())
+    call = evidence["judge"]["calls"][0]
+    prior = call["format_repair"]["prior_call"]
+    prior["response"]["usage"] = {"completion_tokens_details": {"reasoning_tokens": 7}}
+    body = json.dumps(prior["response"]).encode()
+    prior["attempts"][0].update(response_bytes_base64=base64.b64encode(body).decode(),
+                                response_sha256=hashlib.sha256(body).hexdigest())
+    next(run_judge.output.glob("????????????????.json")).write_text(json.dumps(call))
+    with pytest.raises(ValueError, match="reasoning"):
+        validate_model_evidence(evidence)
+    with pytest.raises(ValueError, match="reasoning"):
+        run_judge(args)
