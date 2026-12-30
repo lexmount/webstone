@@ -10,11 +10,13 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from harness.benchmarks.data import binding
+from harness.web_fetch.anomaly_review import detect_anomalies
 from harness.web_fetch.config import load_dataset, load_provider_config, select_diagnostic_scope
 from harness.web_fetch.markdown_delivery import CALL_SECONDS, validate_requests
 from harness.web_fetch.providers import build_provider
 from harness.web_fetch.reference_lifecycle import preflight_reference_checks
 from harness.web_fetch.runner import run_evaluation
+from lexbench_webfetch.metrics import summarize
 
 DATASET = Path("/inputs/dataset.json")
 CONFIG = Path("configs/providers.webfetch-local.json")
@@ -47,6 +49,45 @@ def local_service(provider):
                 process.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 process.kill()
+
+
+def review(rows, ids, provider):
+    """Recover an inconsistent aggregate only when the saved results are complete."""
+    run = OUTPUT / "run"
+    saved = [json.loads(line) for line in (run / "results.jsonl").read_bytes().splitlines()]
+    if (
+        len(saved) != len(ids)
+        or {row["case_id"] for row in saved} != ids
+        or any(row["provider"] != provider for row in saved)
+        or saved != rows
+    ):
+        raise ValueError("Result matrix differs from the submitted job")
+    expected = summarize(saved)
+    summary = run / "summary.json"
+    corrections = []
+    try:
+        current = json.loads(summary.read_bytes())
+    except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError):
+        current = None
+    if current != expected:
+        if summary.exists():
+            summary.rename(run / "summary.original.json")
+        summary.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n")
+        corrections.append("rebuilt_summary")
+    stats = {
+        scope: expected["content_scopes"][scope]["providers"][provider]
+        for scope in ("main", "full")
+    }
+    anomalies = detect_anomalies(run, saved, json.loads((run / "dataset.json").read_bytes()))
+    review_record = {
+        "anomalies": anomalies,
+        "metrics": {scope: data["task_pass_rate"] for scope, data in stats.items()},
+        "failed_requests": sum(not row["ok"] for row in saved),
+        "unmeasured": {scope: data["task_unmeasured_attempts"] for scope, data in stats.items()},
+        "corrections": corrections,
+        "checked_tasks": len(saved),
+    }
+    (OUTPUT / "review.json").write_text(json.dumps(review_record, indent=2) + "\n")
 
 
 def main():
@@ -107,12 +148,7 @@ def main():
             delay=args.delay,
             provider_concurrency=1,
         )
-    if (
-        len(rows) != len(ids)
-        or {row["case_id"] for row in rows} != ids
-        or any(row["provider"] != args.provider for row in rows)
-    ):
-        raise ValueError("Result matrix differs from the submitted job")
+    review(rows, ids, args.provider)
     if args.mode == "smoke" and not rows[0]["ok"]:
         raise RuntimeError(f"Smoke request failed: {rows[0].get('error_type')}")
 

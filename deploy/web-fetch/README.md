@@ -78,6 +78,11 @@ to public destinations at the worker boundary.
 Keep the entire directory from each successful job. `job.json` records the
 source commit, image identity and dataset revision. `run/` contains the
 manifest, task definitions, results, summary and response evidence.
+The container writes `review.json` after checking task coverage, running the
+existing anomaly detector and recomputing both pass rates from saved rows.
+If the aggregate is stale, the job keeps the old file as `summary.original.json`
+and rebuilds only the summary. Investigate flagged attempts before accepting
+the batch. These checks do not replace the required evidence review.
 A failed task counts toward the result. An interrupted job leaves its evidence
 in place. Start a replacement in a new directory and keep the original for review.
 
