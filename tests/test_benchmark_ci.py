@@ -551,7 +551,7 @@ def test_public_dns_for_all_processes_in_the_measurement(launcher, tmp_path, exi
     output.mkdir()
     env = dict(base, MODE="full", EXIT_CODE=str(exit_code), BENCHMARK_DNS_MODE="public_doh")
     assert subprocess.run(cmd, env=env).returncode == exit_code
-    calls = (tmp_path / "commands").read_text().splitlines()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     proxy = next(line for line in calls if line.startswith("run -d"))
     name = proxy.split()[3]
     assert "--user 10001:10001 --read-only" in proxy and "--publish" not in proxy
@@ -563,7 +563,8 @@ def test_public_dns_for_all_processes_in_the_measurement(launcher, tmp_path, exi
     path = output / ("full-diting-partial" if exit_code else "full-diting")
     receipt = (path / "dns.txt").read_bytes()
     assert b"mode=public_doh" in receipt and b"adguard/dnsproxy@sha256:" in receipt
-    assert hashlib.sha256(receipt).hexdigest() + "  dns.txt" in (path / "SHA256SUMS").read_text()
+    checksums = (path / "SHA256SUMS").read_text(encoding="utf-8")
+    assert hashlib.sha256(receipt).hexdigest() + "  dns.txt" in checksums
 
 
 @pytest.mark.parametrize("failure", [
@@ -574,7 +575,7 @@ def test_no_fallback_when_resolver_fails(launcher, tmp_path, failure):
     output.mkdir()
     env = dict(base, MODE="full", EXIT_CODE="0", BENCHMARK_DNS_MODE="public_doh", **failure)
     assert subprocess.run(cmd, env=env).returncode != 0
-    calls = (tmp_path / "commands").read_text().splitlines()
+    calls = (tmp_path / "commands").read_text(encoding="utf-8").splitlines()
     assert not any(c.startswith("create ") for c in calls)
     assert calls[-1].startswith("rm -fv ") and calls[-1].endswith("-dns")
     assert not list(output.iterdir())
