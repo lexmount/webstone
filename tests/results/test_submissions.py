@@ -584,7 +584,7 @@ def test_workflow_waits_for_its_own_live_measurement(tmp_path, monkeypatch, setu
              "outputs": ["result.json"], "timeout_seconds": 10,
              "args": ["{run}/calls", "--measurement-pr", "504", "--output", "{run}/result.json"]},
         ],
-    }))
+    }), encoding="utf-8")
     calls = []
 
     def run(argv, **kwargs):
@@ -592,7 +592,7 @@ def test_workflow_waits_for_its_own_live_measurement(tmp_path, monkeypatch, setu
         if argv[4] == "run":
             (output / "calls").mkdir()
         else:
-            (output / "result.json").write_text(json.dumps(REPORT))
+            (output / "result.json").write_text(json.dumps(REPORT), encoding="utf-8")
         return 0
 
     monkeypatch.setattr(workflow, "run_command", run)
@@ -636,7 +636,7 @@ def test_invalid_submission_stops_before_collection(tmp_path, monkeypatch, args)
             {"id": "export", "command": "export", "inputs": ["calls"],
              "outputs": ["result.json"], "timeout_seconds": 10, "args": ["calls", *args]},
         ],
-    }))
+    }), encoding="utf-8")
     monkeypatch.setattr(workflow, "run_command", lambda *a, **kw: pytest.fail("provider called"))
     with pytest.raises(ValueError):
         workflow.execute(profile, tmp_path / "run", submit_results=True)
@@ -660,7 +660,7 @@ def test_workflow_cli_reports_pending_then_closed_without_resubmission(
              "outputs": ["result.json"], "timeout_seconds": 60,
              "args": ["{run}/calls", "--measurement-pr", "123", "--output", "{run}/result.json"]},
         ],
-    }))
+    }), encoding="utf-8")
     from tests.results.test_export import CATALOG as export_catalog
 
     api.catalog = copy.deepcopy(export_catalog)

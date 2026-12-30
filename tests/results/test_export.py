@@ -230,7 +230,7 @@ def test_public_measurement_keeps_private_report_out_of_search_export(tmp_path):
     output = tmp_path / "result.json"
     main(["web-search", "export", str(tmp_path / "fixture"), "--benchmark", "simpleqa-verified",
           "--measurement-pr", "504", "--output", str(output)])
-    result = json.loads(output.read_text())
+    result = json.loads(output.read_text(encoding="utf-8"))
     assert result["source"]["kind"] == "measurement"
     assert result["source"]["url"] == "https://github.com/lexmount/webstone/pull/504#measurement-report"
     assert result["benchmarks"][0]["reportUrl"] is None
