@@ -20,7 +20,7 @@ Webstone evaluates web tools, browsers and browser agents on repeatable tasks. C
 
 See the [Webstone leaderboard](https://webstone.lexmount.io) for published benchmark results and comparison reports.
 
-See how Skydive and Freefall use desktop apps and respond to interruptions on [LiveStage](https://livestage.lexmount.io/).
+[LiveStage](https://livestage.lexmount.io/) · A stage to compare computer-use agents on real-time interactive tasks.
 
 ## For agents
 

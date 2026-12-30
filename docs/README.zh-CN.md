@@ -20,7 +20,7 @@ Webstone 用可重复的任务评测 Web Tools、浏览器和自主操作网页�
 
 查看已有的评测结果和对比报告，请访问 [Webstone Leaderboard](https://webstone.lexmount.io)。
 
-想看看 Skydive 和 Freefall 如何操作电脑、应对用户打断？去 [LiveStage](https://livestage.lexmount.io/zh) 看实测。
+[LiveStage](https://livestage.lexmount.io/zh) · 让电脑操作智能体在实时交互任务中同台竞技。
 
 ## 面向 Agent 的入口
 
