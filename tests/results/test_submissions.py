@@ -160,6 +160,8 @@ class FakeGitHub:
                 changes.append({"filename": "benchmarks/catalog.json", "status": "modified"})
             return {"merge_base_commit": {"sha": "a" * 40}, "files": changes + self.extra_changes}
         if method == "GET" and suffix.startswith("contents/results/fixture-results/"):
+            if prefix == upstream and query.get("ref") == [self.base]:
+                return encoded(REPORT)
             return encoded(self.saved_report)
         if method == "GET" and suffix == "pulls":
             if query.get("head"):
@@ -222,6 +224,37 @@ class FakeGitHub:
 def setup_client():
     api = FakeGitHub()
     return api, ResultsClient(api, repository=api.repository, website="https://example.com")
+
+
+def test_new_protocol_can_change_coverage(setup_client):
+    api, client = setup_client
+    new = copy.deepcopy(REPORT)
+    new["release"].update(kind="protocol", summary="Expand the fixture to three cases.")
+    new["benchmarks"][0].update(taskCount=3)
+    new["benchmarks"][0]["providers"][0]["scores"]["quality"] = 100 / 3
+    new["datasetDifference"] = "New population of three cases, scored separately."
+    assert client.submit(new)["version"] == "v2.0.0"
+
+
+def test_partial_result_stops_before_writing(setup_client):
+    api, client = setup_client
+    partial = copy.deepcopy(REPORT)
+    partial["benchmarks"][0].update(taskCount=1)
+    partial["benchmarks"][0]["providers"][0]["scores"]["quality"] = 100
+    with pytest.raises(SubmissionError, match="taskCount"):
+        client.submit(partial)
+    assert all(method == "GET" for method, _, _ in api.calls)
+
+
+def test_submit_preserves_coverage_evidence_for_review(setup_client):
+    api, client = setup_client
+    report = copy.deepcopy(REPORT)
+    report["datasetDifference"] = "Both v1 cases across two shifts, including one timeout."
+    client.submit(report)
+    body = api.calls[-1][2]["body"]
+    assert "## Comparability" in body
+    assert report["datasetDifference"] in body
+    assert report["source"]["url"] in body
 
 
 def test_submit_uses_personal_fork_and_never_mutates_input_or_upstream_main(setup_client):

@@ -141,3 +141,16 @@ Contributions use [Apache License 2.0](LICENSE); contributors retain copyright. 
 ## Software releases
 
 Follow the [release guide](docs/releases.md). Version changes require an explicit human release request; code synchronization and report rebuilds do not authorize a bump or tag.
+
+## Comparing results
+
+Before submitting a new result or updating one, reconcile each method's run
+with the benchmark manifest. In the PR's `## Comparability` section, link
+public evidence and explain expected versus accounted cases, including
+failures, retries and exclusions. Identify the dataset split and revision,
+scoring rules and baseline. Explain any changes and how much they could
+affect the comparison. Group methods that share the same evidence.
+
+Use `datasetDifference` for this explanation in Webstone submissions. A complete run can span machines, operators or days. Show how the batches
+fit together. Keep incomplete runs out of the ranking. The [reviewer and
+maintainer](docs/references/review-guidelines.md#result-comparability) check the evidence before approval.
