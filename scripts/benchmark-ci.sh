@@ -87,7 +87,7 @@ collect() {
             return
         else
             rc=$?
-            [[ $rc == 124 ]] || return "$rc"
+            [[ $rc == 124 || $rc == 137 ]] || return "$rc"
         fi
         if ! timeout -k 5s "$recovery" bash -euo pipefail -c checkpoint >&2; then
             echo "Failed to checkpoint $PROVIDER. Keeping the previous copy." >&2

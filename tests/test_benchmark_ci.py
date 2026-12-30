@@ -99,6 +99,11 @@ case "$1" in
             if [[ ${STALL_SETUP:-} == seed ]]; then exec sleep 15; fi
         elif [[ -n ${STALL_COPY:-} ]]; then exec sleep 15
         elif [[ -n ${SLOW:-} ]]; then
+            if [[ $SLOW == replacement ]]; then
+                n=$(grep -c '^wait ' "$RUNNER_TEMP/commands")
+                if (( n == 2 )); then echo incomplete; exit 1; fi
+                if (( n == 3 )); then echo updated > "$RUNNER_TEMP/container/sentinel"; fi
+            fi
             tar -cf - -C "$RUNNER_TEMP/container" sentinel
         elif [[ -n ${STALL:-} ]]; then
             test -f "$RUNNER_TEMP/stopped"
@@ -107,6 +112,15 @@ case "$1" in
     wait)
         if [[ -n ${SLOW:-} ]]; then
             if [[ -f $RUNNER_TEMP/waiting && $SLOW == finish ]]; then echo 0; exit; fi
+            if [[ $SLOW == replacement ]]; then
+                n=$(grep -c '^wait ' "$RUNNER_TEMP/commands")
+                if (( n > 1 )); then
+                    mkdir "$RUNNER_TEMP/$n"
+                    cp "$CI_ARTIFACT_DIR"/*.partial.tar.gz "$RUNNER_TEMP/$n/"
+                fi
+                if (( n == 4 )); then echo 0; exit; fi
+                trap '' TERM
+            fi
             touch "$RUNNER_TEMP/waiting"
             exec sleep 30
         fi
@@ -266,7 +280,7 @@ def test_measurement_has_no_default_collection_deadline(launcher, mode):
     assert "budget_seconds=none " in receipt.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("outcome", ["finish", "worker-loss"])
+@pytest.mark.parametrize("outcome", ["finish", "worker-loss", "replacement"])
 def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome):
     cmd, base, output = launcher
     output.mkdir()
@@ -274,14 +288,14 @@ def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome
     clock = output.parent / "bin/timeout"
     clock.write_text(
         '#!/usr/bin/env bash\nif [[ "$*" == *"docker wait "* ]]; then\n'
-        '    exec /usr/bin/timeout 0.2 docker wait "${!#}"\nfi\n'
+        '    exec /usr/bin/timeout -k 0.1 0.2 docker wait "${!#}"\nfi\n'
         'exec /usr/bin/timeout "$@"\n', encoding="utf-8")
     clock.chmod(0o755)
     env = dict(base, MODE="full", SLOW=outcome)
     env.pop("BENCHMARK_COLLECTION_SECONDS", None)
     with subprocess.Popen(cmd, env=env, start_new_session=True) as process:
         try:
-            if outcome == "finish":
+            if outcome != "worker-loss":
                 assert process.wait(timeout=5) == 0
                 archive = output / "full-diting/evidence.tar.gz"
                 assert list(output.iterdir()) == [archive.parent]
@@ -297,8 +311,20 @@ def test_managed_long_measurement_survives_or_retains_evidence(launcher, outcome
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGKILL)
+    if outcome == "replacement":
+        copies = []
+        for n in (2, 3, 4):
+            snapshot, = (output.parent / str(n)).glob("*.partial.tar.gz")
+            data = snapshot.read_bytes()
+            assert hashlib.sha256(data).hexdigest() in snapshot.name
+            copies.append(data)
+        assert copies[0] == copies[1]
+        with tarfile.open(snapshot) as tar:
+            assert tar.extractfile("sentinel").read() == b"updated\n"
+        assert not (output.parent / "stopped").exists()
     with tarfile.open(archive) as tar:
-        assert tar.extractfile("sentinel").read() == b"completed\n"
+        expected = b"updated\n" if outcome == "replacement" else b"completed\n"
+        assert tar.extractfile("sentinel").read() == expected
     calls = (output.parent / "commands").read_text(encoding="utf-8").splitlines()
     assert sum(line.startswith("start ") for line in calls) == 1
 
