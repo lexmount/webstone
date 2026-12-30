@@ -25,7 +25,7 @@ See the [Webstone leaderboard](https://webstone.lexmount.io) for published bench
 Copy this into your agent:
 
 ```text
-Install and use the Webstone evaluation skill at https://github.com/lexmount/webstone/blob/main/.agents/skills/webstone/SKILL.md to evaluate [what you want to compare].
+Install and use the Webstone evaluation skill at https://github.com/lexmount/webstone/blob/main/.agents/skills/webstone/SKILL.md to evaluate [what you want to compare]. Check the designated example before running. A fresh recording for each method is strongly recommended but optional. Keep it private unless I authorize publication.
 ```
 
 For manual setup, see [installing the software and skill](docs/agent-workflows.md#install-software-and-skill).
@@ -214,6 +214,8 @@ Verification adds review findings and does not automatically replace scores.
 </details>
 
 ## Submit benchmark results
+
+[Choose a contribution](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#choose-a-contribution). For each method, we strongly recommend recording the designated example before submitting or updating results. The demo is optional. Keep raw recordings private.
 
 For a method’s first leaderboard entry, [contribute the integration here](CONTRIBUTING.md#add-a-method). Maintainers run the comparison and publish the first result. For a previously published method, [submit updated measurements and public evidence](https://github.com/lexmount/webstone-site/blob/main/README.md#for-agents).
 

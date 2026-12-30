@@ -11,6 +11,22 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 - State the task's required content. Extra baseline output is not an acceptance requirement. Keep the key diagram visible; link or fold long evidence. Remove credentials and session data.
 - Group evaluation findings under a report-linked Task with native sub-issues, failure counts and denominators. Separate deferred capabilities. Close items only after verifying the original failure.
 
+## Choose a contribution
+
+| Change | Where to start and what to include |
+| --- | --- |
+| Topic | Propose the question, audience and tracks in a website issue. Reuse a navigation group when possible. A topic has no score. |
+| Track | Explain why existing tracks cannot compare these methods fairly. Define the environment, input, output, timing and common metrics. Follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website). |
+| Benchmark | Propose the dataset revision by [dataset PR](docs/benchmarks.md#historical-bindings-and-new-revisions). Pin the accepted inputs and add positive and negative scoring controls. Nominate one shareable example ID and its exact input before testing, or explain why none can be shared. |
+| Method | Follow [Add a method](#add-a-method). Include the runnable configuration, version and smoke test. Maintainers run and publish the first comparison. |
+| Result or update | Use the [webstone-site submission guide](https://github.com/lexmount/webstone-site#for-agents). Include the method build, dataset and scorer revisions, configuration, counts, failures and evidence. Identify what changed since the previous run. |
+
+### Record the same example
+
+We strongly recommend one optional screen recording per method on each benchmark, including reruns. Before running, find the benchmark in the [website catalog](https://github.com/lexmount/webstone-site/blob/main/benchmarks/catalog.json). Use `example.taskId` or the designated `demoTaskId` when there is no example. If neither exists, propose a task before recording. Keep the same input, mode, seed and reset state across methods. Never pick a better-looking attempt after scoring.
+
+Show the prompt, actions and final state at normal speed, including failures. For a CLI or API, show a sanitized terminal. Keep recording outside the timed path. Label a separate replay and exclude it from scores. Keep raw files private. Only share a reviewed, redacted clip with explicit permission for public release. Include the task ID, method, result edition and whether this was the measured attempt or a replay. Refresh the link on updates or omit it. A missing demo never blocks a result or replaces required evidence.
+
 ## Add a method
 
 For changes spanning the harness and website, follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website).
