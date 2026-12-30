@@ -45,6 +45,16 @@ Keep the [Chinese README](docs/README.zh-CN.md) aligned with setup and usage cha
 
 ### Review and merge
 
+![Open a PR, fix CI and LexReview findings, mark it ready and request final review. Push fixes to the same PR before merge.](docs/assets/contributor-flow.png)
+
+For a Webstone GitHub PR, finish your changes and check the latest CI and LexReview results. Mark the PR **Ready for review**. Anyone can then post this first line in **Conversation** without installing a plugin.
+
+```text
+@lexmount-maintainer review
+```
+
+Add context on the next line. If GitHub needs a maintainer to approve a workflow run, leave the PR open. Review waits for checks to pass. Push any fixes to the same branch. The original request still counts, so you only need to ask once.
+
 For code and Hugging Face dataset PRs, identify who wrote the change and who can merge it. An independent reviewer with merge authority can merge the reviewed revision once the required checks pass. The author must not approve their own work and may merge it only with explicit owner authorization for that revision. Changing accounts or roles does not make the author independent.
 
 Permission to submit a PR, publish a report or write to a repository does not by itself authorize a merge. Follow the [dataset revision rules](docs/benchmarks.md#historical-bindings-and-new-revisions) for dataset proposals.
