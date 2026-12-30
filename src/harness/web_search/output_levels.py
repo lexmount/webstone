@@ -204,7 +204,7 @@ def assessed_levels(profile, rows, *, relevance=None, relevance_revisions=None,
                     authority=None, timing_rows=None):
     """Build isolated, fully verified score views for every delivered native level."""
     from harness.web_search.answers import verify_answer_evidence
-    from harness.web_search.relevance import verify_protocol, verify_provenance
+    from harness.web_search.relevance import thinking_setting, verify_protocol, verify_provenance
     from lexbench_websearch.outputs import levels
     from lexbench_websearch.relevance import score
 
@@ -230,10 +230,13 @@ def assessed_levels(profile, rows, *, relevance=None, relevance_revisions=None,
     if answers is not None:
         configurations.append(answers['configuration'])
     if configurations:
-        common = configurations[0]
-        if any(config.get('extra_params', {}).get('enable_thinking') is not False
-               or any(config.get(key) != common.get(key)
-                      for key in ('temperature', 'max_tokens', 'extra_params'))
+        def inference_settings(config):
+            extra = dict(config.get('extra_params', {}))
+            extra.pop('enable_thinking', None)
+            return config.get('temperature'), config.get('max_tokens'), extra
+
+        common = inference_settings(configurations[0])
+        if any(thinking_setting(config) is not False or inference_settings(config) != common
                for config in configurations):
             raise ValueError('Output levels require one shared judge inference configuration with thinking disabled')
     views = {}

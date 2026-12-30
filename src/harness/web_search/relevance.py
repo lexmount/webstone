@@ -32,7 +32,7 @@ def verify_protocol(profile, evidence, revision=None, *, authority=None):
     config = judge["configuration"]
     if judge["name"] != frozen["name"] or any(config.get(k) != frozen[k] for k in ("temperature", "max_tokens")):
         raise ValueError("Relevance model differs from the frozen protocol")
-    if config.get("extra_params", {}).get("enable_thinking") != frozen["enable_thinking"]:
+    if thinking_setting(config) != frozen["enable_thinking"]:
         raise ValueError("Relevance thinking mode differs from the frozen protocol")
     actual = hashlib.sha256(judge["prompt"].encode()).hexdigest()
     if actual == frozen["prompt_sha256"]:
@@ -81,7 +81,7 @@ def verify_source_rule_correction(evidence, correction, *, authority=None):
                 raise ValueError("Source correction requires explicit source eligibility")
             if candidate["source_eligible"] != prior["source_eligible"]:
                 changed.add(cid)
-        config_keys = ("model", "temperature", "max_tokens", "response_format", "extra_params")
+        config_keys = ("model", "temperature", "max_tokens", "response_format", "extra_params", "enable_thinking")
         if (judge_input(packet) == judge_input(old) and judge["prompt"] == predecessor["judge"]["prompt"]
                 and all(judge["configuration"].get(k) == predecessor["judge"]["configuration"].get(k) for k in config_keys)):
             unchanged_requests.add(cid)
@@ -229,6 +229,7 @@ def repaired_messages(packet, call, expected, *, configuration=None):
         raise ValueError("Invalid format-repair provenance")
     if configuration and configuration.get("receipt_schema") in (2, 3):
         validate_physical_receipts(prior, configuration)
+    _check_thinking(prior["request"], prior["response"])
     repaired = reference_repair_messages(packet, expected)
     if dict(prior["request"], messages=repaired) != call["request"]:
         raise ValueError("Format repair changed model configuration")
@@ -370,6 +371,28 @@ def validate_physical_receipts(call, configuration):
         raise ValueError("Final judge response differs from preserved bytes")
 
 
+class ThinkingModeError(ValueError):
+    """The gateway ignored the declared judge mode."""
+
+
+def thinking_setting(params):
+    """Read either wire format without allowing contradictory controls."""
+    extra = params.get("extra_params", {})
+    if "enable_thinking" in params and "enable_thinking" in extra:
+        raise ValueError("Ambiguous judge thinking controls")
+    return params.get("enable_thinking", extra.get("enable_thinking"))
+
+
+def _check_thinking(request, response):
+    if thinking_setting(request) is not False:
+        return
+    details = (response.get("usage") or {}).get("completion_tokens_details") or {}
+    if details.get("reasoning_tokens") or any(
+        (choice.get("message") or {}).get("reasoning_content") for choice in response.get("choices", [])
+    ):
+        raise ThinkingModeError("Judge returned reasoning with thinking disabled")
+
+
 def validate_model_evidence(evidence, *, _depth=0, authority=None):
     if _depth > 8:
         raise ValueError("Judge inheritance chain is too deep")
@@ -470,13 +493,14 @@ def validate_model_evidence(evidence, *, _depth=0, authority=None):
             or request.get("temperature") != 0
         ):
             raise ValueError("Model judge request does not match the blind candidate packet")
-        for key in ("max_tokens", "extra_params", "response_format"):
+        for key in ("max_tokens", "extra_params", "enable_thinking", "response_format"):
             if (strict or key in configuration) and request.get(key) != configuration.get(key):
                 raise ValueError("Model judge configuration differs across calls")
         if strict:
             _validate_judge_field_references(call["response"], packet)
 
             validate_physical_receipts(call, configuration)
+        _check_thinking(request, call["response"])
         actual_model = call["response"].get("model", "").lower()
         if actual_model != judge["name"].split("/")[-1].lower():
             raise ValueError("Judge response reports a different model")
@@ -634,8 +658,10 @@ def judge_main(argv=None):
         help="Frozen explicit-source rules and official evidence",
     )
     parser.add_argument(
-        "--disable-thinking", action="store_true", help="Pass enable_thinking=false through Bifrost"
+        "--disable-thinking", action="store_true", help="Disable judge thinking"
     )
+    parser.add_argument("--thinking-transport", choices=("bifrost", "direct"), default="bifrost",
+                        help="Send enable_thinking=false through Bifrost or as a top-level request field")
     parser.add_argument('--repair-format', action='store_true',
                         help='Repair an invalid saved answer once, preserving the original call')
     parser.add_argument('--level',choices=('l1','l2','l3'),help='Judge one isolated native output level')
@@ -656,6 +682,8 @@ def judge_main(argv=None):
     configured_base = repository_env().get("SEARCH_JUDGE_BASE_URL", "")
     if not configured_base or validate_judge_url(configured_base).netloc != validate_judge_url(args.base_url).netloc:
         raise ValueError("Judge endpoint host must match repository SEARCH_JUDGE_BASE_URL")
+    if args.level == "l3" and args.thinking_transport == "direct":
+        parser.error("Direct thinking control only applies to relevance judgments")
     if args.format_repair_limit != 1 and args.level != 'l3':
         parser.error('An explicit format-repair limit requires L3')
     from harness.web_search.report import _load_report_inputs, check
@@ -676,6 +704,8 @@ def judge_main(argv=None):
             parser.error('Report judging does not accept collection input options')
         profile, rows = check(args.report, return_data=True, evidence_only=True)
         authority = report_authority(args.report)
+    if args.thinking_transport == "direct" and args.level not in ("l1", "l2") and not args.disable_thinking:
+        parser.error("Direct thinking control requires --disable-thinking or --level l1/l2")
     if args.field_admissions and args.level != 'l2':
         parser.error('Field admission requires L2')
     if args.level:
@@ -725,7 +755,9 @@ def judge_main(argv=None):
         contract["source_requirements_sha256"] = hashlib.sha256(
             json.dumps(source_requirements, sort_keys=True).encode()
         ).hexdigest()
-    if args.disable_thinking:
+    if args.disable_thinking and args.thinking_transport == "direct":
+        contract["enable_thinking"] = False
+    elif args.disable_thinking:
         contract["extra_params"] = {"enable_thinking": False}
         contract["request_headers"] = {"x-bf-passthrough-extra-params": "true"}
     if predecessor:
@@ -756,8 +788,9 @@ def judge_main(argv=None):
                 },
             ],
         }
-        if args.disable_thinking:
-            request["extra_params"] = {"enable_thinking": False}
+        for key in ("enable_thinking", "extra_params"):
+            if key in contract:
+                request[key] = contract[key]
         previous = inherited_calls.get(p["case_id"])
         if previous and reusable_judge_call(p, previous, request):
             if path.exists() and json.loads(path.read_text(encoding="utf-8")) != previous:
@@ -772,6 +805,7 @@ def judge_main(argv=None):
             if not reusable_judge_call(p, saved, request):
                 raise ValueError("Saved judge request changed")
             validate_physical_receipts(saved, contract)
+            _check_thinking(request, saved["response"])
             # A saved invalid model answer is an inspection task, never permission
             # to spend again or select a different answer on each invocation.
             try:
@@ -785,6 +819,7 @@ def judge_main(argv=None):
                 request = dict(request, messages=reference_repair_messages(p, request['messages']))
         saved = run_judge_request(path, p["case_id"], request, contract, token,
                                   prior_call=prior_call)
+        _check_thinking(request, saved["response"])
         _validate_judge_field_references(saved["response"], p)
         parse_judgments(p, saved["response"])
         print(p["case_id"], "scored", flush=True)
@@ -799,6 +834,10 @@ def judge_main(argv=None):
             cid = futures[future]
             try:
                 completed[cid] = future.result()
+            except ThinkingModeError:
+                for pending in futures:
+                    pending.cancel()
+                raise
             except Exception as error:
                 failures.append(cid)
                 print(cid, type(error).__name__, flush=True)
