@@ -220,3 +220,18 @@ def test_access_cannot_transfer_to_a_different_share_or_mount(tmp_path):
     external = "https://github.com/example/project/pull/42#measurement-report"
     path.write_text(json.dumps(dict(url=external)), encoding="utf-8")
     assert read_receipt(path)["url"] == external
+
+
+def test_public_measurement_keeps_private_report_out_of_search_export(tmp_path):
+    from harness.cli import main
+    from harness.web_search.example import example
+
+    example(tmp_path, comparison=True)
+    output = tmp_path / "result.json"
+    main(["web-search", "export", str(tmp_path / "fixture"), "--benchmark", "simpleqa-verified",
+          "--measurement-pr", "504", "--output", str(output)])
+    result = json.loads(output.read_text())
+    assert result["source"]["kind"] == "measurement"
+    assert result["source"]["url"] == "https://github.com/lexmount/webstone/pull/504#measurement-report"
+    assert result["benchmarks"][0]["reportUrl"] is None
+    assert check(result)["preflight"] == "passed"

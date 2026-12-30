@@ -26,7 +26,7 @@ from harness.results.versions import (
 )
 
 DEFAULT_REPOSITORY = "lexmount/webstone-site"
-DEFAULT_WEBSITE = "https://webstone.dev.lexmount.net"
+DEFAULT_WEBSITE = "https://webstone.lexmount.io"
 MAX_REPORT_BYTES = 1024 * 1024
 
 
@@ -773,7 +773,8 @@ class ResultsClient:
             "state": "updated; checks and approval required again",
         }
 
-    def status(self, number: int, *, verify_published: bool = False) -> dict:
+    def status(self, number: int, *, verify_published: bool = False,
+               expected_report: dict | None = None) -> dict:
         if verify_published and not self.website:
             raise SubmissionError(
                 "Specify website for publication verification of a custom repository."
@@ -804,8 +805,13 @@ class ResultsClient:
                 )
             ]
             published = bool(paths and pr.get("merge_commit_sha"))
+            matched = expected_report is None
             for path in paths if published else []:
                 expected = self._file(path, pr["merge_commit_sha"])
+                if expected_report is not None:
+                    matched |= identity(
+                        expected, ignore_date=not expected_report["release"].get("date")
+                    ) == identity(expected_report)
                 url = f"{self.website.rstrip('/')}/{path}?submission={pr['merge_commit_sha']}"
                 request = Request(url, headers={"User-Agent": "Webstone-results"})
                 try:
@@ -814,6 +820,8 @@ class ResultsClient:
                     published = published and actual == expected
                 except (OSError, ValueError):
                     published = False
+            if not matched:
+                raise SubmissionError("Merged results do not match the workflow export.")
             result["published"] = published
             result["state"] = "published" if published else "merged; publication not verified"
         return result

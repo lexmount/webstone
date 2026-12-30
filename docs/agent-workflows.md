@@ -49,6 +49,51 @@ For a real comparison, list admission, environment preparation, collection, scor
 
 Hosted Browser Trajectory Replay supports a bounded restart/readiness policy through `catalog-run --runtime-recovery`; see the [replay protocol](trajectory-replay-protocol.md#unattended-hosted-collection). Add its `--status-receipt` output to the workflow's completion artifacts. Publication additionally requires `workflow --publish` and a host-bound publication profile. Independent result review remains opt-in. An explicitly selected report profile with `independent_result_review_scope: "none"` builds from machine scores and saved errors without a reviewer; requested failure review retains its evidence-bound release gate.
 
+### Submit and verify a workflow result
+
+Use one workflow per leaderboard result. Include the track's collection, scoring,
+review, correction and report checks in the profile as needed. For example, Web
+Search exposes `review`, and Web Fetch exposes `review-anomalies` and
+`content-rescore`. Resolve findings against saved evidence before submitting.
+When a correction changes a completed stage's inputs, use a new output directory
+and reference the saved calls. Keep the original evidence intact.
+
+To publish a checked Yours report, include the track’s publication stage and pass
+`--publish`. Keep an organization-only report restricted. For scores alone, first
+place the [approved measurement table](https://github.com/lexmount/webstone-site/blob/main/docs/submitting-results.md#restricted-reports)
+in the merged Webstone integration PR. Finish the profile with an export like this
+one, replacing `123` with that PR number and `calls` with the scored run directory.
+
+```json
+{
+  "id": "export", "command": "export",
+  "args": ["{run}/calls", "--measurement-pr", "123", "--output", "{run}/result.json"],
+  "inputs": ["calls/results.jsonl"], "outputs": ["result.json"], "timeout_seconds": 60
+}
+```
+
+For Web Search, add `--benchmark` and the selected benchmark ID to the export
+arguments when the run holds multiple benchmarks. To link an explicitly authorized
+public report instead, replace `--measurement-pr 123` with `--receipt PATH` and pass
+`--public-report-request "PUBLIC SUMMARY"` to the workflow.
+
+Run without `--submit-results` to inspect the export locally. When authorized,
+add the flag to submit the final export through the existing results client.
+For a new method, supply `--provider-url ID=https://example.org` as needed.
+
+```sh
+webstone workflow --profile /path/to/workflow.json --output /path/to/run --publish --submit-results
+```
+
+The workflow saves the site PR in `workflow-state.json`. Exit 3 means the PR is
+open (`waiting_for_review`) or the merged data is not yet live
+(`waiting_for_deployment`). Follow the site's review and release process. Repeat
+the same command to check progress without repeating completed stages or opening
+a second PR. A closed, unmerged PR or a different merged result fails the run.
+Exit 0 with `--submit-results` means the exported measurements match the merged
+result and the website serves that version. The command never approves a PR,
+creates a release tag or changes report access.
+
 ## Install software and skill
 
 In a Python 3.11+ virtual environment, install the CLI and copy the skill to your agent’s skills directory:
