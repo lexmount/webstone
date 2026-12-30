@@ -53,23 +53,25 @@ def test_job_keeps_failed_tasks_and_separates_diagnostics(tmp_path, monkeypatch,
     with pytest.raises(SystemExit):
         job.main()
 
-    review = json.loads((output / "review.json").read_text())
+    review = json.loads((output / "review.json").read_text(encoding="utf-8"))
     assert review["corrections"] == []
     assert review["failed_requests"] == (1 if mode == "full" else 0)
-    expected = json.loads((run / "summary.json").read_text())
+    expected = json.loads((run / "summary.json").read_text(encoding="utf-8"))
     assert review["metrics"]["main"] == expected["providers"]["fixture"]["task_pass_rate"]
-    (run / "summary.json").write_text('{"wrong":true}')
+    (run / "summary.json").write_text('{"wrong":true}', encoding="utf-8")
     ids = {r["case_id"] for r in rows}
     job.review(rows, ids, "fixture")
-    review = json.loads((output / "review.json").read_text())
+    review = json.loads((output / "review.json").read_text(encoding="utf-8"))
     assert review["corrections"] == ["rebuilt_summary"]
-    assert json.loads((run / "summary.json").read_text()) == expected
-    assert (run / "summary.original.json").read_text() == '{"wrong":true}'
-    assert [json.loads(r) for r in (run / "results.jsonl").read_text().splitlines()] == rows
-    (run / rows[0]["artifact_path"]).write_text("")
+    assert json.loads((run / "summary.json").read_text(encoding="utf-8")) == expected
+    assert (run / "summary.original.json").read_text(encoding="utf-8") == '{"wrong":true}'
+    assert [
+        json.loads(r) for r in (run / "results.jsonl").read_text(encoding="utf-8").splitlines()
+    ] == rows
+    (run / rows[0]["artifact_path"]).write_text("", encoding="utf-8")
     job.review(rows, ids, "fixture")
-    flags = json.loads((output / "review.json").read_text())["anomalies"]
+    flags = json.loads((output / "review.json").read_text(encoding="utf-8"))["anomalies"]
     assert "request-ok-empty-answer" in flags[rows[0]["attempt_id"]]
-    (run / "results.jsonl").write_text("")
+    (run / "results.jsonl").write_text("", encoding="utf-8")
     with pytest.raises(ValueError):
         job.review(rows, ids, "fixture")

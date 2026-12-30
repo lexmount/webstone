@@ -72,7 +72,9 @@ def review(rows, ids, provider):
     if current != expected:
         if summary.exists():
             summary.rename(run / "summary.original.json")
-        summary.write_text(json.dumps(expected, ensure_ascii=False, indent=2) + "\n")
+        summary.write_text(
+            json.dumps(expected, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
         corrections.append("rebuilt_summary")
     stats = {
         scope: expected["content_scopes"][scope]["providers"][provider]
@@ -87,7 +89,9 @@ def review(rows, ids, provider):
         "corrections": corrections,
         "checked_tasks": len(saved),
     }
-    (OUTPUT / "review.json").write_text(json.dumps(review_record, indent=2) + "\n")
+    (OUTPUT / "review.json").write_text(
+        json.dumps(review_record, indent=2) + "\n", encoding="utf-8"
+    )
 
 
 def main():
