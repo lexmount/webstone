@@ -119,7 +119,10 @@ def _count(text, word, number, *, ordinal=False):
             continue
         # Retain the same sign, rate and operator guards as literal quantities.
         candidate = before + number + after
-        if any(m.start() == len(before) for m in _numeric_matches(candidate, "")):
+        if any(
+            m.span(1) == (len(before), len(before) + len(number))
+            for m in _numeric_matches(candidate, "")
+        ):
             return True
     return False
 

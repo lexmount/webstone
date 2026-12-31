@@ -279,6 +279,12 @@ def test_signed_compound_revision_has_paired_production_controls():
     ("7", "100 AND   seven people", False),
     ("7", "seven and 1 half", False),
     ("7", "seven riders", True),
+    ("7", "seven.5 riders", False),
+    ("1", "one,000", False),
+    ("7", "seven, not eight", True),
+    ("7", "seven.", True),
+    ("7", "one.seven", False),
+    ("7th", "seventh.5", False),
     ("12 USD", "$12", True),
     ("12 USD", "US$12", True),
     ("12 USD", "USD 12", True),
@@ -396,7 +402,7 @@ def test_cited_dimensions_in_previews(preview, expected):
 @pytest.mark.parametrize("text, expected", [
     ("six riders", True), ("seven riders", True), ("eight riders", True),
     ("five riders", False), ("nine riders", False), ("twenty-seven", False),
-    ("seven hundred", False), ("seven million", False), ("seven percent", False),
+    ("seven.5", False), ("seven,000", False), ("seven hundred", False), ("seven million", False), ("seven percent", False),
     ("seven and one half", False), ("seven eighths", False), ("minus seven", False),
 ])
 def test_written_counts_use_declared_range(text, expected):
