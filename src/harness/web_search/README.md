@@ -169,6 +169,25 @@ EveryInfra uses adapter `everyinfra`, endpoint `https://api.everyinfra.com/api/v
 
 Diting uses adapter `diting`, a self-hosted `POST /search` endpoint (default local address `http://127.0.0.1:8089/search`), and optional `Authorization: Bearer` authentication via `DITING_TOKEN`. Omit `key_env` (or set it to `null`) for an unauthenticated local loopback server; set `key_env: "DITING_TOKEN"` when the server enforces `DITING_TOKEN`. Requests post `{"q": "<query>", "max_results": <top_k>}` with the same `site:` operators in `q` for source-specific tasks. Optional `output_options.language` follows `protocol.locale_policy` (Diting defaults `language` to `zh-CN` server-side, so set `output_options.language="en-US"` with `protocol.locale_policy="query-language/1"` on mixed-language cohorts). Optional `output_options.categories`, `output_options.engines`, `output_options.use_proxy`, and boolean `output_options.fetch_top` map to Diting's native `/search` fields; `output_options.fetch_top=true` sends `fetch_top: <top_k>` and declares `content` as `page_body`. Declare `billing: "http-200"` with `price_per_1000: 0` (or `billing: "unknown"` with `price_per_1000: null` when self-hosted infrastructure cost is tracked separately).
 
+For a mixed-language L1 run with [Diting v0.22.0](https://github.com/yinnho/diting/releases/tag/v0.22.0), start `DITING_BIND=127.0.0.1:8089 diting serve` and use the following method with `top_k: 5`, `preserve_publisher_queries: true` and `locale_policy: "query-language/1"` in the protocol.
+
+```json
+{
+  "id": "diting",
+  "label": "Diting",
+  "adapter": "diting",
+  "endpoint": "http://127.0.0.1:8089/search",
+  "output_options": {"language": "en-US"},
+  "currency": "USD",
+  "price_per_1000": 0,
+  "billing": "http-200"
+}
+```
+
+English queries send `en-US`. Other labelled languages omit the override and use the server default (`zh-CN` in this release). Leave `engines`, `categories`, `use_proxy` and `fetch_top` unset for the default general search without a proxy or page bodies. The zero price covers the API fee only. Record the host, network region when known, request spacing and concurrency separately.
+
+Check `GET /engines` before collection. Use distinct smoke queries to avoid warming the search cache. In v0.22.0 the in-process cache defaults to 600 seconds and includes the language in its key. The default locale can also reuse persisted results. A successful HTTP response can contain no results or only a subset of the engines' results. Inspect `engine_errors` and `captcha_events` in the saved response and `engines` on each result. A suspension can affect later queries on the same server. Keep empty responses and the original result order, including entries with blank snippets.
+
 Use the certified entry above with an explicit external `--profile /absolute/path/serp-profile.json`. Set rounds and retries to fit the smallest account allowance. `max_calls_per_method` accepts a shared integer or a complete method-to-limit map. It rejects an unaffordable full matrix before network calls and counts retained calls, including resume archives, before further spending. Record earlier configuration probes and the remaining reserve in the profile. Check the remaining balance before another collection.
 
 For a proven native-interface change during an interrupted collection, use `--resume --execution-revision /absolute/revision.json`. The `web-search-execution-revision/1` contract binds the previous and replacement profile hashes, root cause, complete superseded method scope and relative hash-bound evidence files. Only endpoint, native output options and budget metadata may change; tasks and measurement controls stay fixed. The collector preserves every unaffected result, archives displaced calls and their original contract, and recollects the complete changed method. Later resumes retain complete logical calls so another interruption does not spend unaffected providers' quotas again. The receipt distinguishes current physical calls from the total retained historical calls.
