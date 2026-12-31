@@ -302,10 +302,10 @@ make ci
 
 ## Community
 
-[26 entries](https://webstone.lexmount.io/#community) · Projects and stars as of 2026-12-31 · [Research prompt](docs/community-research.md)
+[14 projects and 10 publications](https://webstone.lexmount.io/#community) · Projects and stars as of 2026-12-31 · [Research prompt](docs/community-research.md)
 
 <details>
-<summary><strong>Evaluations (5)</strong> · <a href="https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b">pageon</a>, <a href="https://github.com/lexmount/webstone/pull/579#measurement-report">EveryInfra</a>, <a href="https://github.com/lexmount/webstone/pull/576#measurement-report">TinyFish</a>, <a href="https://webfold.ai/benchmarks/browser-compatibility/">Webfold</a>, <a href="https://github.com/lexmount/webstone/pull/560">Clearcote</a></summary>
+<summary><strong>Evaluations (5)</strong> · pageon, EveryInfra, TinyFish, Webfold, Clearcote</summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -318,7 +318,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>Product improvements (2)</strong> · <a href="https://github.com/lightpanda-io/browser/pull/5364">Lightpanda</a>, <a href="https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b">oh-my-pi</a></summary>
+<summary><strong>Product improvements (2)</strong> · Lightpanda, oh-my-pi</summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -328,7 +328,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>Integrations (4)</strong> · <a href="https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py">All-Crawl-System</a>, <a href="https://github.com/sudosubin/agents.nix/pull/309333">agents.nix</a>, <a href="https://github.com/lexmount/livestage/blob/main/README.md">LiveStage</a>, <a href="https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md">AI-Skills</a></summary>
+<summary><strong>Integrations (4)</strong> · All-Crawl-System, agents.nix, LiveStage, AI-Skills</summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -340,20 +340,18 @@ make ci
 </details>
 
 <details>
-<summary><strong>Contributions (5)</strong> · <a href="https://github.com/lexmount/webstone/pull/494">Moli</a>, <a href="https://github.com/lexmount/webstone/pull/537">Diting</a>, <a href="https://github.com/lexmount/webstone/pull/473">MrScraper</a>, <a href="https://github.com/lexmount/webstone/pull/559">TristanIsK</a>, <a href="https://github.com/lexmount/webstone/pull/538">DX39062</a></summary>
+<summary><strong>Contributions (3)</strong> · Moli, Diting, MrScraper</summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
 | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,753](https://github.com/lexmount/moli) | Browser engine | Added eight Web Fetch profiles for Moli 1.1.31. |
 | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 31](https://github.com/yinnho/diting) | Browser engine | Added self-hosted search and proposed Main vs Full tests. [#571](https://github.com/lexmount/webstone/issues/571) |
 | [MrScraper](https://github.com/lexmount/webstone/pull/473) | Web API | Added JSON extraction and requested Zyte and SWDE tests. [#567](https://github.com/lexmount/webstone/issues/567) |
-| [TristanIsK](https://github.com/lexmount/webstone/pull/559) | Contributor | Enabled benchmark image reuse across experiment runs. |
-| [DX39062](https://github.com/lexmount/webstone/pull/538) | Contributor | Fixed premature text timeouts in replay. |
 
 </details>
 
 <details>
-<summary><strong>News & references (10)</strong> · <a href="https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist">The Primary</a>, <a href="https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests">Data Phoenix</a>, <a href="https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/">Agents Report</a>, <a href="https://aixai.ru/blog/lexbench-web-fetch/">aixai.ru</a>, <a href="https://github.com/brianlzhou/benchmark-almanac/pull/1005">Benchmark Almanac</a>, <a href="https://www.scrapingbee.com/blog/moli-headless-browser/">ScrapingBee</a>, <a href="https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml">OSU NLP</a>, <a href="https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103">FrontierMiningAI</a>, <a href="https://github.com/jgoldfoot/BiModalDesign/pull/207">BiModalDesign</a>, <a href="https://akillness.github.io/posts/moli-benchmark-provenance-audit/">Fodev JEO</a></summary>
+<summary><strong>News & references (10)</strong> · The Primary, Data Phoenix, Agents Report…</summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |

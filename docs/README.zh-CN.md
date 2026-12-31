@@ -303,10 +303,10 @@ make ci
 
 ## Community
 
-[26 条记录](https://webstone.lexmount.io/#community) · 项目与 Star 截至 2026-12-31 · [调研提示词](community-research.md)
+[14 个项目、10 条报道与引用](https://webstone.lexmount.io/#community) · 项目与 Star 截至 2026-12-31 · [调研提示词](community-research.md)
 
 <details>
-<summary><strong>评测 (5)</strong> · <a href="https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b">pageon</a>、<a href="https://github.com/lexmount/webstone/pull/579#measurement-report">EveryInfra</a>、<a href="https://github.com/lexmount/webstone/pull/576#measurement-report">TinyFish</a>、<a href="https://webfold.ai/benchmarks/browser-compatibility/">Webfold</a>、<a href="https://github.com/lexmount/webstone/pull/560">Clearcote</a></summary>
+<summary><strong>评测 (5)</strong> · pageon、EveryInfra、TinyFish、Webfold、Clearcote</summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -319,7 +319,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>产品改进 (2)</strong> · <a href="https://github.com/lightpanda-io/browser/pull/5364">Lightpanda</a>、<a href="https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b">oh-my-pi</a></summary>
+<summary><strong>产品改进 (2)</strong> · Lightpanda、oh-my-pi</summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -329,7 +329,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>集成复用 (4)</strong> · <a href="https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py">All-Crawl-System</a>、<a href="https://github.com/sudosubin/agents.nix/pull/309333">agents.nix</a>、<a href="https://github.com/lexmount/livestage/blob/main/README.md">LiveStage</a>、<a href="https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md">AI-Skills</a></summary>
+<summary><strong>集成复用 (4)</strong> · All-Crawl-System、agents.nix、LiveStage、AI-Skills</summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -341,20 +341,18 @@ make ci
 </details>
 
 <details>
-<summary><strong>社区贡献 (5)</strong> · <a href="https://github.com/lexmount/webstone/pull/494">Moli</a>、<a href="https://github.com/lexmount/webstone/pull/537">Diting</a>、<a href="https://github.com/lexmount/webstone/pull/473">MrScraper</a>、<a href="https://github.com/lexmount/webstone/pull/559">TristanIsK</a>、<a href="https://github.com/lexmount/webstone/pull/538">DX39062</a></summary>
+<summary><strong>社区贡献 (3)</strong> · Moli、Diting、MrScraper</summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
 | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,753](https://github.com/lexmount/moli) | 浏览器引擎 | 为 Moli 1.1.31 提交 8 套 Web Fetch 配置。 |
 | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 31](https://github.com/yinnho/diting) | 浏览器引擎 | 接入自托管搜索，提议对比正文与整页抓取。 [#571](https://github.com/lexmount/webstone/issues/571) |
 | [MrScraper](https://github.com/lexmount/webstone/pull/473) | 网页接口 | 接入 JSON 提取，申请 Zyte 和 SWDE 评测。 [#567](https://github.com/lexmount/webstone/issues/567) |
-| [TristanIsK](https://github.com/lexmount/webstone/pull/559) | 贡献者 | 支持实验分支复用评测镜像。 |
-| [DX39062](https://github.com/lexmount/webstone/pull/538) | 贡献者 | 修复回放等待文字时提前超时的问题。 |
 
 </details>
 
 <details>
-<summary><strong>报道与引用 (10)</strong> · <a href="https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist">The Primary</a>、<a href="https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests">Data Phoenix</a>、<a href="https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/">Agents Report</a>、<a href="https://aixai.ru/blog/lexbench-web-fetch/">aixai.ru</a>、<a href="https://github.com/brianlzhou/benchmark-almanac/pull/1005">Benchmark Almanac</a>、<a href="https://www.scrapingbee.com/blog/moli-headless-browser/">ScrapingBee</a>、<a href="https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml">OSU NLP</a>、<a href="https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103">FrontierMiningAI</a>、<a href="https://github.com/jgoldfoot/BiModalDesign/pull/207">BiModalDesign</a>、<a href="https://akillness.github.io/posts/moli-benchmark-provenance-audit/">Fodev JEO</a></summary>
+<summary><strong>报道与引用 (10)</strong> · The Primary、Data Phoenix、Agents Report 等</summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |

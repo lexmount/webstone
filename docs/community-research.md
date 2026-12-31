@@ -25,7 +25,8 @@ identify shared ownership when counting external adoption.
 Read open and closed issues, PRs, comments and linked follow-ups in both
 lexmount/webstone and lexmount/webstone-site. Read the full PR bodies,
 including measurement tables in fixes and links from result submissions.
-Check the contributor's role.
+Identify the project behind each contribution. A personal account or a fix
+to Webstone alone does not qualify as a separate directory entry.
 Link the implementation and the latest evaluation request together. Separate
 requests, adapter tests, sample runs and published comparisons. Include
 tooling and packaging contributions separately from downstream adoption.
@@ -39,12 +40,13 @@ one project once, even if several pull requests describe it. Exclude name
 collisions, unsupported claims and search hits without evidence.
 
 Group the dated entries by their primary use. Count each entry once. Report
-projects, contributors and publications separately. Use the same list to
+projects and publications separately. Use the same list to
 calculate the totals in the summary, illustration and directory. Replace
 outdated summaries and images when the list changes. Include the project type, a project
 name linked to the exact public evidence, and one sentence about its use.
 For open-source projects link the GitHub star count to the implementation
-repository. Keep zero stars distinct from unknown. Never substitute a vendor's
+repository. Keep README summaries in plain text and links in the expanded
+tables. Keep zero stars distinct from unknown. Never substitute a vendor's
 SDK or Webstone's own stars. Recheck previous links and counts before moving
 the cutoff. Flag unavailable sources and search channels separately.
 
