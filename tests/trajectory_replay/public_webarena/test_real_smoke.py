@@ -1,4 +1,4 @@
-"""Small opt-in smoke test against the real Chromium and Moli containers."""
+"""Small opt-in smoke test against the real browser containers."""
 
 from __future__ import annotations
 
@@ -17,8 +17,10 @@ from harness.environments.browser import (
     start_browser_container,
     wait_cdp,
 )
+from harness.trajectory_replay.core.runner import ReplayOptions, run_replay
 from harness.trajectory_replay.public_webarena.har import CdpHarRecorder
-from harness.trajectory_replay.public_webarena.runner import ENGINE_IMAGES
+from harness.trajectory_replay.public_webarena.runner import ENGINE_IMAGES, PublicWebArenaReplay
+from harness.trajectory_replay.report_inputs import replay_input_path
 
 pytestmark = [
     pytest.mark.real_smoke,
@@ -29,8 +31,8 @@ pytestmark = [
 ]
 
 
-@pytest.mark.parametrize("engine", ("chromium", "moli"))
-def test_real_browser_opens_public_page_and_extracts_heading(engine: str, tmp_path) -> None:
+@pytest.mark.parametrize("engine", ("chromium", "clearcote", "moli"))
+def test_real_browser_opens_public_page_and_reads_title(engine: str, tmp_path) -> None:
     """Start the production evaluation image, connect over CDP, and use the live web."""
     client = docker.from_env()
     client.images.get(ENGINE_IMAGES[engine])
@@ -77,7 +79,7 @@ def test_real_browser_opens_public_page_and_extracts_heading(engine: str, tmp_pa
         )
 
         assert response is not None and response.ok
-        assert page.locator("h1").inner_text() == "Example Domain"
+        assert page.title() == "Example Domain"
         second = page.context.new_page()
         recorder.ensure_pages()
         second_response = second.goto(
@@ -95,3 +97,34 @@ def test_real_browser_opens_public_page_and_extracts_heading(engine: str, tmp_pa
         assert any(entry["request"]["url"] == "https://example.com/?tab=2" for entry in entries)
     finally:
         cleanup_browser_runtime(browsers, playwright, containers, {engine: network})
+
+
+@pytest.mark.parametrize("engine", ("chromium", "clearcote", "moli"))
+def test_real_runner_replays_one_task_and_records_resources(engine: str, tmp_path) -> None:
+    """Replay one locked curated task through the runner and read its saved evidence.
+
+    A public page needs no WebArena sites; the runner, HAR and evidence path are the same.
+    """
+    suite = json.loads(replay_input_path(current="curated").read_text(encoding="utf-8"))
+    suite["tasks"] = [task for task in suite["tasks"] if task["id"] == "books-product-detail"]
+    suite_path = tmp_path / "suite.json"
+    suite_path.write_text(json.dumps(suite), encoding="utf-8")
+    output = tmp_path / "run"
+
+    run_replay(
+        PublicWebArenaReplay(suite_path=suite_path),
+        ReplayOptions(
+            output_dir=output,
+            reports_dir=output / "report",
+            engines=(engine,),
+            generate_report=False,
+        ),
+    )
+
+    attempts = (output / "attempts.jsonl").read_text(encoding="utf-8")
+    rows = [json.loads(line) for line in attempts.splitlines()]
+    assert [(row["engine"], row["status"]) for row in rows[-1:]] == [(engine, "pass")]
+    resource = rows[-1]["resource"]
+    assert resource["cpu_ms"] > 0
+    assert resource["memory_peak_bytes"] > 0
+    assert resource["network_rx_bytes"] > 0
