@@ -243,6 +243,19 @@ def test_signed_compound_revision_has_paired_production_controls():
     ("May 5, 2021", "15 May 2021", False),
     ("May 5, 2021", "5–6 May 2021", True),
     ("May 5, 2021", "4–6 May 2021", False),
+    ("February 2024", "Feb. 2024", True),
+    ("1 February 2024", "Feb. 2024", False),
+    ("February 2024", "Feb. 2024.5", False),
+    ("February 2024", "Feb. 2024%", False),
+    ("7", "seven and one half", False),
+    ("7", "seven and three quarters", False),
+    ("7", "seven and two-thirds", False),
+    ("7", "seven and 1/2", False),
+    ("1981 to 1985", "1981 to 1985.5", False),
+    ("1981 to 1985", "1981 to 1985%", False),
+    ("1981 to 1985", "-1981–1985", False),
+    ("1981 to 1985", "1981–1985 per year", False),
+    ("1985", "1981–1985%", False),
     ("7", "seven riders", True),
     ("1985", "1980-1985", True),
     ("1985", "-1985", False),
@@ -297,3 +310,19 @@ def test_preview_policy_and_field_isolation():
     assert not factual_evidence(case, [row])["answer_in_preview_5"]
     case["answer_match_rule"] = "published-answers/3"
     assert not factual_evidence(case, [dict(row, title="8 May", snippet="2021")])["answer_in_preview_5"]
+
+
+@pytest.mark.parametrize("preview, expected", [
+    ("Dimensions10 × 14 cms", True), ("Dimensions9 × 15 cm", True),
+    ("Dimensions10 × 16 cms", False), ("Dimensions10 × 14 cm²", False),
+])
+def test_cited_dimensions_in_previews(preview, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    answer = "10 x 14 cm (acceptable range: [9-11] x [13-15] cm)"
+    case = dict(reference_answer=answer + "[1]", answer_match_rule="published-answers/3",
+                answer_derivation=dict(kind="terminal-citation-metadata", reference=answer + "[1]",
+                                       derived_answer=answer, qualification="catalog entry",
+                                       sources=[dict(url="https://records.test/card", excerpt=answer)]))
+    result = factual_evidence(case, [dict(url="https://example.org", title=preview)])
+    assert bool(result["answer_in_preview_5"]) is expected

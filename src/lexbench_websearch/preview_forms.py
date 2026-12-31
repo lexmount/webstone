@@ -6,6 +6,8 @@ from datetime import date
 
 from .answer_rules import (
     NUMBER,
+    _QUANTITY_END,
+    _leading_operator,
     _matching_text,
     _norm,
     _phrase,
@@ -23,8 +25,18 @@ _MONTH = "|".join(m + "|" + m[:3] + r"\.?" for m in _MONTHS) + r"|sept\.?"
 _DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
 _DATE = re.compile(
     rf"(?<![\w.])(?:{_DAY},?\s+(?:of\s+)?({_MONTH})|({_MONTH})\s+{_DAY})"
-    r",?\s+(?:in\s+)?(\d{4})(?!\w)"
+    r",?\s+(?:in\s+)?(\d{4})" + _QUANTITY_END
 )
+
+
+_MONTH_YEAR = re.compile(rf"\b({_MONTH}),?\s+(\d{{4}})" + _QUANTITY_END)
+_YEAR_SPAN = re.compile(r"(?<![\w.,+\-])(\d{4})(?:\s*[-–]\s*|\s+to\s+)(\d{4})" + _QUANTITY_END)
+
+
+def _years(text):
+    for match in _YEAR_SPAN.finditer(text):
+        if not _leading_operator(text, match.start()):
+            yield match.groups()
 
 
 def _calendar(value):
@@ -34,7 +46,7 @@ def _calendar(value):
         day = int(day or other_day)
         month = month or other_month
     else:
-        match = re.fullmatch(rf"({_MONTH}),?\s+(\d{{4}})", value)
+        match = _MONTH_YEAR.fullmatch(value)
         if not match:
             return None
         month, year = match.groups()
@@ -49,16 +61,20 @@ def _calendar(value):
 
 
 def _dates(text):
+    for match in _MONTH_YEAR.finditer(text):
+        yield _calendar(match.group())
     for match in _DATE.finditer(text):
         yield _calendar(match.group())
-    for match in re.finditer(r"(?<![\w.])\d{4}-\d{2}-\d{2}(?!\w)", text):
+    for match in re.finditer(r"(?<![\w.])\d{4}-\d{2}-\d{2}" + _QUANTITY_END, text):
         try:
             d = date.fromisoformat(match.group())
         except ValueError:
             continue
         yield d.year, d.month, d.day
     # Only explicit endpoints, never interior days inferred from a span.
-    for match in re.finditer(rf"(?<!\w){_DAY}\s*[-–]\s*{_DAY}\s+({_MONTH}),?\s+(\d{{4}})\b", text):
+    for match in re.finditer(
+        rf"(?<!\w){_DAY}\s*[-–]\s*{_DAY}\s+({_MONTH}),?\s+(\d{{4}})" + _QUANTITY_END, text
+    ):
         yield _calendar(f"{match[1]} {match[3]} {match[4]}")
 
 
@@ -76,12 +92,18 @@ def _number_word(value):
     return _TENS[n // 10 - 2] + (r"[ -]" + _SMALL[n % 10] if n % 10 else "")
 
 
+_FRACTION = (
+    rf"(?:and[\s-]+)?(?:\d+\s*/\s*\d+|(?:a|\d+|{'|'.join(_SMALL)})[\s-]+"
+    rf"(?:half|halves|quarters?|(?:{'|'.join(_ORDINAL[3:])})s?))"
+)
+
+
 def _count(text, word, number):
     for match in re.finditer(rf"\b{word}\b", text):
         before, after = text[: match.start()], text[match.end() :]
         if re.search(
             rf"\b(?:{_NEIGHBOR}|minus|negative|plus|point)(?: and)?[\s-]+$", before
-        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR}|and a half|and a quarter)\b", after):
+        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR}|{_FRACTION})\b", after):
             continue
         # Retain the same sign, rate and operator guards as literal quantities.
         candidate = before + number + after
@@ -131,7 +153,9 @@ def matches(reference, text, *, derivation=None):
     value = _matching_text(text)
     if rule["kind"] == "dimensions":
         value = re.sub(r"\bdimensions(?=\d+\s*[x×]\s*\d+)", "dimensions ", value)
-        return match_reference_answer(reference, _unit_text(value, _norm(rule["unit"])))
+        return match_reference_answer(
+            reference, _unit_text(value, _norm(rule["unit"])), derivation=derivation
+        )
     if "unit" in rule:
         converted = _unit_text(value, _norm(rule["unit"]))
         return converted != value and match_reference_answer(
@@ -164,12 +188,12 @@ def _literal(answer, value, raw):
             )
         )
     if re.fullmatch(r"[12]\d{3}", answer):
-        if re.search(rf"\b[12]\d{{3}}\s*[-–]\s*{answer}(?![\w%]|[.,]\d)", value):
+        if any(end == answer for _, end in _years(value)):
             return True
         return bool(re.match(rf"^- \*\*{answer}\*\*\s+[A-Za-z]", raw))
     years = re.fullmatch(r"(\d{4})(?: to |[-–])(\d{4})", answer)
     if years:
-        return bool(re.search(rf"\b{years[1]}\s*(?:[-–]|\bto\b)\s*{years[2]}\b", value))
+        return years.groups() in _years(value)
     dimensions = re.fullmatch(r"(\d+) x (\d+) in ([a-z]+)", answer)
     if dimensions:
         a, b, unit = dimensions.groups()
