@@ -5035,7 +5035,7 @@
         },
         "scoring.py": {
           "before_sha256": "e2d7ef42b8d56bbf6a72596e2d60e40bf339b305f936302d5a23ea430efce47a",
-          "after_sha256": "7f1615f1c19f27eccac192ea554155643d892d64be1593a114598bf01eeecf1e"
+          "after_sha256": "6b3a7ef647486a9f832a9394afaaf5b3f0b06bbd631de3b8f4b3a3866a270c0e"
         },
         "simpleqa.py": {
           "before_sha256": "39cd02fa1b65b10a0bc38cdf9ab245878b8ef7d07705203d10f9f4c2fa5eef0d",
@@ -5056,6 +5056,10 @@
         "answer_rules.py": {
           "before_sha256": "465bb1bbbfc177a9570d44c32b1c0c03120456c119312c2ab09db9046bc34852",
           "after_sha256": "519cae82a9ae212add32fd01b07550aa637cd62db4c8ee3b08ab05b293efffdd"
+        },
+        "preview_forms.py": {
+          "before_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "after_sha256": "0770a9d738f86744a7efec98b570836d9d37b56a73175a4fb7f0212d0724f17a"
         }
       },
       "corrections": [
@@ -5216,6 +5220,20 @@
           ],
           "regression_ids": [
             "signed-compound-spacing"
+          ]
+        },
+        {
+          "modules": [
+            "scoring.py",
+            "preview_forms.py"
+          ],
+          "root_cause": "Literal matching missed equivalent calendar, count, name and measurement forms in a single preview field. Opt in to written forms without changing historical policies.",
+          "tests": [
+            "tests/benchmarks/websearch/test_answer_rules.py::test_preview_equivalence",
+            "tests/benchmarks/websearch/test_answer_rules.py::test_preview_policy_and_field_isolation"
+          ],
+          "regression_ids": [
+            "preview-written-forms"
           ]
         }
       ]

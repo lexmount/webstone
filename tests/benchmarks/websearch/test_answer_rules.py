@@ -233,3 +233,67 @@ def test_signed_compound_revision_has_paired_production_controls():
         "root_cause": "Sign spacing must preserve an explicitly declared numeric compound.",
         "regression_ids": ["signed-compound-spacing"],
     })
+
+
+@pytest.mark.parametrize("answer,preview,expected", [
+    ("Feb 29, 2024", "29th of February 2024", True),
+    ("February 2024", "Feb. 29, 2024", True),
+    ("5 May 2021", "2021-05-05", True),
+    ("May 5, 2021", "5 May 2020", False),
+    ("May 5, 2021", "15 May 2021", False),
+    ("May 5, 2021", "5–6 May 2021", True),
+    ("May 5, 2021", "4–6 May 2021", False),
+    ("7", "seven riders", True),
+    ("1985", "1980-1985", True),
+    ("1985", "-1985", False),
+    ("City, State (formerly Town, Country)", "Town, Country", True),
+    ("City, State (formerly Town, Country)", "City alone", False),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "Dimensions10 × 14 cms", True),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "item10 × 14 cms", False),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "Dimensions10 × 17 cms", False),
+    ("7", "twenty-seven riders", False),
+    ("7", "seven million", False),
+    ("7", "seven percent", False),
+    ("7", "seven and a half", False),
+    ("7th", "| 7 | miles |", False),
+    ("7th", "Rank 7.", True),
+    ("12 dollars", "$12 k", False),
+    ("12 dollars", "$12/day", False),
+    ("12 dollars", "-$12", False),
+    ("7", "seven/eight", False),
+    ("7", "seventh floor", False),
+    ("7th", "seventh floor", True),
+    ("7th", "7 miles", False),
+    ("42", "forty-two", True),
+    ("8 kilometers", "8 km", True),
+    ("8 kilometers", "8 km/h", False),
+    ("8 kilometers", "8 km²", False),
+    ("8 kilometers", "-8 km", False),
+    ("8 kilometers", "8 km per hour", False),
+    ("12 dollars", "$12", True),
+    ("12 dollars", "$12 million", False),
+    ("12 dollars", "$120", False),
+    ("The École de Paris", "Ecole de Paris", True),
+    ("The École de Paris", "Ecole", False),
+    ("1981-1985", "1981 to 1985", True),
+    ("1981-1985", "1981 and 1985", False),
+    ("1981", "- **1981** Education", True),
+    ("1981", "- 1981", False),
+    ("8 x 9 in tiles", "8 tiles by 9 tiles", True),
+    ("8 x 9 in tiles", "8 tiles by 8 tiles", False),
+])
+def test_preview_equivalence(answer, preview, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer=answer, answer_match_rule="published-answers/3")
+    assert bool(factual_evidence(case, [{"url": "https://example.org", "snippet": preview}])["answer_in_preview_5"]) is expected
+
+
+def test_preview_policy_and_field_isolation():
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer="May 8, 2021", answer_match_rule="published-answers/2")
+    row = {"url": "https://example.org", "snippet": "8 May 2021"}
+    assert not factual_evidence(case, [row])["answer_in_preview_5"]
+    case["answer_match_rule"] = "published-answers/3"
+    assert not factual_evidence(case, [dict(row, title="8 May", snippet="2021")])["answer_in_preview_5"]

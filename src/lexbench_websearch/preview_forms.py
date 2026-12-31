@@ -1,0 +1,189 @@
+"""Additional written forms for the opt-in published-answers/3 preview rule."""
+
+import re
+import unicodedata
+from datetime import date
+
+from .answer_rules import (
+    NUMBER,
+    _matching_text,
+    _norm,
+    _phrase,
+    _numeric_matches,
+    _decimal,
+    match_reference_answer,
+    reference_rule,
+)
+
+POLICY = "published-answers/3"
+_MONTHS = (
+    "january february march april may june july august september october november december".split()
+)
+_MONTH = "|".join(m + "|" + m[:3] + r"\.?" for m in _MONTHS) + r"|sept\.?"
+_DAY = r"(\d{1,2})(?:st|nd|rd|th)?"
+_DATE = re.compile(
+    rf"(?<![\w.])(?:{_DAY},?\s+(?:of\s+)?({_MONTH})|({_MONTH})\s+{_DAY})"
+    r",?\s+(?:in\s+)?(\d{4})(?!\w)"
+)
+
+
+def _calendar(value):
+    match = _DATE.fullmatch(value)
+    if match:
+        day, month, other_month, other_day, year = match.groups()
+        day = int(day or other_day)
+        month = month or other_month
+    else:
+        match = re.fullmatch(rf"({_MONTH}),?\s+(\d{{4}})", value)
+        if not match:
+            return None
+        month, year = match.groups()
+        day = None
+    number = next(i for i, m in enumerate(_MONTHS, 1) if month.startswith(m[:3]))
+    year = int(year)
+    try:
+        date(year, number, day or 1)
+    except ValueError:
+        return None
+    return year, number, day
+
+
+def _dates(text):
+    for match in _DATE.finditer(text):
+        yield _calendar(match.group())
+    for match in re.finditer(r"(?<![\w.])\d{4}-\d{2}-\d{2}(?!\w)", text):
+        try:
+            d = date.fromisoformat(match.group())
+        except ValueError:
+            continue
+        yield d.year, d.month, d.day
+    # Only explicit endpoints, never interior days inferred from a span.
+    for match in re.finditer(rf"(?<!\w){_DAY}\s*[-–]\s*{_DAY}\s+({_MONTH}),?\s+(\d{{4}})\b", text):
+        yield _calendar(f"{match[1]} {match[3]} {match[4]}")
+
+
+_SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_SCALE = r"(?:hundred|thousand|million|billion|trillion|percent|per cent|point|half|quarter)s?\b"
+_NEIGHBOR = "|".join(_SMALL + _TENS + _ORDINAL) + r"|" + _SCALE
+
+
+def _number_word(value):
+    n = int(value)
+    if n < 20:
+        return _SMALL[n]
+    return _TENS[n // 10 - 2] + (r"[ -]" + _SMALL[n % 10] if n % 10 else "")
+
+
+def _count(text, word, number):
+    for match in re.finditer(rf"\b{word}\b", text):
+        before, after = text[: match.start()], text[match.end() :]
+        if re.search(
+            rf"\b(?:{_NEIGHBOR}|minus|negative|plus|point)(?: and)?[\s-]+$", before
+        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR}|and a half|and a quarter)\b", after):
+            continue
+        # Retain the same sign, rate and operator guards as literal quantities.
+        candidate = before + number + after
+        if any(m.start() == len(before) for m in _numeric_matches(candidate, "")):
+            return True
+    return False
+
+
+_UNITS = {
+    "km": r"km|kilomet(?:er|re)s?",
+    "cm": r"cms?|centimet(?:er|re)s?",
+    "mm": r"mm|millimet(?:er|re)s?",
+    "m": r"m|met(?:er|re)s?",
+    "acre": r"acres?",
+    "minute": r"mins?|minutes?",
+}
+
+
+def _unit_text(text, unit):
+    for pattern in _UNITS.values():
+        if re.fullmatch(pattern, unit):
+            return re.sub(rf"(?<=\d)\s*-?\s*(?:{pattern})\b", " " + unit, text)
+    if unit == "meters above sea level":
+        return re.sub(r"(?<=\d)\s*(m|metres?)\)? above sea level\b", " " + unit, text)
+    if unit in ("dollars", "usd", "million usd"):
+        scale = r"\s+million" if unit.startswith("million") else ""
+        return re.sub(
+            rf"(?<![\w.,])(?:usd\s+|\$\s*)({NUMBER}){scale}(?!\w|[.,]\d|\s*(?:[kmb]\b|{_SCALE}))",
+            rf"\1 {unit}",
+            text,
+        )
+    return text
+
+
+def _words(text):
+    if any(c.isalpha() and "LATIN" not in unicodedata.name(c, "") for c in text):
+        return text
+    plain = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
+    return re.sub(r"\bthe\s+", "", plain)
+
+
+def matches(reference, text, *, derivation=None):
+    """Keep historical matches and check one field at a time for equivalent forms."""
+    if match_reference_answer(reference, text, derivation=derivation):
+        return True
+    rule = reference_rule(reference, derivation=derivation)
+    value = _matching_text(text)
+    if rule["kind"] == "dimensions":
+        value = re.sub(r"\bdimensions(?=\d+\s*[x×]\s*\d+)", "dimensions ", value)
+        return match_reference_answer(reference, _unit_text(value, _norm(rule["unit"])))
+    if "unit" in rule:
+        converted = _unit_text(value, _norm(rule["unit"]))
+        return converted != value and match_reference_answer(
+            reference, converted, derivation=derivation
+        )
+    return any(_literal(_norm(a), value, text) for a in rule["alternatives"])
+
+
+def _literal(answer, value, raw):
+    target = _calendar(answer)
+    if target:
+        return any(
+            d and (d == target or target[2] is None and d[:2] == target[:2]) for d in _dates(value)
+        )
+    if re.fullmatch(r"0|[1-9]\d?", answer):
+        return _count(value, _number_word(answer), answer)
+    ordinal = re.fullmatch(r"(\d+)(?:st|nd|rd|th)(?: place)?\.?", answer)
+    if ordinal:
+        n = int(ordinal[1])
+        return (
+            n < 20
+            and _count(value, _ORDINAL[n], str(n))
+            or answer.endswith(" place")
+            and _phrase(value, answer[:-6])
+            or bool(
+                re.search(
+                    rf"(?:\brank\b[^\n]{{0,40}}?\s|\bresults?:\s*(?:notes?:\s*)?){n}(?:\s*\||\.(?:\s|$))",
+                    value,
+                )
+            )
+        )
+    if re.fullmatch(r"[12]\d{3}", answer):
+        if re.search(rf"\b[12]\d{{3}}\s*[-–]\s*{answer}(?![\w%]|[.,]\d)", value):
+            return True
+        return bool(re.match(rf"^- \*\*{answer}\*\*\s+[A-Za-z]", raw))
+    years = re.fullmatch(r"(\d{4})(?: to |[-–])(\d{4})", answer)
+    if years:
+        return bool(re.search(rf"\b{years[1]}\s*(?:[-–]|\bto\b)\s*{years[2]}\b", value))
+    dimensions = re.fullmatch(r"(\d+) x (\d+) in ([a-z]+)", answer)
+    if dimensions:
+        a, b, unit = dimensions.groups()
+        return _phrase(value, f"{a} {unit} by {b} {unit}")
+    quantity = re.fullmatch(rf"({NUMBER}) ([a-z ]+)", answer)
+    if quantity:
+        converted = _unit_text(value, quantity[2])
+        return any(
+            _decimal(m[1]) == _decimal(quantity[1])
+            for m in _numeric_matches(converted, quantity[2])
+        )
+    former = re.fullmatch(r"(.+, .+) \(formerly (.+, .+)\)", answer)
+    if former:
+        return any(_phrase(value, name) for name in former.groups())
+    if not re.search(r"\d", answer) and len(_words(answer).split()) >= 2:
+        return _phrase(_words(value), _words(answer))
+    return False
