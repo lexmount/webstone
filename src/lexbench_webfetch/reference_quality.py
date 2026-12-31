@@ -574,6 +574,14 @@ def _cached_markdown_html_tag_spans(text, excluded_spans):
     from bs4.builder import HTMLTreeBuilder
     from .dynamic_lists import _HTMLRanges
 
+    source = _masked_html_source(text, excluded_spans)
+    parser = _HTMLRanges(source, HTMLTreeBuilder.DEFAULT_EMPTY_ELEMENT_TAGS)
+    parser.feed(source)
+    parser.close()
+    return tuple(parser.starts.items())
+
+
+def _masked_html_source(text, excluded_spans):
     source = list(text)
     for left, right in excluded_spans:
         source[left:right] = ['\n' if char == '\n' else ' ' for char in text[left:right]]
@@ -581,11 +589,7 @@ def _cached_markdown_html_tag_spans(text, excluded_spans):
     for escape in re.finditer(r'(?<!\\)\\+<', text):
         if (len(escape[0]) - 1) % 2:
             source[escape.end() - 1] = ' '
-    source = ''.join(source)
-    parser = _HTMLRanges(source, HTMLTreeBuilder.DEFAULT_EMPTY_ELEMENT_TAGS)
-    parser.feed(source)
-    parser.close()
-    return tuple(parser.starts.items())
+    return ''.join(source)
 
 
 def _next_markdown_comment(text, cursor, stop, *, excluded_spans=()):
@@ -616,11 +620,39 @@ def markdown_inline_code_spans(text, *, excluded_spans=()):
     """Locate code spans within a single inline-content block."""
     spans = []
     runs = list(re.finditer(r'`+', text))
-    tags = _markdown_html_tag_spans(text, excluded_spans=excluded_spans) if '<' in text else []
+    if not runs:
+        return []
+    parser = None
+    if '<' in text:
+        from bs4.builder import HTMLTreeBuilder
+        from .dynamic_lists import _HTMLRanges
+        source = _masked_html_source(text, excluded_spans)
+        parser = _HTMLRanges(source, HTMLTreeBuilder.DEFAULT_EMPTY_ELEMENT_TAGS)
+    cursor = 0
+    tags = None
+    # The next equal-length delimiter is the only possible closer. If it
+    # crosses an excluded block, so do all subsequent delimiters.
+    following = {}
+    by_length = {}
+    for run in reversed(runs):
+        following[run] = by_length.get(len(run[0]))
+        by_length[len(run[0])] = run
     consumed = comment_cursor = 0
-    for index, run in enumerate(runs):
-        if run.start() < consumed or any(left <= run.start() < right for left, right in (*excluded_spans, *tags)):
+    for run in runs:
+        if run.start() < consumed or any(left <= run.start() < right for left, right in excluded_spans):
             continue
+        if parser is not None:
+            # A partial quoted attribute can look complete at a '>' when
+            # fed in chunks. Confirm both pending and apparent start tags
+            # against the full source before assigning a delimiter.
+            parser.feed(source[cursor:run.start()])
+            cursor = run.start()
+            if tags is not None or parser.starts or '<' in parser.rawdata:
+                if tags is None:
+                    tags = _markdown_html_tag_spans(text, excluded_spans=(*excluded_spans, *spans))
+                parser.starts.clear()
+                if any(left <= cursor < right for left, right in tags):
+                    continue
         # Earlier code spans have already consumed their comment-looking text.
         # A genuine comment owns its backticks, but cannot claim a code opener
         # that precedes it in this inline block.
@@ -637,18 +669,18 @@ def markdown_inline_code_spans(text, *, excluded_spans=()):
             escape -= 1
         if (run.start() - escape) % 2:
             continue
-        closing = next((other for other in runs[index + 1:]
-                        if len(other[0]) == len(run[0])
-                        and not any(run.end() <= left <= other.start() for left, _ in excluded_spans)), None)
-        if closing is not None and _same_inline_block(text, run.start(), closing.start()):
+        closing = following[run]
+        if (closing is not None
+                and not any(run.end() <= left <= closing.start() for left, _ in excluded_spans)
+                and _same_inline_block(text, run.start(), closing.start())):
             spans.append((run.start(), closing.end()))
             consumed = closing.end()
             comment_cursor = consumed
-            # Skip the reparse for a span without tag delimiters or quotes. Masking one can
-            # still move a boundary after a tag name (<script></script`x`>); that case is
-            # accepted to avoid reparsing the document per code span.
-            if '<' in text and re.search(r'''[<>"']''', text[run.start():consumed]):
-                tags = _markdown_html_tag_spans(text, excluded_spans=(*excluded_spans, *spans))
+            if parser is not None:
+                parser.feed(re.sub(r'[^\n]', ' ', source[cursor:consumed]))
+                cursor = consumed
+                if re.search(r'''[<>"']''', text[run.start():consumed]):
+                    tags = None
     return spans
 
 

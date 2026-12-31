@@ -91,3 +91,15 @@ def test_literal_declarations_keep_earlier_code_and_attribute_ownership(declarat
     assert [source[start:end] for start, end in markdown_literal_spans(source)] == [literal, '`target`']
     source = 'Intro <span title="' + declaration.replace('"', '&quot;') + ' `">hello `target`</span>'
     assert [source[start:end] for start, end in markdown_literal_spans(source)] == ['`target`']
+
+
+def test_many_literal_tags_keep_real_attributes_opaque():
+    # A long technical article with literal markup and a real quoted attribute.
+    literal = '`<span title="example">`'
+    source = (literal + ' text ') * 1600 + '<i title="x > `hidden`">text</i> `end`'
+    assert [source[a:b] for a, b in markdown_literal_spans(source)] == [literal] * 1600 + ['`end`']
+
+
+def test_quoted_greater_than_before_code_delimiter_does_not_close_tag():
+    source = '`<i>` <span title="x >`hidden`">body</span> `visible`'
+    assert [source[a:b] for a, b in markdown_literal_spans(source)] == ['`<i>`', '`visible`']
