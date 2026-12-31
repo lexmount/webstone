@@ -118,9 +118,12 @@ are public. No benchmark starts when a branch is pushed or merged.
 Start with a smoke check. Use `mode=full` only after checking the plan and
 time budget. A dispatch runs every listed provider.
 
-The offline plan has a 90-minute deadline. With managed evidence storage,
-measurement jobs use the runner lifetime and platform limits. With temporary
-storage, collection keeps the 90-minute smoke and 200-minute full deadlines
+The offline plan has a 90-minute deadline. Full measurement jobs on
+self-hosted runners selected by `BENCHMARK_RUNNER_PREFIX` have a 450-minute
+job limit. Smoke jobs and GitHub-hosted jobs keep the 360-minute limit.
+The runner can expire earlier. With managed storage, the job limit includes
+setup and archiving. With temporary storage, collection keeps the
+90-minute smoke and 200-minute full deadlines
 so the worker can still export partial results before it disappears.
 Each provider runs in its own job.
 Allow time for the image pull, retries and evidence transfer. Once collection
