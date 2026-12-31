@@ -81,7 +81,7 @@ def _dates(text):
 _SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 _ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
-_SCALE = r"(?:hundred|thousand|million|billion|trillion|percent|per cent|point|half|quarter)s?\b"
+_SCALE = r"(?:hundred|thousand|million|billion|trillion|percent|per cent|point|dozen)s?\b"
 _NEIGHBOR = "|".join(_SMALL + _TENS + _ORDINAL) + r"|" + _SCALE
 
 
@@ -92,9 +92,14 @@ def _number_word(value):
     return _TENS[n // 10 - 2] + (r"[ -]" + _SMALL[n % 10] if n % 10 else "")
 
 
+# A denominator may follow the count directly or belong to a mixed number.
+_DENOMINATOR = (
+    rf"half|halves|quarters?|(?:{'|'.join(_ORDINAL[3:])})s?|"
+    rf"(?:{'|'.join(t[:-1] + 'ieth' for t in _TENS)}|hundredth|thousandth|millionth)s?"
+)
 _FRACTION = (
-    rf"(?:and[\s-]+)?(?:\d+\s*/\s*\d+|(?:a|\d+|{'|'.join(_SMALL)})[\s-]+"
-    rf"(?:half|halves|quarters?|(?:{'|'.join(_ORDINAL[3:])})s?))"
+    rf"(?:and[\s-]+)?(?:\d+\s*/\s*\d+|"
+    rf"(?:(?:a|\d+|{'|'.join(_SMALL)})[\s-]+)?(?:{_DENOMINATOR}))"
 )
 
 
