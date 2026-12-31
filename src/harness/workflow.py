@@ -462,6 +462,7 @@ def _execute_stages(stages, plan, output, state, journal):
         atomic_json(journal, state)
         args = [arg.replace('{run}', str(output)) for arg in stage['args']]
         try:
+            _verify_checkpointed_artifacts(output, state)
             code = run_command([sys.executable, '-m', 'harness.cli', plan['track'],
                                 stage['command'], *args], timeout=stage['timeout_seconds'],
                                log=output / f'{name}.log', cwd=output,
