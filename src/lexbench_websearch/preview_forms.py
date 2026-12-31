@@ -139,6 +139,11 @@ _FOREIGN = (
 )
 
 
+_CURRENCY_GAP = r"[\s:()\[\]–—-]*"
+_FOREIGN_BEFORE = re.compile(rf"(?:{_FOREIGN}|\bc\b)(?:\s+dollars?\b)?{_CURRENCY_GAP}$")
+_FOREIGN_AFTER = re.compile(rf"(?:\s+dollars?\b)?(?:\s+in\b)?{_CURRENCY_GAP}{_FOREIGN}")
+
+
 def _unit_text(text, unit):
     for pattern in _UNITS.values():
         if re.fullmatch(pattern, unit):
@@ -149,8 +154,8 @@ def _unit_text(text, unit):
         scale = r"\s+million" if unit.startswith("million") else ""
 
         def convert(match):
-            if re.search(_FOREIGN + r"\s*[:(]?\s*$", text[: match.start()]) or re.match(
-                r"\s*(?:in\s+)?\(?\s*" + _FOREIGN, text[match.end() :]
+            if _FOREIGN_BEFORE.search(text[: match.start()]) or _FOREIGN_AFTER.match(
+                text, match.end()
             ):
                 return match.group()
             return f"{match[1]} {unit}"
