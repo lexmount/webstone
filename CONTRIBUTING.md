@@ -153,8 +153,11 @@ In the PR's `## Comparability` section, give the final and expected counts
 per method, link the evidence and explain any exclusions that affect the
 score. Group methods with the same coverage. Use `datasetDifference` for
 the scope note. For example, “Both methods covered 50/50 tasks, including
-two timeouts.” A later success can replace an earlier failure on the same
-task. Count that task once. Include failures that remain in the final set.
+two timeouts.”
+Match final task IDs to the inventory when available. Keep the original
+outcomes. A new evaluation of the same task can supply a later success
+for an updated result. Count the task once and include any failures that
+remain in the submitted set.
 
 The [reviewer and maintainer](docs/references/review-guidelines.md#result-comparability)
 check the final results. Historical rows need no extra paperwork.

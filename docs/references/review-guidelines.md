@@ -346,10 +346,11 @@ checks never widen report permissions. Keep internal URLs out of public results.
 ### Result comparability
 
 At review and before merge, compare the final coverage of each new or
-changed result with the expected task count. Matching totals normally
-suffice. Investigate only concrete signs of missing cases or incompatible
-scores. Operators, batching, retry counts and which attempt supplies a
-task's final result do not affect acceptance.
+changed result with the expected task count. For task-level evidence, match
+the distinct measured task IDs to the required inventory. Use the benchmark's
+unit of coverage, including any required variants. For published aggregates,
+accept matching counts unless there is evidence of a gap. Operators, batches
+and retries alone do not affect acceptance.
 
 - **P0** — The result claims full coverage but omits tasks or substitutes
   inferred outcomes for measurements. Hold the affected result until fixed.
