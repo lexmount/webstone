@@ -790,27 +790,47 @@ def plan(tmp_path, *, stages=None):
     })
 
 
-def test_report_never_starts_with_evidence_changed_between_stages(tmp_path, monkeypatch):
+@pytest.mark.parametrize('checkpoint,source', [
+    ('calls.json', 'calls.json'),
+    ('calls.json', './calls.json'),
+    ('evidence', 'evidence/calls.json'),
+])
+@pytest.mark.parametrize('replace', [False, True])
+def test_report_checks_evidence_before_dispatch(tmp_path, monkeypatch, checkpoint, source, replace):
     output = tmp_path / 'run'
+    profile = plan(tmp_path)
+    config = json.loads(profile.read_text(encoding='utf-8'))
+    config['stages'][0]['outputs'] = [checkpoint]
+    config['stages'][1]['inputs'] = [source]
+    save(profile, config)
     write = workflow.atomic_json
     invoked = []
 
     def replace_after_checkpoint(path, state):
         write(path, state)
-        if state.get('stages', {}).get('collect', {}).get('status') == 'complete':
-            save(output / 'calls.json', {'calls': [99]})
+        if replace and state.get('stages', {}).get('collect', {}).get('status') == 'complete':
+            save(output / source, {'calls': [99]})
 
     def command(argv, *, cwd, **_kwargs):
         invoked.append(argv[4])
-        save(cwd / ('calls.json' if argv[4] == 'run' else 'report.json'), {})
+        if argv[4] == 'run':
+            (cwd / source).parent.mkdir(exist_ok=True)
+            save(cwd / source, {'calls': [1]})
+        else:
+            save(cwd / 'report.json', {})
         return 0
 
     monkeypatch.setattr(workflow, 'atomic_json', replace_after_checkpoint)
     monkeypatch.setattr(workflow, 'run_command', command)
-    with pytest.raises(ValueError, match='artifacts changed'):
-        workflow.execute(plan(tmp_path), output)
-    assert invoked == ['run']
-    assert not (output / 'report.json').exists()
+    if replace:
+        with pytest.raises(ValueError, match='artifacts changed'):
+            workflow.execute(profile, output)
+        assert invoked == ['run']
+        assert not (output / 'report.json').exists()
+    else:
+        assert workflow.execute(profile, output)['status'] == 'complete'
+        assert invoked == ['run', 'report']
+        assert (output / 'report.json').is_file()
 
 
 def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage(
