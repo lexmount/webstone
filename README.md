@@ -300,36 +300,73 @@ make ci
 
 ## Community
 
-Projects and GitHub stars as of 2026-12-30 · [Research prompt](docs/community-research.md)
+[26 entries](https://webstone.lexmount.io/#community) · Projects and stars as of 2026-12-31 · [Research prompt](docs/community-research.md)
 
-| Use case | Project and source | Type | How it uses Webstone or LexBench |
-| --- | --- | --- | --- |
-| **Page reading** | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Web toolkit | Scores saved pages against Webstone’s main content requirements. |
-|  | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,242](https://github.com/can1357/oh-my-pi) | Coding agent | Switched to full-page reading after 18 of 30 pages passed, up from 8. |
-|  | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 44,102](https://github.com/lightpanda-io/browser) | Browser engine | Fixed missing iframe text in Markdown and semantic trees after failed Webstone tests. |
-|  | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,725](https://github.com/lexmount/moli) | Browser engine | Contributed eight Web Fetch profiles for Moli 1.1.31, one per task category. |
-|  | [pageon](https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b) [★ 1](https://github.com/hupe1980/pageon) | Browser engine | Runs pageon and Chromium side by side with the same Webstone scorer. |
-| **API evaluation** | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 30](https://github.com/yinnho/diting) | Browser engine | Added self-hosted search and proposed separate Main and Full Web Fetch runs. [#571](https://github.com/lexmount/webstone/issues/571) |
-|  | [EveryInfra](https://github.com/lexmount/webstone/pull/579#measurement-report) | Web API | EveryInfra Web returned 540 useful results in 745 slots. Read passed 102 of 530 tasks. [#568](https://github.com/lexmount/webstone/issues/568) |
-|  | [TinyFish](https://github.com/lexmount/webstone/pull/576#measurement-report) | Web API | TinySearch returned 610 useful results in 745 slots and found labeled sources for 558 of 831 questions. [#569](https://github.com/lexmount/webstone/issues/569) |
-|  | [MrScraper](https://github.com/lexmount/webstone/pull/473) | Web API | Added a JSON adapter and requested product extraction tests on Zyte and SWDE. [#567](https://github.com/lexmount/webstone/issues/567) |
-| **Browser compatibility** | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | Browser engine | Passed 1,925 of 1,928 LexBench compatibility tests. Chrome passed all on the same host. |
-|  | [Clearcote](https://github.com/lexmount/webstone/pull/560) [★ 338](https://github.com/clearcotelabs/clearcote-browser) | Browser engine | Local replay check with Chromium. Both passed 25/30 locally and 27/30 in Docker. [#570](https://github.com/lexmount/webstone/issues/570) |
-| **Engineering** | [agents.nix](https://github.com/sudosubin/agents.nix/pull/309333) [★ 26](https://github.com/sudosubin/agents.nix) | Package manager | Updated the Webstone agent skill from 0.12.0 to 0.13.0 for Nix users. |
-|  | [TristanIsK](https://github.com/lexmount/webstone/pull/559) | Contributor | Enabled benchmark runs to build and reuse images from experiment branches. |
-|  | [DX39062](https://github.com/lexmount/webstone/pull/538) | Contributor | Fixed early timeouts when replay waits for text to appear. |
-| **Method reuse** | [LiveStage](https://github.com/lexmount/livestage/blob/main/README.md) [★ 10](https://github.com/lexmount/livestage) | Benchmark framework | Uses Webstone’s scheduler and report template for Lexmount’s desktop agent evaluations. |
-|  | [AI-Skills](https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md) [★ 1](https://github.com/luotiandong799-coder/AI-Skills) | Agent skill | Checks request success, page validity and content completeness separately. |
-| **News** | [The Primary](https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist) | News outlet | Dec 28 · Explained why HTTP 200 can hide missing content in 532 Web Fetch tasks. |
-|  | [Data Phoenix](https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests) | News outlet | Covered the 90-task gap between Moli and Chromium despite equal request success rates. |
-|  | [Agents Report](https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/) | Technical blog | Explained the eight Web Fetch task categories for browser agents. |
-|  | [aixai.ru](https://aixai.ru/blog/lexbench-web-fetch/) | Technical blog | Used Web Fetch to explain how to check the content an agent receives. |
-| **Citations** | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 13](https://github.com/brianlzhou/benchmark-almanac) | Benchmark catalog | Compiled published LexBench results and separated changes in scoring from new runs. |
-|  | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Technical blog | Cited LexBench results in a guide to switching browsers for web scraping. |
-|  | [OSU NLP](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml) [★ 947](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List) | Research index | Indexed the Web Fetch paper and dataset for GUI agent researchers. |
-|  | [FrontierMiningAI](https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103) [★ 0](https://github.com/FrontierMiningAI/ai-benchmarks) | Benchmark catalog | Added LexBench-Web-Fetch and linked its Hugging Face dataset. |
-|  | [BiModalDesign](https://github.com/jgoldfoot/BiModalDesign/pull/207) [★ 2](https://github.com/jgoldfoot/BiModalDesign) | Research digest | Used the paper to explain why a successful request can return unusable content. |
-|  | [Fodev JEO](https://akillness.github.io/posts/moli-benchmark-provenance-audit/) | Technical blog | Traced Moli’s compatibility and resource figures to tests with different sample sizes. |
+<details>
+<summary><strong>Evaluations (5)</strong> · pageon, EveryInfra, TinyFish, Webfold, Clearcote</summary>
+
+| Project and source | Type | Use |
+| --- | --- | --- |
+| [pageon](https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b) [★ 1](https://github.com/hupe1980/pageon) | Browser engine | Compared pageon and Chromium with one scorer. |
+| [EveryInfra](https://github.com/lexmount/webstone/pull/579#measurement-report) | Web API | Search 540/745 useful results · Read 102/530 passes. [#568](https://github.com/lexmount/webstone/issues/568) |
+| [TinyFish](https://github.com/lexmount/webstone/pull/576#measurement-report) | Web API | TinySearch 610/745 useful results · 558/831 source hits. [#569](https://github.com/lexmount/webstone/issues/569) |
+| [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | Browser engine | Compatibility 1,925/1,928 vs Chrome’s 1,928. |
+| [Clearcote](https://github.com/lexmount/webstone/pull/560) [★ 339](https://github.com/clearcotelabs/clearcote-browser) | Browser engine | Matched Chromium in replay checks · 25/30 local, 27/30 Docker. [#570](https://github.com/lexmount/webstone/issues/570) |
+
+</details>
+
+<details>
+<summary><strong>Product improvements (2)</strong> · Lightpanda, oh-my-pi</summary>
+
+| Project and source | Type | Use |
+| --- | --- | --- |
+| [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 44,130](https://github.com/lightpanda-io/browser) | Browser engine | Fixed missing iframe text in Markdown and semantic trees. |
+| [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,280](https://github.com/can1357/oh-my-pi) | Coding agent | Made full-page reads the default · 8 → 18 passes out of 30. |
+
+</details>
+
+<details>
+<summary><strong>Integrations (4)</strong> · All-Crawl-System, agents.nix, LiveStage, AI-Skills</summary>
+
+| Project and source | Type | Use |
+| --- | --- | --- |
+| [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | Web toolkit | Scored saved pages for main content. |
+| [agents.nix](https://github.com/sudosubin/agents.nix/pull/309333) [★ 26](https://github.com/sudosubin/agents.nix) | Package manager | Packaged the Webstone skill for Nix · 0.12.0 → 0.13.0. |
+| [LiveStage](https://github.com/lexmount/livestage/blob/main/README.md) [★ 10](https://github.com/lexmount/livestage) | Benchmark framework | Reused scheduling and reports for desktop agents. |
+| [AI-Skills](https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md) [★ 1](https://github.com/luotiandong799-coder/AI-Skills) | Agent skill | Checks access, page validity and content separately. |
+
+</details>
+
+<details>
+<summary><strong>Contributions (5)</strong> · Moli, Diting, MrScraper, TristanIsK, DX39062</summary>
+
+| Project and source | Type | Use |
+| --- | --- | --- |
+| [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,753](https://github.com/lexmount/moli) | Browser engine | Added eight Web Fetch profiles for Moli 1.1.31. |
+| [Diting](https://github.com/lexmount/webstone/pull/537) [★ 31](https://github.com/yinnho/diting) | Browser engine | Added self-hosted search and proposed Main vs Full tests. [#571](https://github.com/lexmount/webstone/issues/571) |
+| [MrScraper](https://github.com/lexmount/webstone/pull/473) | Web API | Added JSON extraction and requested Zyte and SWDE tests. [#567](https://github.com/lexmount/webstone/issues/567) |
+| [TristanIsK](https://github.com/lexmount/webstone/pull/559) | Contributor | Enabled benchmark image reuse across experiment runs. |
+| [DX39062](https://github.com/lexmount/webstone/pull/538) | Contributor | Fixed premature text timeouts in replay. |
+
+</details>
+
+<details>
+<summary><strong>News & references (10)</strong> · The Primary, Data Phoenix, Agents Report…</summary>
+
+| Project and source | Type | Use |
+| --- | --- | --- |
+| [The Primary](https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist) | News outlet | Explained HTTP 200 with missing content across 532 tasks. |
+| [Data Phoenix](https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests) | News outlet | Reported a 90-task gap at equal request success rates. |
+| [Agents Report](https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/) | Technical blog | Covered eight Web Fetch task categories. |
+| [aixai.ru](https://aixai.ru/blog/lexbench-web-fetch/) | Technical blog | Explained how to verify content delivered to agents. |
+| [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 13](https://github.com/brianlzhou/benchmark-almanac) | Benchmark catalog | Separated rescoring from new runs in LexBench results. |
+| [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | Technical blog | Cited LexBench in a browser migration guide. |
+| [OSU NLP](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml) [★ 947](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List) | Research index | Indexed the paper and dataset for GUI agent research. |
+| [FrontierMiningAI](https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103) [★ 0](https://github.com/FrontierMiningAI/ai-benchmarks) | Benchmark catalog | Listed Web Fetch and its Hugging Face dataset. |
+| [BiModalDesign](https://github.com/jgoldfoot/BiModalDesign/pull/207) [★ 2](https://github.com/jgoldfoot/BiModalDesign) | Research digest | Highlighted the gap between access and usable content. |
+| [Fodev JEO](https://akillness.github.io/posts/moli-benchmark-provenance-audit/) | Technical blog | Traced compatibility and resource figures to different runs. |
+
+</details>
 
 ## Cite Webstone
 
