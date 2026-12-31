@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from harness.environments.browser import container_engines, engine_label
+from harness.environments.browser import default_engines, engine_label
 from harness.reporting import explorer
 from harness.trajectory_replay.core.report import (
     EVIDENCE_DIALOG_JS,
@@ -57,7 +57,7 @@ _table = replay_table
 
 def _engines(summary: dict[str, Any]) -> tuple[str, ...]:
     """Participants in evidence order; a summary with no results keeps the registry's."""
-    return summary_engines(summary) or container_engines()
+    return summary_engines(summary) or default_engines()
 
 
 def _all_parties(engines: tuple[str, ...]) -> str:

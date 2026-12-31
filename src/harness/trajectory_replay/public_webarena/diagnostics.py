@@ -1083,7 +1083,7 @@ def runtime_smoke_main(argv=None) -> None:
         "engines": {},
     }
     images = browser_runtime.configured_browser_images()
-    for engine in tuple(dict.fromkeys(args.engine or browser_runtime.container_engines())):
+    for engine in tuple(dict.fromkeys(args.engine or browser_runtime.default_engines())):
         client.images.get(images[engine])
         run_id = f"runtime-smoke-{uuid.uuid4().hex[:10]}"
         network = client.networks.create(

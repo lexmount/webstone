@@ -362,6 +362,8 @@ def test_clearcote_browser_adapter_launch_contract() -> None:
         FULL_CDP,
         HOST_RESOLVER_RULES,
         REFERENCE,
+        container_engines,
+        default_engines,
     )
 
     adapter = BROWSERS.get("clearcote")
@@ -369,8 +371,11 @@ def test_clearcote_browser_adapter_launch_contract() -> None:
     assert adapter.binary_env == "CLEARCOTE_BINARY"
     assert adapter.has(*FULL_CDP, CONTEXT_REQUEST_COOKIE_SHARING, HOST_RESOLVER_RULES)
     assert not adapter.has(REFERENCE)
-    # Local only: it must not join the default container cohort.
-    assert adapter.configured_image() is None
+    # Opt-in: it has an image but must not join a run that names no engines.
+    assert adapter.image == "lex-webstone-clearcote:local"
+    assert "clearcote" in container_engines()
+    assert "clearcote" not in default_engines()
+    assert default_engines() == ("chromium", "moli")
 
     args = SimpleNamespace(engine="clearcote", binary=Path("/opt/clearcote/chrome"))
     command = _browser_command(args, 9222, "/tmp/profile")
@@ -396,6 +401,20 @@ def test_clearcote_browser_adapter_launch_contract() -> None:
     args.host_resolver_rules = "MAP a.test 127.0.0.1\nMAP b.test 127.0.0.1"
     with pytest.raises(ValueError, match="one line"):
         _browser_command(args, 0, "/tmp/profile")
+
+
+def test_clearcote_container_uses_the_adapter_seed_persona_and_pinned_version() -> None:
+    from harness.environments.browser.clearcote import FINGERPRINT_SEED
+    from harness.trajectory_replay.public_webarena.runner import (
+        IMAGE_RECIPES,
+        pinned_image_version,
+    )
+
+    recipes = Path(__file__).resolve().parents[2] / IMAGE_RECIPES
+    switches = (recipes / "start-clearcote.sh").read_text(encoding="utf-8").split()
+    assert f"--fingerprint={FINGERPRINT_SEED}" in switches
+    assert "--fingerprint-platform=linux" in switches
+    assert pinned_image_version("clearcote") == "158.0.8127.107"
 
 
 def test_start_local_browser_passes_adapter_environment(tmp_path: Path, monkeypatch) -> None:

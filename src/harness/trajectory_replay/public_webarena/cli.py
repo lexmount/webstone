@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from harness.environments.browser import container_engines
+from harness.environments.browser import default_engines
 from harness.trajectory_replay.core.runner import ReplayOptions, run_engines, run_replay
 from harness.trajectory_replay.participants import DEFAULT_DIAGNOSIS_MODEL
 from harness.trajectory_replay.public_webarena.config import (
@@ -196,7 +196,7 @@ def main(argv: list[str] | None = None) -> None:
             ReplayOptions(
                 output_dir=Path(args.output),
                 reports_dir=Path(args.reports),
-                engines=run_engines(args.profile, args.engines, container_engines()),
+                engines=run_engines(args.profile, args.engines, default_engines()),
                 generate_report=not args.no_report,
                 ground_truth_evidence_path=args.ground_truth_evidence,
                 agent_smoke_path=args.agent_smoke,
