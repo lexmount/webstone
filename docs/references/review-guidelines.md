@@ -345,8 +345,13 @@ checks never widen report permissions. Keep internal URLs out of public results.
 
 ### Result comparability
 
-At review and before merge, compare the final coverage of each new or
-changed result with the expected task count. For task-level evidence, match
+For a leaderboard audit, review the latest edition of each benchmark. At
+submission and before merge, review new or revised measurements, including
+any older scores brought into the current ranking. Leave archived editions
+as published. Do not reopen them for missing evidence, request backfills
+or apply current scoring rules to them.
+
+Compare final coverage with the expected task count. For task-level evidence, match
 the distinct measured task IDs to the required inventory. Use the benchmark's
 unit of coverage, including any required variants. For published aggregates,
 accept matching counts unless there is evidence of a gap. Operators, batches
