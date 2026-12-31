@@ -18,6 +18,12 @@ webstone results submit report.json --provider-url your-method=https://example.c
 webstone results status 123 --verify-published
 ```
 
+For scores alone, use a public measurement record as `source.url`, set
+`source.kind` to `measurement` and omit `reportUrl`. To attach a report,
+pass `--public-report-request` with a short, public-safe summary of the
+owner’s request. The SDK accepts `public_report_request`. The summary goes
+in the public pull request. Keep private correspondence out of it.
+
 ### Export a scored run
 
 Use a public receipt only after the owner has authorized that audience. A
@@ -96,3 +102,12 @@ Result editions use independent `vMAJOR.MINOR.PATCH` versions, separate from Web
 `webstone results template --benchmark <id> --kind results --output result.json` includes `release.kind`, a blank `release.date` and `release.summary`. Fill an English summary of the actual change. The CLI allocates the next version and `release.previous`, proposing today's UTC date if blank. Reviewers confirm the actual publication date; it is not the execution date. Future dates are rejected. After a version collision, `rebase` allocates again and requires renewed review.
 
 Historical vN editions remain unchanged on disk and resolve as vN.0.0 in the website. Their recorded source import dates are labelled Imported; no historical publication date is invented. See the website's [versioning guide](https://webstone.dev.lexmount.net/versioning).
+
+## Evidence for comparison
+
+The client includes `datasetDifference` in the PR's `## Comparability`
+section. Describe coverage and any differences from the baseline as set out
+in [Comparing results](../CONTRIBUTING.md#comparing-results). When preparing
+a submission, the client checks the task count, definition and category
+totals against the latest edition for the same protocol. A protocol change
+still needs review before anyone compares scores across editions.

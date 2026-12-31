@@ -11,6 +11,24 @@ Search existing issues, then use the [bug](.github/ISSUE_TEMPLATE/bug_report.md)
 - State the task's required content. Extra baseline output is not an acceptance requirement. Keep the key diagram visible; link or fold long evidence. Remove credentials and session data.
 - Group evaluation findings under a report-linked Task with native sub-issues, failure counts and denominators. Separate deferred capabilities. Close items only after verifying the original failure.
 
+## Choose a contribution
+
+A category groups tracks. Each track contains benchmarks with a common goal. A method can compete on several benchmarks. Each result identifies the method, benchmark and version.
+
+| Change | Where to start and what to include |
+| --- | --- |
+| Category | Reuse an existing category when possible. For a new one, open a website issue with the audience, question and tracks it covers. |
+| Track | Explain why existing tracks cannot compare these methods fairly. Define the environment, input, output, timing and common metrics. Follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website). |
+| Benchmark | Propose the dataset revision by [dataset PR](docs/benchmarks.md#historical-bindings-and-new-revisions). Pin the accepted inputs and add positive and negative scoring controls. Nominate one shareable example ID and its exact input before testing, or explain why none can be shared. |
+| Method | Follow [Add a method](#add-a-method). Include the runnable configuration, version and smoke test. Maintainers run and publish the first comparison. |
+| Result or update | Use the [webstone-site submission guide](https://github.com/lexmount/webstone-site#for-agents). Include the method build, dataset and scorer revisions, configuration, counts, failures and evidence. Identify what changed since the previous run. |
+
+### Record the same example
+
+We strongly recommend one optional screen recording per method on each benchmark, including reruns. Before running, find the benchmark in the [website catalog](https://github.com/lexmount/webstone-site/blob/main/benchmarks/catalog.json). Use `example.taskId` or the designated `demoTaskId` when there is no example. If neither exists, propose a task before recording. Keep the same input, mode, seed and reset state across methods. Never pick a better-looking attempt after scoring.
+
+Show the prompt, actions and final state at normal speed, including failures. For a CLI or API, show a sanitized terminal. Keep recording outside the timed path. Label a separate replay and exclude it from scores. Keep raw files private. Only share a reviewed, redacted clip with explicit permission for public release. Include the task ID, method, result edition and whether this was the measured attempt or a replay. Refresh the link on updates or omit it. A missing demo never blocks a result or replaces required evidence.
+
 ## Add a method
 
 For changes spanning the harness and website, follow the [extension workflow](docs/spec.md#extending-webstone-and-the-website).
@@ -44,6 +62,16 @@ Use absolute imports at module level. Local imports are appropriate for optional
 Keep the [Chinese README](docs/README.zh-CN.md) aligned with setup and usage changes. Other guides need no duplicate translation. Reports use their [language contract](docs/report-hosting.md#report-languages).
 
 ### Review and merge
+
+![Open a PR, fix CI and LexReview findings, mark it ready and request final review. Push fixes to the same PR before merge.](docs/assets/contributor-flow.png)
+
+For a Webstone GitHub PR, finish your changes and check the latest CI and LexReview results. Mark the PR **Ready for review**. Anyone can then post this first line in **Conversation** without installing a plugin.
+
+```text
+@lexmount-maintainer review
+```
+
+Add context on the next line. If GitHub needs a maintainer to approve a workflow run, leave the PR open. Review waits for checks to pass. Push any fixes to the same branch. The original request still counts, so you only need to ask once.
 
 For code and Hugging Face dataset PRs, identify who wrote the change and who can merge it. An independent reviewer with merge authority can merge the reviewed revision once the required checks pass. The author must not approve their own work and may merge it only with explicit owner authorization for that revision. Changing accounts or roles does not make the author independent.
 
@@ -113,3 +141,16 @@ Contributions use [Apache License 2.0](LICENSE); contributors retain copyright. 
 ## Software releases
 
 Follow the [release guide](docs/releases.md). Version changes require an explicit human release request; code synchronization and report rebuilds do not authorize a bump or tag.
+
+## Comparing results
+
+Before submitting a new result or updating one, reconcile each method's run
+with the benchmark manifest. In the PR's `## Comparability` section, link
+public evidence and explain expected versus accounted cases, including
+failures, retries and exclusions. Identify the dataset split and revision,
+scoring rules and baseline. Explain any changes and how much they could
+affect the comparison. Group methods that share the same evidence.
+
+Use `datasetDifference` for this explanation in Webstone submissions. A complete run can span machines, operators or days. Show how the batches
+fit together. Keep incomplete runs out of the ranking. The [reviewer and
+maintainer](docs/references/review-guidelines.md#result-comparability) check the evidence before approval.

@@ -14,7 +14,7 @@ from harness.results.client import (
 )
 
 
-def _read_report(path: Path) -> dict:
+def read_report(path: Path) -> dict:
     if path.is_symlink() or not path.is_file():
         raise SubmissionError("Select a regular result JSON file, not a symbolic link.")
     if path.stat().st_size > MAX_REPORT_BYTES:
@@ -31,7 +31,7 @@ def _read_report(path: Path) -> dict:
         raise SubmissionError("Select a valid UTF-8 JSON report with supported numbers.") from error
 
 
-def _provider_urls(values: list[str]) -> dict[str, str]:
+def provider_urls_from_args(values: list[str]) -> dict[str, str]:
     result = {}
     for value in values:
         key, separator, url = value.partition("=")
@@ -68,6 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
         command.add_argument("report", type=Path)
         command.add_argument("--provider-url", action="append", default=[], metavar="ID=HTTPS_URL")
         if name == "submit":
+            command.add_argument(
+                "--public-report-request",
+                help="Public-safe summary of the owner's request to post this report on the site",
+            )
             command.add_argument(
                 "--dry-run",
                 action="store_true",
@@ -108,11 +112,14 @@ def main(argv: list[str] | None = None) -> None:
                 ),
             }
         elif args.command in {"validate", "submit"}:
-            report, urls = _read_report(args.report), _provider_urls(args.provider_url)
+            report, urls = read_report(args.report), provider_urls_from_args(args.provider_url)
             result = (
                 client.check(report, urls)
                 if args.command == "validate"
-                else client.submit(report, urls, dry_run=args.dry_run)
+                else client.submit(
+                    report, urls, dry_run=args.dry_run,
+                    public_report_request=args.public_report_request,
+                )
             )
         elif args.command == "rebase":
             result = client.rebase(args.number)

@@ -26,7 +26,7 @@ from harness.results.versions import (
 )
 
 DEFAULT_REPOSITORY = "lexmount/webstone-site"
-DEFAULT_WEBSITE = "https://webstone.dev.lexmount.net"
+DEFAULT_WEBSITE = "https://webstone.lexmount.io"
 MAX_REPORT_BYTES = 1024 * 1024
 
 
@@ -473,6 +473,16 @@ class ResultsClient:
             version = next_version(previous, release["kind"])
         except ValueError as error:
             raise SubmissionError(str(error)) from error
+        if previous and release["kind"] != "protocol":
+            path = f"results/{benchmark}/{benchmark}-{previous}-report.json"
+            baseline = self._file(path, base)["benchmarks"][0]
+            candidate = report["benchmarks"][0]
+            for key in ("taskCount", "definitionId", "categoryTotals"):
+                if candidate.get(key) != baseline.get(key):
+                    raise SubmissionError(
+                        f"{key} differs from {benchmark} {previous}. Check coverage and the "
+                        "benchmark definition. Only use a protocol release for a new protocol."
+                    )
         normalized = copy.deepcopy(report)
         normalized.update(id=f"{benchmark}-{version}", version=version, release=release)
         content = _json(normalized)
@@ -537,7 +547,12 @@ class ResultsClient:
         raise SubmissionError("GitHub is still preparing your fork. Retry the same submit command.")
 
     def submit(
-        self, report: dict, provider_urls: dict[str, str] | None = None, *, dry_run: bool = False
+        self,
+        report: dict,
+        provider_urls: dict[str, str] | None = None,
+        *,
+        dry_run: bool = False,
+        public_report_request: str | None = None,
     ) -> dict:
         prepared = self._prepare(report, provider_urls)
         if dry_run:
@@ -547,6 +562,23 @@ class ResultsClient:
                 "version": prepared["version"],
                 "files": [item["path"] for item in prepared["entries"]],
             }
+        review = ""
+        decision = None
+        linked = report["benchmarks"][0].get("reportUrl")
+        if report["source"].get("kind") == "report-page" or linked:
+            if not isinstance(public_report_request, str) or not public_report_request.strip():
+                raise SubmissionError(
+                    "A report link requires an explicit public report request. "
+                    "For scores alone, use a public measurement record and omit reportUrl."
+                )
+            _reject_credentials(public_report_request)
+            decision = {
+                "action": "link",
+                "publicRequest": public_report_request.strip(),
+                "reason": "Link the requested report to the submitted result edition.",
+                "compared": {},
+            }
+
         login = self.transport.request("GET", "/user")["login"]
         payload_identity = identity(report)
         digest = hashlib.sha256(
@@ -650,6 +682,9 @@ class ResultsClient:
                 )
             prepared.update(file=saved_file, version=saved["version"])
         result = report["benchmarks"][0]
+        if decision:
+            decision["id"] = f"result/{prepared['benchmark']}-{prepared['version']}"
+            review = "\n\nReport review: " + json.dumps(decision)
         pr = self._request(
             "POST",
             "pulls",
@@ -658,12 +693,12 @@ class ResultsClient:
                 "head": f"{login}:{branch}",
                 "title": f"feat(results): publish {prepared['benchmark']} {prepared['version']}",
                 "body": (
-                    "Public benchmark result submission.\n\n"
+                    "Public benchmark result submission.\n\n## Comparability\n\n"
                     f"- Definition: `{result['definitionId']}`\n"
                     f"- Cases: {result['taskCount']}\n- Methods: {len(result['providers'])}\n"
                     f"- Evidence: {report['source']['url']}\n\n{report['datasetDifference']}\n\n"
-                    "Review evidence, denominators and configuration before approval. "
-                    "Merging is not proof that deployment has completed."
+                    "## Verification\n\nCheck case IDs, failures and scoring against baseline. "
+                    "Merging is not proof that deployment has completed." + review
                 ),
             },
         )
@@ -748,7 +783,8 @@ class ResultsClient:
             "state": "updated; checks and approval required again",
         }
 
-    def status(self, number: int, *, verify_published: bool = False) -> dict:
+    def status(self, number: int, *, verify_published: bool = False,
+               expected_report: dict | None = None) -> dict:
         if verify_published and not self.website:
             raise SubmissionError(
                 "Specify website for publication verification of a custom repository."
@@ -779,8 +815,13 @@ class ResultsClient:
                 )
             ]
             published = bool(paths and pr.get("merge_commit_sha"))
+            matched = expected_report is None
             for path in paths if published else []:
                 expected = self._file(path, pr["merge_commit_sha"])
+                if expected_report is not None:
+                    matched |= identity(
+                        expected, ignore_date=not expected_report["release"].get("date")
+                    ) == identity(expected_report)
                 url = f"{self.website.rstrip('/')}/{path}?submission={pr['merge_commit_sha']}"
                 request = Request(url, headers={"User-Agent": "Webstone-results"})
                 try:
@@ -789,6 +830,8 @@ class ResultsClient:
                     published = published and actual == expected
                 except (OSError, ValueError):
                     published = False
+            if not matched:
+                raise SubmissionError("Merged results do not match the workflow export.")
             result["published"] = published
             result["state"] = "published" if published else "merged; publication not verified"
         return result

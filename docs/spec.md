@@ -7,7 +7,7 @@ does not yet meet a rule here, [Migration](#migration) applies.
 
 [Model](#model) · [Stages](#stages-and-artifacts) · [One pipeline per track](#one-pipeline-per-track) · [Extension points](#extension-points) · [Report instances](#report-instances) · [Report templates](#report-templates) · [Commands](#command-surface) · [Rules](#rules) · [Where a change goes](#where-a-change-goes) · [Enforcement](#enforcement) · [Migration](#migration)
 
-[Extend a group, track, benchmark, dataset, method or result](#extending-webstone-and-the-website)
+[Extend a category, track, benchmark, dataset, method or result](#extending-webstone-and-the-website)
 ## Model
 
 Webstone evaluates Web tools along one pipeline. An evaluation is a combination
@@ -427,7 +427,7 @@ the experiment.
 
 | What changes | Owner | What to verify |
 | --- | --- | --- |
-| Navigation group | Site catalog `navigationGroups` and track `groupId` | Existing and new deep links, translated navigation, no duplicate track |
+| Category | Site catalog `navigationGroups` and track `groupId` | Existing and new deep links, translated navigation, no duplicate track |
 | Track | Webstone CLI and shared stage registry, site `tracks` | A distinct measurement contract, runnable offline example, discovery and Overview |
 | Benchmark | Track adapter, site benchmark and definition | Case selection, scorer, units, direction, samples, historical definition |
 | Dataset | [Dataset workflow](benchmarks.md) or the original third-party distribution | Public immutable inputs, source rights, hashes, selection and expected population |

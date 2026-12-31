@@ -134,6 +134,9 @@ def submission(*, benchmark: str, definition: str, task_count: int, providers: l
                          + "; ".join(", ".join(names) for names in collisions))
     url = receipt["url"] if receipt else None
     published = receipt is not None
+    measurement = published and receipt.get("kind") == "measurement"
+    kind = PUBLISHED if published else UNPUBLISHED
+    title = f"{track} report" if published else f"Unpublished {track} run"
     notes = [*notes] if published else [
         *notes, "Unpublished run: publish the report and export again with its receipt."]
     return {
@@ -142,9 +145,9 @@ def submission(*, benchmark: str, definition: str, task_count: int, providers: l
             f"{benchmark} cases, exported from a scored {track} run.")},
         "datasetDifference": scope,
         "source": {
-            "kind": PUBLISHED if published else UNPUBLISHED,
+            "kind": "measurement" if measurement else kind,
             "url": url,
-            "title": f"{track} report" if published else f"Unpublished {track} run",
+            "title": f"{track} measurements" if measurement else title,
             **({"version": receipt["version"]} if published and receipt.get("version") else {}),
             "method": f"webstone {track} export from scored results",
             "scope": scope,
@@ -152,10 +155,29 @@ def submission(*, benchmark: str, definition: str, task_count: int, providers: l
             "dateNote": "Export time, not evaluation time.",
         },
         "benchmarks": [{"id": benchmark, "definitionId": definition, "taskCount": task_count,
-                        **result, "notes": list(notes), "reportUrl": url,
+                        **result, "notes": list(notes), "reportUrl": None if measurement else url,
                         "providers": providers}],
         "evidence": [],
     }
+
+
+def export_parser(*, selects_benchmark: bool) -> argparse.ArgumentParser:
+    import sys
+
+    parser = argparse.ArgumentParser(
+        prog=sys.argv[0], description="Export scored results as a webstone-site submission")
+    parser.add_argument("run_dir", type=Path, help="Scored run directory")
+    evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument("--measurement-pr", type=int, metavar="NUMBER",
+                          help="Merged Webstone PR with an approved public measurement table")
+    evidence.add_argument("--receipt", type=Path,
+                          help="Public report receipt. For private reports use --measurement-pr.")
+    if selects_benchmark:
+        parser.add_argument("--benchmark",
+                            help="Submission benchmark to export when the run holds several")
+    parser.add_argument("--output", type=Path, required=True,
+                        help="New submission JSON for `webstone results submit`")
+    return parser
 
 
 def export_stage(module: str, function: str = "export", *,
@@ -167,23 +189,16 @@ def export_stage(module: str, function: str = "export", *,
     """
 
     def stage(argv: list[str]) -> None:
-        import sys
-
-        parser = argparse.ArgumentParser(
-            prog=sys.argv[0], description="Export scored results as a webstone-site submission")
-        parser.add_argument("run_dir", type=Path, help="Scored run directory")
-        parser.add_argument("--receipt", type=Path,
-                            help="Publication receipt of the published report; "
-                                 "without one the submission is marked unpublished")
-        if selects_benchmark:
-            parser.add_argument("--benchmark",
-                                help="Submission benchmark to export when the run holds several")
-        parser.add_argument("--output", type=Path, required=True,
-                            help="New submission JSON for `webstone results submit`")
+        parser = export_parser(selects_benchmark=selects_benchmark)
         args = parser.parse_args(argv)
         exporter = getattr(importlib.import_module(module), function)
         try:
             receipt = read_receipt(args.receipt) if args.receipt else None
+            if args.measurement_pr is not None:
+                if args.measurement_pr < 1:
+                    parser.error("--measurement-pr requires a positive pull request number")
+                receipt = {"kind": "measurement", "url": (
+                    f"https://github.com/lexmount/webstone/pull/{args.measurement_pr}#measurement-report")}
             options = {"benchmark": args.benchmark} if selects_benchmark else {}
             result = exporter(args.run_dir, receipt, **options)
             with args.output.open("x", encoding="utf-8") as stream:

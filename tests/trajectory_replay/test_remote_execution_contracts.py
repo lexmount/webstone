@@ -355,6 +355,49 @@ def test_diting_browser_adapter_launch_contract_and_host_map(
         _browser_env(plain_args, 70000, profile_dir)
 
 
+def test_clearcote_browser_adapter_launch_contract() -> None:
+    from harness.environments.browser import (
+        BROWSERS,
+        CONTEXT_REQUEST_COOKIE_SHARING,
+        FULL_CDP,
+        HOST_RESOLVER_RULES,
+        REFERENCE,
+    )
+
+    adapter = BROWSERS.get("clearcote")
+    assert adapter.label == "Clearcote"
+    assert adapter.binary_env == "CLEARCOTE_BINARY"
+    assert adapter.has(*FULL_CDP, CONTEXT_REQUEST_COOKIE_SHARING, HOST_RESOLVER_RULES)
+    assert not adapter.has(REFERENCE)
+    # Local only: it must not join the default container cohort.
+    assert adapter.configured_image() is None
+
+    args = SimpleNamespace(engine="clearcote", binary=Path("/opt/clearcote/chrome"))
+    command = _browser_command(args, 9222, "/tmp/profile")
+    assert command == [
+        "/opt/clearcote/chrome",
+        "--headless=new",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-features=HttpsUpgrades,HttpsFirstBalancedMode,HttpsFirstModeIncognito",
+        "--fingerprint=7423",
+        "--fingerprint-platform=linux",
+        "--user-data-dir=/tmp/profile",
+        "--remote-debugging-port=9222",
+        "--remote-debugging-address=127.0.0.1",
+        "about:blank",
+    ]
+    assert _browser_env(args, 9222, "/tmp/profile") is None
+
+    args.host_resolver_rules = "MAP shop.example.test 127.0.0.1"
+    routed = _browser_command(args, 0, "/tmp/profile")
+    assert routed[-2:] == ["--host-resolver-rules=MAP shop.example.test 127.0.0.1", "about:blank"]
+
+    args.host_resolver_rules = "MAP a.test 127.0.0.1\nMAP b.test 127.0.0.1"
+    with pytest.raises(ValueError, match="one line"):
+        _browser_command(args, 0, "/tmp/profile")
+
+
 def test_start_local_browser_passes_adapter_environment(tmp_path: Path, monkeypatch) -> None:
     binary = tmp_path / "diting-stub"
     binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")

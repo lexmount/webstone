@@ -5,5 +5,15 @@
       "rule": "docs/references/review-guidelines.md",
       "merge_system_rule": true
     }
+  ],
+  "include": [
+    "**/*.md",
+    "**/*.markdown",
+    "**/test_*.py",
+    "**/*_test.py",
+    "**/*_test.go",
+    "**/*.test.{js,jsx,ts,tsx,mts,cts}",
+    "**/*.spec.{js,jsx,ts,tsx,mts,cts}",
+    "**/__tests__/**/*.{js,jsx,ts,tsx,mts,cts,mjs,cjs}"
   ]
 }
