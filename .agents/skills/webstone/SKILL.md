@@ -3,10 +3,11 @@ name: webstone
 description: Integrate new leaderboard methods, prepare or resume Webstone evaluations, score saved evidence, build reports, submit leaderboard result PRs, or propose dataset updates. Use for the Webstone evaluation lifecycle, including public input verification and dataset proposals.
 ---
 
-Before submitting results, [check comparability](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#comparing-results).
-Include `## Comparability` in the PR with coverage per method, dataset and
-grader revisions, evidence and the impact of differences. Account for failures
-and retries across batches. Keep partial results out of the ranking.
+Before starting or resuming a run, [check the benchmark notes](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#comparing-results).
+Record the expected total and metric. In `## Comparability`, give the final
+count against that total per method, link evidence and explain material
+differences in the scored population or metric. Count a retried task once.
+Keep partial runs unranked.
 
 # Webstone workflow
 

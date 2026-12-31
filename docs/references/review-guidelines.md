@@ -345,34 +345,21 @@ checks never widen report permissions. Keep internal URLs out of public results.
 
 ### Result comparability
 
-For any change that could affect a comparison, both the PR reviewer and the
-maintainer deciding whether to merge must check the evidence independently.
-Include first results, corrections and changes to inputs, scoring or exports
-that affect existing rows. Skip unrelated edits. Recheck affected conclusions
-on the final diff. A passing check or an author's statement alone is insufficient.
+At review and before merge, compare the final coverage of each new or
+changed result with the expected task count. For task-level evidence, match
+the distinct measured task IDs to the required inventory. Use the benchmark's
+unit of coverage, including any required variants. For published aggregates,
+accept matching counts unless there is evidence of a gap. Operators, batches
+and retries alone do not affect acceptance.
 
-Start from the benchmark contract and the published cohort, if any. Follow
-the evidence wherever the claim is most vulnerable. Useful checks include
+- **P0** — The result claims full coverage but omits tasks or substitutes
+  inferred outcomes for measurements. Hold the affected result until fixed.
+  A second record for one task cannot fill a different missing task.
+- **P1** — The scored task set or metric differs in a way that could change
+  the comparison. Check the impact, then clarify, correct or separate the
+  affected results.
+- **P2** — Minor differences such as a missing historical revision have no
+  demonstrated effect. Accept without requesting a backfill.
 
-- Match each method's cases to the intended split, revision and sampling plan.
-  Compare IDs and input hashes where available, including seeds and repeats.
-  Reconcile batches, retries, exclusions and metric denominators. Distinguish
-  missing records from scored failures and timeouts.
-- Inspect raw outcomes, including a failure or boundary case when available.
-  Recompute a score and check aggregation, units and weighting. Look for
-  changes in the grader, model, tools, time limits or costs that give one
-  method an unintended advantage.
-- Assess the effect on the actual claim. A changed dataset label or a new
-  runner build may leave inputs and scores intact. Check the diff or replay
-  affected cases. If plausible variation could reverse a close lead, qualify
-  the claim. No fixed error margin works for every benchmark.
-
-For example, a metric defined on 740 eligible pages can accompany an 800-page run. Verify the eligibility rule and account for the other 60. A run that simply stopped at 740 is incomplete.
-
-Record the baseline, evidence checked, remaining uncertainty and decision
-for each affected comparison in the review. Accept supported comparisons
-with any relevant caveat. Different operators, resumed runs and compatible
-revisions are fine. If coverage is incomplete or a material difference is
-unresolved, hold the ranking and say what would resolve it. Keep incompatible
-cohorts separate. Partial runs can inform diagnostics but cannot stand for a
-complete result. Review reduces uncertainty and cannot guarantee exact results.
+Record the evidence and decision for P0 or P1. Put any follow-up in the
+instructions for the next run.
