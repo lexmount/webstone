@@ -153,27 +153,42 @@ _FOREIGN_BEFORE = re.compile(rf"(?:{_FOREIGN}|\bc\b)(?:\s+dollars?\b)?{_CURRENCY
 _FOREIGN_AFTER = re.compile(rf"(?:\s+dollars?\b)?(?:\s+in\b)?{_CURRENCY_GAP}{_FOREIGN}")
 
 
+_MONEY = re.compile(r"(?:(thousand|million|billion|trillion) )?(?:usd|dollars?)")
+
+
+def _money_text(text, unit, scale):
+    """Normalize the entire amount once, including redundant currency labels."""
+    label = r"(?:usd|(?:us\s+)?dollars?)"
+    magnitude = rf"\s+{scale}" if scale else ""
+
+    def convert(match):
+        prefix, amount, suffix = match.groups()
+        if not prefix and not suffix:
+            return match.group()
+        before, after = text[: match.start()], text[match.end() :]
+        if (
+            re.search(r"[€£¥$]\s*$", before)
+            or _FOREIGN_BEFORE.search(before)
+            or _FOREIGN_AFTER.match(after)
+            or re.match(rf"\s*(?:[kmb]\b|{_SCALE})", after)
+        ):
+            return " currency-mismatch "
+        return f"{amount} {unit}"
+
+    return re.sub(
+        rf"(?<![\w.,])({label}\s+|(?:us)?\$\s*)?({NUMBER}){magnitude}"
+        rf"(?:\s*({label})\b)?(?!\w|[.,]\d)",
+        convert,
+        text,
+    )
+
+
 def _unit_text(text, unit):
     for pattern in _UNITS.values():
         if re.fullmatch(pattern, unit):
             return re.sub(rf"(?<=\d)\s*-?\s*(?:{pattern})\b", " " + unit, text)
     if unit == "meters above sea level":
         return re.sub(r"(?<=\d)\s*(m|metres?)\)? above sea level\b", " " + unit, text)
-    if unit in ("dollars", "usd", "million usd"):
-        scale = r"\s+million" if unit.startswith("million") else ""
-
-        def convert(match):
-            if _FOREIGN_BEFORE.search(text[: match.start()]) or _FOREIGN_AFTER.match(
-                text, match.end()
-            ):
-                return match.group()
-            return f"{match[1]} {unit}"
-
-        return re.sub(
-            rf"(?<![\w.,])(?:usd\s+|(?:us)?\$\s*)({NUMBER}){scale}(?!\w|[.,]\d|\s*(?:[kmb]\b|{_SCALE}))",
-            convert,
-            text,
-        )
     return text
 
 
@@ -186,9 +201,24 @@ def _words(text):
 
 def matches(reference, text, *, derivation=None):
     """Keep historical matches and check one field at a time for equivalent forms."""
+    rule = reference_rule(reference, derivation=derivation)
+    if rule["kind"] == "numeric_range":
+        unit = _norm(rule["unit"])
+        money = _MONEY.fullmatch(unit)
+        if money:
+            return match_reference_answer(
+                reference, _money_text(_matching_text(text), unit, money[1]), derivation=derivation
+            )
+    if rule["kind"] == "literal":
+        amount = re.fullmatch(rf"({NUMBER}) ([a-z ]+)", _norm(rule["alternatives"][0]))
+        if amount and (money := _MONEY.fullmatch(amount[2])):
+            converted = _money_text(_matching_text(text), amount[2], money[1])
+            return any(
+                _decimal(m[1]) == _decimal(amount[1])
+                for m in _numeric_matches(converted, amount[2])
+            )
     if match_reference_answer(reference, text, derivation=derivation):
         return True
-    rule = reference_rule(reference, derivation=derivation)
     value = _matching_text(text)
     if rule["kind"] == "dimensions":
         value = re.sub(r"\bdimensions(?=\d+\s*[x×]\s*\d+)", "dimensions ", value)

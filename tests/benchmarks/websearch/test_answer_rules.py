@@ -414,3 +414,19 @@ def test_only_explicit_shared_month_endpoints(text):
     for day in (4, 5, 6, 7, 8):
         case = dict(reference_answer=f"2023-04-{day:02}", answer_match_rule="published-answers/3")
         assert factual_evidence(case, [dict(title=text, url="https://records.test")])["answer_in_preview_5"] == (day in (5, 7))
+
+
+@pytest.mark.parametrize("unit", ["USD", "dollars"])
+@pytest.mark.parametrize("text, expected", [
+    ("USD 12", True), ("12 USD", True), ("12 dollars", True), ("12 US dollars", True),
+    ("US dollars 12", True), ("$12 USD", True), ("$12 USD/day", False),
+    ("£12 USD", False), ("CAD$12 USD", False),
+    ("12 CAD", False), ("12 Canadian dollars", False), ("CAD 12 dollars", False),
+    ("12 USD per item", False), ("12 dollars/day", False), ("12 million USD", False),
+    ("12.5 USD", False), ("112 USD", False), ("12", False),
+])
+def test_dollar_units_preserve_the_complete_quantity(unit, text, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer=f"12 {unit}", answer_match_rule="published-answers/3")
+    assert factual_evidence(case, [dict(title=text, url="https://test.org")])["answer_in_preview_5"] == expected
