@@ -108,7 +108,7 @@ def _count(text, word, number, *, ordinal=False):
         before, after = text[: match.start()], text[match.end() :]
         if re.search(
             rf"\b(?:{_NEIGHBOR}|minus|negative|plus|point|\d+)(?:[\s-]+and)?[\s-]+$", before
-        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR})\b", after):
+        ) or re.match(rf"[\s-]+(?:and[\s-]+)?(?:{_NEIGHBOR}|\d+)\b", after):
             continue
         if not ordinal and re.match(rf"[\s-]+{_FRACTION}\b", after):
             continue
@@ -135,7 +135,11 @@ _FOREIGN = (
     r"\b(?:cad|aud|nzd|hkd|sgd|twd|ntd|jmd|bmd|bsd|bzd|bbd|bnd|fjd|gyd|"
     r"kyd|lrd|nad|sbd|srd|ttd|xcd|zwd|mxn|brl|ars|clp|cop|eur|gbp|jpy|cny|"
     r"rmb|inr|chf|ca|au|nz|hk|sg|nt|canadian|australian|new zealand|hong kong|"
-    r"singapore|taiwanese|mexican|jamaican|bahamian|fijian|pesos?|reais)\b"
+    r"singapore|taiwanese|mexican|jamaican|bahamian|fijian|pesos?|reais|"
+    r"bermudian|belizean|barbadian|brunei|guyanese|cayman islands|liberian|"
+    r"namibian|solomon islands|surinamese|trinidad and tobago|east caribbean|"
+    r"zimbabwean|brazilian|argentine|chilean|colombian|euros?|pounds?|yen|"
+    r"yuan|rupees?|swiss francs?)\b"
 )
 
 
@@ -218,7 +222,7 @@ def _literal(answer, value, raw):
             and _phrase(value, answer[:-6])
             or bool(
                 re.search(
-                    rf"(?:\brank\b[^\n]{{0,40}}?\s|\bresults?:\s*(?:notes?:\s*)?){n}(?:\s*\||\.(?:\s|$))",
+                    rf"\brank\b[ \t]*[:#|.]?[ \t]*{n}" + _QUANTITY_END,
                     value,
                 )
             )
