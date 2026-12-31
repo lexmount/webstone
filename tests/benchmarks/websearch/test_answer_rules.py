@@ -239,6 +239,12 @@ def test_signed_compound_revision_has_paired_production_controls():
     ("Feb 29, 2024", "29th of February 2024", True),
     ("February 2024", "Feb. 29, 2024", True),
     ("5 May 2021", "2021-05-05", True),
+    ("2021-05-05", "5 May 2021", True),
+    ("2021-05-05", "May 5, 2021", True),
+    ("2021-05-05", "May 6, 2021", False),
+    ("2021-05-05", "May 2021", False),
+    ("2021-02-29", "29 February 2021", False),
+    ("2024-02-29", "Feb 29th, 2024", True),
     ("May 5, 2021", "5 May 2020", False),
     ("May 5, 2021", "15 May 2021", False),
     ("May 5, 2021", "5–6 May 2021", True),
@@ -354,4 +360,19 @@ def test_cited_dimensions_in_previews(preview, expected):
                                        derived_answer=answer, qualification="catalog entry",
                                        sources=[dict(url="https://records.test/card", excerpt=answer)]))
     result = factual_evidence(case, [dict(url="https://example.org", title=preview)])
+    assert bool(result["answer_in_preview_5"]) is expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("six riders", True), ("seven riders", True), ("eight riders", True),
+    ("five riders", False), ("nine riders", False), ("twenty-seven", False),
+    ("seven hundred", False), ("seven million", False), ("seven percent", False),
+    ("seven and one half", False), ("seven eighths", False), ("minus seven", False),
+])
+def test_written_counts_use_declared_range(text, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer="7 (acceptable range: anything between 6 and 8)",
+                answer_match_rule="published-answers/3")
+    result = factual_evidence(case, [dict(url="https://example.org", title=text)])
     assert bool(result["answer_in_preview_5"]) is expected

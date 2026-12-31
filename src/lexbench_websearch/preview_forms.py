@@ -29,6 +29,7 @@ _DATE = re.compile(
 )
 
 
+_ISO = re.compile(r"(?<![\w.])\d{4}-\d{2}-\d{2}" + _QUANTITY_END)
 _MONTH_YEAR = re.compile(rf"\b({_MONTH}),?\s+(\d{{4}})" + _QUANTITY_END)
 _YEAR_SPAN = re.compile(r"(?<![\w.,+\-])(\d{4})(?:\s*[-–]\s*|\s+to\s+)(\d{4})" + _QUANTITY_END)
 
@@ -40,6 +41,12 @@ def _years(text):
 
 
 def _calendar(value):
+    if _ISO.fullmatch(value):
+        try:
+            d = date.fromisoformat(value)
+        except ValueError:
+            return None
+        return d.year, d.month, d.day
     match = _DATE.fullmatch(value)
     if match:
         day, month, other_month, other_day, year = match.groups()
@@ -61,16 +68,9 @@ def _calendar(value):
 
 
 def _dates(text):
-    for match in _MONTH_YEAR.finditer(text):
-        yield _calendar(match.group())
-    for match in _DATE.finditer(text):
-        yield _calendar(match.group())
-    for match in re.finditer(r"(?<![\w.])\d{4}-\d{2}-\d{2}" + _QUANTITY_END, text):
-        try:
-            d = date.fromisoformat(match.group())
-        except ValueError:
-            continue
-        yield d.year, d.month, d.day
+    for pattern in (_MONTH_YEAR, _DATE, _ISO):
+        for match in pattern.finditer(text):
+            yield _calendar(match.group())
     # Only explicit endpoints, never interior days inferred from a span.
     for match in re.finditer(
         rf"(?<!\w){_DAY}\s*[-–]\s*{_DAY}\s+({_MONTH}),?\s+(\d{{4}})" + _QUANTITY_END, text
@@ -180,6 +180,12 @@ def matches(reference, text, *, derivation=None):
         value = re.sub(r"\bdimensions(?=\d+\s*[x×]\s*\d+)", "dimensions ", value)
         return match_reference_answer(
             reference, _unit_text(value, _norm(rule["unit"])), derivation=derivation
+        )
+    if rule["kind"] == "numeric_range" and not rule["unit"] and not rule["prefix"]:
+        # The same small-count vocabulary applies with or without a tolerance.
+        low, high = _decimal(rule["lower"]), _decimal(rule["upper"])
+        return any(
+            _count(value, _number_word(str(n)), str(n)) for n in range(100) if low <= n <= high
         )
     if "unit" in rule:
         converted = _unit_text(value, _norm(rule["unit"]))
