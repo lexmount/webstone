@@ -319,6 +319,12 @@ def test_signed_compound_revision_has_paired_production_controls():
     ("7th", "Rank | Score 7.", False),
     ("7th", "Rank 7.3", False),
     ("7th", "Results: Notes: 7.", False),
+    ("1", "one billionth", False),
+    ("1", "one lakh", False),
+    ("1", "one lakhth", False),
+    ("2", "two trillionths", False),
+    ("2", "two crores", False),
+    ("1", "one quadrillion", False),
     ("1", "one and twenty", False),
     ("20", "one and twenty", False),
     ("21", "twenty-one", True),
@@ -400,3 +406,11 @@ def test_written_counts_use_declared_range(text, expected):
                 answer_match_rule="published-answers/3")
     result = factual_evidence(case, [dict(url="https://example.org", title=text)])
     assert bool(result["answer_in_preview_5"]) is expected
+
+@pytest.mark.parametrize("text", ["5–7 April 2023", "April 5–7, 2023", "Apr. 5th - 7th, 2023"])
+def test_only_explicit_shared_month_endpoints(text):
+    from lexbench_websearch.scoring import factual_evidence
+
+    for day in (4, 5, 6, 7, 8):
+        case = dict(reference_answer=f"2023-04-{day:02}", answer_match_rule="published-answers/3")
+        assert factual_evidence(case, [dict(title=text, url="https://records.test")])["answer_in_preview_5"] == (day in (5, 7))

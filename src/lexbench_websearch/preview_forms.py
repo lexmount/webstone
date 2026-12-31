@@ -61,7 +61,7 @@ def _calendar(value):
     number = next(i for i, m in enumerate(_MONTHS, 1) if month.startswith(m[:3]))
     year = int(year)
     try:
-        date(year, number, day or 1)
+        date(year, number, 1 if day is None else day)
     except ValueError:
         return None
     return year, number, day
@@ -72,16 +72,21 @@ def _dates(text):
         for match in pattern.finditer(text):
             yield _calendar(match.group())
     # Only explicit endpoints, never interior days inferred from a span.
+    span = rf"{_DAY}\s*[-–—]\s*{_DAY}"
     for match in re.finditer(
-        rf"(?<!\w){_DAY}\s*[-–]\s*{_DAY}\s+({_MONTH}),?\s+(\d{{4}})" + _QUANTITY_END, text
+        rf"(?<![\w.])(?:{span}\s+({_MONTH})|({_MONTH})\s+{span}),?\s+(\d{{4}})" + _QUANTITY_END,
+        text,
     ):
-        yield _calendar(f"{match[1]} {match[3]} {match[4]}")
+        start, end, month, other, first, last, year = match.groups()
+        for day in (start or first, end or last):
+            yield _calendar(f"{day} {month or other} {year}")
 
 
 _SMALL = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
 _ORDINAL = "zeroth first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth".split()
 _TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
-_SCALE = r"(?:hundred|thousand|million|billion|trillion|percent|per cent|point|dozen)s?\b"
+_MAGNITUDE = r"(?:hundred|thousand|[a-z]+illion|[a-z]+illiard|lakh|lac|crore|arab|kharab)"
+_SCALE = rf"(?:{_MAGNITUDE}(?:th)?|percent|per cent|point|dozen|gross)s?\b"
 _NEIGHBOR = "|".join(_SMALL + _TENS + _ORDINAL) + r"|" + _SCALE
 
 
@@ -95,7 +100,7 @@ def _number_word(value):
 # A denominator may follow the count directly or belong to a mixed number.
 _DENOMINATOR = (
     rf"half|halves|quarters?|(?:{'|'.join(_ORDINAL[3:])})s?|"
-    rf"(?:{'|'.join(t[:-1] + 'ieth' for t in _TENS)}|hundredth|thousandth|millionth)s?"
+    rf"(?:{'|'.join(t[:-1] + 'ieth' for t in _TENS)}|{_MAGNITUDE}th)s?"
 )
 _FRACTION = (
     rf"(?:and[\s-]+)?(?:\d+\s*/\s*\d+|"
