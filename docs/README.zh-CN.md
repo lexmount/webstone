@@ -18,7 +18,12 @@
 
 Webstone 用可重复的任务评测 Web Tools、浏览器和自主操作网页的 Agent，对比正确性、耗时、资源占用和已记录的成本。报告可以逐条查看结果和证据。
 
-查看已有的评测结果和对比报告，请访问 [Webstone Leaderboard](https://webstone.lexmount.io)。
+<p align="center">
+<a href="https://webstone.lexmount.io/?track=webextract"><img src="assets/webextract-overview.svg" width="49%" alt="Web Tools · Web Extract — Oxylabs JSON, Firecrawl, Crawl4AI"></a>
+<a href="https://webstone.lexmount.io/?track=webfetch"><img src="assets/webfetch-overview.svg" width="49%" alt="Browsers · Web Fetch — Diting, Moli, Chromium"></a>
+</p>
+
+[Webstone 榜单](https://webstone.lexmount.io) · 2026-12-31 · 各轴越靠外越好。点击图表可切换产品、查看分数。
 
 [LiveStage](https://livestage.lexmount.io/zh) · 让电脑操作智能体在实时交互任务中同台竞技。
 
@@ -50,15 +55,12 @@ webstone run --delay 0
 
 ### 命令
 
-各 Track 使用统一的阶段名称，具体支持哪些阶段和准备命令，以 `webstone <track> --help` 为准：
+用 `webstone tracks` 列出评测，运行 `webstone <track> --help` 查看支持的命令。默认运行 Web Fetch。
 
-```text
-webstone <track> run | score | report | check | package | publish | export
-```
+- **生成报告**　`run` 采集数据，`score` 可用已有证据重新评分。工作流在启动 `report` 前核对已记录的输入文件哈希。
+- **发布报告**　先用 `check` 检查成品，再用 `package` 打包、`publish` 发布。
 
-Track 包括 `webfetch`、`web-search`、`web-extract`、`trajectory-replay` 和 `browser-use`（`webstone tracks` 以 JSON 列出）。Web Fetch 是默认 Track，它的阶段也可以直接在顶层运行（`webstone run` 等同于 `webstone webfetch run`）。对已保存证据重新评分用 `score`；`webstone webfetch compose` 根据多个运行目录写出已保存矩阵的说明文件。`make <stage> TRACK=<track> ARGS="..."` 运行同样的命令。阶段及其产物的定义见[仓库规范](spec.md#command-surface)。
-
-用 [webstone workflow --submit-results](agent-workflows.md#submit-and-verify-a-workflow-result) 可以提交评测结果。网站部署后，重新运行同一条命令即可核对榜单上的数据。
+[命令与产物](spec.md#command-surface) · [提交并核对榜单结果](agent-workflows.md#submit-and-verify-a-workflow-result)
 
 ## 评测流程
 
@@ -304,7 +306,7 @@ make ci
 [26 条记录](https://webstone.lexmount.io/#community) · 项目与 Star 截至 2026-12-31 · [调研提示词](community-research.md)
 
 <details>
-<summary><strong>评测 (5)</strong> · pageon、EveryInfra、TinyFish、Webfold、Clearcote</summary>
+<summary><strong>评测 (5)</strong> · <a href="https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b">pageon</a>、<a href="https://github.com/lexmount/webstone/pull/579#measurement-report">EveryInfra</a>、<a href="https://github.com/lexmount/webstone/pull/576#measurement-report">TinyFish</a>、<a href="https://webfold.ai/benchmarks/browser-compatibility/">Webfold</a>、<a href="https://github.com/lexmount/webstone/pull/560">Clearcote</a></summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -317,7 +319,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>产品改进 (2)</strong> · Lightpanda、oh-my-pi</summary>
+<summary><strong>产品改进 (2)</strong> · <a href="https://github.com/lightpanda-io/browser/pull/5364">Lightpanda</a>、<a href="https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b">oh-my-pi</a></summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -327,7 +329,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>集成复用 (4)</strong> · All-Crawl-System、agents.nix、LiveStage、AI-Skills</summary>
+<summary><strong>集成复用 (4)</strong> · <a href="https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py">All-Crawl-System</a>、<a href="https://github.com/sudosubin/agents.nix/pull/309333">agents.nix</a>、<a href="https://github.com/lexmount/livestage/blob/main/README.md">LiveStage</a>、<a href="https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md">AI-Skills</a></summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -339,7 +341,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>社区贡献 (5)</strong> · Moli、Diting、MrScraper、TristanIsK、DX39062</summary>
+<summary><strong>社区贡献 (5)</strong> · <a href="https://github.com/lexmount/webstone/pull/494">Moli</a>、<a href="https://github.com/lexmount/webstone/pull/537">Diting</a>、<a href="https://github.com/lexmount/webstone/pull/473">MrScraper</a>、<a href="https://github.com/lexmount/webstone/pull/559">TristanIsK</a>、<a href="https://github.com/lexmount/webstone/pull/538">DX39062</a></summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |
@@ -352,7 +354,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>报道与引用 (10)</strong> · The Primary、Data Phoenix、Agents Report…</summary>
+<summary><strong>报道与引用 (10)</strong> · <a href="https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist">The Primary</a>、<a href="https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests">Data Phoenix</a>、<a href="https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/">Agents Report</a>、<a href="https://aixai.ru/blog/lexbench-web-fetch/">aixai.ru</a>、<a href="https://github.com/brianlzhou/benchmark-almanac/pull/1005">Benchmark Almanac</a>、<a href="https://www.scrapingbee.com/blog/moli-headless-browser/">ScrapingBee</a>、<a href="https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml">OSU NLP</a>、<a href="https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103">FrontierMiningAI</a>、<a href="https://github.com/jgoldfoot/BiModalDesign/pull/207">BiModalDesign</a>、<a href="https://akillness.github.io/posts/moli-benchmark-provenance-audit/">Fodev JEO</a></summary>
 
 | 项目与出处 | 类型 | 用途 |
 | --- | --- | --- |

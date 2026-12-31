@@ -46,7 +46,7 @@ flowchart TB
     end
     subgraph Shared["Shared pipeline (code, one implementation per stage)"]
         direction LR
-        S1["Run"] --> S2["Score"] --> S3["Build report"] --> S4["Check and package"] --> S5["Publish"]
+        S1["Run"] --> S2["Score"] --> V["Check inputs"] --> S3["Build report"] --> S4["Check and package"] --> S5["Publish"]
         S2 --> S6["Export result"]
     end
     P -- selects --> MA
@@ -73,7 +73,7 @@ flowchart LR
     CR --> S["Score"]
     DS --> S
     S --> SR[/"Scored results<br/>one logical result per<br/>method and task"/]
-    SR --> B["Build report"]
+    SR --> V["Check inputs"] --> B["Build report"]
     RC[/"Bound report content"/] --> B
     B --> RD[/"Report directory<br/>report model and rendered pages"/]
     RD --> K["Check and package"]
@@ -309,8 +309,11 @@ Every track exposes the same stage verbs through one root command, and every
 verb takes the profile or the previous stage's artifact:
 
 ```text
-webstone <track> run | score | report | check | package | publish | export
+webstone <track> <stage> --help
 ```
+
+Before launching a stage, the workflow compares declared input hashes with
+its checkpoints. The `check` command validates the finished report.
 
 A track may omit a stage it does not have and may add preparation commands of
 its own. It may not offer a second command for a stage that already has a verb,

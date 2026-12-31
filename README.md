@@ -18,7 +18,12 @@
 
 Webstone evaluates web tools, browsers and browser agents on repeatable tasks. Compare correctness, latency, resource use and recorded cost, with per-task evidence in the reports.
 
-See the [Webstone leaderboard](https://webstone.lexmount.io) for published benchmark results and comparison reports.
+<p align="center">
+<a href="https://webstone.lexmount.io/?track=webextract"><img src="docs/assets/webextract-overview.svg" width="49%" alt="Web Tools · Web Extract — Oxylabs JSON, Firecrawl, Crawl4AI"></a>
+<a href="https://webstone.lexmount.io/?track=webfetch"><img src="docs/assets/webfetch-overview.svg" width="49%" alt="Browsers · Web Fetch — Diting, Moli, Chromium"></a>
+</p>
+
+[Webstone leaderboard](https://webstone.lexmount.io) · 2026-12-31 · Higher scores extend farther out. Click a chart to compare products.
 
 [LiveStage](https://livestage.lexmount.io/) · A stage to compare computer-use agents on real-time interactive tasks.
 
@@ -50,15 +55,12 @@ Next, [try HTTP, Moli or Chromium on a local article](examples/web_fetch/README.
 
 ### Commands
 
-Tracks share stage names, but each exposes only the stages it supports. Use `webstone <track> --help` for its commands and preparation steps:
+Run `webstone tracks` to list tracks and `webstone <track> --help` for commands. Web Fetch is the default.
 
-```text
-webstone <track> run | score | report | check | package | publish | export
-```
+- **Build** — Collect evidence with `run` or rescore saved evidence with `score`. The workflow checks input hashes against its checkpoints before starting `report`.
+- **Publish** — Run `check` on the finished report, then `package` and `publish`.
 
-Tracks are `webfetch`, `web-search`, `web-extract`, `trajectory-replay`, `browser-use`, `browser-engine` and `captcha` (`webstone tracks` prints them as JSON). Web Fetch is the default track, so its stages also run at the top level (`webstone run` is `webstone webfetch run`). `score` recomputes scores from saved evidence; `webstone webfetch compose` writes a saved-matrix specification from several run directories. `make <stage> TRACK=<track> ARGS="..."` runs the same verbs. The [repository specification](docs/spec.md#command-surface) defines the stages and their artifacts.
-
-For a resumable run through leaderboard submission and live verification, see [webstone workflow --submit-results](docs/agent-workflows.md#submit-and-verify-a-workflow-result).
+[Commands and artifacts](docs/spec.md#command-surface) · [Submit and verify leaderboard results](docs/agent-workflows.md#submit-and-verify-a-workflow-result)
 
 ## Evaluation tracks
 
@@ -303,7 +305,7 @@ make ci
 [26 entries](https://webstone.lexmount.io/#community) · Projects and stars as of 2026-12-31 · [Research prompt](docs/community-research.md)
 
 <details>
-<summary><strong>Evaluations (5)</strong> · pageon, EveryInfra, TinyFish, Webfold, Clearcote</summary>
+<summary><strong>Evaluations (5)</strong> · <a href="https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b">pageon</a>, <a href="https://github.com/lexmount/webstone/pull/579#measurement-report">EveryInfra</a>, <a href="https://github.com/lexmount/webstone/pull/576#measurement-report">TinyFish</a>, <a href="https://webfold.ai/benchmarks/browser-compatibility/">Webfold</a>, <a href="https://github.com/lexmount/webstone/pull/560">Clearcote</a></summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -316,7 +318,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>Product improvements (2)</strong> · Lightpanda, oh-my-pi</summary>
+<summary><strong>Product improvements (2)</strong> · <a href="https://github.com/lightpanda-io/browser/pull/5364">Lightpanda</a>, <a href="https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b">oh-my-pi</a></summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -326,7 +328,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>Integrations (4)</strong> · All-Crawl-System, agents.nix, LiveStage, AI-Skills</summary>
+<summary><strong>Integrations (4)</strong> · <a href="https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py">All-Crawl-System</a>, <a href="https://github.com/sudosubin/agents.nix/pull/309333">agents.nix</a>, <a href="https://github.com/lexmount/livestage/blob/main/README.md">LiveStage</a>, <a href="https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md">AI-Skills</a></summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -338,7 +340,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>Contributions (5)</strong> · Moli, Diting, MrScraper, TristanIsK, DX39062</summary>
+<summary><strong>Contributions (5)</strong> · <a href="https://github.com/lexmount/webstone/pull/494">Moli</a>, <a href="https://github.com/lexmount/webstone/pull/537">Diting</a>, <a href="https://github.com/lexmount/webstone/pull/473">MrScraper</a>, <a href="https://github.com/lexmount/webstone/pull/559">TristanIsK</a>, <a href="https://github.com/lexmount/webstone/pull/538">DX39062</a></summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |
@@ -351,7 +353,7 @@ make ci
 </details>
 
 <details>
-<summary><strong>News & references (10)</strong> · The Primary, Data Phoenix, Agents Report…</summary>
+<summary><strong>News & references (10)</strong> · <a href="https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist">The Primary</a>, <a href="https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests">Data Phoenix</a>, <a href="https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/">Agents Report</a>, <a href="https://aixai.ru/blog/lexbench-web-fetch/">aixai.ru</a>, <a href="https://github.com/brianlzhou/benchmark-almanac/pull/1005">Benchmark Almanac</a>, <a href="https://www.scrapingbee.com/blog/moli-headless-browser/">ScrapingBee</a>, <a href="https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml">OSU NLP</a>, <a href="https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103">FrontierMiningAI</a>, <a href="https://github.com/jgoldfoot/BiModalDesign/pull/207">BiModalDesign</a>, <a href="https://akillness.github.io/posts/moli-benchmark-provenance-audit/">Fodev JEO</a></summary>
 
 | Project and source | Type | Use |
 | --- | --- | --- |

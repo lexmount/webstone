@@ -452,6 +452,7 @@ def _execute_stages(stages, plan, output, state, journal):
             continue
         if previous and previous.get('inputs') != inputs:
             raise ValueError(f'Interrupted stage inputs changed: {name}')
+        _checkpoint_digests(state, inputs)
         owner, environment = owned_environment()
         receipt = dict(status='running', inputs=inputs, process_owner=owner,
                        boot_id=boot_identity(),
@@ -507,15 +508,19 @@ def _submit_export(output, relative, state, journal, provider_urls, public_repor
         state['status'] = 'waiting_for_deployment'
 
 
-def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
-    expected = {}
+def _checkpoint_digests(state: dict, inputs: dict | None = None) -> dict[str, str]:
+    expected = dict(inputs or {})
     for receipt in state['stages'].values():
         for kind in ('inputs', 'outputs'):
             for relative, digest in receipt.get(kind, {}).items():
                 if relative in expected and expected[relative] != digest:
                     raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')
                 expected[relative] = digest
-    for relative, digest in expected.items():
+    return expected
+
+
+def _verify_checkpointed_artifacts(output: Path, state: dict) -> None:
+    for relative, digest in _checkpoint_digests(state).items():
         if _artifact_sha256(output, relative,
                             typed=state['schema'] == 'webstone_workflow_state/2') != digest:
             raise ValueError(f'Checkpointed workflow artifacts changed: {relative}')

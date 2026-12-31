@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-202 -213 404 413" role="img" aria-labelledby="title" aria-describedby="_r_5_">
+<title id="title">Browser Web Fetch · Webstone · 2026-12-31</title>
+<style>
+text {font: 600 15px Arial, sans-serif; fill: #254739}
+.radar-tick {font: 12px Arial, sans-serif; fill: #577466}
+.radar-grid, .radar-axis {fill: none; stroke: #cadbd2}
+.radar-shape {stroke: currentColor; stroke-width: 2; fill: currentColor; fill-opacity: .05}
+.radar-dot {fill: currentColor}
+</style>
+<rect x="-202" y="-213" width="404" height="413" rx="12" fill="#f8fbf9"/>
+<text x="-184" y="-185" style="font:bold 18px Arial,sans-serif;fill:#07553c">Browsers · Web Fetch</text>
+<path d="M169 -181l13 -13m-12 0h12v12" fill="none" stroke="#07553c" stroke-width="2"/>
+<g transform="translate(0 0) scale(1)">
+<desc id="_r_5_">Diting · LexBench Web Fetch · Task success: 69.1% · LexBench Web Fetch · Mean time: 7.171 s · LexBench WebMainBench · Overall: 67.53 · LexBench WebMainBench · Full text: 60.33. Moli · LexBench Web Fetch · Task success: 67.9% · LexBench Web Fetch · Mean time: 7.219 s · LexBench WebMainBench · Overall: 55.53 · LexBench WebMainBench · Full text: 41.66. Chromium · LexBench Web Fetch · Task success: 53.8% · LexBench Web Fetch · Mean time: 5.117 s · LexBench WebMainBench · Overall: 49.86 · LexBench WebMainBench · Full text: 38.77</desc><g><polygon points="0,-30.75 30.75,0 0,30.75 -30.75,0" class="radar-grid"></polygon></g>
+<g><polygon points="0,-61.5 61.5,0 0,61.5 -61.5,0" class="radar-grid"></polygon></g>
+<g><polygon points="0,-92.25 92.25,0 0,92.25 -92.25,0" class="radar-grid"></polygon></g>
+<g><polygon points="0,-123 123,0 0,123 -123,0" class="radar-grid"></polygon></g>
+<g><line x1="0" y1="0" x2="0" y2="-123" class="radar-axis"></line><title>LexBench Web Fetch · Task success</title></g>
+<g><line x1="0" y1="0" x2="123" y2="0" class="radar-axis"></line><title>LexBench Web Fetch · Mean time</title></g>
+<g><line x1="0" y1="0" x2="0" y2="123" class="radar-axis"></line><title>LexBench WebMainBench · Overall</title></g>
+<g><line x1="0" y1="0" x2="-123" y2="0" class="radar-axis"></line><title>LexBench WebMainBench · Full text</title></g>
+<g class="radar-series" aria-label="Diting · LexBench Web Fetch · Task success: 69.1% · LexBench Web Fetch · Mean time: 7.171 s · LexBench WebMainBench · Overall: 67.53 · LexBench WebMainBench · Full text: 60.33" style="color: rgb(33, 73, 184);"><title>Diting · LexBench Web Fetch · Task success: 69.1% · LexBench Web Fetch · Mean time: 7.171 s · LexBench WebMainBench · Overall: 67.53 · LexBench WebMainBench · Full text: 60.33</title><polygon class="radar-shape" points="0,-84.993 87.769,0 0,83.062 -74.206,0"></polygon><g><circle class="radar-dot" cx="0" cy="-84.993" r="2.7"></circle></g>
+<g><circle class="radar-dot" cx="87.769" cy="0" r="2.7"></circle></g>
+<g><circle class="radar-dot" cx="0" cy="83.062" r="2.7"></circle></g>
+<g><circle class="radar-dot" cx="-74.206" cy="0" r="2.7"></circle></g>
+</g>
+<g class="radar-series" aria-label="Moli · LexBench Web Fetch · Task success: 67.9% · LexBench Web Fetch · Mean time: 7.219 s · LexBench WebMainBench · Overall: 55.53 · LexBench WebMainBench · Full text: 41.66" style="color: rgb(181, 73, 6);"><title>Moli · LexBench Web Fetch · Task success: 67.9% · LexBench Web Fetch · Mean time: 7.219 s · LexBench WebMainBench · Overall: 55.53 · LexBench WebMainBench · Full text: 41.66</title><polygon class="radar-shape" points="0,-83.517 87.185,0 0,68.302 -51.242,0"></polygon><g><rect class="radar-dot" x="-2.6" y="-86.117" width="5.2" height="5.2"></rect></g>
+<g><rect class="radar-dot" x="84.585" y="-2.6" width="5.2" height="5.2"></rect></g>
+<g><rect class="radar-dot" x="-2.6" y="65.702" width="5.2" height="5.2"></rect></g>
+<g><rect class="radar-dot" x="-53.842" y="-2.6" width="5.2" height="5.2"></rect></g>
+</g>
+<g class="radar-series" aria-label="Chromium · LexBench Web Fetch · Task success: 53.8% · LexBench Web Fetch · Mean time: 5.117 s · LexBench WebMainBench · Overall: 49.86 · LexBench WebMainBench · Full text: 38.77" style="color: rgb(17, 114, 55);"><title>Chromium · LexBench Web Fetch · Task success: 53.8% · LexBench Web Fetch · Mean time: 5.117 s · LexBench WebMainBench · Overall: 49.86 · LexBench WebMainBench · Full text: 38.77</title><polygon class="radar-shape" points="0,-66.174 123,0 0,61.328 -47.687,0"></polygon><g><path class="radar-dot" d="M0 -69.974l3.8 3.8-3.8 3.8-3.8-3.8Z"></path></g>
+<g><path class="radar-dot" d="M123 -3.8l3.8 3.8-3.8 3.8-3.8-3.8Z"></path></g>
+<g><path class="radar-dot" d="M0 57.528l3.8 3.8-3.8 3.8-3.8-3.8Z"></path></g>
+<g><path class="radar-dot" d="M-47.687 -3.8l3.8 3.8-3.8 3.8-3.8-3.8Z"></path></g>
+</g>
+
+<text x="-7" text-anchor="end" y="-27.75" class="radar-tick" style="paint-order:stroke;stroke:#f8fbf9;stroke-width:2">25</text>
+<text x="-7" text-anchor="end" y="-58.5" class="radar-tick" style="paint-order:stroke;stroke:#f8fbf9;stroke-width:2">50</text>
+<text x="-7" text-anchor="end" y="-89.25" class="radar-tick" style="paint-order:stroke;stroke:#f8fbf9;stroke-width:2">75</text>
+<text x="-7" text-anchor="end" y="-120" class="radar-tick" style="paint-order:stroke;stroke:#f8fbf9;stroke-width:2">100</text>
+<text x="0" y="-135" text-anchor="middle">Task success</text>
+<text x="162" y="-5" text-anchor="middle">Speed</text>
+<text x="-162" y="-5" text-anchor="middle">Full text</text>
+<text x="0" y="143" text-anchor="middle">Overall</text>
+</g>
+
+<path d="M-186 157H186" stroke="#dbe7e0"/>
+<g transform="translate(-187 182)" fill="rgb(33, 73, 184)"><circle cy="-5" r="5"/><text x="16">Diting</text></g>
+<g transform="translate(-44 182)" fill="rgb(181, 73, 6)"><rect y="-10" width="10" height="10"/><text x="16">Moli</text></g>
+<g transform="translate(77 182)" fill="rgb(17, 114, 55)"><path d="M5 -12l7 7-7 7-7-7Z"/><text x="16">Chromium</text></g>
+</svg>

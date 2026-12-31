@@ -790,6 +790,29 @@ def plan(tmp_path, *, stages=None):
     })
 
 
+def test_report_never_starts_with_evidence_changed_between_stages(tmp_path, monkeypatch):
+    output = tmp_path / 'run'
+    write = workflow.atomic_json
+    invoked = []
+
+    def replace_after_checkpoint(path, state):
+        write(path, state)
+        if state.get('stages', {}).get('collect', {}).get('status') == 'complete':
+            save(output / 'calls.json', {'calls': [99]})
+
+    def command(argv, *, cwd, **_kwargs):
+        invoked.append(argv[4])
+        save(cwd / ('calls.json' if argv[4] == 'run' else 'report.json'), {})
+        return 0
+
+    monkeypatch.setattr(workflow, 'atomic_json', replace_after_checkpoint)
+    monkeypatch.setattr(workflow, 'run_command', command)
+    with pytest.raises(ValueError, match='artifacts changed'):
+        workflow.execute(plan(tmp_path), output)
+    assert invoked == ['run']
+    assert not (output / 'report.json').exists()
+
+
 def test_resume_skips_completed_collection_and_retries_only_the_incomplete_stage(
     tmp_path, monkeypatch,
 ):
