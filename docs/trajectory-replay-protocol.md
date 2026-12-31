@@ -17,6 +17,7 @@ flowchart LR
 
 | Topic | Section |
 | --- | --- |
+| Reproduce the two leaderboard runs | [Headless Browser and WebArena Replay](#reproduce-the-leaderboard-runs) |
 | Task, action and evidence formats | [Common layers](#common-layers) · [targets and actions](#targets-and-actions) |
 | Qualify WebArena recordings | [Qualification](#webarena-trajectory-qualification) |
 | Repair a candidate | [Repair proposals](#public-webarena-repair-proposals) |
@@ -24,6 +25,71 @@ flowchart LR
 | Run the measured comparison | [Formal measurement](#formal-measurement) |
 | Build and check a replay report | [Report rules](#report-rules) |
 | Commands for import, qualification and repair | [Operator sequence](#operator-sequence) |
+
+## Reproduce the leaderboard runs
+
+The [Headless Browser](https://webstone.lexmount.io/?benchmark=lexbench-headless-372&version=v4.0.0)
+and [WebArena Replay](https://webstone.lexmount.io/?benchmark=webarena-verified&version=v1.2.0)
+tables use different inputs and timers. The curated suite and the 30 eligible
+human recordings each have their own results.
+
+### Headless Browser, 372 tasks
+
+Use the [372 task IDs](https://github.com/lexmount/Lexbench-Headless-Browser/blob/49e2a91865e673bf041ae593dd4f7fe6d97d40de/benchmarks/moli-0.1.1-failure-task-ids.txt)
+with the [runner used for the comparison](https://github.com/lexmount/Lexbench-Headless-Browser/tree/91ca91ae26d6baf84fbc104431f13e577ca41abf).
+The list bundled with that older runner omits two probes. The published set
+includes both and selects tasks solely by Moli 0.1.1 failing at least once.
+
+Run one browser at a time on Linux x86-64 with 2 CPUs and 4 GiB of memory.
+Use one `--task` per ID and these options with the upstream `runner.run run`
+command.
+
+```text
+--jobs 1 --k 3 --seed moli-011-failures-118 --score-mode independent
+--chrome-baseline off --resource-profile off --host-telemetry on
+```
+
+Record the actual browser binary and its SHA-256. For Clearcote, use the
+[Linux release and checksum](../examples/trajectory_replay/public_webarena/docker/clearcote.Dockerfile)
+and [fixed Linux persona](../src/harness/environments/browser/clearcote.py)
+with the upstream Chrome launch profile. Enable `--enable-automation` for
+command-line access. Before navigating in `v2_diag_layoutmetrics_viewport`,
+set a 780 × 600 CSS-pixel viewport with scale factor 1 and mobile mode off.
+Keep all three width checks. Use ChromeDriver 153.0.8010.47 for the shared
+Selenium comparison. Report tests with other driver versions separately.
+
+Count a task once if all three attempts pass. Include failures and timeouts
+in the mean and nearest-rank P50 and P95 of all 1,116 `duration_ms` values.
+When a setup correction affects a task, retain the original evidence and
+replace the whole group of three attempts with the same seeds and deadlines.
+
+### WebArena Replay, 812 tasks
+
+Use the [full catalog](../evaluation/trajectory-replay/webarena-verified-full/README.md)
+and the locked portable suite. Prepare all six sites and verify login, HAR
+capture and the official evaluator on a real task before measurement. Start
+each segment with a fresh copy of the four writable sites and its own reset
+receipt. Keep Map and Wikipedia available throughout. The segment ranges
+are 0–441, 442–444, 445–495, 496–789 and 790–811, including both endpoints.
+
+For example, to replay the first segment with a local Clearcote binary, set
+the deployment variables and accounts in the repository `.env`. Use the
+environment profile with `reset_before_task_ids` set to `[442, 445, 496, 790]`.
+
+```sh
+uv run --frozen --extra browser-use-eval python -m harness.trajectory_replay catalog-run \
+  --engine clearcote --binary "$CLEARCOTE_BINARY" --backend playwright \
+  --site-map "$SITE_MAP" --environment-profile "$PROFILE" \
+  --site-reset-receipt "$RESET_RECEIPT" --navigation-wait-until load \
+  --task-timeout-ms 600000 --action-timeout-ms task \
+  --task-from 0 --task-to 441 --output "$EVIDENCE/0/run"
+```
+
+Use a separate output directory for each segment. Check the bound action
+hashes against the comparison run. Audit all segments with
+`catalog-audit-acceptance` and retain any repair attempts. Count each task
+once. Report task duration and action latency separately with their sample
+counts and retry policy.
 
 ## Common layers
 
