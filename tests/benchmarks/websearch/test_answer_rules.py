@@ -233,3 +233,206 @@ def test_signed_compound_revision_has_paired_production_controls():
         "root_cause": "Sign spacing must preserve an explicitly declared numeric compound.",
         "regression_ids": ["signed-compound-spacing"],
     })
+
+
+@pytest.mark.parametrize("answer,preview,expected", [
+    ("Feb 29, 2024", "29th of February 2024", True),
+    ("February 2024", "Feb. 29, 2024", True),
+    ("5 May 2021", "2021-05-05", True),
+    ("2021-05-05", "5 May 2021", True),
+    ("2021-05-05", "May 5, 2021", True),
+    ("2021-05-05", "May 6, 2021", False),
+    ("2021-05-05", "May 2021", False),
+    ("2021-02-29", "29 February 2021", False),
+    ("2024-02-29", "Feb 29th, 2024", True),
+    ("May 5, 2021", "5 May 2020", False),
+    ("May 5, 2021", "15 May 2021", False),
+    ("May 5, 2021", "5–6 May 2021", True),
+    ("May 5, 2021", "4–6 May 2021", False),
+    ("February 2024", "Feb. 2024", True),
+    ("1 February 2024", "Feb. 2024", False),
+    ("February 2024", "Feb. 2024.5", False),
+    ("February 2024", "Feb. 2024%", False),
+    ("2", "two thirds", False),
+    ("2", "two-fifths", False),
+    ("2", "two halves", False),
+    ("2", "two hundredths", False),
+    ("2", "two seventieths", False),
+    ("2", "two ½", False),
+    ("2", "two dozen", False),
+    ("2", "two whole apples", True),
+    ("7", "seven and one half", False),
+    ("7", "seven and three quarters", False),
+    ("7", "seven and two-thirds", False),
+    ("7", "seven and 1/2", False),
+    ("1981 to 1985", "1981 to 1985.5", False),
+    ("1981 to 1985", "1981 to 1985%", False),
+    ("1981 to 1985", "-1981–1985", False),
+    ("1981 to 1985", "1981–1985 per year", False),
+    ("1985", "1981–1985%", False),
+    ("1st", "first quarter", True),
+    ("2nd", "second half", True),
+    ("1st", "twenty-first quarter", False),
+    ("1st", "first / second", False),
+    ("7", "100 and seven people", False),
+    ("7", "1,000 and seven people", False),
+    ("7", "100 AND   seven people", False),
+    ("7", "seven and 1 half", False),
+    ("7", "seven riders", True),
+    ("7", "seven.5 riders", False),
+    ("1", "one,000", False),
+    ("7", "seven, not eight", True),
+    ("7", "seven.", True),
+    ("7", "one.seven", False),
+    ("7th", "seventh.5", False),
+    ("12 USD", "$12", True),
+    ("12 USD", "US$12", True),
+    ("12 USD", "USD 12", True),
+    ("12 USD", "CAD $12", False),
+    ("12 USD", "Canadian $12", False),
+    ("12 USD", "Canadian dollars: $12", False),
+    ("12 USD", "Canadian dollars (CAD): $12", False),
+    ("12 USD", "Australian dollar – $12", False),
+    ("12 USD", "$12 dollars (CAD)", False),
+    ("12 USD", "$12 million Canadian dollars", False),
+    ("12 USD", "Canadian dollars: $12, US dollars: $12", True),
+    ("12 USD", "Hong Kong dollars: $12", False),
+    ("12 USD", "C $12", False),
+    ("12 USD", "USD: $12", True),
+    ("12 USD", "$12 CAD", False),
+    ("12 USD", "$12 (AUD)", False),
+    ("12 USD", "$12 in HKD", False),
+    ("12 USD", "$12 Canadian dollars", False),
+    ("12 USD", "CAD $12, then US$12", True),
+    ("12 million USD", "NZD $12 million", False),
+    ("12 million USD", "$12 million SGD", False),
+    ("12 USD", "EUR $12", False),
+    ("1985", "1980-1985", True),
+    ("1985", "-1985", False),
+    ("City, State (formerly Town, Country)", "Town, Country", True),
+    ("City, State (formerly Town, Country)", "City alone", False),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "Dimensions10 × 14 cms", True),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "item10 × 14 cms", False),
+    ("10 x 14 cm (acceptable range: [9-11] x [13-15] cm)", "Dimensions10 × 17 cms", False),
+    ("7", "twenty-seven riders", False),
+    ("7", "seven million", False),
+    ("7", "seven percent", False),
+    ("7", "seven and a half", False),
+    ("7th", "| 7 | miles |", False),
+    ("7th", "Rank 7.", True),
+    ("7th", "Rank: 7", True),
+    ("7th", "Rank 1 | Score 7 |", False),
+    ("7th", "Rank | Score 7.", False),
+    ("7th", "Rank 7.3", False),
+    ("7th", "Results: Notes: 7.", False),
+    ("1", "one billionth", False),
+    ("1", "one lakh", False),
+    ("1", "one lakhth", False),
+    ("2", "two trillionths", False),
+    ("2", "two crores", False),
+    ("1", "one quadrillion", False),
+    ("1", "one and twenty", False),
+    ("20", "one and twenty", False),
+    ("21", "twenty-one", True),
+    ("1", "one and 20", False),
+    ("12 USD", "Namibian dollars: $12", False),
+    ("12 USD", "NAD $12", False),
+    ("12 USD", "Zimbabwean dollars: $12", False),
+    ("12 USD", "ZWD $12", False),
+    ("12 USD", "$12 East Caribbean dollars", False),
+    ("12 USD", "US dollars: $12", True),
+    ("12 dollars", "$12 k", False),
+    ("12 dollars", "$12/day", False),
+    ("12 dollars", "-$12", False),
+    ("7", "seven/eight", False),
+    ("7", "seventh floor", False),
+    ("7th", "seventh floor", True),
+    ("7th", "7 miles", False),
+    ("42", "forty-two", True),
+    ("8 kilometers", "8 km", True),
+    ("8 kilometers", "8 km/h", False),
+    ("8 kilometers", "8 km²", False),
+    ("8 kilometers", "-8 km", False),
+    ("8 kilometers", "8 km per hour", False),
+    ("12 dollars", "$12", True),
+    ("12 dollars", "$12 million", False),
+    ("12 dollars", "$120", False),
+    ("The École de Paris", "Ecole de Paris", True),
+    ("The École de Paris", "Ecole", False),
+    ("1981-1985", "1981 to 1985", True),
+    ("1981-1985", "1981 and 1985", False),
+    ("1981", "- **1981** Education", True),
+    ("1981", "- 1981", False),
+    ("8 x 9 in tiles", "8 tiles by 9 tiles", True),
+    ("8 x 9 in tiles", "8 tiles by 8 tiles", False),
+])
+def test_preview_equivalence(answer, preview, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer=answer, answer_match_rule="published-answers/3")
+    assert bool(factual_evidence(case, [{"url": "https://example.org", "snippet": preview}])["answer_in_preview_5"]) is expected
+
+
+def test_preview_policy_and_field_isolation():
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer="May 8, 2021", answer_match_rule="published-answers/2")
+    row = {"url": "https://example.org", "snippet": "8 May 2021"}
+    assert not factual_evidence(case, [row])["answer_in_preview_5"]
+    case["answer_match_rule"] = "published-answers/3"
+    assert not factual_evidence(case, [dict(row, title="8 May", snippet="2021")])["answer_in_preview_5"]
+
+
+@pytest.mark.parametrize("preview, expected", [
+    ("Dimensions10 × 14 cms", True), ("Dimensions9 × 15 cm", True),
+    ("Dimensions10 × 16 cms", False), ("Dimensions10 × 14 cm²", False),
+])
+def test_cited_dimensions_in_previews(preview, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    answer = "10 x 14 cm (acceptable range: [9-11] x [13-15] cm)"
+    case = dict(reference_answer=answer + "[1]", answer_match_rule="published-answers/3",
+                answer_derivation=dict(kind="terminal-citation-metadata", reference=answer + "[1]",
+                                       derived_answer=answer, qualification="catalog entry",
+                                       sources=[dict(url="https://records.test/card", excerpt=answer)]))
+    result = factual_evidence(case, [dict(url="https://example.org", title=preview)])
+    assert bool(result["answer_in_preview_5"]) is expected
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("six riders", True), ("seven riders", True), ("eight riders", True),
+    ("five riders", False), ("nine riders", False), ("twenty-seven", False),
+    ("seven.5", False), ("seven,000", False), ("seven hundred", False), ("seven million", False), ("seven percent", False),
+    ("seven and one half", False), ("seven eighths", False), ("minus seven", False),
+])
+def test_written_counts_use_declared_range(text, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer="7 (acceptable range: anything between 6 and 8)",
+                answer_match_rule="published-answers/3")
+    result = factual_evidence(case, [dict(url="https://example.org", title=text)])
+    assert bool(result["answer_in_preview_5"]) is expected
+
+@pytest.mark.parametrize("text", ["5–7 April 2023", "April 5–7, 2023", "Apr. 5th - 7th, 2023"])
+def test_only_explicit_shared_month_endpoints(text):
+    from lexbench_websearch.scoring import factual_evidence
+
+    for day in (4, 5, 6, 7, 8):
+        case = dict(reference_answer=f"2023-04-{day:02}", answer_match_rule="published-answers/3")
+        assert factual_evidence(case, [dict(title=text, url="https://records.test")])["answer_in_preview_5"] == (day in (5, 7))
+
+
+@pytest.mark.parametrize("unit", ["USD", "dollars"])
+@pytest.mark.parametrize("text, expected", [
+    ("USD 12", True), ("12 USD", True), ("12 dollars", True), ("12 US dollars", True),
+    ("US dollars 12", True), ("$12 USD", True), ("$12 USD/day", False),
+    ("£12 USD", False), ("CAD$12 USD", False),
+    ("12 CAD", False), ("12 Canadian dollars", False), ("CAD 12 dollars", False),
+    ("12 USD per item", False), ("12 dollars/day", False), ("12 million USD", False),
+    ("12.5 USD", False), ("112 USD", False), ("12", False),
+])
+def test_dollar_units_preserve_the_complete_quantity(unit, text, expected):
+    from lexbench_websearch.scoring import factual_evidence
+
+    case = dict(reference_answer=f"12 {unit}", answer_match_rule="published-answers/3")
+    assert factual_evidence(case, [dict(title=text, url="https://test.org")])["answer_in_preview_5"] == expected

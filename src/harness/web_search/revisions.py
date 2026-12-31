@@ -6,6 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from harness.web_search.benchmarks import reference_dataset
+from lexbench_websearch import preview_forms
 from lexbench_websearch.answer_rules import POLICY_NAME, RULE_VERSION, reference_rule
 from lexbench_websearch.contracts import validate_cases
 from lexbench_websearch.inputs import digest
@@ -867,8 +868,11 @@ def apply_report_revision(profile, rows, revision, *, artifacts=None, normalizer
                 source = next(s for s in item['sources'] if anchor in (s['url'], s.get('final_url'), s.get('qualifying_link')))
                 checks[anchor] = {'url': source['url'], 'contains': [source['title']]}
     if revision.get("answer_match_rule"):
-        if revision["answer_match_rule"] != POLICY_NAME:
+        if revision["answer_match_rule"] not in (POLICY_NAME, preview_forms.POLICY):
             raise ValueError("Unsupported answer matching rule")
+        if (revision["answer_match_rule"] == preview_forms.POLICY
+                and "preview-written-forms" not in revision["regression_ids"]):
+            raise ValueError("Written forms require paired preview controls")
         for case in cases.values():
             if case.get("reference_answer"):
                 case["answer_match_rule"] = revision["answer_match_rule"]

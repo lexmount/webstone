@@ -106813,6 +106813,188 @@
         "expected": true
       }
     ],
+    "preview-written-forms": [
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "3 March 1998",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "March 3, 1998"
+          }
+        ],
+        "expected": true
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "3 March 1998",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "March 13, 1998"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "12",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "twelve cities"
+          }
+        ],
+        "expected": true
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "12",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "twelve thousand cities"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "9 kilometers",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "9 km"
+          }
+        ],
+        "expected": true
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "9 kilometers",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "9 km/h"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "7 dollars",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "$7"
+          }
+        ],
+        "expected": true
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "7 dollars",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "$7 million"
+          }
+        ],
+        "expected": false
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "The Caf\u00e9 Royal",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "Cafe Royal"
+          }
+        ],
+        "expected": true
+      },
+      {
+        "kind": "factual_dataset",
+        "case": {
+          "id": "written-form",
+          "reference_answer": "The Caf\u00e9 Royal",
+          "answer_match_rule": "published-answers/3",
+          "reference_urls": [
+            "https://records.test/result"
+          ]
+        },
+        "results": [
+          {
+            "url": "https://records.test/result",
+            "snippet": "Cafe"
+          }
+        ],
+        "expected": false
+      }
+    ],
     "signed-compound-spacing": [
       {
         "kind": "factual_dataset",

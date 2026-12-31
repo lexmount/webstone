@@ -188,12 +188,13 @@ def factual_evidence(case, results, *, cutoff=5):
 
     # Test fields individually so words spanning unrelated fields cannot form a hit.
     def hit(fields):
-        from .answer_rules import POLICY_NAME
+        from .answer_rules import POLICY_NAME, match_reference_answer
+        from . import preview_forms
 
-        if case.get("answer_match_rule") == POLICY_NAME:
-            from .answer_rules import match_reference_answer
+        if case.get("answer_match_rule") in (POLICY_NAME, preview_forms.POLICY):
+            match = preview_forms.matches if case["answer_match_rule"] == preview_forms.POLICY else match_reference_answer
 
-            matcher = lambda text: match_reference_answer(
+            matcher = lambda text: match(
                 case["reference_answer"], text, derivation=case.get("answer_derivation")
             )
         else:

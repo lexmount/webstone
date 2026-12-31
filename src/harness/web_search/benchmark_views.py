@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from harness.reporting.presentation import esc
 from harness.reporting.shell import cells, numeric_cell, numeric_winners, table
 from harness.web_search.messages import report_text, zh_text
-from lexbench_websearch import answer_rules
+from lexbench_websearch import answer_rules, preview_forms
 from lexbench_websearch.evidence_quality import factual_sensitivity
 from lexbench_websearch.scoring import (
     answer_evidence_key,
@@ -96,7 +96,7 @@ def factual_panel(profile, selected, zh, *, compact=False):
         body += '<h3>' + report_text("Option experiment: answer cues in all delivered text", zh) + '</h3><p>' + (
             report_text("This includes returned summaries and bodies after the same explicit-mirror exclusion. Added means absent when disabled and present when enabled; lost is the reverse. Search results can change, so this is the overall option effect rather than a fixed-page body-only gain.", zh)
         ) + '</p>' + table([report_text("Enabled mode", zh), report_text("Pairs", zh), report_text("Disabled hits", zh), report_text("Enabled hits", zh), report_text("Added", zh), report_text("Lost", zh)], extra)
-    if any(c.get('answer_match_rule') == answer_rules.POLICY_NAME for c in cases.values()):
+    if any(c.get('answer_match_rule') in (answer_rules.POLICY_NAME, preview_forms.POLICY) for c in cases.values()):
         return body + '<p class="muted">' + (
             report_text("Answer checks use the published answer, explicit aliases and allowed numeric ranges, preserving units and percentage modifiers. Matches stay within one returned field; fields are never joined. Unspecified synonyms are not inferred. Negated or unrelated mentions can still match, so this is lexical evidence rather than semantic accuracy. Details expose the reference answer, sources and actual output.", zh)
         ) + '</p></section>'
