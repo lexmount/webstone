@@ -301,36 +301,73 @@ make ci
 
 ## Community
 
-社区项目及 GitHub Star 数截至 2026-12-30 · [调研提示词](community-research.md)
+[26 条记录](https://webstone.lexmount.io/#community) · 项目与 Star 截至 2026-12-31 · [调研提示词](community-research.md)
 
-| 用途 | 项目与出处 | 类型 | 具体做法 |
-| --- | --- | --- | --- |
-| **网页读取** | [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | 网页工具库 | 用 Webstone 评分器检查已保存的网页是否包含任务要求的正文。 |
-|  | [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,242](https://github.com/can1357/oh-my-pi) | 编程智能体 | 同一批 30 页中，达标数从 8 增至 18，改为默认读取整页。 |
-|  | [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 44,102](https://github.com/lightpanda-io/browser) | 浏览器引擎 | 根据 Webstone 失败用例，修复 Markdown 和语义树漏读 iframe 的问题。 |
-|  | [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,725](https://github.com/lexmount/moli) | 浏览器引擎 | 为 Moli 1.1.31 提交 8 套 Web Fetch 配置，每类任务一套。 |
-|  | [pageon](https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b) [★ 1](https://github.com/hupe1980/pageon) | 浏览器引擎 | 用同一套 Webstone 评分器对比 pageon 和 Chromium。 |
-| **接口评测** | [Diting](https://github.com/lexmount/webstone/pull/537) [★ 30](https://github.com/yinnho/diting) | 浏览器引擎 | 接入自托管搜索，计划分别评测 Web Fetch 正文与整页模式。 [#571](https://github.com/lexmount/webstone/issues/571) |
-|  | [EveryInfra](https://github.com/lexmount/webstone/pull/579#measurement-report) | 网页接口 | EveryInfra Web 的 745 个结果位中有 540 条有用，Read 通过 530 项抓取任务中的 102 项。 [#568](https://github.com/lexmount/webstone/issues/568) |
-|  | [TinyFish](https://github.com/lexmount/webstone/pull/576#measurement-report) | 网页接口 | TinySearch 的 745 个结果位中有 610 条有用，另在 831 道事实题中找到 558 道的标注来源。 [#569](https://github.com/lexmount/webstone/issues/569) |
-|  | [MrScraper](https://github.com/lexmount/webstone/pull/473) | 网页接口 | 提交 JSON 接口适配器，申请在 Zyte 和 SWDE 上测试商品字段提取。 [#567](https://github.com/lexmount/webstone/issues/567) |
-| **浏览器兼容性** | [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | 浏览器引擎 | 同机复测 1,928 项 LexBench 兼容性测试，Webfold 通过 1,925 项，Chrome 全部通过。 |
-|  | [Clearcote](https://github.com/lexmount/webstone/pull/560) [★ 338](https://github.com/clearcotelabs/clearcote-browser) | 浏览器引擎 | 与 Chromium 试跑回放任务，两者本地均通过 25/30，容器内均通过 27/30。 [#570](https://github.com/lexmount/webstone/issues/570) |
-| **工程贡献** | [agents.nix](https://github.com/sudosubin/agents.nix/pull/309333) [★ 26](https://github.com/sudosubin/agents.nix) | 软件包管理 | 把 Nix 用户可安装的 Webstone 技能从 0.12.0 更新到 0.13.0。 |
-|  | [TristanIsK](https://github.com/lexmount/webstone/pull/559) | 贡献者 | 让评测任务直接从实验分支构建并复用镜像。 |
-|  | [DX39062](https://github.com/lexmount/webstone/pull/538) | 贡献者 | 修复回放等待网页文字出现时提前超时的问题。 |
-| **方法复用** | [LiveStage](https://github.com/lexmount/livestage/blob/main/README.md) [★ 10](https://github.com/lexmount/livestage) | 评测框架 | 同属 Lexmount，复用 Webstone 的调度器和报告模板评测桌面智能体。 |
-|  | [AI-Skills](https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md) [★ 1](https://github.com/luotiandong799-coder/AI-Skills) | 智能体技能 | 借鉴 Web Fetch 的验收方法，分别检查请求是否成功、页面是否仍有效、内容是否齐全。 |
-| **新闻报道** | [The Primary](https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist) | 新闻媒体 | 12 月 28 日 · 结合 532 个 Web Fetch 任务解释为什么 HTTP 200 仍可能拿不到正文。 |
-|  | [Data Phoenix](https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests) | 新闻媒体 | 报道了 Moli 与 Chromium 请求成功率相同、达标数却相差 90 项的原因。 |
-|  | [Agents Report](https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/) | 技术博客 | 解读 Web Fetch 的八类任务如何检验智能体读取网页的能力。 |
-|  | [aixai.ru](https://aixai.ru/blog/lexbench-web-fetch/) | 技术博客 | 用 Web Fetch 说明如何验证智能体实际拿到的内容。 |
-| **结果引用** | [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 13](https://github.com/brianlzhou/benchmark-almanac) | 评测目录 | 汇编 LexBench 公开成绩，区分重新评分和重新运行。 |
-|  | [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | 技术博客 | 在网页抓取工具迁移指南中引用 LexBench 评测结果。 |
-|  | [OSU NLP](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml) [★ 947](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List) | 研究目录 | 在 GUI 智能体研究目录中收录 Web Fetch 论文和数据集。 |
-|  | [FrontierMiningAI](https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103) [★ 0](https://github.com/FrontierMiningAI/ai-benchmarks) | 评测目录 | 将 LexBench-Web-Fetch 及其 Hugging Face 数据集编入基准目录。 |
-|  | [BiModalDesign](https://github.com/jgoldfoot/BiModalDesign/pull/207) [★ 2](https://github.com/jgoldfoot/BiModalDesign) | 研究周报 | 在研究周报中引用论文，解释请求成功与内容可用的差别。 |
-|  | [Fodev JEO](https://akillness.github.io/posts/moli-benchmark-provenance-audit/) | 技术博客 | 追溯 Moli 的兼容性和资源数据，指出两项测试的样本量不同。 |
+<details>
+<summary><strong>评测 (5)</strong> · pageon、EveryInfra、TinyFish、Webfold、Clearcote</summary>
+
+| 项目与出处 | 类型 | 用途 |
+| --- | --- | --- |
+| [pageon](https://github.com/hupe1980/pageon/commit/90c0c159d7f735238fef82ea24cea6e8d72eec3b) [★ 1](https://github.com/hupe1980/pageon) | 浏览器引擎 | 用同一评分器对比 pageon 与 Chromium。 |
+| [EveryInfra](https://github.com/lexmount/webstone/pull/579#measurement-report) | 网页接口 | 搜索有效结果 540/745，读取达标 102/530。 [#568](https://github.com/lexmount/webstone/issues/568) |
+| [TinyFish](https://github.com/lexmount/webstone/pull/576#measurement-report) | 网页接口 | TinySearch 有效结果 610/745，命中标注来源 558/831。 [#569](https://github.com/lexmount/webstone/issues/569) |
+| [Webfold](https://webfold.ai/benchmarks/browser-compatibility/) [★ 2](https://github.com/webfold-ai/webfold) | 浏览器引擎 | 兼容性通过 1,925/1,928，Chrome 全部通过。 |
+| [Clearcote](https://github.com/lexmount/webstone/pull/560) [★ 339](https://github.com/clearcotelabs/clearcote-browser) | 浏览器引擎 | 回放试跑与 Chromium 持平，本地 25/30，容器 27/30。 [#570](https://github.com/lexmount/webstone/issues/570) |
+
+</details>
+
+<details>
+<summary><strong>产品改进 (2)</strong> · Lightpanda、oh-my-pi</summary>
+
+| 项目与出处 | 类型 | 用途 |
+| --- | --- | --- |
+| [Lightpanda](https://github.com/lightpanda-io/browser/pull/5364) [★ 44,130](https://github.com/lightpanda-io/browser) | 浏览器引擎 | 修复 Markdown 和语义树漏读 iframe 的问题。 |
+| [oh-my-pi](https://github.com/can1357/oh-my-pi/commit/4ff706c0e8be1d9c7349fca9f66944db3f98910b) [★ 42,280](https://github.com/can1357/oh-my-pi) | 编程智能体 | 改为默认读取整页，30 页中达标数从 8 增至 18。 |
+
+</details>
+
+<details>
+<summary><strong>集成复用 (4)</strong> · All-Crawl-System、agents.nix、LiveStage、AI-Skills</summary>
+
+| 项目与出处 | 类型 | 用途 |
+| --- | --- | --- |
+| [All-Crawl-System](https://github.com/ratneshdagli/All-Crawl-System/blob/5e3313251a71cad242572a005dd98700f1156171/benchmarks/lexbench_score.py) [★ 0](https://github.com/ratneshdagli/All-Crawl-System) | 网页工具库 | 用评分器核对已保存网页的正文。 |
+| [agents.nix](https://github.com/sudosubin/agents.nix/pull/309333) [★ 26](https://github.com/sudosubin/agents.nix) | 软件包管理 | 将 Nix 版 Webstone 技能从 0.12.0 升至 0.13.0。 |
+| [LiveStage](https://github.com/lexmount/livestage/blob/main/README.md) [★ 10](https://github.com/lexmount/livestage) | 评测框架 | 复用调度器和报告模板评测桌面智能体。 |
+| [AI-Skills](https://github.com/luotiandong799-coder/AI-Skills/blob/64b3015ab0bfd4730362c5847989683ae72f8c47/research/web-scrape/SKILL.md) [★ 1](https://github.com/luotiandong799-coder/AI-Skills) | 智能体技能 | 分开检查访问、页面有效性与内容完整性。 |
+
+</details>
+
+<details>
+<summary><strong>社区贡献 (5)</strong> · Moli、Diting、MrScraper、TristanIsK、DX39062</summary>
+
+| 项目与出处 | 类型 | 用途 |
+| --- | --- | --- |
+| [Moli](https://github.com/lexmount/webstone/pull/494) [★ 25,753](https://github.com/lexmount/moli) | 浏览器引擎 | 为 Moli 1.1.31 提交 8 套 Web Fetch 配置。 |
+| [Diting](https://github.com/lexmount/webstone/pull/537) [★ 31](https://github.com/yinnho/diting) | 浏览器引擎 | 接入自托管搜索，提议对比正文与整页抓取。 [#571](https://github.com/lexmount/webstone/issues/571) |
+| [MrScraper](https://github.com/lexmount/webstone/pull/473) | 网页接口 | 接入 JSON 提取，申请 Zyte 和 SWDE 评测。 [#567](https://github.com/lexmount/webstone/issues/567) |
+| [TristanIsK](https://github.com/lexmount/webstone/pull/559) | 贡献者 | 支持实验分支复用评测镜像。 |
+| [DX39062](https://github.com/lexmount/webstone/pull/538) | 贡献者 | 修复回放等待文字时提前超时的问题。 |
+
+</details>
+
+<details>
+<summary><strong>报道与引用 (10)</strong> · The Primary、Data Phoenix、Agents Report…</summary>
+
+| 项目与出处 | 类型 | 用途 |
+| --- | --- | --- |
+| [The Primary](https://theprimary.com/ai-tech/2026-12-28/web-requests-returning-success-codes-often-deliver-empty-pages-to-automated-agents#arthist) | 新闻媒体 | 结合 532 个任务解释 HTTP 200 下的正文缺失。 |
+| [Data Phoenix](https://dataphoenix.info/news/lexbench-web-fetch-moli-chromium-browser-tests) | 新闻媒体 | 报道请求成功率相同、达标数却相差 90 项的结果。 |
+| [Agents Report](https://www.agents-report.net/lexbench-web-fetch-agent-browser-benchmark/) | 技术博客 | 解读 Web Fetch 八类任务。 |
+| [aixai.ru](https://aixai.ru/blog/lexbench-web-fetch/) | 技术博客 | 介绍智能体网页内容验收方法。 |
+| [Benchmark Almanac](https://github.com/brianlzhou/benchmark-almanac/pull/1005) [★ 13](https://github.com/brianlzhou/benchmark-almanac) | 评测目录 | 汇编成绩，区分重新评分和重新运行。 |
+| [ScrapingBee](https://www.scrapingbee.com/blog/moli-headless-browser/) | 技术博客 | 在浏览器迁移指南中引用 LexBench。 |
+| [OSU NLP](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List/blob/ce485551a215a1590076b8b3b83b3173f04e9eaf/adjacent.yaml) [★ 947](https://github.com/OSU-NLP-Group/GUI-Agents-Paper-List) | 研究目录 | 在 GUI 智能体研究目录收录论文和数据集。 |
+| [FrontierMiningAI](https://github.com/FrontierMiningAI/ai-benchmarks/commit/68f9efc63e0cde9d6c453fa868613ee30e934103) [★ 0](https://github.com/FrontierMiningAI/ai-benchmarks) | 评测目录 | 收录 Web Fetch 和对应数据集。 |
+| [BiModalDesign](https://github.com/jgoldfoot/BiModalDesign/pull/207) [★ 2](https://github.com/jgoldfoot/BiModalDesign) | 研究周报 | 在周报中讨论请求成功与内容可用的差异。 |
+| [Fodev JEO](https://akillness.github.io/posts/moli-benchmark-provenance-audit/) | 技术博客 | 核对兼容性与资源数据的不同测试来源。 |
+
+</details>
 
 ## 引用 Webstone
 

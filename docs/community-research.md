@@ -38,7 +38,10 @@ Follow forks, mirrors and syndicated posts back to the original work. Count
 one project once, even if several pull requests describe it. Exclude name
 collisions, unsupported claims and search hits without evidence.
 
-Return a dated table grouped by use case. Include the project type, a project
+Group the dated entries by their primary use. Count each entry once. Report
+projects, contributors and publications separately. Use the same list to
+calculate the totals in the summary, illustration and directory. Replace
+outdated summaries and images when the list changes. Include the project type, a project
 name linked to the exact public evidence, and one sentence about its use.
 For open-source projects link the GitHub star count to the implementation
 repository. Keep zero stars distinct from unknown. Never substitute a vendor's
@@ -48,7 +51,8 @@ the cutoff. Flag unavailable sources and search channels separately.
 Summarize new, changed and removed entries with reasons. For a separate report,
 summarize users, decisions and outcomes by group. Check each Hugging Face
 dataset and PyPI separately, recording the download window and observation
-date. Downloads are not unique users or evidence of product adoption.
+date. Name the repositories included in each total and verify the sum.
+Downloads are not unique users or evidence of product adoption.
 Keep charts and download trends in the report.
 ```
 
