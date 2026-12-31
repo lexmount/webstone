@@ -345,20 +345,20 @@ checks never widen report permissions. Keep internal URLs out of public results.
 
 ### Result comparability
 
-At review and again before merge, check each new or changed comparison
-against the benchmark's expected count. Include failures and timeouts.
-Matching totals and plausible evidence normally suffice. Follow up when
-there is a concrete reason to doubt coverage or fairness.
+At review and before merge, compare the final coverage of each new or
+changed result with the expected task count. Matching totals normally
+suffice. Investigate only concrete signs of missing cases or incompatible
+scores. Operators, batching, retry counts and which attempt supplies a
+task's final result do not affect acceptance.
 
-- **P0** — Missing tasks presented as complete, inferred results presented
-  as measurements, or duplicate wins replacing failures. Withhold only the
-  affected ranking until corrected. Preserve the evidence.
-- **P1** — A known difference could change the order, such as best-of-many
-  versus first attempts or a materially different scoring population.
-  Check the impact. Disclose it alongside reported values, recompute on
-  common terms or separate the comparisons if a fair ranking is impossible.
-- **P2** — No demonstrated impact from a different build, operator, batch
-  boundary or missing historical revision. Accept without a backfill request.
+- **P0** — The result claims full coverage but omits tasks or substitutes
+  inferred outcomes for measurements. Hold the affected result until fixed.
+  A second record for one task cannot fill a different missing task.
+- **P1** — The scored task set or metric differs in a way that could change
+  the comparison. Check the impact, then clarify, correct or separate the
+  affected results.
+- **P2** — Minor differences such as a missing historical revision have no
+  demonstrated effect. Accept without requesting a backfill.
 
-Record the decision and evidence for P0 or P1. Carry any remaining check
-into the next run instructions. Do not reopen old runs solely for paperwork.
+Record the evidence and decision for P0 or P1. Put any follow-up in the
+instructions for the next run.

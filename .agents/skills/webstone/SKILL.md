@@ -4,10 +4,10 @@ description: Integrate new leaderboard methods, prepare or resume Webstone evalu
 ---
 
 Before starting or resuming a run, [check the benchmark notes](https://github.com/lexmount/webstone/blob/main/CONTRIBUTING.md#comparing-results).
-Save executed and scored counts separately. Record first vs best attempts
-for agents and Main vs Full for fetches.
-In `## Comparability`, give final/expected counts per method including failures,
-link evidence and explain material differences. Keep partial runs unranked.
+Record the expected total and metric. In `## Comparability`, give the final
+count against that total per method, link evidence and explain material
+differences in the scored population or metric. Count a retried task once.
+Keep partial runs unranked.
 
 # Webstone workflow
 

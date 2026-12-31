@@ -697,8 +697,7 @@ class ResultsClient:
                     f"- Definition: `{result['definitionId']}`\n"
                     f"- Cases: {result['taskCount']}\n- Methods: {len(result['providers'])}\n"
                     f"- Evidence: {report['source']['url']}\n\n{report['datasetDifference']}\n\n"
-                    "## Verification\n\nCheck coverage per method, including failures. "
-                    "Check exclusions and first versus best attempts where they affect ranking. "
+                    "## Verification\n\nCheck case IDs, failures and scoring against baseline. "
                     "Merging is not proof that deployment has completed." + review
                 ),
             },

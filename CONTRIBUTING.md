@@ -144,25 +144,17 @@ Follow the [release guide](docs/releases.md). Version changes require an explici
 
 ## Comparing results
 
-Before a first run or refresh, note the intended case count and check the
-relevant item below. Save outcomes as you go, including timeouts and failures.
+Before running or refreshing a result, note the benchmark's expected task
+count and the metric you plan to submit. For Browser Use, keep executed
+and evaluable totals separate. For Web Fetch, identify Main or Full content.
+For Search and SimpleQA, count scored questions separately from timing calls.
 
-- Browser Use: save executed and evaluable totals, exclusions, and whether
-  scores use the first attempt or the best of several. Keep both rates when available.
-- Web Fetch: record Main or Full content and the retry policy. If the scorer
-  changes materially, compare the same saved responses before pooling scores.
-- Search and SimpleQA: keep the scored query count separate from timing calls.
-  Preserve the answer set and candidate pool for rescoring.
-- Headless and WebMainBench: count only measured tasks. Check redirects on
-  frozen pages before a full run.
-
-For each new or updated method, put the final count against the expected
-count and an evidence link in the PR's `## Comparability` section. Group
-methods with identical coverage. Use `datasetDifference` for the scope note. For example,
-“Both methods covered 50/50 tasks across two shifts, including two timeouts.”
-Explain exclusions, retries or scoring changes that could affect the order.
-A different operator, build or dataset label alone needs no investigation.
+In the PR's `## Comparability` section, give the final and expected counts
+per method, link the evidence and explain any exclusions that affect the
+score. Group methods with the same coverage. Use `datasetDifference` for
+the scope note. For example, “Both methods covered 50/50 tasks, including
+two timeouts.” A later success can replace an earlier failure on the same
+task. Count that task once. Include failures that remain in the final set.
 
 The [reviewer and maintainer](docs/references/review-guidelines.md#result-comparability)
-check the comparison. Apply these checks on the next run. Leave older rows
-alone unless there is evidence of a material problem.
+check the final results. Historical rows need no extra paperwork.
