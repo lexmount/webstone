@@ -87,6 +87,8 @@ jobs:
     permissions:
       contents: read
       packages: read
+    # Full runs on long-lived workers can outlast the six-hour job default.
+    timeout-minutes: ${{ inputs.mode == 'full' && vars.BENCHMARK_RUNNER_PREFIX && 450 || 360 }}
     name: Measure (${{ matrix.provider }})
     runs-on: ${{ vars.BENCHMARK_RUNNER_PREFIX && format('{0}-{1}-{2}', vars.BENCHMARK_RUNNER_PREFIX, github.run_id, github.run_attempt) || 'ubuntu-24.04' }}
     strategy:
