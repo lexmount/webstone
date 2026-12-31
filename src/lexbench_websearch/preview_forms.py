@@ -103,12 +103,14 @@ _FRACTION = (
 )
 
 
-def _count(text, word, number):
+def _count(text, word, number, *, ordinal=False):
     for match in re.finditer(rf"\b{word}\b", text):
         before, after = text[: match.start()], text[match.end() :]
         if re.search(
-            rf"\b(?:{_NEIGHBOR}|minus|negative|plus|point)(?: and)?[\s-]+$", before
-        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR}|{_FRACTION})\b", after):
+            rf"\b(?:{_NEIGHBOR}|minus|negative|plus|point|\d+)(?:[\s-]+and)?[\s-]+$", before
+        ) or re.match(rf"[\s-]+(?:{_NEIGHBOR})\b", after):
+            continue
+        if not ordinal and re.match(rf"[\s-]+{_FRACTION}\b", after):
             continue
         # Retain the same sign, rate and operator guards as literal quantities.
         candidate = before + number + after
@@ -127,6 +129,16 @@ _UNITS = {
 }
 
 
+# An unqualified dollar sign uses the benchmark's USD convention. Explicit
+# foreign denominations on either side of the amount take precedence.
+_FOREIGN = (
+    r"\b(?:cad|aud|nzd|hkd|sgd|twd|ntd|jmd|bmd|bsd|bzd|bbd|bnd|fjd|gyd|"
+    r"kyd|lrd|nad|sbd|srd|ttd|xcd|zwd|mxn|brl|ars|clp|cop|eur|gbp|jpy|cny|"
+    r"rmb|inr|chf|ca|au|nz|hk|sg|nt|canadian|australian|new zealand|hong kong|"
+    r"singapore|taiwanese|mexican|jamaican|bahamian|fijian|pesos?|reais)\b"
+)
+
+
 def _unit_text(text, unit):
     for pattern in _UNITS.values():
         if re.fullmatch(pattern, unit):
@@ -135,9 +147,17 @@ def _unit_text(text, unit):
         return re.sub(r"(?<=\d)\s*(m|metres?)\)? above sea level\b", " " + unit, text)
     if unit in ("dollars", "usd", "million usd"):
         scale = r"\s+million" if unit.startswith("million") else ""
+
+        def convert(match):
+            if re.search(_FOREIGN + r"\s*[:(]?\s*$", text[: match.start()]) or re.match(
+                r"\s*(?:in\s+)?\(?\s*" + _FOREIGN, text[match.end() :]
+            ):
+                return match.group()
+            return f"{match[1]} {unit}"
+
         return re.sub(
-            rf"(?<![\w.,])(?:usd\s+|\$\s*)({NUMBER}){scale}(?!\w|[.,]\d|\s*(?:[kmb]\b|{_SCALE}))",
-            rf"\1 {unit}",
+            rf"(?<![\w.,])(?:usd\s+|(?:us)?\$\s*)({NUMBER}){scale}(?!\w|[.,]\d|\s*(?:[kmb]\b|{_SCALE}))",
+            convert,
             text,
         )
     return text
@@ -182,7 +202,7 @@ def _literal(answer, value, raw):
         n = int(ordinal[1])
         return (
             n < 20
-            and _count(value, _ORDINAL[n], str(n))
+            and _count(value, _ORDINAL[n], str(n), ordinal=True)
             or answer.endswith(" place")
             and _phrase(value, answer[:-6])
             or bool(
