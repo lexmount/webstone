@@ -42,6 +42,15 @@ Track-specific report rules live in the guides that `AGENTS.md` lists: Web Fetch
 
 ## Web Fetch scope selection
 
+Apply the [native Markdown delivery rules](../../../src/harness/web_fetch/README.md#native-markdown-delivery)
+before acquiring or comparing Main or Full results. For local comparisons,
+Diting uses the CLI. Only Chromium and local Kitesurf may convert complete
+HTML with the same version and category preset of node-html-markdown.
+Identify these methods and their options separately. Exclude converted
+outputs from a native Markdown comparison. Use previous results only to sample
+both failures and successes. Freeze one configuration per engine and category
+and report held-out results separately from the tuning sample.
+
 Confirm the scope before collection and in the final response. State the target
 edition, the acquisition and scoring scopes, and the evidence for the choice.
 Full content checks the complete task contract. Main content checks the

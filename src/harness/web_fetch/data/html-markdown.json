@@ -1,0 +1,23 @@
+{
+  "converter": "node-html-markdown",
+  "version": "2.0.0",
+  "presets": [
+    {},
+    {
+      "useLinkReferenceDefinitions": true
+    },
+    {
+      "useInlineLinks": false,
+      "bulletMarker": "-"
+    }
+  ],
+  "categories": {
+    "articles": 0,
+    "challenge": 0,
+    "document": 0,
+    "dynamic": 0,
+    "risk_control": 0,
+    "web": 0,
+    "web_media": 0
+  }
+}

@@ -733,3 +733,44 @@ def test_bound_history_keeps_local_candidate_manifest_checks(inputs):
     (dataset.parent / "sources").mkdir()
     with pytest.raises(ValueError, match="duplicated in checkout"):
         check_reference_input_boundary(dataset.parent)
+
+
+def test_execution_accepts_only_locked_resource_inputs_without_capture_trees(inputs, monkeypatch):
+    from harness.benchmarks import data
+    from harness.web_fetch.reference_lifecycle import (
+        ReferenceLifecycleError,
+        preflight_reference_checks,
+        validate_resource_source_evidence,
+    )
+
+    dataset, manifest_path, source, manifest = inputs
+    case = json.loads(dataset.read_bytes())["cases"][0]
+    case.update(
+        task_kind="resource",
+        source_verification={"state": "valid", "evidence_path": "sources/old-id/evidence.json"},
+    )
+    dataset.write_text(
+        json.dumps({"id": "resources", "name": "Resources", "coverage_plan": {}, "cases": [case]}), encoding="utf-8"
+    )
+    manifest.update(trees={}, dataset_sha256=sha(dataset.read_bytes()))
+    raw = external_dataset(inputs)
+    import_inputs(manifest_path, source)
+    files = {
+        "definitions/evaluation/suite/dataset.json": {"sha256": sha(raw)},
+        "definitions/evaluation/suite/source-inputs.json": {
+            "sha256": sha(manifest_path.read_bytes())
+        },
+    }
+    monkeypatch.setattr(data, "binding", lambda _: {"files": files})
+    assert preflight_reference_checks([case], dataset) is None
+    changed = dict(case, source_verification={"state": "valid", "evidence_path": "another"})
+    with pytest.raises(ReferenceLifecycleError, match="evidence binding"):
+        preflight_reference_checks([changed], dataset)
+    with pytest.raises(ReferenceLifecycleError, match="evidence binding"):
+        validate_resource_source_evidence(case, dataset)
+    for file in files.values():
+        original = file["sha256"]
+        file["sha256"] = "0" * 64
+        with pytest.raises(ReferenceLifecycleError, match="evidence binding"):
+            preflight_reference_checks([case], dataset)
+        file["sha256"] = original

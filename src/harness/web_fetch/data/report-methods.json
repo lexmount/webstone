@@ -1,6 +1,22 @@
 {
   "schema_version": 1,
   "adapters": {
+    "markdown_cli": {
+      "endpoint": "CLI",
+      "task_mode_provider_type": "headless_markdown",
+      "contract": {
+        "zh": "已知网址 → 原生 Markdown",
+        "en": "Known URL → native Markdown"
+      },
+      "output": {
+        "zh": "完整标准输出，不做格式转换",
+        "en": "Unmodified Markdown from stdout"
+      },
+      "freshness": {
+        "zh": "每次启动独立进程，限时 45 秒，不重试",
+        "en": "One process per request, 45 seconds, no retries"
+      }
+    },
     "http": {
       "endpoint": "HTTP GET",
       "contract": {
@@ -4881,8 +4897,8 @@
           "en": "Local browser"
         },
         "description": {
-          "zh": "WebMainBench 通过 MCP 调用 diting_fetch，对 Diting 返回的 Markdown 评分。",
-          "en": "WebMainBench runs diting_fetch over MCP and scores the Markdown returned by Diting."
+          "zh": "Diting 通过命令行直接返回 Markdown。",
+          "en": "Diting returns Markdown directly from its CLI."
         }
       },
       "access": {
@@ -4909,15 +4925,20 @@
       "release_url_template": "https://github.com/yinnho/diting/releases/tag/v{version}",
       "routes": {
         "capabilities": {
-          "zh": "通过 diting_fetch 获取网页 Markdown",
-          "en": "Page Markdown from diting_fetch"
+          "zh": "diting markdown 返回原生 Markdown",
+          "en": "Native Markdown via diting markdown"
         }
       },
       "task_interfaces": [
         {
-          "case_equals": {"output_mode": "markdown"},
+          "case_equals": {
+            "output_mode": "markdown"
+          },
           "description": "{capabilities}",
-          "wait": {"zh": "浏览器默认等待策略", "en": "Default browser wait policy"}
+          "wait": {
+            "zh": "浏览器默认等待策略",
+            "en": "Default browser wait policy"
+          }
         }
       ],
       "status": "implemented",
@@ -4934,7 +4955,7 @@
         }
       ],
       "interface": {
-        "entry": "diting mcp · diting_fetch",
+        "entry": "diting markdown URL",
         "auth": {
           "zh": "无需账号或 API 密钥。",
           "en": "No account or API key required."
@@ -4944,62 +4965,42 @@
             "url",
             "string",
             {
-              "zh": "冻结页面的 URL",
-              "en": "URL of the frozen page"
+              "zh": "网页地址",
+              "en": "Page URL"
             }
           ],
           [
-            "format",
-            "string",
+            "--timeout",
+            "integer",
             {
-              "zh": "指定 Markdown 格式",
-              "en": "Request Markdown"
-            }
-          ],
-          [
-            "render_tier",
-            "string",
-            {
-              "zh": "使用浏览器渲染",
-              "en": "Render in the browser"
+              "zh": "毫秒",
+              "en": "Milliseconds"
             }
           ]
         ],
         "fields": [
           [
-            "content",
+            "stdout",
             "string",
             {
-              "zh": "用于评分的 Markdown 正文",
-              "en": "Markdown used for scoring"
-            }
-          ],
-          [
-            "status",
-            "integer",
-            {
-              "zh": "有记录时显示 HTTP 状态码",
-              "en": "HTTP status when available"
+              "zh": "原生 Markdown",
+              "en": "Native Markdown"
             }
           ]
         ],
         "request": {
-          "url": "https://example.com/",
-          "format": "markdown",
-          "render_tier": "browser",
-          "max_chars": 0,
-          "auto_bypass_challenge": false
+          "command": "diting markdown URL --timeout 45000"
         },
-        "source": "harness/web_fetch/providers/diting.py",
+        "source": "harness/web_fetch/providers/markdown_cli.py",
         "notes": {
-          "zh": "每次调用启动独立的 MCP 进程。标准错误流中的诊断信息不计入正文。",
-          "en": "Each call starts a fresh MCP process. Diagnostics on stderr are excluded from the page text."
+          "zh": "每个大类使用固定参数。",
+          "en": "Each category uses fixed arguments."
         }
       },
       "capabilities": {
         "scope": {
-          "zh": "通过 diting_fetch 处理 WebMainBench 冻结网页",
-          "en": "WebMainBench frozen HTML via diting_fetch"
+          "zh": "diting markdown 返回原生 Markdown",
+          "en": "Native Markdown via diting markdown"
         },
         "sources": [
           "headless-diting"
@@ -7392,6 +7393,10 @@
     "list_separator": {
       "zh": "、",
       "en": ", "
+    },
+    "cli_markdown": {
+      "zh": "CLI · 原生 Markdown",
+      "en": "CLI · native Markdown"
     },
     "conversion_unrecorded": {
       "zh": "；未据此补写未记录的转换步骤",

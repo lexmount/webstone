@@ -104,6 +104,13 @@ def main(argv=None):
             missing=provider.validate()
             if missing:errors.append(f'{scope}/{name}: missing {", ".join(missing)}')
     if errors:parser.error('\n'.join(errors))
+    from harness.web_fetch.markdown_delivery import CALL_SECONDS, applies, validate_requests
+    if applies(cases):
+        if args.timeout is None:
+            args.timeout = CALL_SECONDS
+        for provider in selected_providers:
+            if "synthetic_fixture" not in provider.capability_flags:
+                validate_requests(provider, cases, args.timeout, args.runs)
     if args.timeout is None and recommended_timeouts:
         args.timeout=max(recommended_timeouts)
     execution_policy, resource_bindings = provider_execution_policy(selected_providers, args.workers)

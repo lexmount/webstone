@@ -109,6 +109,10 @@ def score_attempt(
 ) -> dict[str, Any]:
     """Score once per declared acceptance scope, without acquiring another answer."""
     from copy import deepcopy
+    if (metadata or {}).get("delivery_contract") in {"native-markdown/1", "converted-markdown/1"}:
+        # Transport details can establish page identity but never supply missing text.
+        title = None
+        metadata = {k: metadata[k] for k in ("answer_format", "document_language") if k in metadata}
     options = dict(ok=ok, metadata=metadata, previous_metrics=previous_metrics,
                    list_reference=list_reference, status_code=status_code,
                    prepared_answer=prepared_answer, delivered_files=delivered_files,

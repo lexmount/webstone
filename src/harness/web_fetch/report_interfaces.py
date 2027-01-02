@@ -13,6 +13,7 @@ from lexbench_webfetch.paths import contained_path
 from harness.numbers import positive_number
 from harness.web_fetch import artifacts as evidence_artifacts
 from harness.web_fetch.methods import (
+ cli_description,
  browser_method_label,
  browser_method_registry,
  metadata_matches,
@@ -111,6 +112,8 @@ def _route_template(rule, metadata):
 def _observed_route(engine, meta, *, language="zh", compact=False, ctx):
  """Describe only the registered interface persisted by one measured call."""
  messages=report_method_catalog(language)['messages']
+ cli=cli_description(engine,meta,language)
+ if cli:return cli
  route=meta.get('route')
  extractor=meta.get('extractor')
  contract=meta.get('output_contract')
@@ -178,6 +181,7 @@ def browser_task_interface_matrix(cases, providers, records=None, *, compact=Fal
                      if _route_template(rule,meta) is not None),None)
       mode=observed['mode'] if observed else 'unregistered'
      description=_observed_route(engine,meta,language=language,compact=compact, ctx=ctx)
+     if cli_description(engine,meta,language):mode='markdown'
      wait=_observed_wait(meta,language=language)
     elif plan:
      description=plan['description'].format(**routes.get(engine,{}))

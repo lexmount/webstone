@@ -422,7 +422,7 @@ def persist_result_artifacts(
         result.metadata['native_answer_required'] = True
     artifact = contained_path(output_dir, artifact_rel)
     artifact.parent.mkdir(parents=True, exist_ok=True)
-    artifact.write_text(result.content, encoding='utf-8', errors='replace')
+    artifact.write_bytes(result.content.encode('utf-8', errors='replace'))
     rendered_html = result.metadata.pop('_rendered_html', None)
     if rendered_html is not None:
         html_rel = artifact_rel.with_suffix('.html.txt')
@@ -552,7 +552,7 @@ def run_evaluation(
     timeout: float | None,
     delay: float,
     provider_concurrency: int = 1,
-    max_failure_retries: int = DEFAULT_FAILURE_RETRIES,
+    max_failure_retries: int | None = None,
     resource_sample_interval_ms: int | None = None,
     reference_policy: str = "fresh",
     case_admission: Any | None = None,
@@ -561,8 +561,16 @@ def run_evaluation(
     stop_event: Any | None = None,
     benchmark: Any | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    use_default_recovery = max_failure_retries is None
+    if max_failure_retries is None:
+        max_failure_retries = DEFAULT_FAILURE_RETRIES
     if benchmark is None:
         benchmark = LiveSuite()
+    from lexbench_webfetch.response_input import InvalidDocument
+    from harness.web_fetch.markdown_delivery import CALL_SECONDS, applies, validate_requests, verify_delivery
+    scoped = isinstance(benchmark, LiveSuite) and applies(cases)
+    if scoped and timeout is None:
+        timeout = CALL_SECONDS
     prepared = [prepare_provider(provider, dataset_meta, dataset_path) for provider in providers]
     providers = [provider for provider, _ in prepared]
     if timeout is None:
@@ -593,6 +601,8 @@ def run_evaluation(
     if max_failure_retries > 1:
         raise ValueError('At most one caller failure retry is permitted')
     for provider in providers:
+        if scoped and "synthetic_fixture" not in provider.capability_flags:
+            validate_requests(provider, cases, timeout, runs)
         if max_failure_retries and not provider.allow_failure_retries:
             raise ValueError(f"provider {provider.name!r} prohibits caller failure retries")
         if provider.config.get("uniform_native_parameters"):
@@ -700,6 +710,7 @@ def run_evaluation(
                                   else "providers_parallel_cases_sequential_per_provider"),
             "call_order": call_order,
             "max_failure_retries": max_failure_retries,
+            **({"failure_retry_source": "runner_default"} if use_default_recovery else {}),
             "retry_selection": "retry_only_after_failed_task; final_physical_attempt_is_authoritative",
             "primary_latency": "final_physical_call",
             "resource_sample_interval_ms": resource_sample_interval_ms,
@@ -903,6 +914,14 @@ def run_evaluation(
                                 result.metadata['native_route_receipt'] = native_routes.receipt(provider, case, ok=result.ok)
                             if provider.config.get('uniform_native_parameters') and (result.content or result.files or result.title is not None):
                                 result.metadata['native_answer_required'] = True
+                            if scoped and case.task_kind != "file" and "synthetic_fixture" not in provider.capability_flags:
+                                try:
+                                    verify_delivery(result)
+                                except InvalidDocument as error:
+                                    result.ok = False
+                                    result.error_type = "invalid_markdown"
+                                    result.error_message = str(error)
+                                result.prepared_answer = None
                             artifact = persist_result_artifacts(output_dir, artifact_rel, result, request_url=case.url)
                             artifact_bytes = result.content.encode('utf-8', errors='replace')
                             measured = benchmark.score(case, {

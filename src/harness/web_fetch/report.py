@@ -2954,6 +2954,10 @@ def render_execution_contract(dataset,records,manifests, *, ctx):
  if declared is not None:
   intro='<p>'+model_text(*pair('predeclared_outer_budget', 'Predeclared outer budget: '))+seconds(declared)+'</p>'
  names={row['provider'] for row in records}
+ def internal_recovery(parameters):
+  return parameters.get('failure_retry_source')=='runner_default'
+ show_retry_limit=any(not internal_recovery(batch.get('parameters',{})) for batch in manifests
+                      if any(provider.get('name') in names for provider in batch.get('providers',[])))
  rows=[]
  represented=set()
  for index,manifest in enumerate(manifests,1):
@@ -2964,15 +2968,17 @@ def render_execution_contract(dataset,records,manifests, *, ctx):
    represented.add(name)
    values=[model_text(provider_label(name, ctx=ctx),browser_method_label(name,language="en", ctx=ctx)),str(index),seconds(parameters.get('timeout')),
            seconds(provider.get('min_interval_seconds')),seconds(parameters.get('delay')),
-           count(parameters.get('runs')),count(parameters.get('max_failure_retries'))]
+           count(parameters.get('runs'))]
+   if show_retry_limit:values.append('—' if internal_recovery(parameters) else count(parameters.get('max_failure_retries')))
    rows.append(('', ''.join(cell(value) for value in values)))
  for name in sorted(names-represented):
   rows.append(('',cell(model_text(provider_label(name, ctx=ctx),browser_method_label(name,language="en", ctx=ctx)))+cell('—')+
-               ''.join(cell(model_text(*pair('not_recorded', 'Not recorded'))) for _ in range(5))))
- body=intro+table([model_text(*pair('method', 'Method')),model_text(*pair('batch', 'Batch')),
+               ''.join(cell(model_text(*pair('not_recorded', 'Not recorded'))) for _ in range(5 if show_retry_limit else 4))))
+ headers=[model_text(*pair('method', 'Method')),model_text(*pair('batch', 'Batch')),
      model_text(*pair('outer_timeout', 'Outer timeout')),model_text(*pair('method_minimum_interval', 'Method minimum interval')),
-     model_text(*pair('runner_delay_between_calls', 'Runner delay between calls')),model_text(*pair('planned_runs', 'Planned runs')),
-     model_text(*pair('failure_retry_limit', 'Failure retry limit'))],rows,metrics=[])
+     model_text(*pair('runner_delay_between_calls', 'Runner delay between calls')),model_text(*pair('planned_runs', 'Planned runs'))]
+ if show_retry_limit:headers.append(model_text(*pair('failure_retry_limit', 'Failure retry limit')))
+ body=intro+table(headers,rows,metrics=[])
  body+='<p>'+model_text(*pair('the_table_reads_saved_execution_batches_missing', 'The table reads saved execution batches; missing values are not replaced with current defaults. Method intervals and runner delays are separate settings, not measured waiting time. Inter-method concurrency and actual scheduling follow batch records and call timestamps. Native loading, connection and processing limits come from frozen configuration and actual requests, not from the outer budget.'))+' '+link('../reproduce/index.html',t('reproduction', 'Reproduction'),'Environment and reproduction')+'</p>'
  return body
 

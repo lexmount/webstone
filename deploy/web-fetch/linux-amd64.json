@@ -1,0 +1,32 @@
+{
+  "diting": {
+    "url": "https://github.com/yinnho/diting/releases/download/v0.22.0/diting-0.22.0-x86_64-unknown-linux-gnu.tar.gz",
+    "sha256": "183574973299c0cbbf068fe81aee62836af0f334482e2baee9b9535c7102cea1",
+    "executable": "diting-0.22.0-x86_64-unknown-linux-gnu/diting",
+    "binary_sha256": "eec5599d7624665896cc11227843f9ebbe2dfd7a38b2f9e91a09ba62f551f224"
+  },
+  "moli-webfetch": {
+    "url": "https://github.com/lexmount/moli/releases/download/v1.1.37/moli-x86_64-unknown-linux-gnu.tar.gz",
+    "sha256": "ed63ac9dcb83c8a0513fa6f3c5e0bf573eaf7e749555c8fe5dc42b9a48fa0203",
+    "executable": "moli-v1.1.37-x86_64-unknown-linux-gnu/moli",
+    "binary_sha256": "9b311f86a2d0398ebc3f1b025cf024c0b486762af952bb55f0eb6b2e45bf8680"
+  },
+  "lightpanda": {
+    "url": "https://github.com/lightpanda-io/browser/releases/download/1.0.11/lightpanda-x86_64-linux",
+    "sha256": "8734662871929c56651670a4ce382d5a08e8aa701db5cff333fff8296a1ec120",
+    "executable": "lightpanda",
+    "binary_sha256": "8734662871929c56651670a4ce382d5a08e8aa701db5cff333fff8296a1ec120"
+  },
+  "obscura": {
+    "url": "https://github.com/h4ckf0r0day/obscura/releases/download/v0.3.0/obscura-x86_64-linux.tar.gz",
+    "sha256": "ec768f4ebe0148c32985e62114397a86974691e9f0364d14b24057aab4df1bdd",
+    "executable": "obscura",
+    "binary_sha256": "c457242eb91f7c10fbadbc3808f1b21f4f16d35e4fd74a97afa8a60f038d7af6"
+  },
+  "chromium": {
+    "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+    "sha256": "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
+    "executable": "chrome-headless-shell-linux64/chrome-headless-shell",
+    "binary_sha256": "a8b58fe0879807d121e7e969032a896f890492a4a2ca125918cee67bff6665f9"
+  }
+}

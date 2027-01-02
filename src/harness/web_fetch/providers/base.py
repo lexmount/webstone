@@ -288,7 +288,7 @@ for _type, _entry in {
     "crawl4ai_cloud": ("hosted_fetch", "Crawl4aiCloudProvider"),
     "headless_html": ("headless", "HeadlessProvider"),
     "headless_markdown": ("headless", "HeadlessProvider"),
-    "diting": ("diting", "DitingProvider"),
+    "markdown_cli": ("markdown_cli", "MarkdownCliProvider"),
     "moli_webfetch": ("moli", "MoliWebFetchProvider"),
     "http": ("http", "HttpProvider"),
     "cowagent_builtin": ("cowagent", "CowAgentBuiltinProvider"),

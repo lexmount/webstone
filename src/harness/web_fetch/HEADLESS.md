@@ -20,6 +20,29 @@ in readable text; direct-file tasks end in verified original bytes.
 
 ## Runtime and route
 
+Use [the Linux jobs](../../../deploy/web-fetch/README.md) for a complete
+six-method run with pinned engines, a shared dataset and separate evidence
+directories. The generic CLI example below produces diagnostic evidence.
+
+For the local Main and Full comparison use [the six local methods](../../../configs/providers.webfetch-local.json).
+Diting runs `diting markdown URL`. Moli, Lightpanda and Obscura use
+`fetch --dump markdown`. Chromium supplies `--dump-dom`. Kitesurf runs
+locally with CDP on loopback. Both HTML methods use the same
+[converter settings](data/html-markdown.json) inside the 45-second deadline.
+Install Node.js 22 or newer and the locked npm dependencies.
+
+```sh
+docker run --rm -d -p 127.0.0.1:18787:8787 ghcr.io/cloudflare/kitesurf:2026.12.7@sha256:1eb607fb2cf06866323eb72e911829c3ca9c682eebea15d3460013e7d5d0ee67
+webstone webfetch run --dataset DATASET --provider-config configs/providers.webfetch-local.json \
+  --providers diting,moli-webfetch,lightpanda,obscura,chromium,kitesurf-local \
+  --timeout 45 --score-scope both --content-scope main --output RUN
+```
+
+### Earlier comparison protocols
+
+The following routes and deployment instructions describe separate historical
+experiments. Do not use them for the six local methods above.
+
 | Method | Deployment | Task-native route |
 |---|---|---|
 | Kitesurf | Cloudflare account Browser Run | page text: `/markdown?browser=kitesurf`; resource URLs: Kitesurf CDP DOM reads; document text: native `/markdown`; original files: the Kitesurf CDP endpoint |

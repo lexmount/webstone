@@ -105,6 +105,38 @@ from harness.web_fetch.report_model import RenderContext
 REPOSITORY = repository_root()
 
 
+def _verify_frozen_preview(source, dataset):
+    """Match a diagnostic subset to a locked suite distributed without capture trees."""
+    from harness.benchmarks.data import binding, definition_path
+    from harness.web_fetch.config import load_dataset
+
+    manifest = contained_path(source, 'manifest.json', reject_symlinks=True)
+    if not manifest.is_file():
+        return False
+    digest = json.loads(manifest.read_bytes()).get('dataset_sha256')
+    locked = binding('webfetch')['files']
+    for name, info in locked.items():
+        if not name.startswith('definitions/evaluation/') or not name.endswith('/dataset.json'):
+            continue
+        if info['sha256'] != digest:
+            continue
+        relative = Path(name.removeprefix('definitions/'))
+        if str(Path(name).with_name('source-inputs.json')) not in locked:
+            continue
+        path = definition_path('webfetch', str(relative))
+        inputs = json.loads(definition_path('webfetch', str(
+            relative.with_name('source-inputs.json'))).read_bytes())
+        if inputs.get('kind') != 'frozen_reference_inputs' or inputs.get('trees') != {}:
+            return False
+        frozen, _ = load_dataset(path, content_scope=dataset.get('content_scope'),
+                                 scoring_scope=dataset.get('scoring_scope'))
+        original = {case['id']: case for case in frozen['cases']}
+        if any(original.get(case['id']) != case for case in dataset['cases']):
+            raise ValueError('Diagnostic task differs from the locked definition')
+        return True
+    return False
+
+
 def _validate_stable_annotation_evidence(case, source, dataset):
     """Validate anchors against their primary or registered qualification evidence."""
 
@@ -577,10 +609,11 @@ def build_report(source: Path, output: Path, *, include_english: bool = False,
     resource_root=source/'resource-cohort'
     if resource_root.exists():
         resource_dataset, resource_records, resource_batches = validate_cohort(resource_root)
+    frozen_preview = diagnostic_preview and _verify_frozen_preview(source, dataset)
     for c in cases.values():
         annotation=c.get('source_benchmark',{}).get('stable_annotation',{})
         if annotation.get('anchor_evidence_sha256'):
-            if (local_audit or dataset.get('comparison', {}).get('reference_binding_mode') == 'frozen_task_contracts'
+            if (frozen_preview or local_audit or dataset.get('comparison', {}).get('reference_binding_mode') == 'frozen_task_contracts'
                     or dataset.get('comparison', {}).get('source_reference_policy') in {
                         'frozen_acceptance_contracts_with_live_exact_reference_checks',
                         'frozen_benchmark_inputs_with_explicit_live_exact_checks'}):

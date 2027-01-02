@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+commit=$(git rev-parse HEAD)
+image="webstone-webfetch:$commit"
+case "${1:-}" in
+    build)
+        git -c tar.umask=0022 archive "$commit" | docker build --platform linux/amd64 \
+            --build-arg "WEBSTONE_COMMIT=$commit" -t "$image" -f deploy/web-fetch/Dockerfile -
+        ;;
+    plan)
+        docker run --rm --platform linux/amd64 --network none "$image" plan
+        ;;
+    smoke|full)
+        if [[ $# -lt 3 || "$3" != /* ]]; then
+            echo "usage: $0 $1 PROVIDER /absolute/output-directory" >&2
+            exit 2
+        fi
+        id=$(docker image inspect --format '{{.Id}}' "$image")
+        uid=$(id -u)
+        gid=$(id -g)
+        mkdir "$3"
+        if [[ "$uid" == 0 ]]; then
+            uid=10001
+            gid=10001
+            chown "$uid:$gid" "$3"
+        fi
+        exec docker run --rm --init --platform linux/amd64 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            --user "$uid:$gid" -e "WEBSTONE_IMAGE_ID=$id" \
+            --mount "type=bind,source=$3,target=/out" "$id" "$1" "$2" "${@:4}"
+        ;;
+    *)
+        echo "usage: $0 build | plan | {smoke|full} PROVIDER /absolute/output-directory" >&2
+        exit 2
+        ;;
+esac

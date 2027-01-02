@@ -1,13 +1,5 @@
 {
   "providers": {
-    "kitesurf": {
-      "type": "headless_markdown",
-      "engine": "kitesurf",
-      "account_id": "${CLOUDFLARE_ACCOUNT_ID}",
-      "api_token": "${CLOUDFLARE_API_TOKEN}",
-      "wait_until": "networkidle2",
-      "version_source": "reported"
-    },
     "lightpanda": {
       "type": "headless_markdown",
       "engine": "lightpanda",
@@ -85,7 +77,7 @@
       "label": "Moli 1.1.11"
     },
     "diting": {
-      "type": "diting",
+      "type": "markdown_cli",
       "engine": "diting",
       "binary": "${DITING_BINARY:-diting}",
       "label": "Diting"
@@ -98,7 +90,6 @@
       "id": "web-fetch-headless-browsers",
       "name": "浏览器 Web Fetch 对比",
       "providers": [
-        "kitesurf",
         "lightpanda",
         "obscura",
         "moli",

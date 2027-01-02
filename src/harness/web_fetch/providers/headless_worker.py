@@ -353,6 +353,7 @@ def fetch(request):
                 content = _projection_text(browser_output, output_mode, meta, start + route_timeout)
                 return dict(ok=bool(content.strip()), content=content, html='', status_code=None, final_url=None, metadata=meta)
             if output_mode == 'markdown':
+                meta['answer_format'] = 'markdown'
                 meta['native_markdown_ms'] = round((time.monotonic()-start)*1000, 2)
                 return dict(ok=bool(browser_output.strip()), content=browser_output, html='',
                             status_code=None, final_url=None, metadata=meta,

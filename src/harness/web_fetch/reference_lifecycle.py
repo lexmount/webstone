@@ -28,7 +28,7 @@ from harness.record_io import (
     parse_jsonl,
 )
 from harness.web_fetch.native_routes import verify_native_execution_manifests
-from harness.web_fetch.reference_inputs import input_tree, read_dataset_bytes
+from harness.web_fetch.reference_inputs import input_tree, locked_resource_inputs, read_dataset_bytes
 from harness.web_fetch.render_evidence import content_requirement_errors, validate_render_reference
 
 HOMEPAGE_READER_SCOPE_PROMPTS = frozenset({
@@ -685,9 +685,17 @@ def preflight_reference_checks(cases, dataset_path: Path, now=None) -> dict | No
         raise ReferenceLifecycleError('Invalid reference input tree: ' + str(error)) from error
     checked = _now(now)
     bindings = {}
+    locked = None
     for case in cases:
-        validate_resource_source_evidence(case, dataset_path, execution=True)
-        if requires_fresh_reference(case):
+        verification = _get(case, "source_verification") or {}
+        fresh = requires_fresh_reference(case)
+        frozen_resource = (_get(case, "task_kind") == "resource" and not fresh
+                           and verification.get("state") == "valid")
+        if frozen_resource and locked is None:
+            locked = locked_resource_inputs(dataset_path)
+        if not frozen_resource or locked.get(_get(case, "id")) != verification:
+            validate_resource_source_evidence(case, dataset_path, execution=True)
+        if fresh:
             identifier = _get(case, "id")
             if identifier in bindings:
                 raise ReferenceLifecycleError("Duplicate reference case")

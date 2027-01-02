@@ -14,7 +14,7 @@ from harness.web_fetch.providers.moli import MoliWebFetchProvider
 from harness.web_fetch.runner import run_evaluation
 from lexbench_webfetch.models import EvalCase
 
-PROFILE_ID = 'lexbench-web-fetch-v5.0.0-moli'
+PROFILE_ID = 'native-markdown-moli'
 
 
 def recommendation():
@@ -32,7 +32,6 @@ def synthetic_profile(tmp_path, monkeypatch):
                'comparison': {'kind': 'web_fetch_diagnostic', 'evidence_state': 'diagnostic'}}
     path.write_text(json.dumps(dataset), encoding="utf-8")
     profile = recommendation()
-    profile['dataset_sha256'] = [hashlib.sha256(path.read_bytes()).hexdigest()]
     registry = tmp_path / 'profiles.json'
     registry.write_text(json.dumps({'schema_version': 1, 'profiles': [profile]}), encoding="utf-8")
     monkeypatch.setattr(method_profiles, 'PROFILE_PATH', registry)
@@ -47,14 +46,14 @@ def provider(config=None):
 def test_recommended_commands_cover_the_eight_moli_categories():
     args = recommendation()['provider_defaults']['native_arguments_by_category']
     extras = {
-        'web': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --disable-css --disable-js',
-        'dynamic': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x6000 --with-frames --with-base --delay-ms 6000',
-        'risk_control': '--dump html --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x12000 --disable-css --with-frames --with-base --delay-ms 5000',
-        'document': '--wait-until done --timeout-ms 45000 --fail-with-body',
-        'web_media': '--dump html --wait-until done --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 1500',
+        'web': '--dump markdown --wait-until done --timeout-ms 45000 --fail-with-body --mock --disable-css --disable-js',
+        'dynamic': '--dump markdown --wait-until done --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x6000 --with-frames --with-base --delay-ms 6000',
+        'risk_control': '--dump markdown --wait-until domstable --timeout-ms 45000 --fail-with-body --realtime --viewport 1920x12000 --disable-css --with-frames --with-base --delay-ms 5000',
+        'document': '--dump markdown --wait-until done --timeout-ms 45000 --fail-with-body',
+        'web_media': '--dump markdown --wait-until done --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 1500',
         'media_file': '--timeout-ms 45000',
-        'challenge': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 5000',
-        'articles': '--dump html --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 1500',
+        'challenge': '--dump markdown --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --with-frames --with-base --delay-ms 5000',
+        'articles': '--dump markdown --wait-until domcontentloaded --timeout-ms 45000 --fail-with-body --mock --disable-css --with-frames --with-base --delay-ms 1500',
     }
     assert args == {key: ['fetch', *value.split(), '--block-private-networks', '--log-level', 'info']
                     for key, value in extras.items()}
@@ -63,10 +62,9 @@ def test_recommended_commands_cover_the_eight_moli_categories():
 
 
 @pytest.mark.parametrize(('kind', 'identity'), [
-    ('diting', {'expected_version': '0.22.0'}),
     ('moli_webfetch', {'expected_reported_version': 'moli 1.1.37'}),
 ])
-def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, identity):
+def test_native_profile_accepts_globally_pinned_input(tmp_path, kind, identity):
     binding = data.binding('webfetch')
     suite = binding['datasets'][binding['default_dataset']]
     path = 'definitions/' + suite['path'].rsplit('/', 1)[0] + '/dataset.json'
@@ -76,7 +74,7 @@ def test_native_profile_follows_pinned_input_in_prepared_cohort(tmp_path, kind, 
     assert config['uniform_native_parameters'] is True
 
 
-def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, tmp_path):
+def test_auto_profile_survives_dataset_replacement(synthetic_profile, tmp_path):
     path, dataset, _ = synthetic_profile
     original = provider()
     resolved = method_profiles.prepare_provider(original, dataset, path)[0]
@@ -85,7 +83,7 @@ def test_auto_profile_matches_input_bytes_not_a_dataset_name(synthetic_profile, 
     assert original.config == {'type': 'moli_webfetch', 'expected_reported_version': 'moli 1.1.37'}
     changed = tmp_path / 'different.json'
     changed.write_text(json.dumps({**dataset, 'id': 'webfetch-category-balanced'}) + ' ', encoding="utf-8")
-    assert method_profiles.prepare_provider(original, dataset, changed)[0] is original
+    assert method_profiles.prepare_provider(original, dataset, changed)[0].config == resolved.config
     assert method_profiles.prepare_provider(build_provider('fixture', {'type': 'fixture'}), dataset, path)[0].config == {'type': 'fixture'}
 
 
@@ -134,10 +132,10 @@ def test_explicit_profile_rejects_incompatible_version_before_execution(syntheti
 
 
 def test_frozen_source_identity_keeps_profile_through_certification(synthetic_profile, tmp_path):
-    path, dataset, profile = synthetic_profile
+    path, dataset, _ = synthetic_profile
     changed = tmp_path / 'frozen.json'
     changed.write_text('{}', encoding="utf-8")
-    dataset['comparison']['input_dataset_sha256'] = profile['dataset_sha256'][0]
+    dataset['comparison']['input_dataset_sha256'] = '0' * 64
     resolved = method_profiles.prepare_provider(provider(), dataset, changed)[0]
     assert resolved.config['parameter_profile'] == PROFILE_ID
 
@@ -198,7 +196,7 @@ def test_real_native_process_and_run_manifest_use_recommended_budget(synthetic_p
     binary.write_text('#!' + sys.executable + '\nimport sys\n'
                       'if sys.argv[1:] == ["--version"]: print("moli 1.1.37"); raise SystemExit(0)\n'
                       'assert "--timeout-ms" in sys.argv and "--http-timeout" not in sys.argv\n'
-                      'print("<html><body>A complete synthetic body</body></html>")\n', encoding="utf-8")
+                      'print("# A complete synthetic body")\n', encoding="utf-8")
     binary.chmod(0o700)
     configured = provider({'binary': str(binary),
                            'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()})
@@ -232,7 +230,7 @@ def test_recommended_retry_reuses_identical_native_arguments(synthetic_profile, 
         'calls=json.loads(p.read_text(encoding="utf-8")) if p.exists() else []\n'
         'calls.append(sys.argv[1:]); p.write_text(json.dumps(calls),encoding="utf-8")\n'
         'if len(calls)==1: raise SystemExit(1)\n'
-        'print("<html><body>A complete synthetic body</body></html>")\n', encoding="utf-8")
+        'print("# A complete synthetic body")\n', encoding="utf-8")
     binary.chmod(0o700)
     configured = provider({'binary': str(binary),
                            'expected_binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest()})
@@ -319,7 +317,7 @@ def test_benchmark_runner_shares_profile_deadline_across_methods(
     binary = tmp_path / 'moli'
     binary.write_text('#!' + sys.executable + '\nimport sys\n'
         'if sys.argv[1:] == ["--version"]: print("moli 1.1.37"); raise SystemExit(0)\n'
-        'print("<html><body>A complete synthetic body</body></html>")\n', encoding='utf-8')
+        'print("# A complete synthetic body")\n', encoding='utf-8')
     binary.chmod(0o700)
     reference = tmp_path / 'sources' / 'synthetic'
     reference.mkdir(parents=True)
